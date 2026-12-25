@@ -4,8 +4,9 @@ use crate::Result;
 use crate::cancellation::check_cancelled;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::excel::{
-    DeclaredTableHeaders, SpreadsheetOptions, is_xlsx_family_path, read_excel_bytes_with_options,
-    read_excel_file_with_options, read_xlsx_family_file_with_options, read_xlsx_table_headers,
+    DeclaredTableHeaders, SpreadsheetOptions, is_xlsx_family_path, read_converted_spreadsheet_file,
+    read_excel_bytes_with_options, read_excel_file_with_options, read_xlsx_family_file_with_options,
+    read_xlsx_table_headers, utf16_file_parts_to_utf8, utf16_parts_to_utf8,
 };
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
@@ -489,6 +490,8 @@ impl ExcelExtractor {
         let cancel = config.cancel_token.as_ref();
         check_cancelled(cancel)?;
         let read = move |content: &[u8]| {
+            let converted = utf16_parts_to_utf8(content, &security_limits)?;
+            let content = converted.as_deref().unwrap_or(content);
             let result = read_excel_bytes_with_options(content, extension, &security_limits, options)?;
             let table_headers = if ooxml {
                 read_xlsx_table_headers(std::io::Cursor::new(content), security_limits.max_archive_size)
@@ -593,6 +596,16 @@ impl InternalDocumentExtractor for ExcelExtractor {
             } else {
                 None
             };
+            let converted = utf16_file_parts_to_utf8(BufReader::new(File::open(&path_str)?), &security_limits)?;
+            if let Some(data) = converted {
+                let result = read_converted_spreadsheet_file(&path_str, &data, &security_limits, options)?;
+                let table_headers = if ooxml {
+                    read_xlsx_table_headers(std::io::Cursor::new(data), security_limits.max_archive_size)
+                } else {
+                    DeclaredTableHeaders::default()
+                };
+                return Ok::<_, crate::XbergError>((result, table_headers, reader));
+            }
             let result = match &mut reader {
                 Some(reader) => read_xlsx_family_file_with_options(reader, &security_limits, options)?,
                 None => read_excel_file_with_options(&path_str, &security_limits, options)?,

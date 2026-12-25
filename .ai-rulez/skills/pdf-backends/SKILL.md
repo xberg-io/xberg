@@ -6,7 +6,6 @@ paths:
   - "crates/xberg/src/pdf/**"
   - "crates/xberg/src/extractors/pdf/**"
   - "crates/xberg-native-pdf/**"
-  - "crates/xberg-pdfium-render/**"
 x-ai-rulez:
   kind: skill
   id: pdf-backends

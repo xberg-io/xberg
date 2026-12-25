@@ -284,15 +284,17 @@ fn decode_png_predictor(mut data: Vec<u8>, params: &DecodeParams) -> Result<Vec<
     let bytes_per_row = params.checked_bytes_per_row()?;
     let pixel_bytes = params.checked_pixel_bytes_per_row()?;
 
-    if !data.len().is_multiple_of(bytes_per_row) {
+    // A truncated stream ends in a partial row: keep the samples it holds, as pdfium and pdf.js do.
+    // A lone tag byte holds none. ~keep
+    let full_rows = data.len() / bytes_per_row;
+    // With no full row, nothing shows that the declared width is the real one. ~keep
+    if full_rows == 0 && !data.is_empty() {
         return Err(Error::Decode(format!(
-            "Data length {} is not a multiple of row size {}",
-            data.len(),
-            bytes_per_row
+            "PNG predictor data is shorter than one row of {bytes_per_row} bytes"
         )));
     }
-
-    let row_count = data.len() / bytes_per_row;
+    let tail_samples = (data.len() % bytes_per_row).saturating_sub(1);
+    let row_count = full_rows + usize::from(tail_samples > 0);
     // Bytes per complete pixel, at least one (PNG spec, filter algorithms). ~keep
     let bpp = params
         .colors
@@ -318,7 +320,8 @@ fn decode_png_predictor(mut data: Vec<u8>, params: &DecodeParams) -> Result<Vec<
             return Err(Error::Decode(format!("Invalid PNG predictor tag: {}", predictor_tag)));
         }
 
-        for i in 0..pixel_bytes {
+        let row_len = if row_idx < full_rows { pixel_bytes } else { tail_samples };
+        for i in 0..row_len {
             let byte = data[read_start + 1 + i];
             let left = if i >= bpp { data[write_start + i - bpp] } else { 0 };
             let up = if row_idx > 0 { data[up_start + i] } else { 0 };
@@ -340,7 +343,7 @@ fn decode_png_predictor(mut data: Vec<u8>, params: &DecodeParams) -> Result<Vec<
         }
     }
 
-    data.truncate(row_count * pixel_bytes);
+    data.truncate(full_rows * pixel_bytes + tail_samples);
     Ok(data)
 }
 

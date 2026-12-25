@@ -3107,6 +3107,7 @@ mod tests {
     fn make_paragraph(font_size: f32, segment_count: usize) -> PdfParagraph {
         let segments: Vec<SegmentData> = (0..segment_count)
             .map(|i| SegmentData {
+                vertical_writing: false,
                 text: format!("word{}", i),
                 x: i as f32 * 50.0,
                 y: 700.0,
@@ -3134,6 +3135,7 @@ mod tests {
             dominant_font_size: font_size,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
 
@@ -3779,6 +3781,7 @@ mod tests {
     fn test_classify_few_segments_many_words_not_heading() {
         let segments: Vec<SegmentData> = (0..3)
             .map(|i| SegmentData {
+                vertical_writing: false,
                 text: "one two three four five six seven".to_string(),
                 x: i as f32 * 200.0,
                 y: 700.0,
@@ -3806,6 +3809,7 @@ mod tests {
             dominant_font_size: 18.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
 
@@ -4651,6 +4655,7 @@ mod tests {
     /// Helper to create a paragraph with specific text.
     fn make_text_paragraph(font_size: f32, text: &str, is_bold: bool) -> PdfParagraph {
         let segments = vec![SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 0.0,
             y: 700.0,
@@ -4676,6 +4681,7 @@ mod tests {
             dominant_font_size: font_size,
             is_bold,
             is_monospace: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
 
@@ -5848,6 +5854,7 @@ mod tests {
             .map(|i| super::super::types::PdfLine {
                 native_scripts: Vec::new(),
                 segments: vec![SegmentData {
+                    vertical_writing: false,
                     text: format!("line{i}"),
                     x: 0.0,
                     y: 700.0 - i as f32 * 12.0,
@@ -5870,6 +5877,7 @@ mod tests {
                 dominant_font_size: 10.0,
                 is_bold: false,
                 is_monospace,
+                end: Default::default(),
             })
             .collect();
         let word_count = PdfParagraph::compute_word_count("", &lines);

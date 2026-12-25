@@ -5,6 +5,8 @@
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
 use super::*;
+use crate::annotations::{CopyBudgetSpent, REFERENCED_VALUE_BUDGET, may_copy, text_len};
+use std::collections::hash_map::Entry;
 
 impl PdfDocument {
     /// Parse font size from a /DA (Default Appearance) string.
@@ -25,16 +27,16 @@ impl PdfDocument {
         10.0
     }
 
-    fn parse_widget_rect(arr: &[Object]) -> Option<crate::geometry::Rect> {
+    fn parse_widget_rect(&self, arr: &[Object]) -> Option<crate::geometry::Rect> {
         use crate::geometry::Rect;
         if arr.len() != 4 {
             return None;
         }
         let mut coords = [0.0f32; 4];
         for (i, item) in arr.iter().enumerate() {
-            match item {
-                Object::Integer(n) => coords[i] = *n as f32,
-                Object::Real(f) => coords[i] = *f as f32,
+            match self.annotation_number(item) {
+                Object::Integer(n) => coords[i] = n as f32,
+                Object::Real(f) => coords[i] = f as f32,
                 _ => return None,
             }
         }
@@ -82,19 +84,38 @@ impl PdfDocument {
         };
 
         let mut entries = Vec::new();
+        // Listing one annotation again copies all of it again, so repeats are charged. ~keep
+        let mut sizes = std::collections::HashMap::new();
+        let budget = AtomicUsize::new(REFERENCED_VALUE_BUDGET);
         for (index, annot_obj) in annots.iter().enumerate() {
-            let Object::Reference(annot_ref) = annot_obj else {
-                continue;
-            };
-            let Ok(object) = self.load_object_shared(*annot_ref) else {
-                continue;
+            // Table 30 asks for indirect references; producers also write the dictionary inline. ~keep
+            let object = match annot_obj {
+                Object::Reference(annot_ref) => match self.load_object_shared(*annot_ref) {
+                    Ok(object) => object,
+                    Err(_) => continue,
+                },
+                Object::Dictionary(_) => std::sync::Arc::new(annot_obj.clone()),
+                _ => continue,
             };
             if object.as_dict().is_none() {
                 continue;
             }
+            // Only a referenced dictionary can be listed again without the file holding it again. ~keep
+            if let Object::Reference(annot_ref) = annot_obj {
+                match sizes.entry(*annot_ref) {
+                    Entry::Vacant(first) => {
+                        first.insert(crate::annotations::copy_size(&object));
+                    }
+                    Entry::Occupied(size) => {
+                        if !may_copy(&budget, true, *size.get()) {
+                            continue;
+                        }
+                    }
+                }
+            }
             entries.push(crate::annotations::CachedAnnotation::new(index, object));
         }
-        let summary = std::sync::Arc::new(crate::annotations::PageAnnotationSummary::new(entries));
+        let summary = std::sync::Arc::new(crate::annotations::PageAnnotationSummary::new(entries, budget));
         #[cfg(test)]
         self.annotation_summary_build_count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -107,12 +128,238 @@ impl PdfDocument {
         Ok(summary)
     }
 
+    /// The `/Rect` of a widget whose flags do not suppress its display.
+    /// A Widget is a standard annotation type, so `Invisible` does not hide it;
+    /// `Hidden` and `NoView` still do (ISO 32000-1 Table 165). ~keep
+    fn visible_widget_rect(&self, dict: &std::collections::HashMap<String, Object>) -> Option<crate::geometry::Rect> {
+        if self.widget_is_suppressed(dict) {
+            return None;
+        }
+        let rect = self.resolve_borrowed(dict.get("Rect")?).ok()?;
+        self.parse_widget_rect(rect.as_array()?)
+    }
+
+    /// A span that stands for a widget's text at the widget's `/Rect`.
+    fn widget_span(text: String, rect: crate::geometry::Rect, font_size: f32, sequence: usize) -> TextSpan {
+        TextSpan {
+            provenance: None,
+            artifact_type: None,
+            text,
+            bbox: rect,
+            font_name: Default::default(),
+            font_size,
+            font_weight: crate::layout::text_block::FontWeight::Normal,
+            is_italic: false,
+            is_monospace: false,
+            color: crate::layout::text_block::Color { r: 0.0, g: 0.0, b: 0.0 },
+            mcid: None,
+            mcid_scope: None,
+            sequence,
+            split_boundary_before: false,
+            offset_semantic: false,
+            char_spacing: 0.0,
+            word_spacing: 0.0,
+            horizontal_scaling: 100.0,
+            primary_detected: false,
+            char_widths: vec![],
+            char_x_offsets: Vec::new(),
+            heading_level: None,
+            rotation_degrees: 0.0,
+            wmode: 0,
+            text_rise: 0.0,
+            rtl_draw_logical: false,
+            ligature_glyph: false,
+            sheared: false,
+            mirrored: false,
+            page_rotation_applied: 0,
+            ink_extent: None,
+            style: None,
+            inferred_space_offsets: Vec::new(),
+        }
+    }
+
+    /// The text a push button shows and its font size: what its normal appearance
+    /// paints inside the appearance's `/BBox`.
+    ///
+    /// The page shows the appearance, not the `/MK /CA` entry it may have been
+    /// built from, so a button whose appearance paints no text has no caption. ~keep
+    fn push_button_appearance(
+        &self,
+        dict: &std::collections::HashMap<String, Object>,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+    ) -> Option<(String, f32)> {
+        let mut painted = self.ap_stream_spans(dict, excluded_layers)?;
+        if let Some(clip) = self.appearance_bbox(dict) {
+            // A run that reaches into the box is shown in part, so it is kept whole. ~keep
+            painted.retain(|span| clip.intersects(&span.page_bbox()));
+        }
+        let text = painted
+            .iter()
+            .map(|span| span.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let font_size = painted.iter().fold(0.0_f32, |size, span| size.max(span.font_size));
+        Some((text.to_string(), font_size))
+    }
+
+    /// The `/BBox` of the normal appearance, in the space its content is drawn in.
+    /// `/Matrix` moves the box and the content together, so it does not change
+    /// which text the box holds. ~keep
+    fn appearance_bbox(&self, dict: &std::collections::HashMap<String, Object>) -> Option<crate::geometry::Rect> {
+        let ap = self.resolve_borrowed(dict.get("AP")?).ok()?;
+        let normal = self.resolve_borrowed(ap.as_dict()?.get("N")?).ok()?;
+        let bbox = self.resolve_borrowed(normal.as_dict()?.get("BBox")?).ok()?;
+        self.parse_widget_rect(bbox.as_array()?)
+    }
+
+    /// The captions of the page's push buttons that its content does not print.
+    ///
+    /// No content stream holds a caption, so the reading-order reads return none. A
+    /// caller places these spans at their boxes after it has read the page's layout.
+    /// A button the viewer does not show, one in `excluded_layers` or in a layer that
+    /// is off by default, and one outside the page have no caption here. A caption
+    /// whose words the page already prints at the button, or that an earlier button
+    /// printed there, is left out. Only the first 512 push buttons of a page are
+    /// read.
+    ///
+    /// `printed` returns the page text the caller has already read. It is called only for
+    /// a page with a caption, so that this function reads no page content itself. ~keep
+    pub fn push_button_captions<P: AsRef<[TextSpan]>>(
+        &self,
+        page_index: usize,
+        excluded_layers: &std::collections::HashSet<String>,
+        printed: impl FnOnce() -> P,
+    ) -> Vec<TextSpan> {
+        let layers = crate::optional_content::ExcludedLayers::from_names(excluded_layers.clone());
+        self.push_button_captions_with_layers(page_index, &layers, printed)
+    }
+
+    /// Like [`Self::push_button_captions`], with identity-aware layers.
+    pub fn push_button_captions_with_layers<P: AsRef<[TextSpan]>>(
+        &self,
+        page_index: usize,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+        printed: impl FnOnce() -> P,
+    ) -> Vec<TextSpan> {
+        let mut captions = Vec::new();
+        let Ok(summary) = self.page_annotation_summary(page_index) else {
+            return captions;
+        };
+        let buttons: Vec<_> = summary
+            .entries()
+            .iter()
+            .filter(|entry| self.is_push_button(entry.dict()))
+            .take(MAX_PUSH_BUTTONS_PER_PAGE)
+            .collect();
+        if buttons.is_empty() {
+            return captions;
+        }
+        let mut hidden = crate::optional_content::compute_default_off_layers(self);
+        hidden.extend(excluded_layers.clone());
+        // Buttons often share one appearance, which is then read once. ~keep
+        let mut appearances = std::collections::HashMap::new();
+        for entry in buttons {
+            let dict = entry.dict();
+            if let Some(layer) = dict.get("OC")
+                && crate::optional_content::annotation_is_excluded_in(layer, self, &hidden)
+            {
+                continue;
+            }
+            let Some(rect) = self.visible_widget_rect(dict) else {
+                continue;
+            };
+            let shown = match self.appearance_ref(dict) {
+                Some(key) => appearances
+                    .entry(key)
+                    .or_insert_with(|| self.push_button_appearance(dict, &hidden))
+                    .clone(),
+                None => None,
+            };
+            let Some((text, font_size)) = shown else {
+                continue;
+            };
+            let text = Self::truncate_to_widget_capacity(text, &rect);
+            let caption = Self::widget_span(text, rect, font_size.min(rect.height), 1_000_000 + entry.index());
+            let on_page = self
+                .offpage_span_bounds(page_index)
+                .is_none_or(|bounds| caption.overlaps(bounds));
+            if !on_page {
+                continue;
+            }
+            // An earlier button that printed the same words here counts as printed. ~keep
+            if !prints_inside(&captions, &caption, &caption) {
+                captions.push(caption);
+            }
+        }
+        self.drop_printed_captions(page_index, captions, printed)
+    }
+
+    /// `captions` less those whose words `printed` already reads at the button.
+    fn drop_printed_captions<P: AsRef<[TextSpan]>>(
+        &self,
+        page_index: usize,
+        mut captions: Vec<TextSpan>,
+        printed: impl FnOnce() -> P,
+    ) -> Vec<TextSpan> {
+        if captions.is_empty() {
+            return captions;
+        }
+        let printed = printed();
+        let spans = printed.as_ref();
+        // The spans of a turned page can be boxed in the displayed frame. ~keep
+        let turn = self.get_page_rotation(page_index).unwrap_or(0).rem_euclid(360);
+        let media = self.get_page_media_box(page_index).ok();
+        captions.retain(|caption| {
+            let mut displayed = caption.clone();
+            if let Some((llx, lly, urx, ury)) = media {
+                Self::map_span_into_rotated_frame(&mut displayed, turn, llx, lly, urx - llx, ury - lly);
+            }
+            !prints_inside(spans, caption, &displayed)
+        });
+        captions
+    }
+
+    /// The object the normal appearance of an annotation is read from.
+    fn appearance_ref(&self, dict: &std::collections::HashMap<String, Object>) -> Option<crate::object::ObjectRef> {
+        let ap = self.resolve_borrowed(dict.get("AP")?).ok()?;
+        ap.as_dict()?.get("N")?.as_reference()
+    }
+
+    /// Whether a widget annotation is a push button field (ISO 32000-1 §12.7.4.2.2).
+    fn is_push_button(&self, dict: &std::collections::HashMap<String, Object>) -> bool {
+        if dict.get("Subtype").and_then(|s| s.as_name()) != Some("Widget") {
+            return false;
+        }
+        let ft = match dict.get("FT").and_then(|o| o.as_name()) {
+            Some(ft) => Some(ft.to_string()),
+            None => self.resolve_inherited_ft(dict),
+        };
+        let ff = match dict.get("Ff") {
+            Some(Object::Integer(ff)) => Some(*ff as u32),
+            _ => self.resolve_inherited_ff(dict),
+        };
+        ft.as_deref() == Some("Btn") && ff.unwrap_or(0) & crate::extractors::forms::field_flags::PUSH_BUTTON != 0
+    }
+
     /// Extract widget annotation values as TextSpans positioned at their /Rect locations.
     ///
     /// Converts each widget annotation's field value into a `TextSpan` with the annotation's
     /// bounding box. These spans merge naturally with content stream spans and get positioned
     /// correctly by existing layout algorithms.
     pub(super) fn extract_widget_spans(&self, page_index: usize) -> Vec<TextSpan> {
+        let excluded_layers = crate::optional_content::compute_default_off_layers(self);
+        self.extract_widget_spans_with_layers(page_index, &excluded_layers)
+    }
+
+    pub(super) fn extract_widget_spans_with_layers(
+        &self,
+        page_index: usize,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+    ) -> Vec<TextSpan> {
         use crate::extractors::forms::field_flags;
 
         let summary = match self.page_annotation_summary(page_index) {
@@ -122,7 +369,8 @@ impl PdfDocument {
 
         let mut spans = Vec::new();
         let base_sequence = 1_000_000;
-        // ~keep
+        // Many widgets can share one parent, so what each copies out of it is charged. ~keep
+        let budget = AtomicUsize::new(REFERENCED_VALUE_BUDGET);
 
         for entry in summary.entries() {
             let idx = entry.index();
@@ -136,29 +384,15 @@ impl PdfDocument {
                 continue;
             }
 
-            // Check /F flags — skip invisible/hidden/noview annotations
-            // Bit 1 (0x1) = Invisible, Bit 2 (0x2) = Hidden, Bit 6 (0x20) = NoView ~keep
-            if let Some(Object::Integer(f)) = dict.get("F")
-                && *f & (0x1 | 0x2 | 0x20) != 0
+            let Some(rect) = self.visible_widget_rect(dict) else {
+                continue;
+            };
+            if dict
+                .get("OC")
+                .is_some_and(|oc| crate::optional_content::annotation_is_excluded_in(oc, self, excluded_layers))
             {
                 continue;
             }
-
-            let rect = match dict.get("Rect") {
-                Some(rect_obj) => {
-                    let Ok(rect_obj) = self.resolve_borrowed(rect_obj) else {
-                        continue;
-                    };
-                    let Some(arr) = rect_obj.as_array() else {
-                        continue;
-                    };
-                    match Self::parse_widget_rect(arr) {
-                        Some(rect) => rect,
-                        None => continue,
-                    }
-                }
-                None => continue,
-            };
 
             let ft = dict
                 .get("FT")
@@ -175,13 +409,18 @@ impl PdfDocument {
                 .or_else(|| self.resolve_inherited_ff(dict));
             let ff = ff.unwrap_or(0);
 
+            if self.is_push_button(dict) {
+                continue;
+            }
+
             let display_text = match ft.as_deref() {
                 Some("Tx") => {
                     if ff & field_flags::PASSWORD != 0 {
                         Some("********".to_string())
                     } else {
-                        let value = Self::parse_string_value_static(dict.get("V"))
-                            .or_else(|| self.resolve_inherited_field_value(dict));
+                        let Ok(value) = self.widget_field_value(dict, &budget) else {
+                            continue;
+                        };
                         match value {
                             Some(v) if !v.trim().is_empty() => {
                                 // Bound the value to the widget's visual
@@ -215,38 +454,25 @@ impl PdfDocument {
                     }
                 }
                 Some("Btn") => {
-                    if ff & field_flags::PUSH_BUTTON != 0 {
-                        // Push button: caption is in /MK /CA per PDF Spec
-                        // ISO 32000-1:2008 §12.5.6.19 (Appearance Characteristics
-                        // Dictionary). Extracting it lets screen readers
-                        // text-extraction consumers see the button label. ~keep
-                        dict.get("MK")
-                            .and_then(|mk| mk.as_dict())
-                            .and_then(|mk| Self::parse_string_value_static(mk.get("CA")))
-                            .and_then(|s| {
-                                let t = s.trim().to_string();
-                                if t.is_empty() { None } else { Some(t) }
-                            })
-                    } else {
-                        let value = Self::parse_string_value_static(dict.get("V"))
-                            .or_else(|| self.resolve_inherited_field_value(dict));
-                        let is_checked = match &value {
-                            Some(v) => {
-                                let v_lower = v.to_ascii_lowercase();
-                                v_lower != "off" && !v_lower.is_empty()
-                            }
-                            None => false,
-                        };
-                        if is_checked {
-                            Some("[x]".to_string())
-                        } else {
-                            // An UNCHECKED box carries no text. Emitting "[ ]"
-                            // here injected noise that pdftotext/PyMuPDF never
-                            // produce — the dominant cause of xberg-native-pdf being
-                            // the sole outlier on AcroForm-heavy PDFs in the
-                            // cross-corpus sweep (CORPUS-1). Emit nothing. ~keep
-                            None
+                    let Ok(value) = self.widget_field_value(dict, &budget) else {
+                        continue;
+                    };
+                    let is_checked = match &value {
+                        Some(v) => {
+                            let v_lower = v.to_ascii_lowercase();
+                            v_lower != "off" && !v_lower.is_empty()
                         }
+                        None => false,
+                    };
+                    if is_checked {
+                        Some("[x]".to_string())
+                    } else {
+                        // An UNCHECKED box carries no text. Emitting "[ ]"
+                        // here injected noise that pdftotext/PyMuPDF never
+                        // produce — the dominant cause of xberg-native-pdf being
+                        // the sole outlier on AcroForm-heavy PDFs in the
+                        // cross-corpus sweep (CORPUS-1). Emit nothing. ~keep
+                        None
                     }
                 }
                 Some("Ch") => {
@@ -259,21 +485,27 @@ impl PdfDocument {
                                 .collect();
                             if items.is_empty() { None } else { Some(items.join(", ")) }
                         }
-                        other => Self::parse_string_value_static(other)
-                            .or_else(|| self.resolve_inherited_field_value(dict))
-                            .and_then(|v| {
+                        _ => {
+                            let Ok(value) = self.widget_field_value(dict, &budget) else {
+                                continue;
+                            };
+                            value.and_then(|v| {
                                 let t = v.trim().to_string();
                                 if t.is_empty() { None } else { Some(t) }
-                            }),
+                            })
+                        }
                     }
                 }
                 Some("Sig") => None,
-                _ => Self::parse_string_value_static(dict.get("V"))
-                    .or_else(|| self.resolve_inherited_field_value(dict))
-                    .and_then(|v| {
+                _ => {
+                    let Ok(value) = self.widget_field_value(dict, &budget) else {
+                        continue;
+                    };
+                    value.and_then(|v| {
                         let t = v.trim().to_string();
                         if t.is_empty() { None } else { Some(t) }
-                    }),
+                    })
+                }
             };
 
             let text = match display_text {
@@ -300,7 +532,7 @@ impl PdfDocument {
                         Object::String(s) => Some(Self::decode_pdf_text_string(s)),
                         _ => None,
                     })
-                    .or_else(|| self.resolve_inherited_da(dict));
+                    .or_else(|| self.resolve_inherited_da(dict, &budget));
 
                 match da {
                     Some(da_str) => {
@@ -315,41 +547,7 @@ impl PdfDocument {
                 }
             };
 
-            spans.push(TextSpan {
-                provenance: None,
-                artifact_type: None,
-                text,
-                bbox: rect,
-                font_name: Default::default(),
-                font_size,
-                font_weight: crate::layout::text_block::FontWeight::Normal,
-                is_italic: false,
-                is_monospace: false,
-                color: crate::layout::text_block::Color { r: 0.0, g: 0.0, b: 0.0 },
-                mcid: None,
-                mcid_scope: None,
-                sequence: base_sequence + idx,
-                split_boundary_before: false,
-                offset_semantic: false,
-                char_spacing: 0.0,
-                word_spacing: 0.0,
-                horizontal_scaling: 100.0,
-                primary_detected: false,
-                char_widths: vec![],
-                char_x_offsets: Vec::new(),
-                heading_level: None,
-                rotation_degrees: 0.0,
-                wmode: 0,
-                text_rise: 0.0,
-                rtl_draw_logical: false,
-                ligature_glyph: false,
-                sheared: false,
-                mirrored: false,
-                page_rotation_applied: 0,
-                ink_extent: None,
-                style: None,
-                inferred_space_offsets: Vec::new(),
-            });
+            spans.push(Self::widget_span(text, rect, font_size, base_sequence + idx));
         }
 
         spans
@@ -371,6 +569,7 @@ impl PdfDocument {
 
         let mut spans: Vec<TextSpan> = Vec::new();
         let base_sequence = 2_000_000usize; // sort after widget spans ~keep
+        let budget = AtomicUsize::new(REFERENCED_VALUE_BUDGET);
 
         for entry in summary.entries() {
             let idx = entry.index();
@@ -388,9 +587,7 @@ impl PdfDocument {
                 continue;
             }
 
-            if let Some(Object::Integer(f)) = dict.get("F")
-                && *f & (0x1 | 0x2 | 0x20) != 0
-            {
+            if self.annotation_is_suppressed(dict) {
                 continue;
             }
 
@@ -405,21 +602,14 @@ impl PdfDocument {
                 continue;
             }
 
-            let text = {
-                let from_contents = if let Some(Object::String(s)) = dict.get("Contents") {
-                    let decoded = Self::decode_pdf_text_string(s).trim().to_string();
-                    if decoded.is_empty() { None } else { Some(decoded) }
-                } else {
-                    None
-                };
-                if let Some(t) = from_contents {
-                    t
-                } else {
-                    match self.extract_text_from_ap_stream(dict) {
-                        Some(ap_text) if !ap_text.trim().is_empty() => ap_text.trim().to_string(),
-                        _ => continue,
-                    }
-                }
+            let text = match self.annotation_contents(dict, false, &budget) {
+                Ok(Some(t)) => t,
+                Ok(None) => match self.extract_text_from_ap_stream(dict) {
+                    Some(ap_text) if !ap_text.trim().is_empty() => ap_text.trim().to_string(),
+                    _ => continue,
+                },
+                // There is text that cannot be copied; the appearance must not stand in for it. ~keep
+                Err(CopyBudgetSpent) => continue,
             };
 
             let Some(rect_entry) = dict.get("Rect") else {
@@ -433,9 +623,9 @@ impl PdfDocument {
                     let mut coords = [0.0f32; 4];
                     let mut ok = true;
                     for (i, item) in arr.iter().enumerate() {
-                        match item {
-                            Object::Integer(n) => coords[i] = *n as f32,
-                            Object::Real(f) => coords[i] = *f as f32,
+                        match self.annotation_number(item) {
+                            Object::Integer(n) => coords[i] = n as f32,
+                            Object::Real(f) => coords[i] = f as f32,
                             _ => {
                                 ok = false;
                                 break;
@@ -534,7 +724,13 @@ impl PdfDocument {
     }
 
     /// Walk /Parent chain (and AcroForm) to find inherited /DA (Default Appearance) string.
-    fn resolve_inherited_da(&self, dict: &std::collections::HashMap<String, Object>) -> Option<String> {
+    ///
+    /// `None` also when `budget` cannot take the nearest one: a further one must not replace it. ~keep
+    fn resolve_inherited_da(
+        &self,
+        dict: &std::collections::HashMap<String, Object>,
+        budget: &AtomicUsize,
+    ) -> Option<String> {
         let mut parent_ref = match dict.get("Parent") {
             Some(Object::Reference(r)) => Some(*r),
             _ => None,
@@ -549,7 +745,7 @@ impl PdfDocument {
                 Ok(parent_obj) => {
                     if let Some(parent_dict) = parent_obj.as_dict() {
                         if let Some(Object::String(da)) = parent_dict.get("DA") {
-                            return Some(Self::decode_pdf_text_string(da));
+                            return may_copy(budget, true, da.len()).then(|| Self::decode_pdf_text_string(da));
                         }
                         parent_ref = match parent_dict.get("Parent") {
                             Some(Object::Reference(r)) => Some(*r),
@@ -582,6 +778,7 @@ impl PdfDocument {
             if let Some(acroform_obj) = acroform
                 && let Some(af_dict) = acroform_obj.as_dict()
                 && let Some(Object::String(da)) = af_dict.get("DA")
+                && may_copy(budget, true, da.len())
             {
                 return Some(Self::decode_pdf_text_string(da));
             }
@@ -606,16 +803,14 @@ impl PdfDocument {
         };
 
         let mut annot_texts: Vec<String> = Vec::new();
+        let budget = AtomicUsize::new(REFERENCED_VALUE_BUDGET);
 
         for entry in summary.entries() {
-            let len_before_annot = annot_texts.len();
             let dict = entry.dict();
 
             // Check /F flags — skip invisible/hidden annotations
             // Bit 1 (0x1) = Invisible, Bit 2 (0x2) = Hidden, Bit 6 (0x20) = NoView ~keep
-            if let Some(Object::Integer(f)) = dict.get("F")
-                && *f & (0x1 | 0x2 | 0x20) != 0
-            {
+            if self.annotation_is_suppressed(dict) {
                 continue;
             }
 
@@ -625,27 +820,19 @@ impl PdfDocument {
             };
             let subtype_lower = subtype.to_ascii_lowercase();
 
-            match subtype_lower.as_str() {
+            let contents = match subtype_lower.as_str() {
                 "widget" => {
                     // Widgets are now handled by extract_widget_spans() as inline TextSpans.
                     // Skip them here to avoid duplicate text at the end of output. ~keep
                     continue;
                 }
-                "freetext" | "stamp" => {
-                    if let Some(Object::String(s)) = dict.get("Contents") {
-                        let decoded = Self::decode_pdf_text_string(s);
-                        let trimmed = decoded.trim().to_string();
-                        if !trimmed.is_empty() {
-                            annot_texts.push(trimmed);
-                        }
-                    }
-                }
+                "freetext" | "stamp" => self.annotation_contents(dict, false, &budget),
                 // Text (sticky-note) /Contents is reviewer popup comment text, not
                 // visible page content — skip to avoid injecting popup notes. ~keep
-                "text" => {}
+                "text" => Ok(None),
                 // Geometric shape annotations — per §12.5.6.2, their /Contents is
                 // also popup/comment text, same as the markup group below. ~keep
-                "line" | "circle" | "square" | "polygon" | "polyline" => {}
+                "line" | "circle" | "square" | "polygon" | "polyline" => Ok(None),
                 // Markup/comment annotations — per ISO 32000-1 §12.5.6.2 (Table 166),
                 // the /Contents of all these subtypes is popup/comment text written
                 // by a reviewer, NOT text displayed on the page. Exclude to avoid
@@ -656,61 +843,46 @@ impl PdfDocument {
                 // though §12.5.6.15 calls it "descriptive text" — the pop-up semantics
                 // take precedence. ~keep
                 "highlight" | "underline" | "strikeout" | "squiggly" | "caret" | "fileattachment" | "redact"
-                | "ink" => {}
+                | "ink" => Ok(None),
                 // Link /Contents is an accessibility alternate description (§12.5.6.5).
                 // Treated as supplementary text on pages with no body content. ~keep
-                "link" => {
-                    if let Some(Object::String(s)) = dict.get("Contents") {
-                        let decoded = Self::decode_pdf_text_string(s);
-                        let trimmed = decoded.trim().to_string();
-                        if !trimmed.is_empty() {
-                            annot_texts.push(trimmed);
-                        }
-                    }
-                }
+                "link" => self.annotation_contents(dict, false, &budget),
                 // Popup annotations — per §12.5.6.14 Table 183, the parent
                 // annotation's /Contents overrides the popup's own /Contents. ~keep
                 "popup" => {
-                    let mut got_text = false;
-                    if let Some(parent_ref) = dict.get("Parent").and_then(|o| o.as_reference())
-                        && let Ok(parent_obj) = self.load_object_shared(parent_ref)
-                        && let Some(parent_dict) = parent_obj.as_dict()
-                        && let Some(Object::String(s)) = parent_dict.get("Contents")
-                    {
-                        let decoded = Self::decode_pdf_text_string(s);
-                        let trimmed = decoded.trim().to_string();
-                        if !trimmed.is_empty() {
-                            annot_texts.push(trimmed);
-                            got_text = true;
-                        }
+                    let parent = dict
+                        .get("Parent")
+                        .and_then(|o| o.as_reference())
+                        .and_then(|parent_ref| self.load_object_shared(parent_ref).ok());
+                    let parent_dict = parent.as_deref().and_then(Object::as_dict);
+                    // The popup of a hidden annotation shows nothing of it. ~keep
+                    if parent_dict.is_some_and(|parent_dict| self.annotation_is_suppressed(parent_dict)) {
+                        continue;
                     }
-                    if !got_text && let Some(Object::String(s)) = dict.get("Contents") {
-                        let decoded = Self::decode_pdf_text_string(s);
-                        let trimmed = decoded.trim().to_string();
-                        if !trimmed.is_empty() {
-                            annot_texts.push(trimmed);
-                        }
+                    let inherited = parent_dict.map_or(Ok(None), |parent_dict| {
+                        self.annotation_contents(parent_dict, true, &budget)
+                    });
+                    // The parent's text wins even when it cannot be copied. ~keep
+                    match inherited {
+                        Ok(None) => self.annotation_contents(dict, false, &budget),
+                        other => other,
                     }
                 }
-                _ => {
-                    if let Some(Object::String(s)) = dict.get("Contents") {
-                        let decoded = Self::decode_pdf_text_string(s);
-                        let trimmed = decoded.trim().to_string();
-                        if !trimmed.is_empty() {
-                            annot_texts.push(trimmed);
-                        }
-                    }
-                }
-            }
+                _ => self.annotation_contents(dict, false, &budget),
+            };
 
-            let text_before = annot_texts.len();
-            if text_before == len_before_annot
-                && let Some(ap_text) = self.extract_text_from_ap_stream(dict)
-            {
-                let trimmed = ap_text.trim().to_string();
-                if !trimmed.is_empty() {
-                    annot_texts.push(trimmed);
+            match contents {
+                Ok(Some(contents)) => annot_texts.push(contents),
+                Ok(None) => {
+                    if let Some(ap_text) = self.extract_text_from_ap_stream(dict) {
+                        let trimmed = ap_text.trim().to_string();
+                        if !trimmed.is_empty() {
+                            annot_texts.push(trimmed);
+                        }
+                    }
                 }
+                // There is text that cannot be copied; the appearance must not stand in for it. ~keep
+                Err(CopyBudgetSpent) => {}
             }
         }
 
@@ -732,18 +904,42 @@ impl PdfDocument {
         annotation: &crate::annotations::Annotation,
         excluded_layers: &std::collections::HashSet<String>,
     ) -> Option<String> {
+        let layers = crate::optional_content::ExcludedLayers::from_names(excluded_layers.clone());
+        self.extract_annotation_appearance_text_with_layers(annotation, &layers)
+    }
+
+    /// Like [`Self::extract_annotation_appearance_text`], with identity-aware layers.
+    pub fn extract_annotation_appearance_text_with_layers(
+        &self,
+        annotation: &crate::annotations::Annotation,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+    ) -> Option<String> {
         self.extract_text_from_ap_stream_filtered(annotation.raw_dict.as_deref()?, excluded_layers)
     }
 
     fn extract_text_from_ap_stream(&self, annot_dict: &std::collections::HashMap<String, Object>) -> Option<String> {
-        self.extract_text_from_ap_stream_filtered(annot_dict, &std::collections::HashSet::new())
+        self.extract_text_from_ap_stream_filtered(annot_dict, &crate::optional_content::ExcludedLayers::new())
     }
 
     fn extract_text_from_ap_stream_filtered(
         &self,
         annot_dict: &std::collections::HashMap<String, Object>,
-        excluded_layers: &std::collections::HashSet<String>,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
     ) -> Option<String> {
+        let spans = self.ap_stream_spans(annot_dict, excluded_layers)?;
+        let text: String = spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+        if text.trim().is_empty() {
+            return None;
+        }
+        Some(text)
+    }
+
+    /// The spans an annotation's Normal Appearance stream paints.
+    fn ap_stream_spans(
+        &self,
+        annot_dict: &std::collections::HashMap<String, Object>,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+    ) -> Option<Vec<TextSpan>> {
         use crate::extractors::TextExtractor;
 
         let ap_obj = annot_dict.get("AP")?;
@@ -769,7 +965,7 @@ impl PdfDocument {
 
         let mut extractor = TextExtractor::new();
         if !excluded_layers.is_empty() {
-            extractor.set_excluded_layers(excluded_layers.clone());
+            extractor.set_excluded_layer_set(excluded_layers.clone());
         }
 
         // Load fonts from the AP/N stream's own /Resources. No resources on
@@ -787,16 +983,7 @@ impl PdfDocument {
             let _ = self.load_fonts(&res_obj, &mut extractor);
         }
 
-        let spans = extractor.extract_text_spans(&stream_data).ok()?;
-        if spans.is_empty() {
-            return None;
-        }
-
-        let text: String = spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
-        if text.trim().is_empty() {
-            return None;
-        }
-        Some(text)
+        extractor.extract_text_spans(&stream_data).ok()
     }
 
     /// Char-count capacity for what physically fits inside a widget
@@ -867,11 +1054,20 @@ impl PdfDocument {
         None
     }
 
-    /// Walk /Parent chain to find inherited /V value (PDF spec 12.7.3.1).
-    fn resolve_inherited_field_value(&self, dict: &std::collections::HashMap<String, Object>) -> Option<String> {
+    /// The widget's own `/V`, else the nearest one up its `/Parent` chain (PDF spec 12.7.3.1).
+    ///
+    /// `Err` means an inherited value exists but `budget` cannot take another copy of it. ~keep
+    fn widget_field_value(
+        &self,
+        dict: &std::collections::HashMap<String, Object>,
+        budget: &AtomicUsize,
+    ) -> std::result::Result<Option<String>, CopyBudgetSpent> {
+        if let Some(value) = Self::parse_string_value_static(dict.get("V")) {
+            return Ok(Some(value));
+        }
         let mut parent_ref = match dict.get("Parent") {
             Some(Object::Reference(r)) => Some(*r),
-            _ => return None,
+            _ => return Ok(None),
         };
         let mut depth = 0;
         while let Some(pref) = parent_ref {
@@ -882,8 +1078,12 @@ impl PdfDocument {
             match self.load_object_shared(pref) {
                 Ok(parent_obj) => {
                     if let Some(parent_dict) = parent_obj.as_dict() {
-                        if let Some(v) = Self::parse_string_value_static(parent_dict.get("V")) {
-                            return Some(v);
+                        let value = parent_dict.get("V");
+                        if !may_copy(budget, true, text_len(value)) {
+                            return Err(CopyBudgetSpent);
+                        }
+                        if let Some(v) = Self::parse_string_value_static(value) {
+                            return Ok(Some(v));
                         }
                         parent_ref = match parent_dict.get("Parent") {
                             Some(Object::Reference(r)) => Some(*r),
@@ -898,7 +1098,7 @@ impl PdfDocument {
                 }
             }
         }
-        None
+        Ok(None)
     }
 
     /// Parse a string value from a PDF object with proper PDF string decoding.
@@ -937,4 +1137,32 @@ impl PdfDocument {
         }
         result
     }
+}
+
+/// The most push buttons of one page whose captions are read.
+const MAX_PUSH_BUTTONS_PER_PAGE: usize = 512;
+
+/// Whether the spans at the caption's box already read its words, whole and in order.
+/// A span is at the box when it shares a column with it and its middle is level with it,
+/// so that a button that only touches the one above or below keeps its caption. A span
+/// that was mapped into the displayed frame is compared with `displayed`, the caption
+/// mapped the same way. ~keep
+fn prints_inside(spans: &[TextSpan], caption: &TextSpan, displayed: &TextSpan) -> bool {
+    let at_the_box = |span: &&TextSpan| {
+        let area = if span.page_rotation_applied == 0 {
+            &caption.bbox
+        } else {
+            &displayed.bbox
+        };
+        let b = span.page_bbox();
+        let middle = b.y + b.height / 2.0;
+        b.x < area.x + area.width && b.x + b.width > area.x && middle >= area.y && middle <= area.y + area.height
+    };
+    let printed: Vec<&str> = spans
+        .iter()
+        .filter(at_the_box)
+        .flat_map(|span| span.text.split_whitespace())
+        .collect();
+    let wanted: Vec<&str> = caption.text.split_whitespace().collect();
+    printed.windows(wanted.len()).any(|words| words == wanted)
 }

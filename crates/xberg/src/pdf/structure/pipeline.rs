@@ -44,7 +44,7 @@ use super::text_repair::{
     normalize_text_encoding_with_inferred_spaces, normalize_unicode_text, normalize_unicode_text_mapped,
     repair_contextual_ligatures, repair_contextual_ligatures_mapped, repair_ligature_spaces,
 };
-use super::types::{LayoutHint, LayoutHintClass, PdfLine, PdfParagraph};
+use super::types::{LayoutHint, LayoutHintClass, LineEnd, PdfLine, PdfParagraph};
 
 mod linked_footnote;
 
@@ -84,6 +84,7 @@ const SPARSE_REPEATED_TIER_HEADING_LEVEL: u8 = 2;
 
 mod column_edge;
 mod column_join;
+mod hard_ends;
 mod loose_entries;
 mod numbered_listing;
 mod prose_rows;
@@ -1400,6 +1401,7 @@ fn prose_to_paragraphs(
     reattach_detached_list_markers(&mut paragraphs, DetachedMarkerFrame::Native);
     let folio =
         merge_native_continuations_keeping_apart(&mut paragraphs, paragraph_gap_ys, isolated_folio_frame, &row_breaks);
+    hard_ends::mark_hard_ends(&mut paragraphs);
     if isolated_folio_frame.is_some() {
         *accepted_folio = folio;
     }
@@ -2366,7 +2368,7 @@ fn paragraph_geometry_bbox(paragraph: &PdfParagraph) -> Option<(f32, f32, f32, f
 
 /// A segment's `(left, bottom, right, top)` box, its vertical extent taken from both `y` and
 /// `baseline_y`.
-fn segment_bbox(segment: &SegmentData) -> (f32, f32, f32, f32) {
+pub(super) fn segment_bbox(segment: &SegmentData) -> (f32, f32, f32, f32) {
     (
         segment.x,
         segment.y.min(segment.baseline_y),
@@ -3050,7 +3052,7 @@ impl<'a> ParagraphVisualRow<'a> {
             || base.is_monospace
             || script.is_monospace
             || base.assigned_role != script.assigned_role
-            || !base.has_same_rotation(script)
+            || !base.has_same_frame(script)
             || base.font_size <= script.font_size
             || script.font_size <= 0.0
             || base.width < 0.0
@@ -3186,11 +3188,6 @@ fn blocks_to_paragraphs_with_column_breaks(
     let gap_info = super::classify::precompute_gap_info(heading_map);
     let visual_line_texts = visual_line_texts(&lines);
     let column_corridor = page_column_corridor(&lines);
-    let left_column_has_capitalised_line = column_corridor.is_some_and(|(corridor_left, _)| {
-        lines.iter().any(|line| {
-            line.upright_advance_extent().1 <= corridor_left && super::paragraphs::text_starts_uppercase(&line.text)
-        })
-    });
     let mut column_breaks: Vec<stray_scripts::RowBreak> = Vec::new();
 
     let mut pending: Vec<(std::ops::Range<usize>, PendingParagraph)> = Vec::new();
@@ -3278,13 +3275,14 @@ fn blocks_to_paragraphs_with_column_breaks(
                     line,
                     INLINE_STYLE_MAX_FORWARD_GAP_FONT_FACTOR,
                 );
-            let rotation_change = !line.has_same_rotation(prev);
+            let rotation_change = !line.has_same_frame(prev);
+
             let starts_new_line = rotation_change
                 || (!in_extended_stack
                     && (line.upright_baseline() - prev.upright_baseline()).abs() > INLINE_STYLE_BASELINE_TOLERANCE
                     && !is_script_run_of(prev, line));
             let has_same_line_follower = lines.get(line_idx + 1).is_some_and(|next| {
-                next.has_same_rotation(line)
+                next.has_same_frame(line)
                     && (next.upright_baseline() - line.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
             });
             let whole_visual_line = visual_line_texts.of_segment(line_idx);
@@ -3424,32 +3422,42 @@ fn blocks_to_paragraphs_with_column_breaks(
             // lowercase at the top of the next is one paragraph, so across the corridor neither
             // this term nor `crossed_gap` breaks it: the next column starts above the foot of the
             // first, so every paragraph gap of the page lies between the two baselines (#4153). ~keep
-            let corridor_sides = column_corridor
-                .filter(|_| starts_new_line)
-                .map(|(corridor_left, corridor_right)| {
+            // A page whose gutter is too wide for `page_column_corridor` still has a column break
+            // where a left stack runs into a stack on its right (#4499). Its left edge feeds the
+            // same per-column join test as the page corridor. ~keep
+            let panel_corridor_left = if column_corridor.is_none() && starts_new_line {
+                column_join::panel_corridor_left(&lines, prev, line)
+            } else {
+                None
+            };
+            let corridor_sides = match column_corridor {
+                Some((corridor_left, corridor_right)) if starts_new_line => {
                     let (prev_left, prev_right) = prev.upright_advance_extent();
                     let (line_left, line_right) = line.upright_advance_extent();
-                    (
+                    Some((
                         prev_right <= corridor_left && line_left >= corridor_right,
                         line_right <= corridor_left && prev_left >= corridor_right,
-                    )
-                });
+                    ))
+                }
+                Some(_) => None,
+                None => panel_corridor_left.map(|_| (true, false)),
+            };
             let across_corridor = corridor_sides.is_some_and(|(onto_right, onto_left)| onto_right || onto_left);
             // Only the column to the right can carry on the sentence: a line read back into a column
             // on the left follows from the order of the blocks, not from the text. A paragraph that
             // stops at the foot of the left column carries on only when the right column starts
             // higher than that foot and no wrapped line of the paragraph stopped short. A list
             // of words, set beside another (#4499), a side note and a cell of a diagram do
-            // not, and the continuation merge keeps that break. A left column in which no line opens
-            // in a capital shows no sentence to carry on (#2323): the grouper does not join it, and
-            // records no break, so the merge decides. ~keep
+            // not, and the continuation merge keeps that break. ~keep
             let open_in_next_column =
                 corridor_sides.is_some_and(|(onto_right, _)| onto_right) && runs_on_in_next_column(prev, line);
-            let may_run_on = open_in_next_column
-                && column_corridor.is_some_and(|(corridor_left, _)| {
+            let corridor_left = column_corridor
+                .map(|(corridor_left, _)| corridor_left)
+                .or(panel_corridor_left);
+            let runs_on_across_corridor = open_in_next_column
+                && corridor_left.is_some_and(|corridor_left| {
                     column_join::carries_on_across_corridor(&lines, prev, line, corridor_left)
                 });
-            let runs_on_across_corridor = may_run_on && left_column_has_capitalised_line;
             // The merge also keeps apart a line of lowercase text read back into the left column while
             // the right column runs on under `prev`: it would join that line onto an unfinished
             // right-hand paragraph (#4499). A line that opens in no lowercase letter, such as an icon
@@ -3459,7 +3467,7 @@ fn blocks_to_paragraphs_with_column_breaks(
                 && column_corridor.is_some_and(|(_, corridor_right)| {
                     column_join::right_column_runs_on_under(&lines, prev, line, corridor_right)
                 });
-            if (open_in_next_column && !may_run_on) || read_back_into_left {
+            if (open_in_next_column && !runs_on_across_corridor) || read_back_into_left {
                 column_breaks.push(stray_scripts::RowBreak::between(prev, line));
             }
             let crosses_column_corridor = across_corridor && !runs_on_across_corridor;
@@ -3556,7 +3564,7 @@ fn is_inline_style_transition(
     if previous.is_monospace || next.is_monospace || previous.assigned_role != next.assigned_role {
         return false;
     }
-    if !previous.has_same_rotation(next) {
+    if !previous.has_same_frame(next) {
         return false;
     }
     if !previous.font_size.is_finite()
@@ -3613,7 +3621,7 @@ fn continues_word_on_baseline(previous: &SegmentData, next: &SegmentData) -> boo
     if previous.is_monospace
         || next.is_monospace
         || previous.assigned_role != next.assigned_role
-        || !previous.has_same_rotation(next)
+        || !previous.has_same_frame(next)
         || previous.text.is_empty()
         || previous.text.ends_with(char::is_whitespace)
     {
@@ -3704,7 +3712,7 @@ pub(crate) fn is_script_run_of(previous: &SegmentData, next: &SegmentData) -> bo
     if previous.is_monospace || next.is_monospace || previous.assigned_role != next.assigned_role {
         return false;
     }
-    if !previous.has_same_rotation(next) {
+    if !previous.has_same_frame(next) {
         return false;
     }
     if !previous.font_size.is_finite()
@@ -3899,7 +3907,7 @@ fn is_sized_and_shifted_script_of(base: &SegmentData, script: &SegmentData) -> b
     let size = base.font_size;
     !script.is_monospace
         && base.assigned_role == script.assigned_role
-        && base.has_same_rotation(script)
+        && base.has_same_frame(script)
         && size.is_finite()
         && script.font_size.is_finite()
         && size > 0.0
@@ -3945,7 +3953,7 @@ pub(crate) fn opens_script_stack(base: &SegmentData, script: &SegmentData, next:
     let (_, end) = script.upright_advance_extent();
     let (start, _) = next.upright_advance_extent();
     same_side
-        && next.has_same_rotation(script)
+        && next.has_same_frame(script)
         && script_shift_fits(base, next)
         && next.font_size < base.font_size
         && (next.font_size - script.font_size).abs() > script.font_size * SCRIPT_PIECE_TOLERANCE
@@ -3958,7 +3966,7 @@ pub(crate) fn abuts_script_run(script: &SegmentData, next: &SegmentData) -> bool
     if script.is_monospace
         || next.is_monospace
         || script.assigned_role != next.assigned_role
-        || !script.has_same_rotation(next)
+        || !script.has_same_frame(next)
     {
         return false;
     }
@@ -3994,7 +4002,12 @@ fn stack_window<T: std::borrow::Borrow<SegmentData>>(
     segments: &[T],
     base: usize,
 ) -> (Vec<xberg_native_pdf::document::StackSpan<'_>>, Vec<usize>) {
-    let mut order: Vec<usize> = ((base + 1)..segments.len().min(base + 1 + SCRIPT_STACK_WINDOW)).collect();
+    let Some(base_segment) = segments.get(base).map(std::borrow::Borrow::borrow) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut order: Vec<usize> = ((base + 1)..segments.len().min(base + 1 + SCRIPT_STACK_WINDOW))
+        .filter(|&index| segments[index].borrow().has_same_frame(base_segment))
+        .collect();
     order.sort_by(|&a, &b| {
         segments[a]
             .borrow()
@@ -4020,8 +4033,8 @@ pub(super) fn adjacent_outer_sign_parent<'a>(segments: &[&'a SegmentData], sign:
     let sign_segment = segments[sign];
     if !matches!(sign_segment.text.trim(), "+" | "−")
         || !stack_member_exceeds_row_reach(root, sign_segment)
-        || !root.has_same_rotation(preceding)
-        || !preceding.has_same_rotation(sign_segment)
+        || !root.has_same_frame(preceding)
+        || !preceding.has_same_frame(sign_segment)
         || root.assigned_role != preceding.assigned_role
         || preceding.assigned_role != sign_segment.assigned_role
     {
@@ -4048,6 +4061,7 @@ pub(super) fn script_stack_members<T: std::borrow::Borrow<SegmentData>>(segments
     let mut members: Vec<usize> = script_stack(&stack_span(base_segment), &candidates)
         .into_iter()
         .map(|i| order[i])
+        .filter(|&member| segments[member].borrow().has_same_frame(base_segment))
         .collect();
     // Outer signs are structural evidence only after page ordering placed the full stack
     // next to its base. A lookahead alone can see signs from a different visual row.
@@ -4074,10 +4088,17 @@ fn place_script_stacks_after_bases(segments: Vec<SegmentData>) -> Vec<SegmentDat
     let spans: Vec<StackSpan<'_>> = segments.iter().map(stack_span).collect();
     let mut after_base: std::collections::HashMap<usize, Vec<usize>> = script_stacks(&spans)
         .into_iter()
-        .map(|(base, members)| {
+        .filter_map(|(base, members)| {
+            let members: Vec<usize> = members
+                .into_iter()
+                .filter(|&member| segments[member].has_same_frame(&segments[base]))
+                .collect();
+            if members.is_empty() {
+                return None;
+            }
             let member_spans: Vec<StackSpan<'_>> = members.iter().map(|&member| spans[member]).collect();
             let order = stack_reading_order(&spans[base], &member_spans);
-            (base, order.into_iter().map(|i| members[i]).collect())
+            Some((base, order.into_iter().map(|i| members[i]).collect()))
         })
         .collect();
     drop(spans);
@@ -4268,10 +4289,9 @@ pub(super) fn heading_fills_column(prev: &SegmentData, next_right_edge: f32) -> 
 /// to the body.
 ///
 /// ~keep The first word's width is ESTIMATED, proportionally, from the
-/// continuation's own mean character width (`width / chars`). True per-word advance
-/// widths are not reachable here: `SegmentData` carries whole-segment geometry only
-/// (`pdf/hierarchy/types.rs`), and a span's chars and glyph widths are dropped
-/// where it is built (`pdf/native/hierarchy.rs`). The estimate is defensible
+/// continuation's own mean character width (`width / chars`). The segment also holds the
+/// measured advance of its first word (`SegmentData::leading_word_advance`), which the
+/// hard-end pass (`hard_ends.rs`) reads; this wrap test keeps the estimate. The estimate is defensible
 /// because the mean is taken over the SAME line as the word it measures -- same
 /// font, same size. Checked against Helvetica's own advance widths on GH#1758's
 /// reproducer it lands within -14%/+24% (`patches` 28.02pt true against 25.78pt
@@ -4555,11 +4575,13 @@ fn pdf_line_spans(segments: &[&SegmentData]) -> Vec<PdfLineSpan> {
     let mut spans: Vec<PdfLineSpan> = Vec::new();
     let mut current_baseline = segments[0].upright_baseline();
     let mut current_rotation = segments[0].rotation_degrees;
+    let mut current_vertical = segments[0].vertical_writing;
     let mut current_scale = segments[0].font_size.max(segments[0].height).abs();
     let mut current_count = 0usize;
 
     for seg in segments {
-        let same_rotation = (seg.rotation_degrees - current_rotation).abs() <= f32::EPSILON;
+        let same_rotation =
+            (seg.rotation_degrees - current_rotation).abs() <= f32::EPSILON && seg.vertical_writing == current_vertical;
         let segment_baseline = seg.upright_baseline();
         let segment_scale = seg.font_size.max(seg.height).abs();
         let baseline_tolerance =
@@ -4574,6 +4596,7 @@ fn pdf_line_spans(segments: &[&SegmentData]) -> Vec<PdfLineSpan> {
             }
             current_baseline = segment_baseline;
             current_rotation = seg.rotation_degrees;
+            current_vertical = seg.vertical_writing;
             current_scale = segment_scale;
         } else {
             current_scale = current_scale.max(segment_scale);
@@ -4614,8 +4637,25 @@ fn finish_pdf_line(mut segments: Vec<SegmentData>, baseline_y: f32) -> super::ty
             .chars()
             .any(|character| xberg_native_pdf::text::is_rtl_text(character as u32))
     });
-    if !contains_rtl {
-        segments.sort_by(|a, b| a.upright_advance_extent().0.total_cmp(&b.upright_advance_extent().0));
+    let has_vertical = segments.iter().any(|segment| segment.vertical_writing);
+    let vertical_only = has_vertical
+        && !segments
+            .iter()
+            .any(|segment| !segment.vertical_writing && !segment.text.trim().is_empty());
+    if !contains_rtl || vertical_only {
+        xberg_native_pdf::layout::column_tail::sort_row_reading_order(
+            &mut segments,
+            |segment| segment.upright_baseline(),
+            |segment| {
+                if segment.vertical_writing {
+                    segment.x
+                } else {
+                    segment.upright_advance_extent().0
+                }
+            },
+            |segment| segment.vertical_writing,
+            |segment| !segment.text.trim().is_empty(),
+        );
     }
 
     let dominant_font_size = segments.iter().map(|s| s.font_size).fold(0.0, |a, b| {
@@ -4634,6 +4674,7 @@ fn finish_pdf_line(mut segments: Vec<SegmentData>, baseline_y: f32) -> super::ty
         dominant_font_size,
         is_bold,
         is_monospace,
+        end: Default::default(),
     }
 }
 
@@ -6762,7 +6803,14 @@ fn build_document_structure_with_native(
         }
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let processed_pages: Vec<_> = page_inputs.into_par_iter().map(process_page).fork_safe_collect();
+    let processed_pages: Vec<_> = if cancel_token.is_some_and(|token| token.time_limit_reached()) {
+        // A stopped OCR run can still have abandoned page draws holding every shared Rayon worker.
+        // Building the finished pages must not wait on that pool, or the grace period expires
+        // before the partial result is returned (GH#4968).
+        page_inputs.into_iter().map(process_page).collect()
+    } else {
+        page_inputs.into_par_iter().map(process_page).fork_safe_collect()
+    };
     #[cfg(target_arch = "wasm32")]
     let processed_pages: Vec<_> = page_inputs.into_iter().map(process_page).collect();
     let mut all_page_paragraphs = Vec::with_capacity(processed_pages.len());
@@ -6867,6 +6915,11 @@ fn build_document_structure_with_native(
     reorder_pages_by_layout_region(&mut all_page_paragraphs);
     // After layout projection, which addresses paragraphs by position; this pass folds some. ~keep
     super::references::mark_author_year_bibliography_entries(&mut all_page_paragraphs);
+    let captions: Vec<_> = native_pages
+        .iter()
+        .flatten()
+        .map(|page| page.captions.clone())
+        .collect();
     #[cfg(feature = "formula-recognition")]
     let mut inline_math_glyphs = if ocr_text {
         Vec::new()
@@ -6979,6 +7032,7 @@ fn build_document_structure_with_native(
         &witnesses.hyphens,
         !ocr_text,
         &page_frames,
+        &captions,
     );
     #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
     mark_native_math_formulas(&mut doc);
@@ -8469,6 +8523,7 @@ fn dehyphenate_line_breaks(
         let remainder = continuation[leading_word.len()..].trim_start().to_string();
         let leading_word = leading_word.to_string();
 
+        para.lines[i].end = LineEnd::InsideWord;
         match stem_segment {
             Some(index) => {
                 let line = &mut para.lines[i];
@@ -9180,6 +9235,9 @@ mod running_margin_tests;
 
 #[cfg(test)]
 mod table_box_claim_tests;
+
+#[cfg(test)]
+mod hard_ends_tests;
 
 #[cfg(test)]
 mod matrix_fragment_tests {

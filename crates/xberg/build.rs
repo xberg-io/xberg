@@ -1,5 +1,33 @@
+/// Selects the statically linked pdfium engine when `PDFIUM_STATIC_LIB_PATH` is set, and links
+/// what libpdfium.a needs. pdfium itself is linked by `pdfium-render`, whose `static` feature the
+/// consumer enables; without it the engine does not compile.
+fn configure_static_pdfium() {
+    println!("cargo::rustc-check-cfg=cfg(pdfium_use_static)");
+    let target = std::env::var("TARGET").unwrap_or_default();
+    let suffixed = format!("PDFIUM_STATIC_LIB_PATH_{}", target.replace('-', "_"));
+    println!("cargo::rerun-if-env-changed=PDFIUM_STATIC_LIB_PATH");
+    println!("cargo::rerun-if-env-changed={suffixed}");
+    if std::env::var_os("CARGO_FEATURE_PDF_PDFIUM").is_none()
+        || (std::env::var_os("PDFIUM_STATIC_LIB_PATH").is_none() && std::env::var_os(suffixed).is_none())
+    {
+        return;
+    }
+    println!("cargo::rustc-cfg=pdfium_use_static");
+    if target.contains("apple") {
+        println!("cargo::rustc-link-lib=dylib=c++");
+        println!("cargo::rustc-link-lib=framework=CoreGraphics");
+    } else if target.contains("musl") {
+        // This crate is scanned before `pdfium-render` and its libpdfium.a, so a plain static
+        // libstdc++ here would contribute no objects; `+whole-archive` keeps them all.
+        println!("cargo::rustc-link-lib=static:+whole-archive,-bundle=stdc++");
+    } else if target.contains("linux") || target.contains("gnu") {
+        println!("cargo::rustc-link-lib=dylib=stdc++");
+    }
+}
+
 fn main() {
     link_ios_compiler_runtime();
+    configure_static_pdfium();
     println!("cargo::rustc-check-cfg=cfg(coverage)");
 
     println!("cargo::rustc-check-cfg=cfg(inference_ort)");

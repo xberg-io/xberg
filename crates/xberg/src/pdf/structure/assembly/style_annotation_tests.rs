@@ -8,6 +8,7 @@ fn segment(text: &str) -> SegmentData {
     let mut style = TextStyle::of_fill(Color::new(1.0, 0.0, 0.0), false);
     style.set_font("Helvetica");
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x: 0.0,
         y: 0.0,
@@ -37,6 +38,7 @@ fn paragraph(text: &str, furniture: bool) -> PdfParagraph {
         dominant_font_size: 12.0,
         is_bold: false,
         is_monospace: false,
+        end: Default::default(),
     }];
     let word_count = PdfParagraph::compute_word_count("", &lines);
     PdfParagraph {
@@ -142,6 +144,7 @@ fn paragraph_of_lines(segments: Vec<SegmentData>) -> PdfParagraph {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             }
         })
         .collect();
@@ -357,6 +360,7 @@ fn paragraph_with_a_bold_middle_word() -> PdfParagraph {
         dominant_font_size: 12.0,
         is_bold: false,
         is_monospace: false,
+        end: Default::default(),
     }];
     PdfParagraph {
         word_count: PdfParagraph::compute_word_count("", &lines),
@@ -610,4 +614,112 @@ fn a_style_ends_on_its_last_letter_and_starts_on_its_first() {
         .map(|annotation| (annotation.start, annotation.end))
         .collect();
     assert_eq!(spans, [(0, 2), (4, 6)]);
+}
+
+/// The paragraph elements of a page with one paragraph, whose line `hard` ends its paragraph.
+fn split_at_a_hard_end(segments: Vec<SegmentData>, hard: usize) -> InternalDocument {
+    let mut paragraph = paragraph_of_lines(segments);
+    paragraph.lines[hard].end = LineEnd::Hard;
+    assemble_internal_document_with_inline_math(
+        vec![vec![paragraph]],
+        &[],
+        &[],
+        None,
+        &[],
+        &Default::default(),
+        false,
+        &[],
+        &[],
+    )
+}
+
+fn colours(document: &InternalDocument) -> Vec<Vec<(String, String)>> {
+    document
+        .elements
+        .iter()
+        .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+        .map(|element| {
+            element
+                .annotations
+                .iter()
+                .filter_map(|annotation| match &annotation.kind {
+                    AnnotationKind::Color { value } => {
+                        Some((value.clone(), covered(&element.text, annotation).to_string()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// One colour and one font over both sides of a hard end: each part carries them over its own text.
+#[test]
+fn a_style_that_crosses_a_hard_end_covers_the_text_of_each_part() {
+    let red = (1.0, 0.0, 0.0);
+    let document = split_at_a_hard_end(
+        vec![
+            styled_segment("Alpha one.", red, "Times"),
+            styled_segment("Bravo two", red, "Times"),
+            styled_segment("goes on.", red, "Times"),
+        ],
+        0,
+    );
+    let of = |text: &str| vec![("#ff0000".to_string(), text.to_string())];
+    assert_eq!(colours(&document), [of("Alpha one."), of("Bravo two goes on.")]);
+    for element in &document.elements {
+        let fonts: Vec<&str> = element
+            .annotations
+            .iter()
+            .filter(|annotation| is_font_of(annotation, "Times"))
+            .map(|annotation| covered(&element.text, annotation))
+            .collect();
+        assert_eq!(fonts, [element.text.as_str()]);
+    }
+}
+
+/// Each part of a split paragraph carries the colours of its own lines only, at offsets of its own text.
+#[test]
+fn a_part_after_a_hard_end_carries_only_the_colours_of_its_own_lines() {
+    let document = split_at_a_hard_end(
+        vec![
+            styled_segment("Alpha one.", (1.0, 0.0, 0.0), "Times"),
+            styled_segment("Bravo two", (0.0, 0.0, 1.0), "Times"),
+            styled_segment("goes on.", (0.0, 1.0, 0.0), "Times"),
+        ],
+        0,
+    );
+    let pair = |colour: &str, text: &str| (colour.to_string(), text.to_string());
+    assert_eq!(
+        colours(&document),
+        [
+            vec![pair("#ff0000", "Alpha one.")],
+            vec![pair("#0000ff", "Bravo two"), pair("#00ff00", "goes on.")],
+        ]
+    );
+}
+
+/// A style is cut at the bold run it holds in a split paragraph too, so the bold markup is printed.
+#[test]
+fn a_bold_line_after_a_hard_end_keeps_its_markup_beside_a_colour() {
+    let red = (1.0, 0.0, 0.0);
+    let mut bold = styled_segment("goes on.", red, "Times");
+    bold.is_bold = true;
+    let document = split_at_a_hard_end(
+        vec![
+            styled_segment("Alpha one.", red, "Times"),
+            styled_segment("Bravo two", red, "Times"),
+            bold,
+        ],
+        0,
+    );
+    assert_eq!(
+        crate::rendering::render_markdown(&document).trim_end(),
+        "Alpha one.\n\nBravo two **goes on.**"
+    );
+    let of = |text: &str| ("#ff0000".to_string(), text.to_string());
+    assert_eq!(
+        colours(&document),
+        [vec![of("Alpha one.")], vec![of("Bravo two"), of("goes on.")]]
+    );
 }

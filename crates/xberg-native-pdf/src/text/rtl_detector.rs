@@ -62,6 +62,41 @@ pub fn is_rtl_text(code: u32) -> bool {
     detect_rtl_script(code).is_some()
 }
 
+/// Whether a page reads right to left: its right-to-left letters outnumber its other letters.
+///
+/// Column passes use this to read the right column of such a page first. Digits and punctuation
+/// count for neither side.
+pub fn page_reads_right_to_left<'a>(texts: impl IntoIterator<Item = &'a str>) -> bool {
+    let (rtl, ltr) = letter_counts(texts);
+    rtl > ltr
+}
+
+/// Whether the columns of a region read right to left: the region's own letters decide, so a
+/// left-to-right block on a right-to-left page keeps its left column first and the reverse. A
+/// region without a letter, such as columns of figures, follows `page`.
+pub fn region_reads_right_to_left<'a>(
+    region: impl IntoIterator<Item = &'a str>,
+    page: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    match letter_counts(region) {
+        (0, 0) => page_reads_right_to_left(page),
+        (rtl, ltr) => rtl > ltr,
+    }
+}
+
+/// The right-to-left letters and the other letters of `texts`.
+fn letter_counts<'a>(texts: impl IntoIterator<Item = &'a str>) -> (usize, usize) {
+    let (mut rtl, mut ltr) = (0usize, 0usize);
+    for character in texts.into_iter().flat_map(str::chars).filter(|c| c.is_alphabetic()) {
+        if is_rtl_text(character as u32) {
+            rtl += 1;
+        } else {
+            ltr += 1;
+        }
+    }
+    (rtl, ltr)
+}
+
 /// Check if a code is an Arabic diacritical mark
 ///
 /// Arabic diacritics include:
@@ -369,6 +404,18 @@ fn is_arabic_punctuation(code: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_region_reads_by_its_own_letters_and_by_the_page_without_any() {
+        let hebrew = ["שורה בטור הימני", "של המסמך הזה"];
+        let english = ["a line of the left column"];
+        let figures = ["12.5", "1,204", "37 %"];
+
+        assert!(!region_reads_right_to_left(english, hebrew));
+        assert!(region_reads_right_to_left(hebrew, english));
+        assert!(region_reads_right_to_left(figures, hebrew));
+        assert!(!region_reads_right_to_left(figures, english));
+    }
 
     #[test]
     fn test_basic_script_detection() {

@@ -595,14 +595,13 @@ fn test_tj_buffer_append() {
 }
 
 #[test]
-fn test_tj_buffer_append_truncates_long_string() {
+fn test_tj_buffer_append_keeps_a_long_string_whole() {
     let state = crate::content::graphics_state::GraphicsStateStack::new();
     let mut buffer = TjBuffer::new(state.current(), None, None);
     // Create a string larger than 32,767 bytes ~keep
     let long_bytes = vec![0x41u8; 40_000];
     buffer.append(&long_bytes).unwrap();
-    // Should be truncated to 32,767 chars ~keep
-    assert!(buffer.unicode.len() <= 32_767);
+    assert_eq!(buffer.unicode.len(), 40_000);
 }
 
 #[test]

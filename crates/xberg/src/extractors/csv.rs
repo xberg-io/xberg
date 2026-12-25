@@ -47,7 +47,7 @@ impl CsvExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        if content.len() >= INLINE_PARSE_LIMIT
+        if offloads_borrowed(content.len())
             && let Some(runtime) = crate::core::runtime::current_global_runtime()
         {
             let content = crate::core::io::owned_or_copy(owned, content);
@@ -142,6 +142,11 @@ impl InternalDocumentExtractor for CsvExtractor {
 /// async worker; smaller ones are cheaper inline than a copy plus a thread hop.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 const INLINE_PARSE_LIMIT: usize = 256 * 1024;
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(crate) fn offloads_borrowed(content_len: usize) -> bool {
+    content_len >= INLINE_PARSE_LIMIT
+}
 
 fn extract_csv_document(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
     tracing::debug!(format = "csv", size_bytes = content.len(), "extraction starting");

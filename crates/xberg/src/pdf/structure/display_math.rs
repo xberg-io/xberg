@@ -103,6 +103,7 @@ mod tests {
 
     fn segment(text: &str, x: f32) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_owned(),
             x,
             y: 700.0,
@@ -131,6 +132,7 @@ mod tests {
             dominant_font_size: 10.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }
     }
 

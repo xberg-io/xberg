@@ -195,6 +195,12 @@ The reading is the first of these that exists:
    - `xml`: the text, the CDATA sections, the element names, and the names and values of the attributes. The extractor
      prints an element as `name (attribute: value)`. A comment and a namespace declaration are no words of the
      reading. A file that is not well-formed has no reading.
+   - `rst`: the text, a directive argument and body that the extractor prints, a text option such as `caption`,
+     `subtitle`, `alt` or the `header` of a `csv-table`, the content of an inline role or link, a verbatim body, a
+     link target's source line and a footnote or citation reference label, as plain output prints them. A directive
+     name, an option name or hidden option value, a comment, a substitution name and the label of a footnote
+     definition are no words of the reading. A directive argument that names a language, a module or a path, such as
+     the one of `code-block`, `module`, `toctree` or `plot`, is no word of the reading either.
 4. For an epub, the text of its XHTML members and the `alt` of each `img`, read with the `zipfile` module and the same
    HTML parser. An epub that lists one of its XHTML members as encrypted has no reading.
 5. For an `ipynb` notebook, its cell sources and one text form of each output: the form that the extractor writes

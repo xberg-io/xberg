@@ -132,13 +132,117 @@ pub(super) async fn route_native_text(
         .filter(|_| config.ocr.is_some() || automatic_ocr_backend_is_registered())
     {
         route_scanned_pages(route, routing, native_text, scanned_pages).await
-    } else if near_empty_ocr_fallback_applies(config, &native_text) {
-        native_auto_route::route_auto_fallback(route, routing, native_text, native_auto_route::GateScope::Full).await
-    } else if route.outlined_ocr_pages.has_pages() {
-        native_auto_route::route_auto_fallback(route, routing, native_text, native_auto_route::GateScope::ProsePictures)
-            .await
     } else {
-        Ok((native_text, ExtractionMethod::Native))
+        route_auto_or_native(route, routing, native_text).await
+    }
+}
+
+/// The automatic route: the quality gate, or the pages a detector or an empty-of-text layer selects.
+async fn route_auto_or_native(
+    route: &mut OcrRouteInputs<'_>,
+    routing: &mut OcrRoutingState,
+    native_text: String,
+) -> Result<(String, ExtractionMethod)> {
+    use native_auto_route::{GateScope, route_auto_fallback};
+
+    let config = route.config;
+    let scanned_pages = route.pdf_metadata.pdf_specific.scanned_pages.as_deref().unwrap_or(&[]);
+    let no_text = native_auto_route::no_text_pages(config, scanned_pages, route.boundaries, &native_text);
+    let scope = if near_empty_ocr_fallback_applies(config, &native_text) {
+        GateScope::Full
+    } else if route.outlined_ocr_pages.has_pages() {
+        GateScope::ProsePictures
+    } else if !no_text.is_empty() && automatic_ocr_backend_is_registered() {
+        return read_symbol_layer_pages(route, routing, native_text, &no_text).await;
+    } else {
+        return Ok((native_text, ExtractionMethod::Native));
+    };
+    route_auto_fallback(route, routing, native_text, scope, &no_text).await
+}
+
+/// Reads the pages whose text layer holds no text, when nothing else selects a page. The caller did
+/// not ask for OCR, so neither a failed read nor the time limit fails the extraction: the native text
+/// stays, with the pages that were read in time. The pages go through the per-page route even when
+/// they are the whole document, because only that route keeps native text and stops between pages.
+async fn read_symbol_layer_pages(
+    route: &OcrRouteInputs<'_>,
+    routing: &mut OcrRoutingState,
+    native_text: String,
+    pages: &[u32],
+) -> Result<(String, ExtractionMethod)> {
+    let Some(bounds) = route.boundaries else {
+        return Ok((native_text, ExtractionMethod::Native));
+    };
+    let config = route.config;
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    if let Some(token) = config.cancel_token.as_ref() {
+        token.pace_page_reads();
+    }
+    let fabricated = route.pdf_metadata.pdf_specific.fabricated_text_pages.as_deref();
+    let run = ocr::extract_mixed_ocr_native_with_layout_pages(
+        &native_text,
+        bounds,
+        (pages, fabricated.unwrap_or(&[])),
+        route.content,
+        config,
+        route.layout_pages,
+        (&[], &[]),
+    );
+    // The page loop paces itself. This bound is for a read that does not come back. ~keep
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let run = match config
+        .cancel_token
+        .as_ref()
+        .and_then(|token| Some((token, token.page_read_pace()?)))
+    {
+        Some((token, (deadline, end_work))) => {
+            let left = deadline
+                .saturating_duration_since(web_time::Instant::now())
+                .saturating_sub(end_work);
+            match tokio::time::timeout(left, run).await {
+                Ok(run) => run,
+                Err(_elapsed) => {
+                    token.note_stage_cut();
+                    crate::core::diagnostics::push_warning(
+                        &mut routing.fallback_warnings,
+                        "timeout",
+                        format!(
+                            "OCR did not finish within extraction_timeout_secs, so the text layer of \
+                             {} pages is kept.",
+                            pages.len()
+                        ),
+                    );
+                    return Ok((native_text, ExtractionMethod::Native));
+                }
+            }
+        }
+        None => run.await,
+    };
+    #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    let run = run.await;
+    match run {
+        Ok(mixed_run) => Ok(adopt_mixed_run(routing, mixed_run)),
+        Err(error @ crate::XbergError::Cancelled) => Err(error),
+        Err(error) => {
+            tracing::warn!(
+                target: "xberg::extractors::pdf",
+                error = %error.pdf_ocr_trace_category(),
+                failing_pages = ?pages,
+                "OCR of pages with a text layer of symbols failed; using native text"
+            );
+            routing
+                .page_failures
+                .extend(ocr::route_level_ocr_page_failures(pages, &error, &native_text, bounds));
+            crate::core::diagnostics::push_warning(
+                &mut routing.fallback_warnings,
+                "ocr",
+                format!(
+                    "OCR failed ({error}), so the text layer of {} pages is kept.",
+                    pages.len()
+                ),
+            );
+            Ok((native_text, ExtractionMethod::Native))
+        }
     }
 }
 

@@ -1290,7 +1290,7 @@ pub(in crate::extractors::pdf) fn budget_recovery_preserves_native(config: &Extr
     }
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn automatic_tesseract_page(config: &ExtractionConfig, page: u32) -> bool {
     config
         .ocr
@@ -1511,7 +1511,48 @@ pub(super) fn native_survives_type0_ink_loss(native: &str, read: &str, threshold
         }
     }
     total >= thresholds.min_meaningful_words.max(1)
-        && (retained as f64) < total as f64 * MIN_LAYER_WORD_SHARE_READ_BY_OCR
+        && ((retained as f64) < total as f64 * MIN_LAYER_WORD_SHARE_READ_BY_OCR
+            || read_brings_nothing_to_broken_words(native, &cleaned, read))
+}
+
+/// Whether a lost glyph broke a word of `native` and the read brings nothing the layer lacks: each word and number
+/// of the read, counted with repeats, is one of the layer or two adjacent ones run together, and it holds no math or
+/// currency sign more often than the layer. A lost glyph beside a digit can be a sign or a decimal point, so it
+/// always fails this. A render that keeps the width of the lost glyph lets OCR read the same broken words, so a high
+/// share of native words does not show that OCR saw the glyph. ~keep
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+fn read_brings_nothing_to_broken_words(native: &str, cleaned: &str, read: &str) -> bool {
+    use super::super::unmapped_glyphs::is_lost_glyph;
+
+    let marks_a_number = native
+        .chars()
+        .zip(native.chars().skip(1))
+        .any(|(a, b)| (is_lost_glyph(a) && b.is_numeric()) || (a.is_numeric() && is_lost_glyph(b)));
+    let marks_a_word = native
+        .split_whitespace()
+        .any(|token| token.contains(is_lost_glyph) && token.contains(char::is_alphanumeric));
+    if marks_a_number || !marks_a_word {
+        return false;
+    }
+    const SIGNS: &str = "$%+-<=>\u{a2}\u{a3}\u{a4}\u{a5}\u{ac}\u{b0}\u{b1}\u{d7}\u{f7}";
+    let is_sign = |c: &char| SIGNS.contains(*c) || matches!(c, '\u{20a0}'..='\u{20cf}' | '\u{2190}'..='\u{22ff}');
+    let words: Vec<String> = whole_words(cleaned).collect();
+    let mut held = ahash::AHashMap::<String, usize>::new();
+    for joined in words.windows(2).map(|pair| pair.concat()) {
+        *held.entry(joined).or_default() += 1;
+    }
+    let signs = cleaned.chars().filter(is_sign).map(String::from);
+    for word in words.into_iter().chain(signs) {
+        *held.entry(word).or_default() += 1;
+    }
+    whole_words(read)
+        .chain(read.chars().filter(is_sign).map(String::from))
+        .all(|word| {
+            held.get_mut(&word)
+                .filter(|count| **count > 0)
+                .map(|count| *count -= 1)
+                .is_some()
+        })
 }
 
 /// Native source rows restored before OCR when complete native-page preservation is unproved. ~keep
@@ -6241,6 +6282,7 @@ mod tests {
     /// module adds, so a `.lines`-populated paragraph is what exercises that check.
     fn bare_paragraph(text: &str) -> PdfParagraph {
         let segment = crate::pdf::hierarchy::SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 0.0,
             y: 0.0,
@@ -6266,6 +6308,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         PdfParagraph {
             word_count: PdfParagraph::compute_word_count("", std::slice::from_ref(&line)),

@@ -16,7 +16,14 @@ use crate::pdf::structure::pipeline::{
 ///
 /// Witnesses come from this page's text alone: the plain path assembles one page at a time.
 pub(super) fn rejoin_line_wrap_hyphens(text: String) -> String {
-    rejoin_with(text, |_| {})
+    rejoin_with(text, None, |_| {})
+}
+
+/// [`rejoin_line_wrap_hyphens`] judged by witnesses the caller collected, for one that reads
+/// the whole document before it rejoins any page.
+#[cfg(all(feature = "pdf-pdfium", not(target_arch = "wasm32")))]
+pub(crate) fn rejoin_line_wrap_hyphens_witnessed(text: String, witnesses: &HyphenWitnesses) -> String {
+    rejoin_with(text, Some(witnesses), |_| {})
 }
 
 /// [`rejoin_line_wrap_hyphens`] with the map from source byte offsets to offsets in the
@@ -24,7 +31,7 @@ pub(super) fn rejoin_line_wrap_hyphens(text: String) -> String {
 #[cfg(feature = "layout-detection")]
 pub(super) fn rejoin_line_wrap_hyphens_mapped(text: String) -> (String, RejoinOffsets) {
     let mut joins = Vec::new();
-    let joined = rejoin_with(text, |join| joins.push(join));
+    let joined = rejoin_with(text, None, |join| joins.push(join));
     (joined, RejoinOffsets(joins))
 }
 
@@ -62,11 +69,12 @@ impl RejoinOffsets {
     }
 }
 
-fn rejoin_with(text: String, mut on_join: impl FnMut(Join)) -> String {
+/// Without `document_witnesses`, the evidence for a compound is what `text` itself writes.
+fn rejoin_with(text: String, document_witnesses: Option<&HyphenWitnesses>, mut on_join: impl FnMut(Join)) -> String {
     if !text.contains(is_wrap_hyphen) {
         return text;
     }
-    let mut witnesses: Option<HyphenWitnesses> = None;
+    let mut page_witnesses: Option<HyphenWitnesses> = None;
     let mut joined = String::with_capacity(text.len());
     let mut rest = text.as_str();
     while let Some(break_at) = rest.find('\n') {
@@ -74,11 +82,14 @@ fn rejoin_with(text: String, mut on_join: impl FnMut(Join)) -> String {
         let continuation = after_line.trim_start_matches(['\n', '\r', ' ', '\t']);
         let line = line.trim_end_matches([' ', '\t', '\r']);
         let wrap = if line.ends_with(is_wrap_hyphen) {
-            let witnesses = witnesses.get_or_insert_with(|| {
-                let mut witnesses = HyphenWitnesses::default();
-                record_hyphen_witnesses(&text, &mut witnesses);
-                witnesses
-            });
+            let witnesses = match document_witnesses {
+                Some(witnesses) => witnesses,
+                None => page_witnesses.get_or_insert_with(|| {
+                    let mut witnesses = HyphenWitnesses::default();
+                    record_hyphen_witnesses(&text, &mut witnesses);
+                    witnesses
+                }),
+            };
             classify_wrap(line, continuation, witnesses)
         } else {
             WrapHyphen::NotApplicable

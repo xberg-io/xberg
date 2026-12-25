@@ -1,5 +1,6 @@
 //! ICC profiles and compiled transforms shared by every page and image of one document.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::{IccProfile, RenderingIntent, Transform};
@@ -21,6 +22,8 @@ type Transforms = BoundedEntryCache<(u64, RenderingIntent), Arc<Transform>>;
 pub(crate) struct DocumentIccCache {
     profiles: Mutex<Profiles>,
     transforms: Mutex<Transforms>,
+    /// Moved on by `clear`, so a profile parsed from what was readable before it is not stored after it.
+    epoch: AtomicU64,
 }
 
 impl DocumentIccCache {
@@ -36,6 +39,7 @@ impl DocumentIccCache {
                 MAX_PROFILE_BYTES,
                 |transform| transform.source_profile.bytes.len(),
             )),
+            epoch: AtomicU64::new(0),
         }
     }
 
@@ -51,8 +55,13 @@ impl DocumentIccCache {
         if let Some(hit) = self.profiles.lock_or_recover().get(&key) {
             return hit.clone();
         }
+        let epoch = self.epoch.load(Ordering::Acquire);
         let profile = parse().map(Arc::new);
-        self.profiles.lock_or_recover().insert(key, profile.clone());
+        let mut profiles = self.profiles.lock_or_recover();
+        if self.epoch.load(Ordering::Acquire) == epoch {
+            profiles.insert(key, profile.clone());
+        }
+        drop(profiles);
         profile
     }
 
@@ -69,6 +78,7 @@ impl DocumentIccCache {
     }
 
     pub(crate) fn clear(&self) {
+        self.epoch.fetch_add(1, Ordering::AcqRel);
         self.profiles.lock_or_recover().clear();
         self.transforms.lock_or_recover().clear();
     }
@@ -112,6 +122,22 @@ mod tests {
         cache.clear();
         assert!(cache.profile(reference, 4, parse).is_none());
         assert_eq!(parses.get(), 3);
+    }
+
+    #[test]
+    fn a_profile_parsed_across_a_clear_is_not_stored() {
+        let cache = DocumentIccCache::new();
+        let reference = ObjectRef { id: 4, generation: 0 };
+        assert!(
+            cache
+                .profile(reference, 4, || {
+                    cache.clear();
+                    None
+                })
+                .is_none()
+        );
+        assert!(parses(&cache, 4, || None), "the stale result was stored");
+        assert!(!parses(&cache, 4, || None));
     }
 
     #[test]

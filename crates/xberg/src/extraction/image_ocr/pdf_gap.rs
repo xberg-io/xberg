@@ -171,7 +171,10 @@ pub(crate) fn eligible(config: &ExtractionConfig) -> bool {
         return false;
     }
     config.redaction.is_none()
-        && config.output_format == OutputFormat::Plain
+        && matches!(
+            config.output_format,
+            OutputFormat::Plain | OutputFormat::Markdown | OutputFormat::Html | OutputFormat::Djot
+        )
         && !config.requests_scanned_pages()
         && !config.ocr_mode.forces_all()
         && config.requested_ocr_pages().is_none()
@@ -242,6 +245,7 @@ pub(crate) async fn process(
         super::build_pending_ocr_tasks(&images, &std::collections::HashMap::new(), ocr, config, &backend).pop_front();
     let Some(super::PendingOcrTask {
         indices: index,
+        page,
         data: bytes,
         config: mut primary_config,
         second_read: _,
@@ -252,16 +256,20 @@ pub(crate) async fn process(
         return Ok((image, None));
     };
     let backend = backend.backend()?;
-    primary_config.element_config = Some(super::word_elements());
+    super::backgrounds::ask_for_words(&mut primary_config);
     let limits = primary_config.security_limits.clone().unwrap_or_default();
-    let bytes = crate::extraction::image_decode::flatten_alpha_for_ocr(&bytes, &limits);
-    let primary = backend.process_image(&bytes, &primary_config).await;
+    let reads = super::backgrounds::PictureReads::new(&bytes, &limits);
+    let read = |bytes: bytes::Bytes| {
+        let (backend, primary_config) = (backend.as_ref(), &primary_config);
+        async move { backend.process_image(&bytes, primary_config).await }
+    };
+    let mut primary = reads.first(page, read).await;
     check_cancelled(config.cancel_token.as_ref())?;
     let addition = if let Ok(primary) = &primary {
         Box::pin(retry(
             &placement,
             backend.as_ref(),
-            primary_config,
+            primary_config.clone(),
             primary,
             native,
             config,
@@ -271,9 +279,32 @@ pub(crate) async fn process(
         crate::core::extractor::cacheability::invalidate_current();
         None
     };
+    reads.add_others(&mut primary, read).await;
     super::apply_ocr_result(&mut images, &index, primary, ocr, word_boxes, warnings);
     let [image] = images;
     Ok((image, addition))
+}
+
+/// Recover the proven missing prose line against an OCR result the caller already read for the
+/// placed picture (the structured-output path keeps its placed-DPI, second-read and row-assembly
+/// work), returning the rewritten picture text when the retry proves a new line.
+pub(crate) async fn recover_addition(
+    primary: &crate::types::ExtractedDocument,
+    placement: &Placement,
+    backend: &super::ResolvedOcrBackend,
+    config: &ExtractionConfig,
+    native: &str,
+) -> crate::Result<Option<String>> {
+    check_cancelled(config.cancel_token.as_ref())?;
+    let ocr = config.ocr.as_ref().expect("eligible explicit OCR configuration");
+    let mut retry_config = ocr.clone();
+    if let Some(limits) = config.security_limits.clone() {
+        retry_config.security_limits = Some(limits);
+    }
+    retry_config.inherit_output_format(&config.output_format);
+    retry_config.element_config = Some(super::word_elements());
+    let backend = backend.backend()?;
+    retry(placement, backend.as_ref(), retry_config, primary, native, config).await
 }
 
 async fn retry(
@@ -409,9 +440,38 @@ mod tests {
     }
 
     #[test]
+    fn addition_path_output_formats_are_eligible_for_pdf_gap() {
+        for output_format in [
+            OutputFormat::Plain,
+            OutputFormat::Markdown,
+            OutputFormat::Html,
+            OutputFormat::Djot,
+        ] {
+            let config = ExtractionConfig {
+                output_format: output_format.clone(),
+                ocr: Some(OcrConfig::default()),
+                ..Default::default()
+            };
+            assert!(eligible(&config), "{output_format:?} must run the faint-line recovery");
+        }
+        for output_format in [
+            OutputFormat::Json,
+            OutputFormat::DocTags,
+            OutputFormat::Custom("renderer".to_string()),
+        ] {
+            let config = ExtractionConfig {
+                output_format: output_format.clone(),
+                ocr: Some(OcrConfig::default()),
+                ..Default::default()
+            };
+            assert!(!eligible(&config), "{output_format:?} has no addition path");
+        }
+    }
+
+    #[test]
     fn omitted_and_explicit_zero_margins_are_eligible_for_pdf_gap() {
         let mut config = ExtractionConfig {
-            output_format: OutputFormat::Plain,
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(OcrConfig::default()),
             ..Default::default()
         };
@@ -438,7 +498,7 @@ mod tests {
     fn forced_page_and_document_ocr_are_ineligible() {
         let mut config = ExtractionConfig {
             use_cache: false,
-            output_format: OutputFormat::Plain,
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(OcrConfig {
                 tesseract_config: Some(crate::types::TesseractConfig {
                     psm: Some(6),

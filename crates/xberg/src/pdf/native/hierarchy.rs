@@ -48,6 +48,13 @@ const MIN_TABLE_ROW_SPANS: usize = 3;
 const MIN_TABLE_ROWS: usize = 3;
 const TABLE_ROW_GAP_HEIGHTS: f32 = 3.0;
 const TABLE_COLUMN_SLACK_PTS: f32 = 1.0;
+/// Line numbers between the margins that must agree to make a column.
+const LINE_NUMBER_COLUMN_LINES: usize = 3;
+/// Numbers nearest to a margin number that vote on its column. Two small pages above each other on one sheet number
+/// their lines at one edge, so the whole edge is not one column.
+const LINE_NUMBER_VOTERS: usize = 7;
+/// Difference allowed between the side edges of a column of line numbers.
+const LINE_NUMBER_COLUMN_SLACK_PTS: f32 = 1.0;
 // GH#2227: two pages printed side by side are kept apart by both pages' margins, an empty
 // corridor no text crosses. One inch is two half-inch margins. ~keep
 const MIN_TWO_UP_CORRIDOR_PTS: f32 = 72.0;
@@ -236,17 +243,17 @@ fn group_spans_into_lines<'a>(
     spans: &[&'a xberg_native_pdf::layout::TextSpan],
 ) -> Vec<Vec<&'a xberg_native_pdf::layout::TextSpan>> {
     let mut order: Vec<usize> = (0..spans.len()).collect();
-    order.sort_by(|&left, &right| {
-        spans[right]
-            .bbox
-            .y
-            .total_cmp(&spans[left].bbox.y)
-            .then_with(|| spans[left].bbox.x.total_cmp(&spans[right].bbox.x))
-    });
+    xberg_native_pdf::layout::column_tail::sort_by_exact_y_reading_order(
+        &mut order,
+        |&index| spans[index].reading_order_y(),
+        |&index| spans[index].bbox.x,
+        |&index| spans[index].wmode != 0,
+        |&index| !spans[index].text.trim().is_empty(),
+    );
     let mut lines: Vec<Vec<&xberg_native_pdf::layout::TextSpan>> = Vec::new();
     let mut anchor_y = f32::NAN;
     for index in order {
-        let y = spans[index].bbox.y;
+        let y = spans[index].reading_order_y();
         if lines.is_empty() || (anchor_y - y).abs() > PROSE_LINE_Y_TOLERANCE_PTS {
             anchor_y = y;
             lines.push(Vec::new());
@@ -254,7 +261,13 @@ fn group_spans_into_lines<'a>(
         lines.last_mut().expect("just pushed above").push(spans[index]);
     }
     for line in &mut lines {
-        line.sort_by(|left, right| left.bbox.x.total_cmp(&right.bbox.x));
+        xberg_native_pdf::layout::column_tail::sort_row_reading_order(
+            line,
+            |span| span.reading_order_y(),
+            |span| span.bbox.x,
+            |span| span.wmode != 0,
+            |span| !span.text.trim().is_empty(),
+        );
     }
     lines
 }
@@ -288,7 +301,7 @@ fn side_support(spans: Vec<&xberg_native_pdf::layout::TextSpan>) -> SideSupport 
             let monospace_count = line.iter().filter(|span| span.is_monospace).count();
             prose_like(&joined, monospace_count, line.len())
         })
-        .map(|line| line.first().map_or(0.0, |span| span.bbox.y))
+        .map(|line| line.first().map_or(0.0, |span| span.reading_order_y()))
         .collect();
     prose_line_ys.sort_by(f32::total_cmp);
     prose_line_ys.dedup_by(|left, right| (*left - *right).abs() <= PROSE_LINE_Y_TOLERANCE_PTS);
@@ -406,7 +419,7 @@ fn two_up_gutter(spans: &[xberg_native_pdf::layout::TextSpan], page_width: f32, 
     let line_ys = |side: Vec<&xberg_native_pdf::layout::TextSpan>| -> Vec<f32> {
         group_spans_into_lines(&side)
             .iter()
-            .filter_map(|line| line.first().map(|span| span.bbox.y))
+            .filter_map(|line| line.first().map(|span| span.reading_order_y()))
             .collect()
     };
     let left_ys = line_ys(usable.iter().copied().filter(|span| span.bbox.x < gutter_x).collect());
@@ -740,7 +753,13 @@ fn collect_inline_prose_symbol_pairs(
     row: &mut [usize],
     pairs: &mut Vec<(usize, usize)>,
 ) {
-    row.sort_by(|&left, &right| spans[left].bbox.x.total_cmp(&spans[right].bbox.x));
+    xberg_native_pdf::layout::column_tail::sort_row_reading_order(
+        row,
+        |&index| spans[index].reading_order_y(),
+        |&index| spans[index].bbox.x,
+        |&index| spans[index].wmode != 0,
+        |&index| !spans[index].text.trim().is_empty(),
+    );
     for (position, triple) in row.windows(3).enumerate() {
         let [left, symbol, right] = [triple[0], triple[1], triple[2]];
         let overlaps_left = position.checked_sub(1).is_some_and(|previous| {
@@ -1269,13 +1288,18 @@ fn extract_final_spans_from_page_with_primes(
     math: Option<super::math_latex::Delimiters>,
 ) -> Result<Vec<xberg_native_pdf::layout::TextSpan>> {
     let reading_order = xberg_native_pdf::document::ReadingOrder::TopToBottom;
+    // Issue #4940: the structured path must honor the same default-off optional-content
+    // layers as the plain text pass, or Markdown/Djot/HTML render hidden layers.
+    let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_layers(&doc.doc);
+    let preserve_script_geometry = script_geometry == ScriptGeometry::Preserve;
     // Only the spans and the page size are read below, so the per-character list is not built. ~keep
-    let extracted = if script_geometry == ScriptGeometry::Preserve {
-        doc.doc
-            .extract_page_spans_with_cmsy_capture(page_index, reading_order, cmsy_witnesses)
-    } else {
-        doc.doc.extract_page_spans_with_options(page_index, reading_order)
-    };
+    let extracted = doc.doc.extract_page_spans_filtered_with_layers(
+        page_index,
+        reading_order,
+        excluded_layers,
+        preserve_script_geometry,
+        if preserve_script_geometry { cmsy_witnesses } else { None },
+    );
     let mut page_text_data = match extracted {
         Ok(data) => data,
         Err(e) => {
@@ -1351,10 +1375,11 @@ fn is_typed_by_place(span: &xberg_native_pdf::layout::TextSpan) -> bool {
 /// running-margin band the page's other margin passes read, it becomes pagination: a tag in the top band
 /// becomes a header and follows the header setting, a tag in the bottom band becomes a page number and
 /// follows the page-number rule. Outside the band it is a column header or a caption, and its text is
-/// ordinary body text. A layout tag on a run that `is_layout_decoration` accepts is not placed. A tag that no
-/// band can place, because the visible box has no height or the span has no finite extent, keeps a value that is
-/// dropped in every mode. The band is the one the structure
-/// pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
+/// ordinary body text. A line number under a layout tag that continues a column of line numbers from the body is
+/// body text in a band too: the first and last line numbers of a legal transcript. A layout tag on a run that
+/// `is_layout_decoration` accepts is not placed. A tag that no band can place, because the visible box has no
+/// height or the span has no finite extent, keeps a value that is dropped in every mode. The band is the one the
+/// structure pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
 /// axis, which is the horizontal axis of a page turned by 90 or 270 degrees. It runs after the reading-order
 /// passes, which see the tag as extracted.
 fn resolve_position_typed_artifacts(
@@ -1395,18 +1420,36 @@ fn resolve_position_typed_artifacts(
     let line_height = median_line_height(&page_text_data.spans, display_rows);
     let mut pending: Vec<BandRun> = Vec::new();
     let mut tagged_body: Vec<BandRun> = Vec::new();
+    let mut body_numbers: Vec<LineNumber> = Vec::new();
+    let mut band_numbers: Vec<LineNumber> = Vec::new();
+    let mut layout_words: Vec<BandRun> = Vec::new();
     for (index, span) in page_text_data.spans.iter_mut().enumerate() {
         if !is_typed_by_place(span) || span.is_layout_decoration() {
             continue;
         }
         let bbox = span.page_bbox();
         let rows = display_rows(&bbox);
+        let is_layout = span.artifact_type == Some(ArtifactType::Layout);
         span.artifact_type = untyped_tag_at_rows(rows.0, rows.1, frame);
         let run = BandRun {
             index,
             cols: display_cols(&bbox),
             rows,
         };
+        if is_layout {
+            let number = span.text.trim().parse::<u16>().ok();
+            match (number, &span.artifact_type) {
+                (Some(value), None) => body_numbers.push(LineNumber { run, value }),
+                (
+                    Some(value),
+                    Some(ArtifactType::Pagination(PaginationSubtype::Header | PaginationSubtype::PageNumber)),
+                ) => {
+                    band_numbers.push(LineNumber { run, value });
+                }
+                (None, None) if is_upright_words(&run, &span.text) => layout_words.push(run),
+                _ => {}
+            }
+        }
         match span.artifact_type {
             None if !span.text.trim().is_empty() => tagged_body.push(run),
             Some(ArtifactType::Pagination(PaginationSubtype::Header | PaginationSubtype::PageNumber)) => {
@@ -1418,6 +1461,18 @@ fn resolve_position_typed_artifacts(
     let column_slack = TABLE_COLUMN_SLACK_PTS.max(line_height);
     grow_tables_over_tagged_header_rows(&mut tables, tagged_body, column_slack);
     release_table_lines(&mut page_text_data.spans, pending, tables, column_slack);
+    // Only the number is released: a running head on its line keeps its tag.
+    for number in band_numbers {
+        if number.joins_column(&body_numbers, &layout_words) {
+            page_text_data.spans[number.run.index].artifact_type = None;
+        }
+    }
+}
+
+/// True for a run of words that reads along the display's rows. A name set vertically beside a transcript is one
+/// tall run, or a run for each letter, so it is not one.
+fn is_upright_words(run: &BandRun, text: &str) -> bool {
+    run.cols.1 - run.cols.0 > run.rows.1 - run.rows.0 && text.chars().filter(|c| c.is_alphabetic()).count() >= 2
 }
 
 /// ~keep A producer that repeats a table's header rows on every page can tag them as untyped pagination, from
@@ -1446,10 +1501,75 @@ fn grow_tables_over_tagged_header_rows(tables: &mut [TableExtent], mut body: Vec
 }
 
 /// A span carrying a tag typed by its place, with its display extent.
+#[derive(Clone, Copy)]
 struct BandRun {
     index: usize,
     cols: (f32, f32),
     rows: (f32, f32),
+}
+
+/// A layout run whose whole text is a number.
+#[derive(Clone, Copy)]
+struct LineNumber {
+    run: BandRun,
+    value: u16,
+}
+
+impl LineNumber {
+    /// ~keep A producer that tags the line numbers of a transcript as layout numbers the whole page, so the first and
+    /// the last number can stand in a margin band. In a column of line numbers the value of a number gives its row:
+    /// `row = start - pitch * value`. The [`LINE_NUMBER_VOTERS`] numbers of `body` nearest to this one at its left or
+    /// its right edge give that line, and more than half of them, [`LINE_NUMBER_COLUMN_LINES`] at least, must stand on
+    /// it. This number gives no part of the line, because its own error would move the line towards it. A list or
+    /// notes under the layout tag have words beside more than half of their numbers, and are no such column.
+    fn joins_column(&self, body: &[LineNumber], words: &[BandRun]) -> bool {
+        let row = |number: &LineNumber| number.run.rows.0;
+        let distance = |number: &LineNumber| (row(number) - row(self)).abs();
+        let median = |mut values: Vec<f32>| {
+            values.sort_by(f32::total_cmp);
+            values.get(values.len() / 2).copied()
+        };
+        let joins_at = |edge: fn(&BandRun) -> f32| {
+            let mut near: Vec<LineNumber> = body
+                .iter()
+                .filter(|other| (edge(&other.run) - edge(&self.run)).abs() <= LINE_NUMBER_COLUMN_SLACK_PTS)
+                .copied()
+                .collect();
+            near.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+            near.truncate(LINE_NUMBER_VOTERS);
+            let pitches = near.iter().enumerate().flat_map(|(index, a)| {
+                near[index + 1..]
+                    .iter()
+                    .filter(move |b| a.value != b.value)
+                    .map(move |b| (row(a) - row(b)) / (f32::from(b.value) - f32::from(a.value)))
+            });
+            let pitch = median(pitches.collect())?;
+            let start_of = |number: &LineNumber| row(number) + pitch * f32::from(number.value);
+            let start = median(near.iter().map(start_of).collect())?;
+            // Numbers that grow up the page have a pitch below 0, and nothing is on their line.
+            let on_line = |number: &LineNumber| (start_of(number) - start).abs() <= pitch / 4.0;
+            let voters = near.len();
+            near.retain(on_line);
+            let with_words = near.iter().filter(|number| number.has_beside(words)).count();
+            Some(
+                near.len() >= LINE_NUMBER_COLUMN_LINES
+                    && 2 * near.len() > voters
+                    && 2 * with_words <= near.len()
+                    && on_line(self),
+            )
+        };
+        joins_at(|run| run.cols.0) == Some(true) || joins_at(|run| run.cols.1) == Some(true)
+    }
+
+    /// True when the rows of a run of `words` overlap those of the number by a third of the smaller height, so the
+    /// raised mark of a note has its words beside it.
+    fn has_beside(&self, words: &[BandRun]) -> bool {
+        let (low, high) = self.run.rows;
+        words.iter().any(|word| {
+            let overlap = high.min(word.rows.1) - low.max(word.rows.0);
+            overlap >= (high - low).min(word.rows.1 - word.rows.0) / 3.0
+        })
+    }
 }
 
 /// A line is kept or dropped whole: a header chopped into word runs must not lose some of its words. A line of
@@ -1742,23 +1862,37 @@ fn project_final_span(
     let is_bold = span.font_weight == xberg_native_pdf::layout::text_block::FontWeight::Bold;
     let bbox = &span.bbox;
 
-    let pdf_baseline_y = if script_geometry == ScriptGeometry::Preserve {
+    let pdf_baseline_y = if span.wmode != 0 {
+        // A vertical-writing span's box starts at the lower end of its column; its reading
+        // baseline/start is the top of that box, independent of the column's length. ~keep
+        span.reading_order_y()
+    } else if script_geometry == ScriptGeometry::Preserve {
         bbox.y + span.text_rise * span.font_size
     } else {
         bbox.y
     };
+    // A vertical-writing span's bbox.height is the advance length of the whole column, not a
+    // line height: keeping it beside the top-based y would extend the segment box a second
+    // column length upward and distort paragraph gaps and table bounds. ~keep
+    let segment_height = if span.wmode != 0 {
+        span.reading_order_height()
+    } else {
+        bbox.height
+    };
 
     let assigned_role = span.mcid.and_then(|mcid| mcid_roles.get(&mcid).copied()).flatten();
     let ink = span.ink_x_range();
+    let leading_word = leading_word_advance(&span);
     let style = span.style.clone();
 
     let mut segment = SegmentData {
+        vertical_writing: span.wmode != 0,
         text: span.text,
         inferred_space_offsets: span.inferred_space_offsets,
         x: bbox.x,
         y: pdf_baseline_y,
         width: bbox.width,
-        height: bbox.height,
+        height: segment_height,
         font_size: span.font_size,
         is_bold,
         is_italic: span.is_italic,
@@ -1772,7 +1906,28 @@ fn project_final_span(
         text_style: style,
     };
     segment.set_ink_x_range(ink);
+    segment.set_leading_word(leading_word);
     segment
+}
+
+/// The advance of the span's first word and of the space after it, summed from the glyph advances.
+/// `None` when the span has no glyph advances or holds no space after its first word.
+fn leading_word_advance(span: &xberg_native_pdf::layout::TextSpan) -> Option<(f32, f32)> {
+    let chars: Vec<char> = span.text.chars().collect();
+    let advances: Vec<f32> = if !chars.is_empty() && span.char_x_offsets.len() == chars.len() {
+        let mut steps: Vec<f32> = span.char_x_offsets.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        steps.push(f32::NAN);
+        steps
+    } else if !chars.is_empty() && span.char_widths.len() == chars.len() {
+        span.char_widths.clone()
+    } else {
+        return None;
+    };
+    let start = chars.iter().position(|c| !c.is_whitespace())?;
+    let end = start + chars[start..].iter().position(|c| c.is_whitespace())?;
+    let word: f32 = advances[start..end].iter().sum();
+    let space = advances[end];
+    (word.is_finite() && space.is_finite()).then_some((word, space))
 }
 
 /// Reorder `spans` by the structure tree when the page holds RTL text and the tree supplies
@@ -3515,6 +3670,30 @@ mod tests {
         );
     }
 
+    /// #4944: a vertical-writing span projects to a segment box no taller than its line, starting
+    /// at the column top, instead of extending another column length upward past the page. ~keep
+    #[test]
+    fn vertical_span_projection_keeps_the_box_at_its_start_with_a_line_height() {
+        let mut span = xberg_native_pdf::layout::TextSpan {
+            text: "αβγδεζηθι".to_string(),
+            bbox: xberg_native_pdf::geometry::Rect::new(440.0, 480.0, 20.0, 240.0),
+            font_size: 20.0,
+            wmode: 1,
+            ..Default::default()
+        };
+        let segment = super::project_flat_painted_span(&span);
+        assert_eq!(segment.x, 440.0);
+        assert_eq!(segment.y, 720.0);
+        assert_eq!(segment.baseline_y, 720.0);
+        assert_eq!(segment.height, 20.0);
+        assert_eq!(segment.y + segment.height, 740.0);
+
+        span.wmode = 0;
+        let horizontal = super::project_flat_painted_span(&span);
+        assert_eq!(horizontal.y, 480.0);
+        assert_eq!(horizontal.height, 240.0);
+    }
+
     /// The text hierarchy's span path drops an untagged diagonal watermark, and keeps it when the
     /// content filter includes watermarks.
     #[test]
@@ -3566,6 +3745,7 @@ mod tests {
 
     fn seg(text: &str, x: f32, y: f32, font_size: f32, is_bold: bool) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y,
@@ -3591,6 +3771,44 @@ mod tests {
             char_x_offsets,
             ..super::test_spans::span(text, x, y, width, font_size)
         }
+    }
+
+    #[test]
+    fn leading_word_advance_sums_the_origins_of_the_first_word_and_its_space() {
+        let span = positioned_span("ab cd", 0.0, 0.0, 25.0, 10.0, vec![0.0, 5.0, 10.0, 17.0, 22.0]);
+        assert_eq!(super::leading_word_advance(&span), Some((10.0, 7.0)));
+    }
+
+    #[test]
+    fn leading_word_advance_skips_leading_blanks_and_falls_back_to_char_widths() {
+        let mut span = positioned_span(" ab c", 0.0, 0.0, 12.0, 10.0, vec![]);
+        span.char_widths = vec![2.0, 3.0, 3.0, 2.0, 3.0];
+        assert_eq!(super::leading_word_advance(&span), Some((6.0, 2.0)));
+    }
+
+    #[test]
+    fn leading_word_advance_is_none_without_a_space_or_glyph_advances() {
+        let one_word = positioned_span("abc", 0.0, 0.0, 15.0, 10.0, vec![0.0, 5.0, 10.0]);
+        assert_eq!(super::leading_word_advance(&one_word), None);
+        let unmeasured = positioned_span("ab cd", 0.0, 0.0, 25.0, 10.0, vec![]);
+        assert_eq!(super::leading_word_advance(&unmeasured), None);
+    }
+
+    #[test]
+    fn projected_segment_carries_the_leading_word_advance_of_its_span() {
+        let span = positioned_span("ab cd", 0.0, 0.0, 25.0, 10.0, vec![0.0, 5.0, 10.0, 17.0, 22.0]);
+        let segment =
+            super::project_final_span(span, &std::collections::HashMap::new(), super::ScriptGeometry::Flatten);
+        assert_eq!(segment.leading_word_advance(), Some((10.0, 7.0)));
+    }
+
+    #[test]
+    fn leading_word_advance_is_none_when_the_space_is_the_last_glyph() {
+        let trailing = positioned_span("ab ", 0.0, 0.0, 15.0, 10.0, vec![0.0, 5.0, 10.0]);
+        assert_eq!(super::leading_word_advance(&trailing), None);
+        let mut widths = positioned_span("ab ", 0.0, 0.0, 15.0, 10.0, vec![]);
+        widths.char_widths = vec![5.0, 5.0, f32::NAN];
+        assert_eq!(super::leading_word_advance(&widths), None);
     }
 
     #[test]

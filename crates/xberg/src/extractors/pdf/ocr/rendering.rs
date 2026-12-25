@@ -91,7 +91,7 @@ impl PageSource {
     /// A raw raster's RGB8 pixels are the page's decoded pixels, already covered by the
     /// normal read's working reservation; only its lazily encoded PNG form is added. A stored
     /// PNG has no pixel working copy, so all its bytes are charged. ~keep
-    #[cfg(any(test, not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     pub(super) fn retained_encoded_bytes(&self) -> usize {
         match self {
             Self::Png(png) => png.capacity(),
@@ -724,6 +724,8 @@ pub(super) async fn recover_image_xobjects(
         read_is_noise: false,
         document: None,
     };
+    let ocr_config =
+        crate::core::config::ocr::with_page_number_hint(ocr_config, u32::try_from(page_idx + 1).unwrap_or(u32::MAX));
     let mut reads = Vec::with_capacity(fallback_images.len());
     // Candidate records live until the pool verdict, but only the published record consumes
     // the output budget. ~keep
@@ -731,8 +733,15 @@ pub(super) async fn recover_image_xobjects(
     for fallback in fallback_images {
         context.check_cancelled()?;
         context.budget.step()?;
-        let recovery =
-            collect_xobject_recovery_result(backend, fallback, page_idx, ocr_config, &mut context, &mut outcome).await;
+        let recovery = collect_xobject_recovery_result(
+            backend,
+            fallback,
+            page_idx,
+            ocr_config.as_ref(),
+            &mut context,
+            &mut outcome,
+        )
+        .await;
         if context.emit_progress {
             crate::engine::seams::emit_ocr_page(page_idx + 1, total_pages, backend.name());
         }
@@ -1031,6 +1040,10 @@ async fn collect_xobject_recovery_result(
             return Ok(None);
         }
     };
+    crate::core::diagnostics::dedup_extend_warnings(
+        &mut outcome.warnings,
+        std::mem::take(&mut result.processing_warnings),
+    );
     // A VLM page parsed into structure holds its tables in the OCR document only. ~keep
     crate::extraction::derive::backfill_public_tables(&mut result);
     account_xobject_structured_output(&result, context.budget)?;
