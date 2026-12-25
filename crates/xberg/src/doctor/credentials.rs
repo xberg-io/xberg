@@ -437,7 +437,7 @@ mod tests {
         let formulas = serde_json::json!({"formula_model": "vlm"});
 
         assert_eq!(
-            statuses(serde_json::json!({"ocr_mode": "disabled", "ocr": {}, "layout": formulas})),
+            statuses(serde_json::json!({"ocr_mode": {"mode": "disabled"}, "ocr": {}, "layout": formulas})),
             vlm_stage
         );
         assert_eq!(
