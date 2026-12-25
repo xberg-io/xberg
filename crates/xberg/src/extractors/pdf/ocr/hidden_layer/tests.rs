@@ -1067,6 +1067,7 @@ fn table_read_in_layout_order_keeps_a_layer_it_holds_word_for_word() {
     let layer = "Table B-2. Delivery Count Method\nYearly Depot Basis";
     let read = "| Table Yearly B-2. | Delivery Depot Basis Count | Method |\n| North | 214 | 381 |";
     let noted = "Counts close at noon\n| Table Yearly B-2. | Delivery Depot Basis Count | Method |\n| North | 214 |";
+    let two_notes = "Counts close at noon\nDepot opens at six\n| Table Yearly B-2. | Delivery Depot Basis Count |";
     for (native, text, typed, expected) in [
         (layer, read, &tables[..], true),
         (layer, read, &tables[..0], false),
@@ -1081,6 +1082,19 @@ fn table_read_in_layout_order_keeps_a_layer_it_holds_word_for_word() {
         ),
         ("Counts close at noon\nTable B-2.", noted, &tables[..], true),
         ("noon close at Counts\nTable B-2.", noted, &tables[..], false),
+        (
+            "Counts close at noon\nDepot opens at six\nTable B-2.",
+            two_notes,
+            &tables[..],
+            true,
+        ),
+        (
+            "Depot opens at six\nCounts close at noon\nTable B-2.",
+            two_notes,
+            &tables[..],
+            false,
+        ),
+        ("North Counts", noted, &tables[..], false),
         ("Table B-2.", "| Table B-2. |", &tables[..], false),
         ("", read, &tables[..], false),
     ] {
@@ -1088,6 +1102,26 @@ fn table_read_in_layout_order_keeps_a_layer_it_holds_word_for_word() {
             table_read_holds_native_words(native, text, typed),
             expected,
             "{native:?} {text:?}"
+        );
+    }
+}
+
+#[test]
+fn the_table_rule_applies_only_under_a_tenth_of_the_read() {
+    use super::short_layer_table_read;
+    use crate::types::Table;
+
+    let tables = [Table {
+        cells: vec![vec!["Table B-2.".into()]],
+        ..Default::default()
+    }];
+    let layer = "Table B-2.";
+    for (figures, expected) in [(19, true), (18, false)] {
+        let read = format!("| Table B-2. |{}", " 214 |".repeat(figures));
+        assert_eq!(
+            short_layer_table_read(layer, &read, &tables),
+            expected,
+            "{figures} figures beside a layer of two words"
         );
     }
 }
