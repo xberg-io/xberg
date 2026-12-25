@@ -2561,8 +2561,6 @@ pub(super) fn insert_layer_into_document(
     page: Option<u32>,
     layer: &str,
 ) {
-    use crate::types::internal::RelationshipTarget;
-
     let at = page
         .and_then(|page| doc.elements.iter().position(|element| element.page == Some(page)))
         .unwrap_or(0);
@@ -2570,7 +2568,19 @@ pub(super) fn insert_layer_into_document(
     for element in &mut layer_elements {
         element.page = page;
     }
-    let shift = layer_elements.len() as u32;
+    insert_elements(doc, at, layer_elements);
+}
+
+/// Insert `elements` before the element at `at`. Each relationship keeps its elements. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn insert_elements(
+    doc: &mut crate::types::internal::InternalDocument,
+    at: usize,
+    elements: Vec<crate::types::internal::InternalElement>,
+) {
+    use crate::types::internal::RelationshipTarget;
+
+    let shift = elements.len() as u32;
     let at_u32 = at as u32;
     for relationship in &mut doc.relationships {
         if relationship.source >= at_u32 {
@@ -2582,7 +2592,7 @@ pub(super) fn insert_layer_into_document(
             *index += shift;
         }
     }
-    doc.elements.splice(at..at, layer_elements);
+    doc.elements.splice(at..at, elements);
 }
 
 /// Restore native rows on a structured OCR document. The OCR rows that misread a restored row

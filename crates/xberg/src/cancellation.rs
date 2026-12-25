@@ -384,8 +384,20 @@ impl CancellationToken {
         not(target_arch = "wasm32")
     ))]
     pub(crate) fn past_half_of_time_limit(&self) -> bool {
-        let limit = self.stop.armed.get().zip(self.stop.deadline.get());
-        limit.is_some_and(|(armed, deadline)| armed.elapsed() >= deadline.saturating_duration_since(Instant::now()))
+        self.nearest_limit()
+            .is_some_and(|(end, start)| start.elapsed() >= end.saturating_duration_since(Instant::now()))
+    }
+
+    /// The end and the start of the time limit that ends first: the token's own or that of its server job.
+    #[cfg(all(
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    fn nearest_limit(&self) -> Option<(Instant, Instant)> {
+        let own = self.stop.deadline.get().copied().zip(self.stop.armed.get().copied());
+        own.into_iter().chain(self.pacing.job.get().copied()).min()
     }
 
     /// The whole time limit, from the moment it was armed to its deadline.
@@ -396,8 +408,8 @@ impl CancellationToken {
         not(target_arch = "wasm32")
     ))]
     pub(crate) fn time_limit(&self) -> Option<std::time::Duration> {
-        let limit = self.stop.armed.get().zip(self.stop.deadline.get());
-        limit.map(|(armed, deadline)| deadline.saturating_duration_since(*armed))
+        self.nearest_limit()
+            .map(|(end, start)| end.saturating_duration_since(start))
     }
 
     /// A time limit that started `used` ago and ends `left` from now.
@@ -1071,6 +1083,39 @@ mod tests {
         let stopped = CancellationToken::new();
         stopped.request_stop();
         assert!(stopped.time_limit_reached());
+    }
+
+    /// A server job has no deadline of its own on the token, so an optional check must see the job's end.
+    #[cfg(all(
+        feature = "api",
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[test]
+    fn the_limit_of_a_server_job_bounds_an_optional_check() {
+        use std::time::Duration;
+
+        let token = CancellationToken::new();
+        assert_eq!(token.time_limit(), None);
+        assert!(!token.past_half_of_time_limit());
+
+        token.set_job_limit(Duration::from_secs(600));
+        assert_eq!(token.time_limit(), Some(Duration::from_secs(600)));
+        assert!(!token.past_half_of_time_limit());
+
+        token.set_used_deadline(Duration::from_secs(20), Duration::from_secs(20));
+        assert_eq!(
+            token.time_limit(),
+            Some(Duration::from_secs(40)),
+            "the limit that ends first"
+        );
+        assert!(token.past_half_of_time_limit());
+
+        let late = CancellationToken::new();
+        late.set_job_limit(Duration::ZERO);
+        assert!(late.past_half_of_time_limit(), "the job has no time left");
     }
 
     #[test]
