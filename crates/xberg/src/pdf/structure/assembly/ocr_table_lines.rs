@@ -48,6 +48,11 @@ pub(super) fn without_printed_lines(
                     .collect(),
                 tokens: sorted_tokens(text),
                 letters: letters_of(text),
+                joins_a_number: text.ends_with(is_dash)
+                    && texts[index].get(line + 1).is_some_and(|next| {
+                        let mut words = next.chars().skip_while(|character| !character.is_alphanumeric());
+                        words.next().is_some_and(|first| first.is_ascii_digit())
+                    }),
             }
         }));
     }
@@ -90,6 +95,30 @@ struct PageLine {
     /// The words alone, in order of the alphabet. A sign is no word.
     tokens: Vec<String>,
     letters: String,
+    /// Whether the line ends in a dash and the next line of its block starts with a number.
+    joins_a_number: bool,
+}
+
+/// A hyphen, a minus or a dash of any length.
+fn is_dash(character: char) -> bool {
+    sign_of(character) == Some('-') || ('\u{2010}'..='\u{2015}').contains(&character)
+}
+
+/// Whether each row of `table` that holds the words of `line` has a dash after the last one too. The dash is
+/// no item of the line, because the number that it belongs to stands on the next line. ~keep
+fn rows_hold_the_last_dash(table: &Table, line: &PageLine) -> bool {
+    let mut holding = table
+        .cells
+        .iter()
+        .filter(|cells| places_in(&line.items, &items_of(cells)).is_some())
+        .peekable();
+    let last = line.items.last().map(|item| without_signs(item));
+    holding.peek().is_some()
+        && holding.all(|cells| {
+            let text = cells.join(" ");
+            text.match_indices(is_dash)
+                .any(|(at, _)| table_coverage_tokens(&text[..at]).last().map(String::as_str) == last)
+        })
 }
 
 /// The words of `line` in one string, so that `T O T A L` equals `TOTAL`.
@@ -290,6 +319,7 @@ fn lines_printed_by(table: &Table, open: &[PageLine], blocks: &[&[String]]) -> H
                 && !wrapped.iter().any(|letters| letters.contains(&line.letters))
                 && !in_doubt.contains(line.tokens.as_slice())
                 && beside_the_read(line)
+                && (!line.joins_a_number || rows_hold_the_last_dash(table, line))
         })
         .collect();
     // A line of one row pays before a line of several rows, and a long line before a short one. ~keep

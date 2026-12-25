@@ -503,6 +503,25 @@ fn a_line_stays_when_its_twin_with_a_sign_left_with_its_block() {
     }
 }
 
+/// The read has the number twice, once with a sign. The table must hold both, or the line can be the only
+/// print of the second one. ~keep
+#[test]
+fn a_line_stays_when_the_table_lost_the_number_of_its_twin_with_a_sign() {
+    let page = [
+        block_in_table(&["Ada < 38 early", "Ben 40 late"]),
+        block(&["Ada 38 early", "Ben 40 late", NOTE]),
+    ];
+    let read = &["Ada < 38 early", "Ada 38 early", "Ben 40 late"];
+    for (cell, leaves) in [("", false), ("< 38", true)] {
+        let rows: &[&[&str]] = &[&["Ada", cell, "early"], &["Ada", "38", "early"], &["Ben", "40", "late"]];
+        let printed = [table(rows, read, &[NOTE])];
+        let gone = taken_whole(&page, &printed[0]);
+        assert_eq!(gone, HashSet::from([0]), "the block of the twin, cell {cell:?}");
+        let (kept, _) = checked(&page, &printed, gone);
+        assert_eq!(kept.is_some(), leaves, "the cell of the twin has {cell:?}");
+    }
+}
+
 /// The rule in every case: a line leaves only when the output still holds, for each time that its words
 /// stand on the page, one copy with every sign. A page has the line and at most one twin. Each has the sign
 /// or not, OCR misses it or reads it with or without the sign, and its cell has the sign or not. The block
@@ -625,6 +644,76 @@ fn a_lone_dash_and_a_bracket_before_a_word_are_no_signs() {
     }
 }
 
+/// A known limit: a mark that is no sign of a value is not compared, because it is often noise of OCR. When
+/// OCR read it in the line and not in the table, the line leaves and the mark is not printed, also when the
+/// page shows it. ~keep
+#[test]
+fn a_line_leaves_without_a_mark_that_changes_no_value() {
+    for line in ["Ada; early", "Ada: early", "Ada - early", "Ada & early", "Ada = early"] {
+        let printed = table(&[&["Name", "Shift"], &["Ada", "early"]], &["Name Shift", line], &[NOTE]);
+        let page = vec![block(&["Name Shift", line, NOTE])];
+        assert_eq!(text_beside(page, &[printed]), NOTE, "line {line:?}");
+    }
+}
+
+/// A dash that joins a number to the number on the next line is no lone dash: it is part of a range or of a
+/// sum, and only this line prints it when the table lacks it. ~keep
+#[test]
+fn a_line_that_ends_in_a_dash_before_a_number_stays_when_the_table_lacks_the_dash() {
+    for (dash, next, cell, leaves) in [
+        ("-", "30 xx 123", "$12,345", false),
+        ("–", "30 xx 123", "$12,345", false),
+        ("—", "$30 xx 123", "$12,345", false),
+        ("-", "30 xx 123", "$12,345 -", true),
+        ("-", "30 xx 123", "$12,345 – 30", true),
+        ("-", "30 xx 123", "$12,345 per - week", false),
+        ("-", "per week", "$12,345", true),
+    ] {
+        let line = format!("Heading $12,345 {dash}");
+        let printed = table(
+            &[&["Name", "Pay"], &["Heading", cell]],
+            &["Name Pay", &line],
+            &[next, NOTE],
+        );
+        let page = vec![block(&["Name Pay", &line, next, NOTE])];
+        let rest = format!("{next} {NOTE}");
+        let expected = if leaves { rest } else { format!("{line} {rest}") };
+        assert_eq!(
+            text_beside(page, &[printed]),
+            expected,
+            "{line:?}, {next:?}, cell {cell:?}"
+        );
+    }
+}
+
+/// Whole neighbouring rows can be the line as well, and none of them has the dash.
+#[test]
+fn a_line_that_ends_in_a_dash_before_a_number_stays_when_two_rows_are_the_line() {
+    for (line, leaves) in [("Heading 12 -", false), ("Heading 12", true)] {
+        let printed = table(
+            &[&["Name"], &["Heading"], &["12"]],
+            &["Name", line],
+            &["30 xx 123", NOTE],
+        );
+        let page = vec![block(&["Name", line, "30 xx 123", NOTE])];
+        let text = text_beside(page, &[printed]);
+        assert_eq!(!text.contains(line), leaves, "{line:?}: {text:?}");
+    }
+}
+
+/// Each row with the words of the line must have the dash: the row that pays can be the one without it.
+#[test]
+fn a_dash_in_another_row_does_not_pay_for_a_line_that_ends_in_a_dash() {
+    let line = "Heading 12 -";
+    for (first, leaves) in [("12", false), ("12 -", true)] {
+        let rows: &[&[&str]] = &[&["Heading", first], &["Heading", "12 -"]];
+        let printed = table(rows, &[line, line], &["30 xx 123", NOTE]);
+        let page = vec![block(&[line, line, "30 xx 123", NOTE])];
+        let text = text_beside(page, &[printed]);
+        assert_eq!(!text.contains(line), leaves, "the first row has {first:?}: {text:?}");
+    }
+}
+
 /// The limit of a lone dash does not reach the minus of a number beside it: the line leaves only when the
 /// table prints the minus. ~keep
 #[test]
@@ -647,6 +736,12 @@ fn a_line_stays_when_its_sign_stands_on_another_value_of_the_row() {
         (&["Ada", "38", "< 40"], "Ada < 38 40"),
         (&["Ada", "< 35", "38"], "Ada < 38"),
         (&["Ada", "-35", "38"], "Ada -38"),
+        // A money sign or a percent sign belongs to the number before it, but not to a word before it, and
+        // not to a number from which another sign parts it. ~keep
+        (&["Ada", "38", "40 €"], "Ada 38 €"),
+        (&["Ada", "38", "($40)"], "Ada 38 $"),
+        (&["Ada", "early", "$ 40"], "Ada early $"),
+        (&["Ada", "B12", "$ 40"], "Ada B12 $"),
     ] {
         let printed = table(&[row, &["Ben", "41", "42"]], &[line, "Ben 41 42"], &[NOTE]);
         let text = text_beside(vec![block(&["Ben 41 42", line, NOTE])], &[printed]);
@@ -655,6 +750,19 @@ fn a_line_stays_when_its_sign_stands_on_another_value_of_the_row() {
         }
     }
     assert!(lost.is_empty(), "{lost:#?}");
+}
+
+/// A row does not say to which of two numbers the money sign between them belongs, so it is on both.
+#[test]
+fn a_line_leaves_with_a_money_sign_that_stands_between_two_numbers_of_the_row() {
+    for (row, line) in [
+        (&["Ada", "38", "$ 40"], "Ada $ 40"),
+        (&["Ada", "38 $", "40"], "Ada 38 $"),
+    ] {
+        let printed = table(&[row, &["Ben", "41", "42"]], &[line, "Ben 41 42"], &[NOTE]);
+        let page = vec![block(&["Ben 41 42", line, NOTE])];
+        assert_eq!(text_beside(page, &[printed]), NOTE, "row {row:?}, line {line:?}");
+    }
 }
 
 #[test]
