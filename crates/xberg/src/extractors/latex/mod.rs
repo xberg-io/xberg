@@ -2889,6 +2889,64 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
     }
 
     #[test]
+    fn should_end_rows_at_a_macro_when_a_row_starts_with_an_empty_cell() {
+        for end in ["\\nl", "\\nl{}"] {
+            let (one, two, three) = (format!("1 {end}"), format!("2 {end}"), format!("3 {end}"));
+            let group = "\\multirow{2}{*}{A}";
+            assert_eq!(
+                tabular_cells(&format!("Name & Qty \\\\\n{group} & {one}\n & {two}")),
+                [["Name", "Qty"], [group, &one], ["", &two]]
+            );
+            assert_eq!(
+                tabular_cells(&format!(
+                    "\\hline\nName & Qty \\\\ \\hline\n{group} & {one}\n & {two} \\hline\nB & {three}"
+                )),
+                [["Name", "Qty"], [group, &one], ["", &two], ["B", &three]]
+            );
+            // The last row or the header may be the one that ends in a row break.
+            assert_eq!(
+                tabular_cells(&format!("Name & Qty {end}\nA & {one}\n & {two}\nB & 3 \\\\")),
+                [["Name", &format!("Qty {end}")], ["A", &one], ["", &two], ["B", "3"]]
+            );
+            // The first row may be a title with fewer cells.
+            assert_eq!(
+                tabular_cells(&format!(
+                    "\\multicolumn{{2}}{{c}}{{T}} \\\\\nA & {one}\n & {two}\nB & {three}"
+                )),
+                [
+                    vec!["\\multicolumn{2}{c}{T}"],
+                    vec!["A", &one],
+                    vec!["", &two],
+                    vec!["B", &three]
+                ]
+            );
+            // Each group of rows may end in a row break.
+            assert_eq!(
+                tabular_cells(&format!(
+                    "Name & Qty \\\\\nA & {one}\n & 2 \\\\\nB & {three}\n & 4 \\\\"
+                )),
+                [["Name", "Qty"], ["A", &one], ["", "2"], ["B", &three], ["", "4"]]
+            );
+            assert_eq!(
+                tabular_cells(&format!("\\multicolumn{{2}}{{c}}{{T}} \\\\\nA & {one}\n & 2 \\\\")),
+                [vec!["\\multicolumn{2}{c}{T}"], vec!["A", &one], vec!["", "2"]]
+            );
+            // A macro that ends one line of cell text does not hide the one that ends the rows.
+            assert_eq!(
+                tabular_cells(&format!(
+                    "Name & Text \\\\\nA & uses \\LaTeX\nand {one}\n & {two}\nB & {three}"
+                )),
+                [
+                    ["Name", "Text"],
+                    ["A", &format!("uses \\LaTeX and {one}")],
+                    ["", &two],
+                    ["B", &three]
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn should_not_end_a_row_at_a_macro_that_is_cell_text() {
         for logo in ["\\LaTeX", "\\LaTeX{}"] {
             assert_eq!(
@@ -2899,6 +2957,37 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
         assert_eq!(
             tabular_cells("A & \\yes\n& 1 \\\\\nB & \\yes\n& 2 \\\\"),
             [["A", "\\yes", "1"], ["B", "\\yes", "2"]]
+        );
+        assert_eq!(
+            tabular_cells("Name & Ok & Qty \\\\\nA & \\yes\n& 1 \\\\\nB & \\yes\n& 2 \\\\"),
+            [["Name", "Ok", "Qty"], ["A", "\\yes", "1"], ["B", "\\yes", "2"]]
+        );
+        assert_eq!(
+            tabular_cells("Name & Ok & New \\\\\nA & \\yes\n& \\yes"),
+            [["Name", "Ok", "New"], ["A", "\\yes", "\\yes"]]
+        );
+        let head = "\\multicolumn{2}{c}{Name}";
+        assert_eq!(
+            tabular_cells(&format!("{head} & Qty \\\\\nA & \\yes\n& 1 \\\\")),
+            [vec![head, "Qty"], vec!["A", "\\yes", "1"]]
+        );
+        assert_eq!(
+            tabular_cells("Group \\\\\nA & \\yes\n& 1 \\\\"),
+            [vec!["Group"], vec!["A", "\\yes", "1"]]
+        );
+        // Another macro ends the rows, on fewer source lines.
+        assert_eq!(
+            tabular_cells("Name & Ok & New & Qty \\\\\nA & \\yes\n& \\yes\n& 1 \\nl\nB & \\yes\n& \\yes\n& 2 \\nl"),
+            [
+                ["Name", "Ok", "New", "Qty"],
+                ["A", "\\yes", "\\yes", "1 \\nl"],
+                ["B", "\\yes", "\\yes", "2 \\nl"]
+            ]
+        );
+        let title = "\\multicolumn{3}{c}{T}";
+        assert_eq!(
+            tabular_cells(&format!("{title} \\\\\nA & \\yes\n& 1 \\\\\nB & \\yes\n& 2 \\\\")),
+            [vec![title], vec!["A", "\\yes", "1"], vec!["B", "\\yes", "2"]]
         );
         assert_eq!(
             tabular_cells("A & \\yes & 1 \\\\\nB & \\yes\nC & \\yes"),

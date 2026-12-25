@@ -630,26 +630,44 @@ fn unescaped_percent(text: &str) -> Option<usize> {
 ///
 /// A macro of the document, such as `\nl`, may end the rows too. In a body without any row break the source
 /// lines are the rows. In one that also has a row break, for example after the header, the macro that ends
-/// the lines ends a row if the rows are too wide without it or if the last one ends in it.
+/// the lines ends a row if the rows are too wide without it or if the last one ends in it. One that stands
+/// before a line that starts with `&` may also be the last word of a cell, so there only the width counts.
 pub(crate) fn split_table_rows(content: &str) -> Vec<Vec<String>> {
     let source = strip_table_comments(content);
     let Some(rows) = split_rows(&source, RowEnd::Break) else {
         return split_rows(&source, RowEnd::Line).unwrap_or_default();
     };
-    let Some(name) = row_end_macro(&source) else {
+    let Some((name, line_ends)) = row_end_macro(&source) else {
         return rows;
     };
     let rows_at_macro = split_rows(&source, RowEnd::Macro(name)).unwrap_or_default();
     let width = |rows: &[Vec<String>]| rows.iter().map(Vec::len).max();
+    let is_narrower = width(&rows_at_macro) < width(&rows);
     let ends_in_macro = rows
         .last()
         .and_then(|row| row.last()?.rsplit_once(name))
         .is_some_and(|(before, after)| before.ends_with('\\') && skip_row_end_macro_arguments(after).is_empty());
-    if ends_in_macro || width(&rows_at_macro) < width(&rows) {
-        rows_at_macro
+    let ends_rows = if line_ends.before_ampersand == 0 {
+        is_narrower || ends_in_macro
+    } else if line_ends.before_other == 0 {
+        // Each line may go on in the next cell, unless only that gives a row more columns than the first one.
+        let columns = rows.first().map(|row| column_count(row));
+        width(&rows) > columns && width(&rows_at_macro) <= columns
     } else {
-        rows
-    }
+        is_narrower
+    };
+    if ends_rows { rows_at_macro } else { rows }
+}
+
+/// How many columns a row spans. A `\multicolumn{3}` cell counts as three.
+fn column_count(row: &[String]) -> usize {
+    row.iter()
+        .map(|cell| {
+            cell.split_once("\\multicolumn{")
+                .and_then(|(_, span)| span.split_once('}')?.0.trim().parse::<u8>().ok())
+                .map_or(1, usize::from)
+        })
+        .sum()
 }
 
 /// What ends a table row.
@@ -663,10 +681,44 @@ enum RowEnd<'a> {
     Macro(&'a str),
 }
 
+/// How many source lines of a table body end in a macro, by what the next line starts with. The order
+/// puts the macro that is most likely to end the rows last.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct LineEnds {
+    /// The next line does not start with `&`, or there is none.
+    before_other: usize,
+    /// The next line starts with `&`: it goes on with the row, or the first cell of its own row is empty.
+    before_ampersand: usize,
+}
+
+impl LineEnds {
+    /// Counts one more macro, which `text` follows. `None` if the macro does not end its source line. A
+    /// command that stands between rows may follow it there.
+    fn add(mut self, text: &str) -> Option<Self> {
+        let text = skip_row_end_macro_arguments(text).trim_start_matches([' ', '\t']);
+        let next = text.trim_start();
+        let is_separator = next.strip_prefix('\\').is_some_and(|command| {
+            let name_len = command
+                .find(|c: char| !c.is_ascii_alphabetic())
+                .unwrap_or(command.len());
+            row_separator_arguments(&command[..name_len]).is_some()
+        });
+        if !is_separator && !next.is_empty() && !text.starts_with('\n') {
+            return None;
+        }
+        if next.starts_with('&') {
+            self.before_ampersand += 1;
+        } else {
+            self.before_other += 1;
+        }
+        Some(self)
+    }
+}
+
 /// The macro that ends the most source lines of a table body and may end its rows. One that also stands
-/// elsewhere, or before a line that starts with `&`, is cell text.
-fn row_end_macro(source: &str) -> Option<&str> {
-    let mut line_ends: Vec<(&str, Option<usize>)> = Vec::new();
+/// elsewhere is cell text.
+fn row_end_macro(source: &str) -> Option<(&str, LineEnds)> {
+    let mut line_ends: Vec<(&str, Option<LineEnds>)> = Vec::new();
     let mut slots: ahash::AHashMap<&str, usize> = ahash::AHashMap::new();
     let mut rest = source;
     while let Some(start) = rest.find('\\') {
@@ -682,30 +734,16 @@ fn row_end_macro(source: &str) -> Option<&str> {
             continue;
         }
         let slot = *slots.entry(name).or_insert_with(|| {
-            line_ends.push((name, Some(0)));
+            line_ends.push((name, Some(LineEnds::default())));
             line_ends.len() - 1
         });
-        let count = &mut line_ends[slot].1;
-        *count = count.filter(|_| ends_row_line(tail)).map(|count| count + 1);
+        let ends = &mut line_ends[slot].1;
+        *ends = ends.and_then(|ends| ends.add(tail));
     }
-    let (name, _) = line_ends
+    line_ends
         .into_iter()
-        .filter_map(|(name, count)| Some((name, count?)))
-        .max_by_key(|(_, count)| *count)?;
-    Some(name)
-}
-
-/// Whether only a command that stands between rows follows on the source line, and no `&` on the next one.
-fn ends_row_line(text: &str) -> bool {
-    let text = skip_row_end_macro_arguments(text).trim_start_matches([' ', '\t']);
-    let next = text.trim_start();
-    let is_separator = next.strip_prefix('\\').is_some_and(|command| {
-        let name_len = command
-            .find(|c: char| !c.is_ascii_alphabetic())
-            .unwrap_or(command.len());
-        row_separator_arguments(&command[..name_len]).is_some()
-    });
-    is_separator || next.is_empty() || (text.starts_with('\n') && !next.starts_with('&'))
+        .filter_map(|(name, ends)| Some((name, ends?)))
+        .max_by_key(|(_, ends)| *ends)
 }
 
 /// The rows of a table body without comments. With [`RowEnd::Break`] a body that has no row break gives `None`.
