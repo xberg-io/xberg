@@ -1705,6 +1705,16 @@ pub(crate) fn page_line_boxes(
     ocr: &[crate::pdf::structure::types::PdfParagraph],
     ocr_scale: (f32, f32),
 ) -> Option<PageLineBoxes> {
+    let boxes = known_line_boxes(native, ocr, ocr_scale);
+    (!boxes.layer.is_empty() && !boxes.ocr.is_empty()).then_some(boxes)
+}
+/// The line boxes as for [`page_line_boxes`], when either side can be empty. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn known_line_boxes(
+    native: &[crate::pdf::hierarchy::SegmentData],
+    ocr: &[crate::pdf::structure::types::PdfParagraph],
+    ocr_scale: (f32, f32),
+) -> PageLineBoxes {
     let mut layer = Vec::new();
     let mut run: Vec<crate::pdf::hierarchy::SegmentData> = Vec::new();
     for segment in native {
@@ -1733,7 +1743,7 @@ pub(crate) fn page_line_boxes(
             ..line
         })
         .collect();
-    (!layer.is_empty() && !ocr.is_empty()).then_some(PageLineBoxes { layer, ocr })
+    PageLineBoxes { layer, ocr }
 }
 /// The readable text layers of a run by one-indexed page, and the line boxes of the pages that
 /// have them. A page in `lines` and not in `boxes` gets its layer first and loses no OCR line. A page in

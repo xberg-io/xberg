@@ -1,6 +1,6 @@
 //! The page text of a read without native glyphs: the read, with the native lines put in by position.
 
-use super::super::document::{LineBox, PageLineBoxes, insert_elements};
+use super::super::document::{LineAt, LineBox, PageLineBoxes, insert_elements, known_line_boxes, line_key};
 use super::super::hidden_layer::{lines_not_read_in_place, missing_native_lines, place_lines};
 use super::MergeGeometrySession;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -38,10 +38,15 @@ pub(super) fn join(
 /// The line boxes of the page as it is shown. The read has them so; the native lines stand on the page
 /// before its `/Rotate` turns it.
 fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -> Option<PageLineBoxes> {
-    let mut boxes = geometry
-        .page_boxes(page.number, page.paragraphs.get(&page.number), page.scale)
-        .ok()
-        .flatten()?;
+    let segments = geometry.native_segments(page.number).ok().flatten()?;
+    let paragraphs = page.paragraphs.get(&page.number).map_or(&[][..], Vec::as_slice);
+    let mut boxes = known_line_boxes(&segments, paragraphs, page.scale?);
+    if boxes.ocr.is_empty() {
+        boxes.ocr = page.documents.get(&page.number).map_or_else(Vec::new, table_tops);
+    }
+    if boxes.layer.is_empty() || boxes.ocr.is_empty() {
+        return None;
+    }
     let doc = &geometry.document.as_ref()?.as_ref()?.doc;
     let index = (page.number as usize).checked_sub(1)?;
     let rotation = doc.get_page_rotation(index).ok()?;
@@ -50,6 +55,35 @@ fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -
         line.bbox = turned(line.bbox, rotation, media_box);
     }
     Some(boxes)
+}
+
+/// The first row of each table, at the top edge of the table: the places of a read that holds tables alone.
+/// A box without height owns no line.
+fn table_tops(document: &InternalDocument) -> Vec<LineAt> {
+    document
+        .tables
+        .iter()
+        .filter_map(|table| {
+            let bbox = table.bounding_box?;
+            let top = bbox.y1 as f32;
+            let edge = LineBox {
+                left: bbox.x0 as f32,
+                top,
+                right: bbox.x1 as f32,
+                bottom: top,
+            };
+            Some(LineAt {
+                key: first_row_key(table)?,
+                bbox: edge,
+            })
+        })
+        .collect()
+}
+
+/// The key of the line that prints the first row of `table`, as a Markdown row or as plain text.
+fn first_row_key(table: &crate::types::Table) -> Option<String> {
+    let markdown = crate::rendering::common::render_table_markdown(&table.cells);
+    markdown.lines().next().map(line_key)
 }
 
 /// The place of `line` after a clockwise turn of its page by `rotation` degrees. The vertical axis points
@@ -80,7 +114,11 @@ fn turned(line: LineBox, rotation: i32, (left, bottom, right, top): (f32, f32, f
 /// Insert each line before the element that holds the read line it precedes, or after that element
 /// when it also holds the read line above.
 fn insert_lines(document: &mut InternalDocument, read: &str, placed: &[(usize, &str)]) {
-    let holders = holders(document, read);
+    let holders = if document.elements.iter().all(|element| element.text.trim().is_empty()) {
+        table_holders(document, read)
+    } else {
+        holders(document, read)
+    };
     // `placed` is in the order of the page, so each line that is in moves the later ones by one. ~keep
     for (inserted, &(before, line)) in placed.iter().enumerate() {
         let element = InternalElement::text(
@@ -102,6 +140,32 @@ fn insert_lines(document: &mut InternalDocument, read: &str, placed: &[(usize, &
         };
         insert_elements(document, at + inserted, vec![element]);
     }
+}
+
+/// The holders of a read of tables alone: the element of a table holds the line of its first row. Without an
+/// element a table would follow every line, so each table gets one.
+fn table_holders(document: &mut InternalDocument, read: &str) -> Vec<Option<usize>> {
+    let is_table = |element: &InternalElement| matches!(element.kind, ElementKind::Table { .. });
+    if !document.elements.iter().any(is_table) {
+        for table_index in 0..document.tables.len() as u32 {
+            document.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0));
+        }
+    }
+    let mut tables = document
+        .elements
+        .iter()
+        .enumerate()
+        .filter_map(|(at, element)| {
+            let ElementKind::Table { table_index } = element.kind else {
+                return None;
+            };
+            Some((at, first_row_key(document.tables.get(table_index as usize)?)?))
+        })
+        .peekable();
+    read.trim_end()
+        .lines()
+        .map(|line| tables.next_if(|(_, key)| *key == line_key(line)).map(|(at, _)| at))
+        .collect()
 }
 
 /// For each line of the read, the index of the element that holds it. The search goes forward, so that
@@ -179,6 +243,36 @@ mod tests {
         );
         let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
         assert_eq!(texts, ["Title", "Subtitle", "table", "total", "End"]);
+    }
+
+    #[test]
+    fn lines_go_between_the_tables_of_a_read_of_tables_alone() {
+        let table = |head: &str| crate::types::Table {
+            cells: vec![vec![head.into(), "South".into()], vec!["1".into(), "137".into()]],
+            ..Default::default()
+        };
+        let with_elements = |elements: &[u32]| {
+            let mut document = InternalDocument::new("ocr");
+            document.tables = vec![table("Year"), table("Month")];
+            for &table_index in elements {
+                document.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0));
+            }
+            document
+        };
+        // The first table is printed as plain text, the second one as Markdown. ~keep
+        let read = "Year South\n1 137\n\n| Month | South |\n| --- | --- |\n| 1 | 137 |";
+        for mut document in [with_elements(&[]), with_elements(&[0, 1])] {
+            insert_lines(&mut document, read, &[(0, "Above"), (3, "Between"), (6, "Below")]);
+            let order: Vec<String> = document
+                .elements
+                .iter()
+                .map(|element| match element.kind {
+                    ElementKind::Table { table_index } => format!("table {table_index}"),
+                    _ => element.text.clone(),
+                })
+                .collect();
+            assert_eq!(order, ["Above", "table 0", "Between", "table 1", "Below"]);
+        }
     }
 
     #[test]

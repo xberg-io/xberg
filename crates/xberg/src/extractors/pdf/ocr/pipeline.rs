@@ -1102,6 +1102,20 @@ struct MixedOcrPageSelection<'a> {
     single_native_type0_page: Option<&'a str>,
 }
 
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+impl MixedOcrPageSelection<'_> {
+    /// Whether the native lines of a page read without its glyphs go back by position. A page kept for its
+    /// native script has its own rule.
+    fn is_joined_by_place(&self, page: u32) -> bool {
+        self.textless.contains(&page) && !self.native_script.contains(&page)
+    }
+
+    fn joined_by_place(&self) -> Vec<u32> {
+        let joined = |page: &u32| self.is_joined_by_place(*page);
+        self.textless.iter().copied().filter(joined).collect()
+    }
+}
+
 #[cfg(all(test, feature = "ocr", feature = "pdf"))]
 // ~keep Test-only compatibility wrapper for the classical OCR regression suite.
 pub(crate) async fn extract_mixed_ocr_native(
@@ -2040,6 +2054,7 @@ impl<'a> MixedOcrContext<'a> {
                 .filter(|_| self.page_count == 1 && idx == 0)
                 .map(std::sync::Arc::from),
             band_kept: self.pages.band_kept.to_vec(),
+            textless: self.pages.joined_by_place(),
             ..Default::default()
         }
     }
@@ -3551,6 +3566,7 @@ impl MixedOcrContext<'_> {
                     .single_native_type0_page
                     .filter(|_| self.page_count == 1 && *page_idx == 0)
                     .map(std::sync::Arc::from),
+                textless: self.pages.joined_by_place(),
                 ..Default::default()
             };
             let points_per_pixel_override = {
@@ -4710,6 +4726,10 @@ impl MixedOcrContext<'_> {
         extraction_result: &mut crate::types::ExtractedDocument,
     ) {
         let page_number = (page_idx + 1) as u32;
+        // The join puts the native lines of such a page back whole. ~keep
+        if self.pages.is_joined_by_place(page_number) {
+            return;
+        }
         let is_tesseract = self.backend.as_ref().is_some_and(|backend| {
             crate::plugins::registry::get_ocr_backend_registry()
                 .read()
@@ -5357,7 +5377,7 @@ impl MixedOcrContext<'_> {
                 let page = boundary.page_number;
                 // A read without native glyphs holds no painted line, whatever words it shares with one:
                 // such a page is always joined, sparse body or margin-only. ~keep
-                let textless = self.pages.textless.contains(&page) && !self.pages.native_script.contains(&page);
+                let textless = self.pages.is_joined_by_place(page);
                 if (self.probing_hidden_layer || textless || self.pages.preserve_native.contains(&page))
                     && let Some(text) = accepted_replacements.get(&page)
                     && (textless
@@ -9103,14 +9123,22 @@ impl<'a> MergeGeometrySession<'a> {
         paragraphs: Option<&Vec<crate::pdf::structure::types::PdfParagraph>>,
         scale: Option<(f32, f32)>,
     ) -> crate::Result<Option<super::document::PageLineBoxes>> {
+        let (Some(scale), Some(paragraphs)) = (
+            scale,
+            paragraphs.filter(|paragraphs| paragraphs.iter().any(|paragraph| !paragraph.lines.is_empty())),
+        ) else {
+            return Ok(None);
+        };
+        let segments = self.native_segments(page_number)?;
+        Ok(segments.and_then(|segments| super::document::page_line_boxes(&segments, paragraphs, scale)))
+    }
+
+    /// The segments of the page's text layer. `None` when they cannot be read, or the run is cancelled.
+    fn native_segments(&mut self, page_number: u32) -> crate::Result<Option<Vec<crate::pdf::hierarchy::SegmentData>>> {
         if self.cancelled() {
             return Ok(None);
         }
-        let (Some(scale), Some(paragraphs), Some(page_index)) = (
-            scale,
-            paragraphs.filter(|paragraphs| paragraphs.iter().any(|paragraph| !paragraph.lines.is_empty())),
-            (page_number as usize).checked_sub(1),
-        ) else {
+        let Some(page_index) = (page_number as usize).checked_sub(1) else {
             return Ok(None);
         };
         #[cfg(feature = "pdf")]
@@ -9128,16 +9156,11 @@ impl<'a> MergeGeometrySession<'a> {
             }
             let artifacts =
                 crate::pdf::native::hierarchy::ArtifactRetention::from_content_filter(config.content_filter.as_ref());
-            let Ok(segments) =
-                crate::pdf::native::hierarchy::extract_segments_from_page(document, page_index, artifacts)
-            else {
-                return Ok(None);
-            };
-            Ok(super::document::page_line_boxes(&segments, paragraphs, scale))
+            Ok(crate::pdf::native::hierarchy::extract_segments_from_page(document, page_index, artifacts).ok())
         }
         #[cfg(not(feature = "pdf"))]
         {
-            let _ = (self.content, paragraphs, scale, page_index);
+            let _ = (self.content, page_index);
             Ok(None)
         }
     }
