@@ -1,0 +1,258 @@
+diff --color -ru -x p a/crates/xberg-node/loader.cjs b/crates/xberg-node/loader.cjs
+--- a/crates/xberg-node/loader.cjs	2026-12-24 23:02:04
++++ b/crates/xberg-node/loader.cjs	2026-12-24 23:02:11
+@@ -19,52 +19,45 @@
+   return key && validationError(`\`${key}\` was removed in 2.0, use \`ocrMode\` instead`);
+ }
+ 
+-// Functions whose first argument is an input (or a list of inputs) and whose second is the config.
+-function rejectRemovedOcrKeys(call) {
++// N-API converts a JS number to i64 before the Rust core sees it.
++function isI64OrUnset(limit) {
++  return limit == null || (Number.isInteger(limit) && limit >= -(2 ** 63) && limit < 2 ** 63);
++}
++
++// Reads `pdfPageLimit` once, so that N-API converts the value that was checked.
++function pinPageLimit(input) {
++  if (input === null || typeof input !== "object") return input;
++  const limit = input.pdfPageLimit;
++  if (!isI64OrUnset(limit)) throw validationError("pdf_page_limit must be an integer in the supported range");
++  return new Proxy(input, {
++    get(target, key) {
++      return key === "pdfPageLimit" ? limit : Reflect.get(target, key);
++    },
++  });
++}
++
++// Functions whose first argument is an input (or a list of inputs, or their JSON) and whose second is the config.
++function guardInputs(name) {
+   return (inputs, config, ...rest) => {
+     const perInput = Array.isArray(inputs) ? inputs : [inputs];
+     const configs = [config, ...perInput.map((input) => input?.config)];
+     const error = configs.map((candidate) => removedOcrKeyError(candidate)).find(Boolean);
+-    return error ? Promise.reject(error) : call(inputs, config, ...rest);
++    if (error) return Promise.reject(error);
++    let checked;
++    try {
++      checked = Array.isArray(inputs) ? inputs.map((input) => pinPageLimit(input)) : pinPageLimit(inputs);
++    } catch (limitError) {
++      return Promise.reject(limitError);
++    }
++    return binding[name](checked, config, ...rest);
+   };
+ }
+ 
+-// N-API converts a JS number to i64 before the Rust extraction config sees it.
+-function extractBatchWithInputOptions(inputs, config) {
+-  const configError = removedOcrKeyError(config);
+-  if (configError) return Promise.reject(configError);
+-  if (!Array.isArray(inputs)) return binding.extractBatchWithInputOptions(inputs, config);
+-
+-  const checked = [];
+-  checked.length = inputs.length;
+-  for (let i = 0; i < checked.length; i++) {
+-    const options = inputs[i];
+-    if (options === null || (typeof options !== "object" && typeof options !== "function")) {
+-      checked[i] = options;
+-      continue;
+-    }
+-    const limit = options.pdfPageLimit;
+-    if (limit != null && (!Number.isInteger(limit) || limit < -(2 ** 63) || limit >= 2 ** 63)) {
+-      return Promise.reject(validationError("pdf_page_limit must be an integer in the supported range"));
+-    }
+-    const inputError = removedOcrKeyError(options.input?.config);
+-    if (inputError) return Promise.reject(inputError);
+-    // Reuse the validated value and let N-API read other fields on demand.
+-    checked[i] = new Proxy(options, {
+-      get(target, key) {
+-        return key === "pdfPageLimit" ? limit : Reflect.get(target, key);
+-      },
+-    });
+-  }
+-  return binding.extractBatchWithInputOptions(checked, config);
+-}
+-
+ module.exports = {
+   ...binding,
+-  extract: rejectRemovedOcrKeys(binding.extract),
+-  extractBatch: rejectRemovedOcrKeys(binding.extractBatch),
+-  extractBatchWithInputOptions,
+-  extractBatchWithInputOptionsJson: rejectRemovedOcrKeys(binding.extractBatchWithInputOptionsJson),
+-  extractWithExternalRedaction: rejectRemovedOcrKeys(binding.extractWithExternalRedaction),
+-  extractWithLayoutPages: rejectRemovedOcrKeys(binding.extractWithLayoutPages),
++  extract: guardInputs("extract"),
++  extractBatch: guardInputs("extractBatch"),
++  extractBatchJson: guardInputs("extractBatchJson"),
++  extractWithExternalRedaction: guardInputs("extractWithExternalRedaction"),
++  extractWithLayoutPages: guardInputs("extractWithLayoutPages"),
+ };
+diff --color -ru -x p a/crates/xberg-node/loader.mjs b/crates/xberg-node/loader.mjs
+--- a/crates/xberg-node/loader.mjs	2026-12-24 23:02:04
++++ b/crates/xberg-node/loader.mjs	2026-12-24 23:02:04
+@@ -3,8 +3,7 @@
+ export * from "./index.mjs";
+ export const extract = binding.extract;
+ export const extractBatch = binding.extractBatch;
+-export const extractBatchWithInputOptions = binding.extractBatchWithInputOptions;
+-export const extractBatchWithInputOptionsJson = binding.extractBatchWithInputOptionsJson;
++export const extractBatchJson = binding.extractBatchJson;
+ export const extractWithExternalRedaction = binding.extractWithExternalRedaction;
+ export const extractWithLayoutPages = binding.extractWithLayoutPages;
+ export default binding;
+diff --color -ru -x p a/crates/xberg-node/tests/pdf-page-limit.test.mjs b/crates/xberg-node/tests/pdf-page-limit.test.mjs
+--- a/crates/xberg-node/tests/pdf-page-limit.test.mjs	2026-12-24 23:02:04
++++ b/crates/xberg-node/tests/pdf-page-limit.test.mjs	2026-12-24 23:02:11
+@@ -4,14 +4,14 @@
+ import test from "node:test";
+ import { fileURLToPath } from "node:url";
+ 
+-import esm, { extractBatchWithInputOptions, extractBatchWithInputOptionsJson } from "@xberg-io/xberg";
++import esm, { extractBatch, extractBatchJson } from "@xberg-io/xberg";
+ 
+ const require = createRequire(import.meta.url);
+ const xberg = require("@xberg-io/xberg");
+ 
+ const fixture = new URL("../../../fixtures/repros/blank-page-coverage/empty-middle.pdf", import.meta.url);
+ 
+-test("extractBatchWithInputOptions applies a PDF page limit and rejects invalid values", async () => {
++test("extractBatch applies a PDF page limit and rejects invalid values", async () => {
+   const input = {
+     kind: xberg.ExtractInputKind.Bytes,
+     bytes: await readFile(fixture),
+@@ -21,12 +21,12 @@
+ 
+   let reads = 0;
+   const options = {
+-    input,
++    ...input,
+     get pdfPageLimit() {
+       return ++reads === 1 ? 2 : 1.9;
+     },
+   };
+-  const output = await xberg.extractBatchWithInputOptions([options], config);
++  const output = await xberg.extractBatch([options], config);
+   assert.equal(reads, 1);
+   assert.deepEqual(output.errors ?? [], []);
+   assert.equal(output.results?.length, 1);
+@@ -38,40 +38,46 @@
+   assert.match(warning.message, /1 through 2/);
+ 
+   const validationError = { name: "Error", code: "GenericFailure", kind: "Validation", errorCode: 1003 };
+-  assert.equal(esm.extractBatchWithInputOptions, extractBatchWithInputOptions);
++  assert.equal(esm.extractBatch, extractBatch);
+   for (const pdfPageLimit of [0, -1, 1.9, Infinity, NaN, 2 ** 63, -(2 ** 64)]) {
+     const expected = { ...validationError, message: /pdf_page_limit/ };
+-    await assert.rejects(xberg.extractBatchWithInputOptions([{ input, pdfPageLimit }], config), expected);
+-    await assert.rejects(extractBatchWithInputOptions([{ input, pdfPageLimit }], config), expected);
++    await assert.rejects(xberg.extractBatch([{ ...input, pdfPageLimit }], config), expected);
++    await assert.rejects(extractBatch([{ ...input, pdfPageLimit }], config), expected);
++    await assert.rejects(xberg.extract({ ...input, pdfPageLimit }, config), expected);
+   }
+ });
+ 
+-test("typed options can retain inherited input and layout getters", async () => {
++test("inputs can retain inherited getters", async () => {
+   const bytes = await readFile(fixture);
+   const options = Object.create({
+-    get input() {
+-      return { kind: xberg.ExtractInputKind.Bytes, bytes, mimeType: "application/pdf" };
++    get kind() {
++      return xberg.ExtractInputKind.Bytes;
+     },
+-    get useLayoutForMarkdown() {
+-      return false;
++    get bytes() {
++      return bytes;
+     },
++    get mimeType() {
++      return "application/pdf";
++    },
+   });
+   options.pdfPageLimit = 2;
+ 
+-  const result = await extractBatchWithInputOptions([options], { ocrMode: { mode: "disabled" }, useCache: false });
++  const result = await extractBatch([options], { ocrMode: { mode: "disabled" }, useCache: false });
+   assert.deepEqual(result.errors ?? [], []);
+   assert.match(result.results[0].content, /First page body/);
+   assert.doesNotMatch(result.results[0].content, /Last page body/);
+ });
+ 
+-test("typed options ignore unrelated getters when no page limit is set", async () => {
++test("inputs ignore unrelated getters when no page limit is set", async () => {
+   const options = {
+-    input: { kind: xberg.ExtractInputKind.Bytes, bytes: Buffer.from("Hello"), mimeType: "text/plain" },
++    kind: xberg.ExtractInputKind.Bytes,
++    bytes: Buffer.from("Hello"),
++    mimeType: "text/plain",
+     get auxiliary() {
+       throw new Error("unexpected access to auxiliary");
+     },
+   };
+-  const result = await extractBatchWithInputOptions([options], { useCache: false });
++  const result = await extractBatch([options], { useCache: false });
+   assert.deepEqual(result.errors ?? [], []);
+   assert.equal(result.results[0].content, "Hello");
+ });
+@@ -90,32 +96,29 @@
+   let reads = 0;
+   Object.defineProperty(options, "pdfPageLimit", { get: () => ++reads });
+   Object.freeze(options);
+-  t.mock.method(require("../index.js"), "extractBatchWithInputOptions", async ([forwarded]) => {
++  t.mock.method(require("../index.js"), "extractBatch", async ([forwarded]) => {
+     assert.equal(forwarded.futureField, "future value");
+     assert.equal(forwarded.pdfPageLimit, 1);
+   });
+-  await extractBatchWithInputOptions([options], {});
++  await extractBatch([options], {});
+   assert.equal(reads, 1);
+ });
+ 
+ test("legacy argument conversion errors are synchronous", () => {
+-  for (const extract of [xberg.extractBatchWithInputOptions, extractBatchWithInputOptions]) {
+-    assert.throws(() => extract([{ input: { kind: "invalid" } }], {}), { code: "InvalidArg" });
++  for (const extract of [xberg.extractBatch, extractBatch]) {
++    assert.throws(() => extract([{ kind: "invalid" }], {}), { code: "InvalidArg" });
+   }
+ });
+ 
+ test("JSON inputs validate the page limit before extraction", async () => {
+   const input = { kind: "uri", uri: fileURLToPath(fixture) };
+   const config = { ocrMode: { mode: "disabled" }, useCache: false };
+-  const withLimit = (pdf_page_limit) => JSON.stringify([{ input, pdf_page_limit }]);
+-  const result = await extractBatchWithInputOptionsJson(withLimit(1), config);
++  const withLimit = (pdf_page_limit) => JSON.stringify([{ ...input, pdf_page_limit }]);
++  const result = await extractBatchJson(withLimit(1), config);
+   assert.deepEqual(result.errors ?? [], []);
+   assert.match(result.results[0].content, /First page body/);
+   assert.doesNotMatch(result.results[0].content, /Last page body/);
+   for (const limit of [0, -1, 1.9, 2 ** 63]) {
+-    await assert.rejects(
+-      xberg.extractBatchWithInputOptionsJson(withLimit(limit), config),
+-      /pdf_page_limit|Invalid batch inputs/,
+-    );
++    await assert.rejects(xberg.extractBatchJson(withLimit(limit), config), /pdf_page_limit|Invalid batch inputs/);
+   }
+ });
+diff --color -ru -x p a/crates/xberg-node/tests/removed-ocr-keys.test.mjs b/crates/xberg-node/tests/removed-ocr-keys.test.mjs
+--- a/crates/xberg-node/tests/removed-ocr-keys.test.mjs	2026-12-24 23:02:04
++++ b/crates/xberg-node/tests/removed-ocr-keys.test.mjs	2026-12-24 23:02:04
+@@ -10,8 +10,6 @@
+ const calls = {
+   extract: (xberg, config, perInput) => xberg.extract({ ...input, config: perInput }, config),
+   extractBatch: (xberg, config, perInput) => xberg.extractBatch([input, { ...input, config: perInput }], config),
+-  extractBatchWithInputOptions: (xberg, config, perInput) =>
+-    xberg.extractBatchWithInputOptions([{ input }, { input: { ...input, config: perInput } }], config),
+   extractWithExternalRedaction: (xberg, config, perInput) =>
+     xberg.extractWithExternalRedaction({ ...input, config: perInput }, config, "[]"),
+   extractWithLayoutPages: (xberg, config, perInput) =>
+@@ -30,8 +28,8 @@
+     });
+   }
+ 
+-  test(`${loader} extractBatchWithInputOptionsJson rejects the OCR keys 2.0 removed`, async () => {
+-    await assert.rejects(xberg.extractBatchWithInputOptionsJson("[]", { disableOcr: true }), /`disableOcr`/);
++  test(`${loader} extractBatchJson rejects the OCR keys 2.0 removed`, async () => {
++    await assert.rejects(xberg.extractBatchJson("[]", { disableOcr: true }), /`disableOcr`/);
+   });
+ 
+   test(`${loader} accepts ocrMode and unset OCR keys`, async () => {

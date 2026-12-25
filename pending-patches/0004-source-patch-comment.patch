@@ -1,0 +1,15 @@
+diff --git a/crates/xberg-tesseract/build_support/source_patch.rs b/crates/xberg-tesseract/build_support/source_patch.rs
+index 7752327..b0a61ae 100644
+--- a/crates/xberg-tesseract/build_support/source_patch.rs
++++ b/crates/xberg-tesseract/build_support/source_patch.rs
+@@ -9,8 +9,8 @@ struct Hunk<'a> {
+     after: String,
+ }
+ 
+-/// Apply `patch` to the tree at `root`. A hunk that is already applied is left alone, because the
+-/// extracted tree is reused between builds. Nothing is written unless every hunk of a file applies.
++/// Apply `patch` to the tree at `root`. A hunk that is already applied is left alone, so applying
++/// twice is safe. Nothing is written unless every hunk applies.
+ pub(crate) fn apply_patch(root: &Path, patch: &str) -> Result<(), String> {
+     let hunks = parse(patch)?;
+     let mut files: Vec<(&str, String)> = Vec::new();

@@ -1,0 +1,184 @@
+diff --git a/crates/xberg-tesseract/build.rs b/crates/xberg-tesseract/build.rs
+index 67e629e..a050f87 100644
+--- a/crates/xberg-tesseract/build.rs
++++ b/crates/xberg-tesseract/build.rs
+@@ -879,6 +879,7 @@ mod build_tesseract {
+             .cpp(true)
+             .std("c++17")
+             .include(tool_argument_path(&tesseract_install_dir.join("include")))
++            .define("XBERG_PATCHED_TESSERACT", None)
+             .flag_if_supported("/EHs")
+             .flag_if_supported("/EHc-")
+             .compile("xberg_shim");
+diff --git a/crates/xberg-tesseract/src/api.rs b/crates/xberg-tesseract/src/api.rs
+index ac1799d..26f52c5 100644
+--- a/crates/xberg-tesseract/src/api.rs
++++ b/crates/xberg-tesseract/src/api.rs
+@@ -314,12 +314,17 @@ impl TesseractAPI {
+     /// the native recognition state, including after an empty or failed recognition. The caller
+     /// holds the handle lock.
+     fn with_lazy_recognition<T>(&self, handle: *mut c_void, get: impl FnOnce() -> Result<T>) -> Result<T> {
+-        if !self.recognized.swap(true, Ordering::SeqCst) {
++        let was_recognized = self.recognized.swap(true, Ordering::SeqCst);
++        if !was_recognized {
+             self.results_epoch.fetch_add(1, Ordering::SeqCst);
+         }
+         let outcome = get();
+-        self.recognized
+-            .store(native_result_has_blocks(handle), Ordering::SeqCst);
++        let has_blocks = native_result_has_blocks(handle);
++        self.recognized.store(has_blocks, Ordering::SeqCst);
++        // The shim discards the results after a C++ exception, which ends their iterators. ~keep
++        if was_recognized && !has_blocks {
++            self.results_epoch.fetch_add(1, Ordering::SeqCst);
++        }
+         outcome
+     }
+ 
+diff --git a/crates/xberg-tesseract/src/shim.cpp b/crates/xberg-tesseract/src/shim.cpp
+index 8751029..59635a7 100644
+--- a/crates/xberg-tesseract/src/shim.cpp
++++ b/crates/xberg-tesseract/src/shim.cpp
+@@ -1,12 +1,38 @@
+ #include <tesseract/capi.h>
+ 
++#ifndef XBERG_PATCHED_TESSERACT
++namespace {
++// An unpatched library can keep the pointer to a page result it has just deleted. Dropping the
++// pointer before the cleanup leaks a result that was still live, but never frees one twice. ~keep
++struct PageResultSlot : tesseract::TessBaseAPI {
++    static void forget(tesseract::TessBaseAPI *api) {
++        api->*(&PageResultSlot::page_res_) = nullptr;
++    }
++};
++} // namespace
++#endif
++
+ extern "C" {
+ 
++int xberg_tess_clear(void *handle);
++
++// A caught exception in recognition or layout analysis leaves the page results half built, and
++// Tesseract's later reads dereference them. ~keep
++static void discard_partial_results(void *handle) {
++#ifndef XBERG_PATCHED_TESSERACT
++    if (handle != nullptr) {
++        PageResultSlot::forget(static_cast<TessBaseAPI *>(handle));
++    }
++#endif
++    xberg_tess_clear(handle);
++}
++
+ int xberg_tess_recognize(void *handle, void *monitor) {
+     try {
+         return TessBaseAPIRecognize(static_cast<TessBaseAPI *>(handle),
+                                     static_cast<ETEXT_DESC *>(monitor));
+     } catch (...) {
++        discard_partial_results(handle);
+         return -1;
+     }
+ }
+@@ -15,6 +39,7 @@ char *xberg_tess_get_hocr_text(void *handle, int page) {
+     try {
+         return TessBaseAPIGetHOCRText(static_cast<TessBaseAPI *>(handle), page);
+     } catch (...) {
++        discard_partial_results(handle);
+         return nullptr;
+     }
+ }
+@@ -23,6 +48,7 @@ char *xberg_tess_get_utf8_text(void *handle) {
+     try {
+         return TessBaseAPIGetUTF8Text(static_cast<TessBaseAPI *>(handle));
+     } catch (...) {
++        discard_partial_results(handle);
+         return nullptr;
+     }
+ }
+@@ -153,6 +179,7 @@ int xberg_TessBaseAPIMeanTextConf(TessBaseAPI *handle) {
+     try {
+         return TessBaseAPIMeanTextConf(handle);
+     } catch (...) {
++        discard_partial_results(handle);
+         return -1;
+     }
+ }
+@@ -161,6 +188,7 @@ int *xberg_TessBaseAPIAllWordConfidences(TessBaseAPI *handle) {
+     try {
+         return TessBaseAPIAllWordConfidences(handle);
+     } catch (...) {
++        discard_partial_results(handle);
+         return nullptr;
+     }
+ }
+@@ -169,6 +197,7 @@ char *xberg_TessBaseAPIGetAltoText(TessBaseAPI *handle, int page) {
+     try {
+         return TessBaseAPIGetAltoText(handle, page);
+     } catch (...) {
++        discard_partial_results(handle);
+         return nullptr;
+     }
+ }
+@@ -177,6 +206,7 @@ char *xberg_TessBaseAPIGetTsvText(TessBaseAPI *handle, int page) {
+     try {
+         return TessBaseAPIGetTsvText(handle, page);
+     } catch (...) {
++        discard_partial_results(handle);
+         return nullptr;
+     }
+ }
+@@ -185,6 +215,7 @@ char *xberg_TessBaseAPIGetBoxText(TessBaseAPI *handle, int page) {
+     try {
+         return TessBaseAPIGetBoxText(handle, page);
+     } catch (...) {
++        discard_partial_results(handle);
+         return nullptr;
+     }
+ }
+@@ -193,6 +224,7 @@ char *xberg_TessBaseAPIGetLSTMBoxText(TessBaseAPI *handle, int page) {
+     try {
+         return TessBaseAPIGetLSTMBoxText(handle, page);
+     } catch (...) {
++        discard_partial_results(handle);
+         return nullptr;
+     }
+ }
+@@ -201,6 +233,7 @@ char *xberg_TessBaseAPIGetWordStrBoxText(TessBaseAPI *handle, int page) {
+     try {
+         return TessBaseAPIGetWordStrBoxText(handle, page);
+     } catch (...) {
++        discard_partial_results(handle);
+         return nullptr;
+     }
+ }
+@@ -209,6 +242,7 @@ char *xberg_TessBaseAPIGetUNLVText(TessBaseAPI *handle) {
+     try {
+         return TessBaseAPIGetUNLVText(handle);
+     } catch (...) {
++        discard_partial_results(handle);
+         return nullptr;
+     }
+ }
+@@ -217,6 +251,7 @@ TessPageIterator *xberg_TessBaseAPIAnalyseLayout(TessBaseAPI *handle) {
+     try {
+         return TessBaseAPIAnalyseLayout(handle);
+     } catch (...) {
++        discard_partial_results(handle);
+         return nullptr;
+     }
+ }
+@@ -285,6 +320,7 @@ int xberg_TessBaseAPIAdaptToWordStr(TessBaseAPI *handle, TessPageSegMode mode,
+     try {
+         return TessBaseAPIAdaptToWordStr(handle, mode, wordstr);
+     } catch (...) {
++        discard_partial_results(handle);
+         return 0;
+     }
+ }
+@@ -303,6 +339,7 @@ int xberg_TessBaseAPIProcessPages(TessBaseAPI *handle, const char *filename,
+     try {
+         return TessBaseAPIProcessPages(handle, filename, retry_config, timeout_millisec, renderer);
+     } catch (...) {
++        discard_partial_results(handle);
+         return 0;
+     }
+ }

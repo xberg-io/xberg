@@ -1,0 +1,95 @@
+diff --git a/crates/xberg-tesseract/src/api.rs b/crates/xberg-tesseract/src/api.rs
+index 5da19b5..6cdaa33 100644
+--- a/crates/xberg-tesseract/src/api.rs
++++ b/crates/xberg-tesseract/src/api.rs
+@@ -313,7 +313,7 @@ impl TesseractAPI {
+     /// created from the result about to be replaced. The post-call probe keeps the flag equal to
+     /// the native recognition state, including after an empty or failed recognition. The caller
+     /// holds the handle lock.
+-    fn with_lazy_recognition<T>(&self, handle: *mut c_void, get: impl FnOnce() -> Result<T>) -> Result<T> {
++    pub(crate) fn with_lazy_recognition<T>(&self, handle: *mut c_void, get: impl FnOnce() -> Result<T>) -> Result<T> {
+         let was_recognized = self.recognized.swap(true, Ordering::SeqCst);
+         if !was_recognized {
+             self.results_epoch.fetch_add(1, Ordering::SeqCst);
+diff --git a/crates/xberg-tesseract/src/result_renderer.rs b/crates/xberg-tesseract/src/result_renderer.rs
+index f302012..8885afd 100644
+--- a/crates/xberg-tesseract/src/result_renderer.rs
++++ b/crates/xberg-tesseract/src/result_renderer.rs
+@@ -125,9 +125,12 @@ impl TessResultRenderer {
+     pub fn add_image(&self, api: &TesseractAPI) -> Result<bool> {
+         let api_handle = api.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
+         let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
+-        // SAFETY: Both guards are held. The call borrows the renderer and requires a live, initialized TessBaseAPI.
+-        // ~keep
+-        Ok(unsafe { TessResultRendererAddImage(*handle, *api_handle) != 0 })
++        // Rendering recognizes on demand, which replaces the page result that iterators read. ~keep
++        api.with_lazy_recognition(*api_handle, || {
++            // SAFETY: Both guards are held. The call borrows the renderer and requires a live, initialized
++            // TessBaseAPI. ~keep
++            Ok(unsafe { TessResultRendererAddImage(*handle, *api_handle) != 0 })
++        })
+     }
+ 
+     /// Ends the document.
+@@ -226,6 +229,10 @@ ffi_extern! {
+     pub fn TessPDFRendererCreate(outputbase: *const c_char, datadir: *const c_char, textonly: c_int) -> *mut c_void;
+     pub fn TessDeleteResultRenderer(renderer: *mut c_void);
+     pub fn TessResultRendererBeginDocument(renderer: *mut c_void, title: *const c_char) -> c_int;
++    #[cfg_attr(
++        all(feature = "build-tesseract", not(target_arch = "wasm32")),
++        link_name = "xberg_TessResultRendererAddImage"
++    )]
+     pub fn TessResultRendererAddImage(renderer: *mut c_void, api: *mut c_void) -> c_int;
+     pub fn TessResultRendererEndDocument(renderer: *mut c_void) -> c_int;
+     pub fn TessResultRendererExtention(renderer: *mut c_void) -> *const c_char;
+diff --git a/crates/xberg-tesseract/src/shim.cpp b/crates/xberg-tesseract/src/shim.cpp
+index 7a39f47..769c42f 100644
+--- a/crates/xberg-tesseract/src/shim.cpp
++++ b/crates/xberg-tesseract/src/shim.cpp
+@@ -352,4 +352,13 @@ int xberg_TessBaseAPIGetTextDirection(TessBaseAPI *handle, int *out_offset, floa
+         return 0;
+     }
+ }
++
++int xberg_TessResultRendererAddImage(TessResultRenderer *renderer, TessBaseAPI *api) {
++    try {
++        return TessResultRendererAddImage(renderer, api);
++    } catch (...) {
++        discard_partial_results(api);
++        return 0;
++    }
++}
+ }
+diff --git a/crates/xberg-tesseract/tests/native_abi_test.rs b/crates/xberg-tesseract/tests/native_abi_test.rs
+index 4ddb953..5d58b35 100644
+--- a/crates/xberg-tesseract/tests/native_abi_test.rs
++++ b/crates/xberg-tesseract/tests/native_abi_test.rs
+@@ -6,7 +6,8 @@
+ #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test binaries print by design; org logging policy exempts tests
+ use std::path::PathBuf;
+ use xberg_tesseract::{
+-    TessOrientation, TessParagraphJustification, TessTextlineOrder, TessWritingDirection, TesseractAPI, TesseractError,
++    TessOrientation, TessParagraphJustification, TessResultRenderer, TessTextlineOrder, TessWritingDirection,
++    TesseractAPI, TesseractError,
+ };
+ 
+ fn tessdata_dir() -> PathBuf {
+@@ -351,3 +352,18 @@ fn iterator_over_a_blank_page_fails_once_a_lazy_getter_recognizes_again() {
+ 
+     assert!(matches!(words.extract_all_words(), Err(TesseractError::StaleIterator)));
+ }
++
++#[test]
++fn adding_an_image_to_a_renderer_ends_iterators_of_the_replaced_result() {
++    let dir = tempfile::tempdir().expect("scratch dir");
++    let base = dir.path().join("out");
++    let api = new_engine();
++    set_image(&api, "test_hello_world.png");
++    let layout = api.analyse_layout().expect("layout iterator");
++    let renderer = TessResultRenderer::new_text_renderer(base.to_str().expect("utf-8 path")).expect("renderer");
++    assert!(renderer.begin_document("page").expect("begin document"));
++
++    assert!(renderer.add_image(&api).expect("add image"));
++
++    assert!(matches!(layout.orientation(), Err(TesseractError::StaleIterator)));
++}

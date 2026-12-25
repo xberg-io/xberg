@@ -1,0 +1,26 @@
+diff --git a/crates/xberg-tesseract/src/api.rs b/crates/xberg-tesseract/src/api.rs
+index 26f52c5..7d491e9 100644
+--- a/crates/xberg-tesseract/src/api.rs
++++ b/crates/xberg-tesseract/src/api.rs
+@@ -468,7 +468,7 @@ impl TesseractAPI {
+             // The held handle lock keeps the engine live and unchanged for the call.
+             let confidences_ptr = unsafe { TessBaseAPIAllWordConfidences(*handle) };
+             if confidences_ptr.is_null() {
+-                return Ok(Vec::new());
++                return Err(TesseractError::OcrError);
+             }
+             let mut confidences = Vec::new();
+             let mut i = 0;
+@@ -2961,6 +2961,12 @@ mod live_engine_tests {
+         LIVE_ENGINES.lock().unwrap().iter().any(|engine| engine.addr == handle)
+     }
+ 
++    #[test]
++    fn should_report_an_error_when_word_confidences_cannot_be_read() {
++        let api = TesseractAPI::new().expect("create engine");
++        assert!(matches!(api.get_word_confidences(), Err(TesseractError::OcrError)));
++    }
++
+     #[test]
+     fn engine_registered_on_create_and_released_on_drop() {
+         let _serial = EXIT_CLEANUP_TESTS

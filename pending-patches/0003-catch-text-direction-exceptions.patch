@@ -1,0 +1,30 @@
+diff --git a/crates/xberg-tesseract/src/api.rs b/crates/xberg-tesseract/src/api.rs
+index 7d491e9..5da19b5 100644
+--- a/crates/xberg-tesseract/src/api.rs
++++ b/crates/xberg-tesseract/src/api.rs
+@@ -2868,6 +2868,7 @@ ffi_extern! {
+     fn TessBaseAPIEnd(handle: *mut c_void);
+     #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIIsValidWord")]
+     fn TessBaseAPIIsValidWord(handle: *mut c_void, word: *const c_char) -> c_int;
++    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetTextDirection")]
+     fn TessBaseAPIGetTextDirection(handle: *mut c_void, out_offset: *mut c_int, out_slope: *mut c_float) -> c_int;
+     pub fn TessDeleteText(text: *mut c_char);
+ 
+diff --git a/crates/xberg-tesseract/src/shim.cpp b/crates/xberg-tesseract/src/shim.cpp
+index b1a9466..b0a2971 100644
+--- a/crates/xberg-tesseract/src/shim.cpp
++++ b/crates/xberg-tesseract/src/shim.cpp
+@@ -336,4 +336,13 @@ int xberg_TessBaseAPIProcessPages(TessBaseAPI *handle, const char *filename,
+         return 0;
+     }
+ }
++
++int xberg_TessBaseAPIGetTextDirection(TessBaseAPI *handle, int *out_offset, float *out_slope) {
++    try {
++        return TessBaseAPIGetTextDirection(handle, out_offset, out_slope);
++    } catch (...) {
++        discard_partial_results(handle);
++        return 0;
++    }
++}
+ }
