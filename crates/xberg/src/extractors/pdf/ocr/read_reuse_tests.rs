@@ -929,6 +929,14 @@ fn nested_oversized_reads() -> Vec<(&'static str, ExtractedDocument)> {
                 ..Default::default()
             },
         ),
+        (
+            "first read formatted_content",
+            ExtractedDocument {
+                content: "tiny".to_string(),
+                ocr_first_read: Some(Box::new(hidden(oversized()))),
+                ..Default::default()
+            },
+        ),
     ]
 }
 
@@ -956,6 +964,18 @@ fn nested_skipped_payload_over_the_limit_is_not_retained() {
             "{what}: the final read has nothing to take and reads fresh"
         );
     }
+}
+
+#[test]
+fn a_page_and_its_first_read_are_sized_together() {
+    let limit = 1 << 20;
+    let read = || hidden("x".repeat(80 << 10));
+    assert!(retained_size(&read(), limit).is_some(), "control: one read fits alone");
+    let both = ExtractedDocument {
+        ocr_first_read: Some(Box::new(read())),
+        ..read()
+    };
+    assert_eq!(retained_size(&both, limit), None, "two such reads do not fit together");
 }
 
 #[test]

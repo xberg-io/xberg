@@ -1459,6 +1459,10 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
         return false;
     }
     annotate_new_line_anchors(&mut new_lines, &matches);
+    #[cfg(auto_rotate)]
+    {
+        primary.ocr_first_read = Some(Box::new(primary.clone()));
+    }
     apply::apply_changes(primary, &primary_lines, &changes, &new_lines);
     true
 }

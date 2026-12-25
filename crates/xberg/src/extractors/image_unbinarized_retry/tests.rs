@@ -2810,3 +2810,28 @@ fn a_line_that_the_text_holds_without_a_mark_does_not_take_the_words_of_a_remove
 fn a_line_does_not_count_the_words_of_a_table_row_as_missing() {
     assert_the_line_prints_once(&[("alpha 12 delta", 10), ("alpha 12", 200)], "alpha 12 deta");
 }
+
+#[test]
+#[cfg(auto_rotate)]
+fn a_merged_read_keeps_the_page_as_the_first_read_left_it() {
+    let first = document(&[("alpha", [10, 10, 70, 40], &[("alpha", [10, 10, 70, 40])])]);
+    let second = document(&[(
+        "alpha bravo",
+        [10, 10, 140, 40],
+        &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],
+    )]);
+    let mut merged = first.clone();
+    assert!(merge(&mut merged, &second));
+    assert_eq!(merged.content.trim(), "alpha bravo");
+    let kept = merged.ocr_first_read.as_deref().expect("the first read is kept");
+    assert_eq!(
+        serde_json::to_string(kept).unwrap(),
+        serde_json::to_string(&first).unwrap()
+    );
+    let mut unchanged = first.clone();
+    assert!(!merge(&mut unchanged, &first));
+    assert!(
+        unchanged.ocr_first_read.is_none(),
+        "a second read that adds nothing keeps no copy"
+    );
+}

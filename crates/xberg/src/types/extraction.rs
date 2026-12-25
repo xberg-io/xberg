@@ -516,6 +516,12 @@ pub struct ExtractedDocument {
     #[allow(dead_code)]
     #[cfg_attr(alef, alef(skip))]
     pub(crate) raw_ocr_source_frame: Option<super::formats::RawOcrSourceFrame>,
+    /// A scanned page as its first read left it, kept beside the page when the unbinarized second read added
+    /// words. The check of a turned page needs it and drops it. A page that never reaches that check keeps it.
+    #[serde(skip)]
+    #[allow(dead_code)]
+    #[cfg_attr(alef, alef(skip))]
+    pub(crate) ocr_first_read: Option<Box<ExtractedDocument>>,
     #[serde(skip)]
     #[cfg_attr(alef, alef(skip))]
     #[cfg_attr(
