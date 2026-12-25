@@ -86,6 +86,7 @@ mod column_edge;
 mod column_join;
 mod hard_ends;
 mod loose_entries;
+mod margin_folios;
 mod numbered_listing;
 mod prose_rows;
 mod script_evidence;
@@ -6844,23 +6845,36 @@ fn build_document_structure_with_native(
     demote_heading_runs(&mut all_page_paragraphs);
     split_colon_semicolon_run_in_lists(&mut all_page_paragraphs);
 
-    if !used_structure_tree {
-        classify_running_margin_regions(
+    let mark_running_lines = |pages: &mut [Vec<PdfParagraph>]| {
+        if !used_structure_tree {
+            classify_running_margin_regions(pages, &page_band_frames, include_headers, include_footers, layout_hints);
+        }
+        if strip_repeating_text {
+            mark_cross_page_repeating_text(pages, &page_band_frames, include_headers, include_footers);
+            mark_cross_page_repeating_short_text(pages);
+        }
+    };
+    // OCR text keeps its page numbers, so it has no number to separate. ~keep
+    let marked_on_split_lines = !ocr_text
+        && margin_folios::split_margin_folios(
             &mut all_page_paragraphs,
             &page_band_frames,
-            include_headers,
-            include_footers,
-            layout_hints,
+            mark_running_lines,
+            |pages| {
+                mark_validated_page_numbers(pages, &page_heights, include_headers, include_footers);
+                for page in pages {
+                    retain_page_furniture_safely(page);
+                    // A header or footer layer that the caller did not ask for is not printed. ~keep
+                    page.retain(|paragraph| match paragraph.layout_class {
+                        Some(LayoutHintClass::PageHeader) => include_headers,
+                        Some(LayoutHintClass::PageFooter) => include_footers,
+                        _ => true,
+                    });
+                }
+            },
         );
-    }
-    if strip_repeating_text {
-        mark_cross_page_repeating_text(
-            &mut all_page_paragraphs,
-            &page_band_frames,
-            include_headers,
-            include_footers,
-        );
-        mark_cross_page_repeating_short_text(&mut all_page_paragraphs);
+    if !marked_on_split_lines {
+        mark_running_lines(&mut all_page_paragraphs);
     }
     if !include_watermarks {
         mark_arxiv_noise(&mut all_page_paragraphs);
