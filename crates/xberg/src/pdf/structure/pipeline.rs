@@ -3419,7 +3419,9 @@ fn blocks_to_paragraphs_with_column_breaks(
             // first, so every paragraph gap of the page lies between the two baselines (#4153). ~keep
             // A page whose gutter is too wide for `page_column_corridor` still has a column break
             // where a left stack runs into a stack on its right (#4499). Its left edge feeds the
-            // same per-column join test as the page corridor. ~keep
+            // same per-column join test as the page corridor. With no corridor to show that the page
+            // is set in two columns, a next column that opens in a capital, such as a name inside a
+            // sentence, takes that test too. ~keep
             let panel_corridor_left = if column_corridor.is_none() && starts_new_line {
                 column_join::panel_corridor_left(&lines, prev, line)
             } else {
@@ -3444,14 +3446,22 @@ fn blocks_to_paragraphs_with_column_breaks(
             // higher than that foot and no wrapped line of the paragraph stopped short. A list
             // of words, set beside another (#4499), a side note and a cell of a diagram do
             // not, and the continuation merge keeps that break. ~keep
-            let open_in_next_column =
-                corridor_sides.is_some_and(|(onto_right, _)| onto_right) && runs_on_in_next_column(prev, line);
+            let open_in_next_column = corridor_sides.is_some_and(|(onto_right, _)| onto_right)
+                && (runs_on_in_next_column(prev, line)
+                    || (panel_corridor_left.is_some() && !super::paragraphs::text_ends_sentence(&prev.text)));
             let corridor_left = column_corridor
                 .map(|(corridor_left, _)| corridor_left)
                 .or(panel_corridor_left);
             let runs_on_across_corridor = open_in_next_column
                 && corridor_left.is_some_and(|corridor_left| {
                     column_join::carries_on_across_corridor(&lines, prev, line, corridor_left)
+                });
+            // A join across the page corridor also passes over the paragraph gaps between the foot of one
+            // column and the top of the next. With no such corridor only lowercase text that goes on from
+            // a wrapped block does: a title or a box label beside other text keeps its gap. ~keep
+            let passes_over_gaps = runs_on_across_corridor
+                && panel_corridor_left.is_none_or(|edge| {
+                    runs_on_in_next_column(prev, line) && column_join::ends_a_wrapped_block(&lines, prev, edge)
                 });
             // The merge also keeps apart a line of lowercase text read back into the left column while
             // the right column runs on under `prev`: it would join that line onto an unfinished
@@ -3479,7 +3489,7 @@ fn blocks_to_paragraphs_with_column_breaks(
                 || starts_section
                 || accent_over_formula
                 || follows_section
-                || (crossed_gap && !runs_on_across_corridor)
+                || (crossed_gap && !passes_over_gaps)
                 || crosses_column_corridor
                 || ends_italic_heading
         };

@@ -79,11 +79,18 @@ pub(super) fn carries_on_across_corridor(
     if !left_column_has_capital {
         return false;
     }
-    let rise = line.upright_baseline() - prev.upright_baseline();
-    if rise < COLUMN_BREAK_MIN_RISE_FONT_SIZES * prev.font_size {
-        return false;
-    }
-    !block_has_short_wrapped_line(lines, prev, corridor_left)
+    starts_above_the_foot_of(prev, line) && wrap_of_block(lines, prev, corridor_left) != BlockWrap::StoppedShort
+}
+
+/// Whether `line` starts far enough above `prev`, the foot of the left column, to be a column break.
+fn starts_above_the_foot_of(prev: &SegmentData, line: &SegmentData) -> bool {
+    line.upright_baseline() - prev.upright_baseline() >= COLUMN_BREAK_MIN_RISE_FONT_SIZES * prev.font_size
+}
+
+/// Whether `prev` ends a block whose wrapped lines all ran out of room against `edge`. A single line gives
+/// no such sign: on a page with no corridor it may be a title or an entry set beside other text. ~keep
+pub(super) fn ends_a_wrapped_block(lines: &[SegmentData], prev: &SegmentData, edge: f32) -> bool {
+    wrap_of_block(lines, prev, edge) == BlockWrap::RanOutOfRoom
 }
 
 /// The right edge of the left panel when `prev` and `line` are consecutive lines of two aligned
@@ -91,13 +98,18 @@ pub(super) fn carries_on_across_corridor(
 /// a title whose short lines leave the gutter wider than the page heuristic accepts.
 ///
 /// A transition from a stack on the left to a stack at `line`'s left edge on the right is a column
-/// break whatever the gutter width. Its edge is the rightmost ink of the left stack, the same edge
-/// the page corridor gives a denser page. ~keep
+/// break whatever the gutter width, when `line` starts above the foot of the left stack by the rise of
+/// [`carries_on_across_corridor`]. A `line` on the row of `prev`, or a few points off it, is the rest of
+/// that row: the text after a script, a cell of a form, a row read across the columns. Its edge is the
+/// rightmost ink of the left stack, the same edge the page corridor gives a denser page. ~keep
 pub(super) fn panel_corridor_left(lines: &[SegmentData], prev: &SegmentData, line: &SegmentData) -> Option<f32> {
     let (_, prev_right) = prev.upright_advance_extent();
     let (line_left, _) = line.upright_advance_extent();
     let min_gutter = super::PARAGRAPH_COLUMN_GUTTER_MIN_PTS;
     if !prev_right.is_finite() || !line_left.is_finite() || line_left - prev_right < min_gutter {
+        return None;
+    }
+    if !starts_above_the_foot_of(prev, line) {
         return None;
     }
     let starts_at_line = |segment: &&SegmentData| {
@@ -160,7 +172,18 @@ pub(super) fn right_column_runs_on_under(
     })
 }
 
-/// Whether a wrapped line of the block that `prev` ends did not run out of room against `edge`.
+/// What the wrapped lines of a block show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BlockWrap {
+    /// The block has one line, so no line of it wraps.
+    OneLine,
+    /// Every wrapped line ran out of room, as running text does.
+    RanOutOfRoom,
+    /// A wrapped line stopped short, as an entry of a list does.
+    StoppedShort,
+}
+
+/// Whether the wrapped lines of the block that `prev` ends ran out of room against `edge`.
 ///
 /// The block is read from the lines of the left column, not from the paragraph the grouper has open:
 /// lines of the other column that lie between two baselines of this one cut that paragraph into pieces.
@@ -169,7 +192,7 @@ pub(super) fn right_column_runs_on_under(
 /// item starts on the line under it. A line under a heading opens with a capital, so a short heading
 /// is not a wrapped line of the paragraph it heads. Each line of the block above `prev` is a wrapped
 /// line. `prev`, the last line, is not tested: it ends the paragraph. ~keep
-fn block_has_short_wrapped_line(lines: &[SegmentData], prev: &SegmentData, edge: f32) -> bool {
+fn wrap_of_block(lines: &[SegmentData], prev: &SegmentData, edge: f32) -> BlockWrap {
     let left = printed_lines(
         lines
             .iter()
@@ -183,19 +206,21 @@ fn block_has_short_wrapped_line(lines: &[SegmentData], prev: &SegmentData, edge:
         (printed.first.upright_baseline() - prev.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
             && shares_extent(printed)
     }) else {
-        return false;
+        return BlockWrap::OneLine;
     };
+    let mut wrap = BlockWrap::OneLine;
     while under > 0 {
         let (above, below) = (&left[under - 1], &left[under]);
         if !shares_extent(above) || !continues_block(above, below, prev) {
-            return false;
+            return wrap;
         }
         if !heading_line_ran_out_of_room(above.last, below.first, edge) {
-            return true;
+            return BlockWrap::StoppedShort;
         }
+        wrap = BlockWrap::RanOutOfRoom;
         under -= 1;
     }
-    false
+    wrap
 }
 
 /// Whether `above` and `below`, two lines of the left column, belong to one block of `prev`'s size: set
