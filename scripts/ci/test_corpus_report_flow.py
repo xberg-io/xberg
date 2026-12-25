@@ -594,6 +594,65 @@ class NoteTests(Base):
         assert "### Changed, with no earlier count: 1 document\n\n- `b1.epub` (7 now)" in text
         assert "1 document has no recorded count, so the word totals leave it out." in text
 
+    def test_should_keep_the_run_of_a_count_that_a_failed_read_hid(self) -> None:
+        self.ok(part([lost("books/b0.epub", 2)]))
+        n = self.group_of()
+        self.ok(part([row("books/b0.epub", kind="fails")]), commit=H2)
+        self.ok(part([], ok=["books/b0.epub"], words_graded=False), commit=H3)
+        at = self.mark()
+        self.ok(part([lost("books/b0.epub", 5)]), commit=H4)
+        (note,) = self.comments(n, at)
+        text = note["input"]["body"]
+        assert f"| | {link(H1)} | {H4[:7]} (17 Dec) |" in text
+        assert between(H1, H4) in text
+
+    def test_should_name_no_run_when_a_document_left_the_group_beside_one_not_read(self) -> None:
+        self.ok(part([lost("books/b0.epub", 2), lost("books/b1.epub", 8), lost("books/b2.epub", 5)]))
+        n = self.group_of()
+        self.ok(part([lost("books/b0.epub", 2)], ok=["books/b2.epub"]), commit=H2)
+        at = self.mark()
+        self.ok(part([lost("books/b0.epub", 6), lost("books/b1.epub", 8)]), commit=H3)
+        (note,) = self.comments(n, at)
+        text = note["input"]["body"]
+        assert f"| | Before | {H3[:7]} (17 Dec) |" in text
+        assert "compare/" not in text
+
+    def test_should_say_neither_more_nor_fewer_when_no_document_has_a_count_from_both_runs(self) -> None:
+        n = self.open_issue({"books/b0.epub": None, "books/b1.epub": None})
+        assert self.note_on(n, [lost("books/b0.epub", 3)], ok=[]) == "\n\n".join(
+            [
+                head(H2, "a change"),
+                f"| | {H2[:7]} (17 Dec) |\n|---|---|\n| Documents that lose words | **2** |\n| Real words lost | **3** |",
+                "1 document has no recorded count, so the word totals leave it out.",
+                "### Changed, with no earlier count: 1 document",
+                "- `b0.epub` (3 now)",
+                (
+                    "No document has a count from both runs, so this comment compares none. "
+                    "The issue text has the full word lists."
+                ),
+            ]
+        )
+
+    def test_should_call_the_words_unknown_when_no_document_that_loses_words_has_a_count(self) -> None:
+        n = self.open_issue({"books/b0.epub": None, "books/b1.epub": None})
+        text = self.note_on(n, [row("books/b0.epub", kind="fails")], ok=[])
+        assert "| Real words lost | **unknown** |" in text
+        assert "compare/" not in text
+
+    def test_should_show_no_zero_totals_for_a_group_whose_documents_all_fail_to_read(self) -> None:
+        self.ok(part([lost("books/b0.epub", 2)]))
+        n = self.group_of()
+        at = self.mark()
+        self.ok(part([row("books/b0.epub", kind="fails")]), commit=H2)
+        self.ok(part([lost("books/b0.epub", 4)]), commit=H3)
+        failed, again = (c["input"]["body"] for c in self.comments(n, at))
+        assert failed.startswith(head(H2, "1 document that it could not read"))
+        assert "Real words lost" not in failed and "compare/" not in failed
+        assert table(("`b0.epub`", "2", "fails to read")) in failed
+        assert f"| | {H3[:7]} (17 Dec) |\n|---|---|\n" in again
+        assert "| Real words lost | **4** |" in again
+        assert "neither column" not in failed + again
+
     def test_should_write_one_heading_for_each_kind_of_change(self) -> None:
         before = [lost(f"books/{name}.epub", count) for name, count in (("w1", 2), ("w2", 7), ("b1", 19), ("g1", 5))]
         before += [lost("books/s1.epub", 2), lost("books/u1.epub", 3)]
@@ -672,7 +731,8 @@ class NoteTests(Base):
         (note,) = self.comments(n, at)
         text = note["input"]["body"]
         assert "### Read again, and words are lost: 1 document\n\n" + table(("`b1.epub`", "times out", "**9**")) in text
-        assert totals(H2, H3, (1, 2), (1, 2)) in text
+        assert totals(H1, H3, (1, 2), (1, 2)).replace(link(H1), "Before") in text
+        assert "compare/" not in text
         assert "### Worse" not in text
 
     def test_should_show_ten_rows_of_a_table_and_count_the_rest(self) -> None:
@@ -725,13 +785,25 @@ class NoteTests(Base):
         group = [lost("books/b0.epub", 2), lost("books/b1.epub", 8)]
         self.ok(part(group))
         n = self.group_of()
-        self.ok(part([row("books/b1.epub", kind="fails")], words_graded=False), commit=H2)
+        self.ok(part([], words_graded=False), commit=H2)
         at = self.mark()
         self.ok(part([lost("books/b0.epub", 5), group[1]]), commit=H3)
         (note,) = self.comments(n, at)
         text = note["input"]["body"]
         assert f"| | {link(H1)} | {H3[:7]} (17 Dec) |" in text
         assert between(H1, H3) in text
+
+    def test_should_name_no_run_after_a_run_that_graded_no_word_could_not_read_a_document(self) -> None:
+        group = [lost("books/b0.epub", 2), lost("books/b1.epub", 8)]
+        self.ok(part(group))
+        n = self.group_of()
+        self.ok(part([row("books/b1.epub", kind="fails")], words_graded=False), commit=H2)
+        at = self.mark()
+        self.ok(part([lost("books/b0.epub", 5), group[1]]), commit=H3)
+        (note,) = self.comments(n, at)
+        text = note["input"]["body"]
+        assert f"| | Before | {H3[:7]} (17 Dec) |" in text
+        assert "compare/" not in text
 
     def test_should_name_no_run_when_the_counts_of_an_issue_come_from_two_runs(self) -> None:
         self.ok(part([lost("books/b0.epub", 2), lost("books/b1.epub", 8)]))

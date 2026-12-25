@@ -2379,7 +2379,9 @@ def verdict_of(
     return verdict
 
 
-def totals_table(columns: list[str], documents: tuple[int, int], words: tuple[int, int], *, compared: bool) -> str:
+def totals_table(
+    columns: list[str], documents: tuple[int, int], words: tuple[int, int | str], *, compared: bool
+) -> str:
     """The documents that lose words and the words lost, before and now; only now when nothing is compared."""
     rows = ["| | " + " | ".join(columns) + " |", "|---" * (len(columns) + 1) + "|"]
     for title, (before, after) in (("Documents that lose words", documents), ("Real words lost", words)):
@@ -2394,16 +2396,39 @@ def held_count(state: Record, path: str) -> int | None:
     return held[0] if held else None
 
 
+def comparison(old: Record, new: Record, *, graded: bool) -> tuple[bool, set[str], set[str], set[str]]:
+    """Whether the comment of a change compares the two runs, and the documents of its totals: those left out of
+    both columns, those that lost words before and those that lose words now.
+
+    The runs compare only when a document has a counted number in them: `graded` says that this run and the issue
+    can hold one. A document that only one of the two runs read would move a total with no word lost or found, so a
+    comparison leaves it out. With no comparison, nothing is left out and there is no earlier column.
+    """
+    was, now = shown_kinds(old), shown_kinds(new)
+    lost_now = {p for p, kind in now.items() if kind == "lost"}
+    if not graded:
+        return False, set(), set(), lost_now
+    excluded = {p for p in was if (was[p] == "lost") != (now.get(p, "lost") == "lost")}
+    lost_was = {p for p, kind in was.items() if kind == "lost"}
+    uncounted = {p for p in lost_now if held_count(new, p) is None} | {
+        p for p in lost_was if held_count(old, p) is None
+    }
+    if not (lost_was | lost_now) - excluded - uncounted:
+        return False, set(), set(), lost_now
+    return True, excluded, lost_was - excluded, lost_now - excluded
+
+
 def counted_at(old: Record, new: Record, mine: list[Record], kept: list[str], commit: str) -> str | None:
     """The run that counted the words of a group that `commit` writes again; none when its counts are from two runs.
 
     A count that the run carries over, for a document that it did not read, is from an earlier run. The earlier name
-    then stays only while the counts that the run did read are the same as before.
+    then stays only while the counts that the run did read are the same as before and no document left the group.
+    A count that a failed read hides is carried over too: a later run can show it again.
     """
-    shown, was = shown_kinds(new), shown_kinds(old)
-    if not any(shown[p] == "lost" and held_count(new, p) is not None for p in kept):
+    was = shown_kinds(old)
+    if not any(new["docs"][p] == "lost" and held_count(new, p) is not None for p in kept):
         return commit
-    same = all(
+    same = was.keys() <= new["docs"].keys() and all(
         was[r["path"]] == "lost" and held_count(old, r["path"]) == r["lost_real"] for r in mine if r["kind"] == "lost"
     )
     return old.get("at") if same else None
@@ -2944,20 +2969,16 @@ class Reporter:
         `touched` are the documents that changed and `read` the ones that this run compared or failed to read. A group
         of the old form has no earlier counts, and a run that graded no word compared none: the comment then has no
         column of the earlier run and says nothing about more or fewer. The run that counted the earlier words (`at`)
-        names that column and the link; when the issue records none, the column says `Before` and there is no link.
+        names that column and the link. When the issue records none, or it still lists a failed read, the column that
+        it shows is not the one of a single run: it says `Before` and there is no link.
         """
         counted = old.get("at")
-        compared = not legacy and self.words_graded
+        compared, excluded, lost_was, lost_now = comparison(old, new, graded=not legacy and self.words_graded)
         commit = self.a.commit
-        low = counted if counted != commit else None
+        low = counted if counted != commit and not old.get("unread") else None
         was, now = shown_kinds(old), shown_kinds(new)
         label = short_labels(sorted(was.keys() | now.keys()))
-
-        # a document that only one of the two runs read would move a total with no word lost or found ~keep
-        excluded = {p for p in was if compared and (was[p] == "lost") != (now.get(p, "lost") == "lost")}
         newly_unread = [p for p in touched if was[p] == "lost" and now.get(p, "lost") != "lost"]
-        lost_now = {p for p, kind in now.items() if kind == "lost"} - excluded
-        lost_was = {p for p, kind in was.items() if kind == "lost"} - excluded if compared else set()
         uncounted = {p for p in lost_now if held_count(new, p) is None} | {
             p for p in lost_was if held_count(old, p) is None
         }
@@ -2970,15 +2991,18 @@ class Reporter:
             words_now - words_was,
             gone=len(gone),
             failed=len(newly_unread),
-            compared=compared and bool(lost_was or lost_now),
+            compared=compared,
             alike=not excluded,
         )
         day = day_month(self.day)
         head = [f"{commit_link(self.a.repo, low) if low else 'Before'}"] if compared else []
         columns = [*head, f"{commit[:7]} ({day})"]
         documents = (len(lost_was), len(lost_now))
-        totals = totals_table(columns, documents, (words_was, words_now), compared=compared)
-        out = [f"**The nightly check of {commit_link(self.a.repo, commit)} ({day}) finds {finding}.**", totals]
+        unknown = not compared and lost_now <= uncounted
+        totals = totals_table(columns, documents, (words_was, "unknown" if unknown else words_now), compared=compared)
+        out = [f"**The nightly check of {commit_link(self.a.repo, commit)} ({day}) finds {finding}.**"]
+        # with nothing compared and no document that loses words, a table would state zeros that no run counted ~keep
+        out += [totals] if compared or lost_now else []
         if compared and counted is None:
             out.append("The earlier counts can come from different runs.")
         if excluded:
@@ -3007,8 +3031,10 @@ class Reporter:
                 end.append(f"{plural(skipped, 'document')} {were} not compared in this run.")
         elif legacy:
             end.append("The earlier counts of this issue were not recorded, so this comment compares none.")
-        else:
+        elif not self.words_graded:
             end.append("This run compared no words.")
+        else:
+            end.append("No document has a count from both runs, so this comment compares none.")
         end.append("The issue text has the full word lists.")
         return "\n\n".join([*out, " ".join(end)])
 
