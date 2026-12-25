@@ -4601,13 +4601,6 @@ class ContentFilterConfig {
   /// of pages is classified as furniture and stripped.  Disable this if brand
   /// names or repeated headings are being incorrectly removed by the heuristic.
   ///
-  /// This flag also gates a same-page rule: a body paragraph is removed when
-  /// its text is also carried by a table detected on the same page (catches
-  /// table content that PDF extraction renders both as a table and as body
-  /// text). The comparison preserves case and never touches headings, list
-  /// items, code blocks, formulas, or captions, so it cannot delete a body
-  /// sentence merely for repeating an earlier heading's words (GH#1623).
-  ///
   /// Note: when a layout-detection model is active, the model may independently
   /// classify page-header / page-footer / footnote regions as furniture on a
   /// per-page basis. To preserve those regions, set `include_headers = true`,
@@ -8834,7 +8827,9 @@ class ExtractionConfig {
   /// text-quality gate decides, using [`OcrConfig::default`]'s thresholds when no block is
   /// present, and an automatic OCR backend must be registered.
   ///
-  /// `Some(false)` suppresses the fallback even when an `ocr` block is present.
+  /// `Some(false)` suppresses the fallback even when an `ocr` block is present. It also stops the
+  /// read of a scanned page whose text layer holds no text, where letters and digits are under a
+  /// tenth of the layer's characters.
   final bool? ocrNearEmptyFallback;
 
   /// Whether [`OcrMode::ScannedPages`] folds the per-page text-quality gate into its
