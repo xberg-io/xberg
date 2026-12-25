@@ -159,7 +159,10 @@ mod tests {
             .map(|entry| entry.as_str().expect("required entries must be strings").to_string())
             .collect();
 
-        let expected: BTreeSet<String> = ["results", "summary"].into_iter().map(String::from).collect();
+        let expected: BTreeSet<String> = ["results", "summary", "total_chars", "truncated"]
+            .into_iter()
+            .map(String::from)
+            .collect();
 
         assert_eq!(required, expected);
     }
