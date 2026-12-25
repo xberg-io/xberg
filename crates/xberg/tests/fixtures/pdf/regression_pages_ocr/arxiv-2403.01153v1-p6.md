@@ -15,7 +15,7 @@ May 2019.
 - [6] Y. Han, Y. Chen, B. Wang, and K. J. R. Liu, "Enabling heterogeneous connectivity in Internet of Things: A time-reversal approach," IEEE Internet Things J., vol. 3, no. 6, pp. 1036–1047, Dec. 2016.
 - [7] Y. Xie, J. Xiong, M. Li, and K. Jamieson, "MD-Track: Leveraging multidimensionality for passive indoor Wi-Fi tracking," in Proc. 25th Annu. Int. Conf. Mobile Comput. Netw., Aug. 2019, pp. 1–16.
 - [8] W. Cui, B. Li, L Zhang, and W. Meng, "Robust mobile location estimation in nlos environment using gmm, imm, and ekf," IEEE Systems Journal, vol. 13, pp. 1–11, 2018.
-- [9] Nuno-Maganda,˜ Marco Aurelio, et al. "On-Device learning of indoor location for WiFi fingerprint approach." Sensors 18.7 (2018): 2202.
+- [9] Nu˜no-Maganda, Marco Aurelio, et al. "On-Device learning of indoor location for WiFi fingerprint approach." Sensors 18.7 (2018): 2202.
 - [10] Wang, Qian, et al. "PLAP: CSI-Based Passive Localization with Amplitude and Phase Information Using CNN and BGRU." Mobile Information Systems 2023 (2023).
 - [11] D. Halperin, W. Hu, A. Sheth, and D. Wetherall, "Tool release: Gathering 802.11n traces with channel state information," ACM SIGCOMM Comput. Commun. Rev., vol. 41, no. 1, p. 53, Jan. 2011.
 - [12] Ma, Yongsen, Gang Zhou, and Shuangquan Wang. "WiFi sensing with channel state information: A survey." ACM Computing Surveys (CSUR) 52.3 (2019): 1-36.
@@ -37,7 +37,7 @@ May 2019.
 - [28] M. Niang, M. Ndong, I. Dioum, I. Diop, M. Mashaly and M. A.
 - A. El Ghany, "Comparison of Random Forest and Extreme Gradient Boosting Fingerprints to Enhance an indoor Wifi Localization System," 2021 International Mobile, Intelligent, and Ubiquitous Computing Conference (MIUCC), Cairo, Egypt, 2021, pp. 143-148, doi: 10.1109/MI-UCC52538.2021.9447676.
 - [29] Wang, Y.; Xiu, C.; Zhang, X.; Yang, D. WiFi Indoor Localization with CSI Fingerprinting-Based Random Forest. Sensors 2018, 18, 2869. https://doi.org/10.3390/s18092869.
-- [30] Wu, Peng, Imbiriba, Tales, LaMountain, Gerald, Vila-Valls,\` Jordi, Closas, Pau, "WiFi Fingerprinting and Tracking using Neural Networks," Proceedings of the 32nd International Technical Meeting of the Satellite Division of The Institute of Navigation (ION GNSS+ 2019), Miami, Florida, September 2019, pp. 2314-2324. https://doi.org/10.33012/2019.16959.
+- [30] Wu, Peng, Imbiriba, Tales, LaMountain, Gerald, Vil\`a-Valls, Jordi, Closas, Pau, "WiFi Fingerprinting and Tracking using Neural Networks," Proceedings of the 32nd International Technical Meeting of the Satellite Division of The Institute of Navigation (ION GNSS+ 2019), Miami, Florida, September 2019, pp. 2314-2324. https://doi.org/10.33012/2019.16959.
 - [31] B. Berruet, O. Baala, A. Caminada and V. Guillet, "DelFin: A Deep Learning Based CSI Fingerprinting Indoor Localization in IoT Context," 2018 International Conference on Indoor Positioning and Indoor Navigation (IPIN), Nantes, France, 2018, pp. 1-8, doi: 10.1109/IPIN.2018.8533777.
 - [32] K. Dembczynski, W. Waegeman, and W. Cheng. On label dependence and loss minimization in multi-label classification. Machine Learning, 2012.
 - [33] M. Schulz, D. Wegemer, and M. Hollick, "Nexmon: The C-based Firmware Patching Framework," 2017. [Online]. Available: https://nexmon.org.

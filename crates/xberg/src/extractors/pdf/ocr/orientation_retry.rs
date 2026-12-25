@@ -1160,8 +1160,8 @@ mod tests {
                 .block_on(missing_model_warns_once_per_document(1));
         }
 
-        /// Runs `child` with the pinned model in its cache; without the model the test is skipped unless
-        /// `XBERG_REQUIRE_MODELS=1`. ~keep
+        /// Runs `child` with the pinned model in its cache. The callers are ignored by default; without
+        /// the model they return early unless `XBERG_REQUIRE_MODELS=1`. ~keep
         fn run_with_the_cached_model(child: &str) -> Option<LocalHub> {
             let Some(model) = std::env::var_os("XBERG_ORIENTATION_TEST_MODEL") else {
                 assert_ne!(
@@ -1183,6 +1183,7 @@ mod tests {
         /// The pinned model is already in the cache, as on a machine that ran an explicit rotation
         /// before. The retry finds it ready and sends the hub no request. ~keep
         #[test]
+        #[ignore = "needs the orientation model"]
         fn a_cached_model_is_ready_with_no_hub_request() {
             let Some(hub) = run_with_the_cached_model("a_cached_model_is_ready_with_no_hub_request_child") else {
                 return;
@@ -1213,6 +1214,7 @@ mod tests {
 
         #[cfg(all(feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
         #[test]
+        #[ignore = "needs the orientation model"]
         fn only_a_turned_page_is_recognized_a_second_time() {
             run_with_the_cached_model("only_a_turned_page_is_recognized_a_second_time_child");
         }

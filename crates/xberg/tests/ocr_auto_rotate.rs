@@ -8,7 +8,8 @@
 //!
 //! Set `XBERG_ORIENTATION_TEST_MODEL` to the pinned PP-LCNet ONNX artifact
 //! and enable `bundle-tessdata-eng` to run the isolated PDF cases locally.
-//! CI requires the model with `XBERG_REQUIRE_MODELS=1`.
+//! The tests that need it are ignored by default; CI runs them with `--include-ignored`
+//! and requires the model with `XBERG_REQUIRE_MODELS=1`.
 #![cfg(all(feature = "ocr", any(feature = "auto-rotate", feature = "pdf")))]
 
 #[cfg(feature = "auto-rotate")]
@@ -86,7 +87,7 @@ fn in_orientation_test_process(case: &str, warm: bool) -> bool {
 
     // A fresh process isolates both environment variables and the process-global detector. ~keep
     let output = Command::new(env::current_exe().expect("test executable"))
-        .args(["--exact", case, "--nocapture"])
+        .args(["--exact", case, "--include-ignored", "--nocapture"])
         .env(CHILD_CASE, case)
         .env("HF_HOME", root.path())
         .env("HF_HUB_CACHE", &hub)
@@ -144,6 +145,7 @@ fn assert_read_as_noise(content: &str) {
 
 #[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
 #[test]
+#[ignore = "needs the orientation model"]
 fn implicit_pdf_ocr_recovers_a_low_confidence_rotated_page() {
     if !in_orientation_test_process("implicit_pdf_ocr_recovers_a_low_confidence_rotated_page", true) {
         return;
@@ -198,6 +200,7 @@ fn implicit_pdf_ocr_recovers_a_low_confidence_rotated_page() {
 
 #[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
 #[test]
+#[ignore = "needs the orientation model"]
 fn implicit_pdf_ocr_keeps_its_original_warning_when_no_orientation_model_is_available() {
     if !in_orientation_test_process(
         "implicit_pdf_ocr_keeps_its_original_warning_when_no_orientation_model_is_available",
@@ -238,6 +241,7 @@ fn implicit_pdf_ocr_keeps_its_original_warning_when_no_orientation_model_is_avai
 
 #[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
 #[test]
+#[ignore = "needs the orientation model"]
 fn implicit_upright_pdf_ocr_preserves_text_confidence_and_geometry() {
     if !in_orientation_test_process("implicit_upright_pdf_ocr_preserves_text_confidence_and_geometry", true) {
         return;
@@ -328,6 +332,7 @@ fn scan_270_text(ocr: Option<xberg::OcrConfig>) -> String {
 /// the orientation model can recover this scan. ~keep
 #[cfg(all(feature = "pdf", feature = "auto-rotate-tract", not(feature = "quality")))]
 #[test]
+#[ignore = "needs the orientation model"]
 fn implicit_pdf_ocr_recovers_the_empty_270_degree_scan() {
     if !in_orientation_test_process("implicit_pdf_ocr_recovers_the_empty_270_degree_scan", true) {
         return;
@@ -356,6 +361,7 @@ fn implicit_pdf_ocr_recovers_the_empty_270_degree_scan() {
 /// the orientation model can recover this scan. ~keep
 #[cfg(all(feature = "pdf", feature = "auto-rotate-tract", not(feature = "quality")))]
 #[test]
+#[ignore = "needs the orientation model"]
 fn implicit_pdf_ocr_keeps_the_270_degree_scan_empty_without_a_cached_model() {
     if !in_orientation_test_process(
         "implicit_pdf_ocr_keeps_the_270_degree_scan_empty_without_a_cached_model",
@@ -371,6 +377,7 @@ fn implicit_pdf_ocr_keeps_the_270_degree_scan_empty_without_a_cached_model() {
 /// comes from the second read alone. ~keep
 #[cfg(all(feature = "pdf", feature = "auto-rotate-tract", feature = "quality"))]
 #[test]
+#[ignore = "needs the orientation model"]
 fn implicit_pdf_ocr_reads_the_270_degree_scan_a_second_time_without_a_cached_model() {
     if !in_orientation_test_process(
         "implicit_pdf_ocr_reads_the_270_degree_scan_a_second_time_without_a_cached_model",
@@ -393,6 +400,7 @@ fn implicit_pdf_ocr_reads_the_270_degree_scan_a_second_time_without_a_cached_mod
 /// `auto_rotate: true` reads the same sentence. ~keep
 #[cfg(all(feature = "pdf", feature = "auto-rotate-tract", feature = "quality"))]
 #[test]
+#[ignore = "needs the orientation model"]
 fn implicit_pdf_ocr_keeps_the_270_degree_scan_whole_with_a_cached_model() {
     if !in_orientation_test_process(
         "implicit_pdf_ocr_keeps_the_270_degree_scan_whole_with_a_cached_model",
@@ -420,6 +428,7 @@ fn implicit_pdf_ocr_keeps_the_270_degree_scan_whole_with_a_cached_model() {
 /// the text reads upright, so no row comes out right to left and no block bottom to top.
 #[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
 #[test]
+#[ignore = "needs the orientation model"]
 fn implicit_pdf_ocr_reads_the_upside_down_lease_whole_and_in_order() {
     const LEASE: &str = "pdf/evalmatch/scanned_lease_rotated_180.pdf";
     const LEASE_LINES: [&str; 8] = [
@@ -480,6 +489,7 @@ fn implicit_pdf_ocr_reads_the_upside_down_lease_whole_and_in_order() {
 
 #[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
 #[test]
+#[ignore = "needs the orientation model"]
 fn implicit_pdf_ocr_recovers_the_complete_rotated_table() {
     if !in_orientation_test_process("implicit_pdf_ocr_recovers_the_complete_rotated_table", true) {
         return;
@@ -605,6 +615,7 @@ fn forced_layout_ocr_recovers_the_complete_rotated_financial_table() {
     any(feature = "auto-rotate", feature = "auto-rotate-tract")
 ))]
 #[test]
+#[ignore = "needs the orientation model"]
 fn implicit_detached_pdf_ocr_scales_recovered_table_to_page() {
     if !in_orientation_test_process("implicit_detached_pdf_ocr_scales_recovered_table_to_page", true) {
         return;

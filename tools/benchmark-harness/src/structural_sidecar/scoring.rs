@@ -496,7 +496,8 @@ fn grits_con(pred: &TableNode, gt: &TableNode) -> f64 {
 
 /// D6 — table cell-content F1 (GriTS-Con). Mirrors [`score_tables`]'s table
 /// matching but scores each matched pair on content recovery ([`grits_con`])
-/// rather than grid topology. Report-only; not folded into SF1 (see Phase 2).
+/// rather than grid topology. Folded into SF1 at `WEIGHT_TABLE_CONTENT` when
+/// either document has a table.
 fn score_tables_content(pred: &StructuralSidecar, gt: &StructuralSidecar) -> Dim {
     let pt = tables(pred);
     let gt_tables = tables(gt);

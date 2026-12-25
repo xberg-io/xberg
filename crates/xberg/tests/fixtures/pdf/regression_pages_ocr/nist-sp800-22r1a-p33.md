@@ -40,7 +40,9 @@ For the example in this section,
 
 ( *obs* ) / 2
 
-- (5) Compute *P* − *value* = *e*<sup>−χ2</sup> . Since there are 3 classes in the example, the *P-value* for the
+- (5) Compute *P* − *value* = *e*<sup>−χ2</sup>
+
+. Since there are 3 classes in the example, the *P-value* for the
 
 ⎛ χ<sup>2</sup>(*obs* ) ⎞ example is equal to *igamc* ⎜1, ⎟ . ⎜ ⎝ 2 ⎠
 

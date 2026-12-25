@@ -30,4 +30,4 @@ Ans. $\frac{dy}{dt}=2bt+4ct^{3};\frac{d^{2}y}{dt^{2}}=2b+12ct^{2}.$
 
 - t = 0 . 01 second.
 
-- (3) If $x=at-\frac{1}{2}gt^{2}$; find x˙ and x¨.
+- (3) If $x=at-\frac{1}{2}gt^{2}$; find x˙ and ¨x.

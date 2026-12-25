@@ -2,9 +2,8 @@ Chapter 2 | Descriptive Statistics 91
 
 4. The students in Ms. Ramirez's math class have birthdays in each of the four seasons. **Table 2.37** shows the four seasons, the number of students who have birthdays in each season, and the percentage (%) of students in each group. Construct a bar graph showing the number of students.
 
-|  |  |  |
-| --- | --- | --- |
 | Seasons | Number of students | Proportion of population |
+| --- | --- | --- |
 | Spring | 8 | 24% |
 | Summer | 9 | 26% |
 | Autumn | 11 | 32% |

@@ -4,8 +4,9 @@ Chapter 8 | Confidence Intervals 363
 
 The FEC has reported financial information for 556 Leadership PACs that operating during the 2011–2012 election cycle. The following table shows the total receipts during this cycle for a random selection of 30 Leadership PACs.
 
-| $46,500.00 | $0 | $40,966.50 | $105,887.20 | $5,175.00 |
+|  |  |  |  |  |
 | --- | --- | --- | --- | --- |
+| $46,500.00 | $0 | $40,966.50 | $105,887.20 | $5,175.00 |
 | $29,050.00 | $19,500.00 | $181,557.20 $31,500.00 |  | $149,970.80 |
 | $2,555,363.20 $12,025.00 |  | $409,000.00 $60,521.70 |  | $18,000.00 |
 | $61,810.20 | $76,530.80 | $119,459.20 $0 |  | $63,520.00 |
@@ -28,18 +29,24 @@ Use this sample data to construct a 90% confidence interval for the mean age of 
 
 109. Unoccupied seats on flights cause airlines to lose revenue. Suppose a large airline wants to estimate its mean number of unoccupied seats per flight over the past year. To accomplish this, the records of 225 flights are randomly selected and the number of unoccupied seats is noted for each of the sampled flights. The sample mean is 11.6 seats and the sample standard deviation is 4.1 seats. -
 
-a. i. *x* = __________
+<!-- end list -->
+
+- a. i. *x* = __________
 
 - ii. *s*<sub>*x*</sub> = __________
+
 - iii. *n* = __________
-- iv. *n*-1 = __________ -
 
-b. Define the random variables *X* and *X* in words.
+- iv. *n*-1 = __________
+  
+  \-
 
-c. Which distribution should you use for this problem? Explain your choice.
+- b. Define the random variables *X* and *X* in words.
 
-d. Construct a 92% confidence interval for the population mean number of unoccupied seats per flight.
+- c. Which distribution should you use for this problem? Explain your choice.
 
-i. State the confidence interval.
+- d. Construct a 92% confidence interval for the population mean number of unoccupied seats per flight.
+
+- i. State the confidence interval.
 
 - ii. Sketch the graph.

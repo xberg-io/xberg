@@ -2,7 +2,7 @@
 
 **AND CHARTS FOR COMPRESSIBLE FLOW**
 
-# ENERGYRELATIONS
+# ENERGY RELATIONS
 
 The law of conservation of energy gives *dq=du_dw* (first law of thermodynamics)_
 
@@ -20,21 +20,23 @@ The
 
 **ENTROPY**
 
-The entropy is defined by (21) (10a) It follows that (lOb) *ds [&#95;du+dw'_ iZdu+pdv'_ dT. [Sp\* , =\\. _ *./,,,=\* &#95;- -),,=c.-&#95;--i.-&#95;a_,) *av* (22a) *dT.* _ *dr" ds=C,* --T-+ _ --ffspecific heats at constant pressure and constant volume are defined by *dT R dp* **_/bq_** "_ *[bh'_*
+The entropy is defined by (21) (10a) It follows that (lOb)
+
+*ds [&#95;du+dw'_ iZdu+pdv'_ dT. [Sp\* , =\\. _ *./,,,=\* &#95;- -),,=c.-&#95;--i.-&#95;a_,) *av* (22a) *dT.* _ *dr" ds=C,* --T-+ _ --ffspecific heats at constant pressure and constant volume are defined by
+
+*dT R dp* **_/bq_** "_ *[bh'_*
 
 =c°&#95;-- --;
 
 *c* &#95;&#95;k_r] *=k_),* (11) [therm peril (221)) _ *dT o dp*
 
-It can be shown that ----c_
-
-**?--cp**
-
-*dp*7-. *( pY 5u*
+It can be shown that ----c_ **?--cp** *dp*7-. *( pY 5u*
 
 ## &#95;T\\&#95;/.
 
-*T c_c,=[(&#95;)r+p] &#95;(Op,_* (13a) *s--s,----c,* In &#95;/,&#95;, *R* In --Pp, \\bv/r *c_--co=R* [therm peril (13b) ----c_ In *T--Rln* -p [peg] (23a) *Ir p_* The ratio of specific heats is defined as =C, In *P--c_.ln* --P
+*T c_c,=[(&#95;)r+p] &#95;(Op,_* (13a)
+
+*s--s,----c,* In &#95;/,&#95;, *R* In --Pp, \\bv/r *c_--co=R* [therm peril (13b) ----c_ In *T--Rln* -p [peg] (23a) *Ir p_* The ratio of specific heats is defined as =C, In *P--c_.ln* --P
 
 *Pr.*
 
@@ -64,7 +66,9 @@ ONE-DIMENSIONAL FLOW
 
 The enthalpy of a gas is defined by
 
-**The basic equations for the continuous flow of an** inviscid *h-uWpv* (18) **non-heat-conducting gas along a** streamline **are as follows:**
+**The basic equations for the continuous flow of an** inviscid *h-uWpv* (18)
+
+**non-heat-conducting gas along a** streamline **are as follows:**
 
 It follows that
 

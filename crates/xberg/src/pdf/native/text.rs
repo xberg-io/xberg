@@ -3,7 +3,7 @@
 use super::NativeDocument;
 use super::span_geometry::{
     has_same_rotation, is_beside_cjk, is_horizontal_ltr, is_ltr_writing_mode, is_script_of, is_unrotated,
-    script_pair_horizontally_near, upright_advance_extent, upright_cross_extent,
+    script_pair_horizontally_near, upright_advance_extent, upright_cross_extent, upright_origin,
 };
 use crate::core::config::{ExtractionConfig, PageConfig};
 use crate::pdf::error::{PdfError, Result};
@@ -666,10 +666,9 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
     false
 }
 
-/// Whether more of the page's characters are turned than level. The rebuild orders strings by their
-/// page x and y, which is not the reading order of a turned string, so on such a page it mixes the
-/// labels into each other (#5117). The disorder count reads level strings only and says nothing
-/// about the turned ones. ~keep
+/// Whether more of the page's characters are turned than level. The disorder count reads level
+/// strings only and says nothing about the turned ones, so such a page keeps the order it was
+/// extracted in (#5117). ~keep
 fn is_mostly_turned(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
     let (mut level, mut turned) = (0, 0);
     for span in spans {
@@ -774,14 +773,15 @@ fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpa
 }
 
 /// The rebuild with the kind of the page given: `between_words` puts a space at each seam that no
-/// exception holds; without it every seam is judged by its gap.
+/// exception holds; without it every seam is judged by its gap. Page x and y are not the reading
+/// order of a turned string, so those follow the level lines: see `append_turned_lines`.
 fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bool) -> String {
     if spans.is_empty() {
         return String::new();
     }
 
     let notes = numeric_notes(spans);
-    let mut sorted: Vec<&xberg_native_pdf::layout::TextSpan> = spans.iter().collect();
+    let (mut sorted, turned): (Vec<&TextSpan>, Vec<&TextSpan>) = spans.iter().partition(|span| is_unrotated(span));
     xberg_native_pdf::layout::column_tail::sort_by_exact_y_reading_order(
         &mut sorted,
         |span| span.reading_order_y(),
@@ -836,7 +836,44 @@ fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bo
             previous = Some(*span);
         }
     }
+    append_turned_lines(&mut result, turned, between_words);
     result
+}
+
+/// Writes the turned strings of a rebuilt page. Strings share a line only when they have one
+/// rotation and one baseline in their own frame, and stand within one font size of each other
+/// along it, so two labels that are apart never run together.
+fn append_turned_lines(result: &mut String, mut turned: Vec<&TextSpan>, between_words: bool) {
+    turned.sort_by(|a, b| {
+        let by_rotation = a.rotation_degrees.total_cmp(&b.rotation_degrees);
+        by_rotation.then_with(|| upright_origin(b).1.total_cmp(&upright_origin(a).1))
+    });
+    let same_baseline = |a: &&TextSpan, b: &&TextSpan| {
+        has_same_rotation(a, b) && (upright_origin(a).1 - upright_origin(b).1).abs() <= COALESCE_THRESHOLD
+    };
+    for line in turned.chunk_by_mut(same_baseline) {
+        line.sort_by(|a, b| upright_origin(a).0.total_cmp(&upright_origin(b).0));
+        let mut previous: Option<&TextSpan> = None;
+        for &span in line.iter() {
+            let font_size = previous.map_or(span.font_size, |prev| prev.font_size.max(span.font_size));
+            let neighbour = previous
+                .map(|prev| (prev, upright_advance_extent(span).0 - upright_advance_extent(prev).1))
+                .filter(|(_, gap)| gap.abs() <= font_size);
+            if let Some((prev, gap)) = neighbour {
+                let seam = Seam {
+                    gap,
+                    line_space_threshold: font_size * 0.5,
+                    script_boundary: false,
+                    between_words,
+                };
+                push_rebuild_seam(result, prev, span, &seam);
+            } else if !result.is_empty() {
+                result.push('\n');
+            }
+            result.push_str(&span.text);
+            previous = Some(span);
+        }
+    }
 }
 
 /// What one seam of the fragmented rebuild needs beside its two spans.
@@ -5404,6 +5441,24 @@ mod tests {
 
         spans.push(label("A"));
         assert!(!is_fragmented_span_list(&spans));
+    }
+
+    #[test]
+    fn fragmented_rebuild_keeps_turned_labels_out_of_the_level_lines() {
+        let turned = |text: &str, x: f32, y: f32| {
+            let mut span = span_with_width(text, x, y, 10.0, 10.0, 10.0);
+            span.rotation_degrees = 90.0;
+            span
+        };
+        let spans = vec![
+            turned("6", 300.0, 500.0),
+            span_with_width("Main", 100.0, 500.0, 40.0, 10.0, 10.0),
+            turned("U25", 300.0, 600.0),
+            span_with_width("text", 345.0, 500.0, 40.0, 10.0, 10.0),
+            turned("U4", 300.0, 490.0),
+            turned("C28", 320.0, 500.0),
+        ];
+        assert_eq!(rebuild_text_from_fragmented_spans(&spans), "Main text\nU46\nU25\nC28");
     }
 
     #[test]

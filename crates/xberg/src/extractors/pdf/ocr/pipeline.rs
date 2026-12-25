@@ -4671,7 +4671,7 @@ impl MixedOcrContext<'_> {
         }
     }
 
-    /// Apply the Latin-row, minority-Khmer and English-recovery passes to one direct read.
+    /// Apply the Latin-row, text-layer and minority-Khmer recovery passes to one direct read.
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     fn recover_language_evidence(
         &mut self,
@@ -4702,42 +4702,64 @@ impl MixedOcrContext<'_> {
                 &self.ocr_output_thresholds,
             );
         }
-        if correction_degrees == 0
-            && !self.config.requests_scanned_pages()
+        if correction_degrees != 0
+            || self.alternative_raster_pages.contains(&page_number)
+            || !super::document::native_preservation_is_automatic(self.config, page_number)
+            || super::document::resolved_ocr_correction_degrees(&extraction_result.metadata)
+                .is_some_and(|angle| angle != 0)
+            || !is_tesseract
+        {
+            return;
+        }
+        let limits = super::native_word_coverage::InkProofLimits {
+            thresholds: &self.ocr_output_thresholds,
+            max_working_bytes: super::hidden_layer::preview_byte_limit(self.config),
+            cancelled: &|| {
+                self.config
+                    .cancel_token
+                    .as_ref()
+                    .is_some_and(|token| token.is_cancelled())
+            },
+        };
+        // Planned on the read as OCR returned it, before the layer's words are taken. ~keep
+        let khmer = if !self.config.requests_scanned_pages()
             && self
                 .config
                 .pdf_options
                 .as_ref()
                 .is_none_or(|pdf| !pdf.has_nonzero_raw_margins())
             && !self.khmer_supplements.contains_key(&page_number)
-            && !self.alternative_raster_pages.contains(&page_number)
-            && super::document::native_preservation_is_automatic(self.config, page_number)
-            && super::document::resolved_ocr_correction_degrees(&extraction_result.metadata)
-                .is_none_or(|angle| angle == 0)
-            && is_tesseract
             && super::layer_token_recovery::is_english_read(extraction_result)
         {
-            let limits = super::native_word_coverage::InkProofLimits {
-                thresholds: &self.ocr_output_thresholds,
-                max_working_bytes: super::hidden_layer::preview_byte_limit(self.config),
-                cancelled: &|| {
-                    self.config
-                        .cancel_token
-                        .as_ref()
-                        .is_some_and(|token| token.is_cancelled())
-                },
-            };
-            if let Some((additions, leading)) =
-                super::layer_token_recovery::plan_minority_khmer(&self.render_doc, page_idx, extraction_result, &limits)
-                && let Some(rows) = super::layer_token_recovery::apply_minority_khmer(
-                    extraction_result,
-                    &additions,
-                    leading,
-                    limits.cancelled,
-                )
-            {
-                self.leading_khmer_rows.insert(page_number, rows);
-            }
+            super::layer_token_recovery::plan_minority_khmer(&self.render_doc, page_idx, extraction_result, &limits)
+        } else {
+            None
+        };
+        // A hidden-layer probe compares the layer with what OCR alone reads. ~keep
+        if !self.probing_hidden_layer
+            && !self.native_words_covered_pages.contains(&page_number)
+            && !self.native_ink_owned_pages.contains(&page_number)
+        {
+            super::layer_token_recovery::recover_page(
+                &self.render_doc,
+                page_idx,
+                extraction_result,
+                self.page_layers
+                    .as_ref()
+                    .and_then(|layers| layers.get(&page_number))
+                    .map(String::as_str),
+                super::native_word_coverage::InkProofLimits { ..limits },
+            );
+        }
+        if let Some((additions, leading)) = khmer
+            && let Some(rows) = super::layer_token_recovery::apply_minority_khmer(
+                extraction_result,
+                &additions,
+                leading,
+                limits.cancelled,
+            )
+        {
+            self.leading_khmer_rows.insert(page_number, rows);
         }
     }
 
