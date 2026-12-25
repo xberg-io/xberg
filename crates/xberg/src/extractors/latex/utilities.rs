@@ -764,10 +764,10 @@ fn push_to_cell(row: &mut [String], text: &str) {
 
 /// Adds a space or a line break to the last cell, unless it ends in one.
 fn push_space_to_cell(row: &mut [String], is_line_break: bool) {
-    if let Some(cell) = row.last_mut() {
-        if !cell.ends_with([' ', '\n']) {
-            cell.push(if is_line_break { '\n' } else { ' ' });
-        }
+    if let Some(cell) = row.last_mut()
+        && !cell.ends_with([' ', '\n'])
+    {
+        cell.push(if is_line_break { '\n' } else { ' ' });
     }
 }
 
