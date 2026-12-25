@@ -70,7 +70,7 @@ mod tests {
     }
 
     /// A page of 1000 by 500 pixels with a line in the table, a line on each side of it, a line whose last
-    /// word alone is in the table, and a line with no box.
+    /// word alone is in the table, a line with a box for its first word only, and a line with no box.
     fn result() -> OcrExtractionResult {
         let hocr = [
             r#"<div class="ocr_page" title="bbox 0 0 1000 500; ppageno 0">"#.to_string(),
@@ -80,6 +80,7 @@ mod tests {
             line(&[("Above", [10, 0, 90, 6])]),
             line(&[("Left", [0, 40, 6, 60])]),
             line(&[("Right", [210, 40, 290, 60])]),
+            line(&[("Beside", [210, 64, 290, 84]), ("boxless", [0, 0, 0, 0])]),
             line(&[("Unplaced", [0, 0, 0, 0])]),
             "</div>".to_string(),
         ]
@@ -112,9 +113,17 @@ mod tests {
     fn each_line_and_each_stray_word_is_sorted_by_its_own_centre() {
         let expected = OcrTableRead {
             inside: vec!["Ada 38".to_string()],
-            outside: ["Posted", "Margin note", "Above", "Left", "Right", "Unplaced"]
-                .map(String::from)
-                .to_vec(),
+            outside: [
+                "Posted",
+                "Margin note",
+                "Above",
+                "Left",
+                "Right",
+                "Beside boxless",
+                "Unplaced",
+            ]
+            .map(String::from)
+            .to_vec(),
             strays: vec!["note".to_string()],
         };
         assert_eq!(of(&result()), [None, Some(expected)]);
@@ -135,6 +144,11 @@ mod tests {
             result.metadata.remove(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY);
         });
         assert_eq!(no_size, []);
+        let empty_size = without(|result| {
+            let key = OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.to_string();
+            result.metadata.insert(key, 0.into());
+        });
+        assert_eq!(empty_size, []);
         let filtered = without(|result| {
             let key = DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY.to_string();
             result.metadata.insert(key, 1.into());

@@ -178,6 +178,14 @@ fn a_line_that_reads_across_two_whole_rows_leaves() {
 }
 
 #[test]
+fn a_line_that_holds_only_the_start_of_the_second_row_stays() {
+    let rows: &[&[&str]] = &[&["Ada", "38"], &["Ben", "40"], &["Cleo", "42"]];
+    let printed = table(rows, &["Ada 38 Ben", "40", "Cleo 42"], &[NOTE]);
+    let page = vec![block(&["Ada 38 Ben", "Cleo 42", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), format!("Ada 38 Ben {NOTE}"));
+}
+
+#[test]
 fn a_line_across_two_rows_that_is_printed_twice_leaves_once() {
     // The words stand twice in the table, but only the first two rows hold the line.
     let rows: &[&[&str]] = &[
@@ -234,6 +242,7 @@ fn a_line_with_a_sign_that_the_table_dropped_stays() {
         ("Ada ≤ 21.0", "21.0", "≤ 21.0"),
         ("Ada ≥ 21.0", "21.0", "≥ 21.0"),
         ("Ada (21.0)", "21.0", "(21.0)"),
+        ("Ada ( 21.0)", "21.0", "(21.0)"),
         ("Ada ($21)", "$21", "($21)"),
         ("Ada 21.0-", "21.0", "21.0-"),
         ("Ada 21−", "21", "21–"),
@@ -490,6 +499,35 @@ fn a_line_whose_twin_left_with_its_block_stays() {
     assert_eq!(gone, HashSet::from([0]));
 }
 
+/// The block that left holds words that this table lacks, so another table took it. That table prints the
+/// line of the block, and this one prints the same line of the other block. ~keep
+#[test]
+fn a_line_leaves_when_its_twin_left_with_a_block_of_another_table() {
+    let stock: &[&[&str]] = &[&["Ada", "38", "early"], &["Zinc", "7", "spare"]];
+    let other = Table {
+        ocr_read: TableOcrRead(None),
+        ..table(stock, &[], &[])
+    };
+    let printed = [table(DUTY_OF_TWO, DUTY_OF_TWO_LINES, &[NOTE]), other];
+    let page = [
+        block(&["Ada 38 early", "Zinc 7 spare"]),
+        block(&["Ada 38 early", "Ben 40 late", NOTE]),
+    ];
+    let (kept, _) = checked(&page, &printed, HashSet::from([0]));
+    let left = &kept.expect("the table prints two lines of the block")[1];
+    let texts: Vec<&str> = left.lines.iter().map(|line| line.segments[0].text.as_str()).collect();
+    assert_eq!(texts, [NOTE]);
+}
+
+/// A block that is gone counts as a copy of its lines, so a block that lost its last line must be named. ~keep
+#[test]
+fn a_block_that_loses_all_its_lines_is_gone() {
+    let page = [block(DUTY_LINES), block(&[NOTE])];
+    let (kept, gone) = checked(&page, &[table(DUTY, DUTY_LINES, &[NOTE])], HashSet::new());
+    assert!(kept.is_some());
+    assert_eq!(gone, HashSet::from([0]));
+}
+
 #[test]
 fn a_line_stays_when_its_twin_with_a_sign_left_with_its_block() {
     for twin in ["Ada < 38 early", "Ada (38) early", "Ada 38- early"] {
@@ -504,22 +542,45 @@ fn a_line_stays_when_its_twin_with_a_sign_left_with_its_block() {
 }
 
 /// The read has the number twice, once with a sign. The table must hold both, or the line can be the only
-/// print of the second one. ~keep
+/// print of the second one. The sign can be on the line or on its twin. ~keep
 #[test]
-fn a_line_stays_when_the_table_lost_the_number_of_its_twin_with_a_sign() {
-    let page = [
-        block_in_table(&["Ada < 38 early", "Ben 40 late"]),
-        block(&["Ada 38 early", "Ben 40 late", NOTE]),
-    ];
-    let read = &["Ada < 38 early", "Ada 38 early", "Ben 40 late"];
-    for (cell, leaves) in [("", false), ("< 38", true)] {
-        let rows: &[&[&str]] = &[&["Ada", cell, "early"], &["Ada", "38", "early"], &["Ben", "40", "late"]];
-        let printed = [table(rows, read, &[NOTE])];
-        let gone = taken_whole(&page, &printed[0]);
-        assert_eq!(gone, HashSet::from([0]), "the block of the twin, cell {cell:?}");
-        let (kept, _) = checked(&page, &printed, gone);
-        assert_eq!(kept.is_some(), leaves, "the cell of the twin has {cell:?}");
+fn a_line_stays_when_the_table_lost_the_number_of_its_twin() {
+    for (twin, hours) in [("< 38", "38"), ("38", "< 38")] {
+        let text = |hours: &str| format!("Ada {hours} early");
+        let page = [
+            block_in_table(&[&text(twin), "Ben 40 late"]),
+            block(&[&text(hours), "Ben 40 late", NOTE]),
+        ];
+        for (cell, leaves) in [("", false), (twin, true)] {
+            let rows: &[&[&str]] = &[
+                &["Ada", cell, "early"],
+                &["Ada", hours, "early"],
+                &["Ben", "40", "late"],
+            ];
+            let printed = [table(rows, &[&text(twin), &text(hours), "Ben 40 late"], &[NOTE])];
+            let gone = taken_whole(&page, &printed[0]);
+            assert_eq!(
+                gone,
+                HashSet::from([0]),
+                "the block of the twin {twin:?}, cell {cell:?}"
+            );
+            let (kept, _) = checked(&page, &printed, gone);
+            assert_eq!(kept.is_some(), leaves, "the twin has {twin:?}, its cell {cell:?}");
+        }
     }
+}
+
+/// The block that left holds the number of the line once, and the line holds it twice. So the block is no
+/// copy of the line. ~keep
+#[test]
+fn a_line_that_holds_a_number_twice_leaves_beside_a_block_that_holds_it_once() {
+    let rows: &[&[&str]] = &[&["Ada", "5", "5"], &["Ada", "5", ""], &["Ben", "7", ""]];
+    let printed = [table(rows, &["Ada 5 5", "Ada 5", "Ben 7"], &[NOTE])];
+    let page = [block(&["Ada 5"]), block(&["Ada 5 5", "Ben 7", NOTE])];
+    let (kept, _) = checked(&page, &printed, HashSet::from([0]));
+    let left = &kept.expect("the block has lines of the table")[1];
+    let texts: Vec<&str> = left.lines.iter().map(|line| line.segments[0].text.as_str()).collect();
+    assert_eq!(texts, [NOTE]);
 }
 
 /// The rule in every case: a line leaves only when the output still holds, for each time that its words
@@ -659,6 +720,9 @@ fn a_line_leaves_only_when_its_row_has_its_dashes_at_the_same_places() {
         // A dash between two values. ~keep
         ("Ada 12-14 late", ["Ada", "12", "14", "late"], false),
         ("Ada 12-14 late", ["Ada", "12-14", "", "late"], true),
+        ("Ada 12-14 late", ["Ada", "12—14", "late", ""], true),
+        // With spaces the dash can be the minus of the second number, so the line stays. ~keep
+        ("Ada 12-14 late", ["Ada", "12 - 14", "late", ""], false),
         ("Ada early - late", ["Ada", "early", "late", ""], false),
         ("Ada early - late", ["Ada", "early - late", "", ""], true),
         ("Ada early—late", ["Ada", "early", "late", ""], false),
@@ -667,6 +731,13 @@ fn a_line_leaves_only_when_its_row_has_its_dashes_at_the_same_places() {
         // Every kind of dash is a dash, and a run is one. ~keep
         ("Ada – late", ["Ada", "−", "late", ""], true),
         ("Ada --- late", ["Ada", "—", "late", ""], true),
+        ("Ada 12\u{2010}14 late", ["Ada", "12", "14", "late"], false),
+        ("Ada 12\u{2011}14 late", ["Ada", "12", "14", "late"], false),
+        ("Ada 12\u{2012}14 late", ["Ada", "12", "14", "late"], false),
+        ("Ada 12\u{2015}14 late", ["Ada", "12", "14", "late"], false),
+        // One hyphen after a letter is part of the word, two are a dash. ~keep
+        ("Ada early-late", ["Ada", "early", "late", ""], true),
+        ("Ada early--late", ["Ada", "early", "late", ""], false),
         // A dash that only the row has is no loss. ~keep
         ("Ada 38 late", ["Ada", "38 - late", "", ""], true),
         ("Ada - late", ["Ada", "-", "38", "late"], true),
@@ -758,6 +829,42 @@ fn a_line_with_a_dash_leaves_for_two_rows_only_when_they_have_the_dash() {
     }
 }
 
+/// A line takes the first rows that hold it. Rows that stand twice are then still there for the next line. ~keep
+#[test]
+fn a_line_of_two_rows_leaves_the_later_rows_for_the_next_line() {
+    let lines = ["Name Hours", "Ada 38 late duty", "Bob 12 Ada 38"];
+    let printed = table(
+        &[
+            &["Name", "Hours"],
+            &["Ada", "38"],
+            &["late", "duty"],
+            &["Bob", "12"],
+            &["Ada", "38"],
+            &["late", "duty"],
+        ],
+        &lines,
+        &[NOTE],
+    );
+    let page = vec![block(&[lines[0], lines[1], lines[2], NOTE])];
+    assert_eq!(text_beside(page, &[printed]), NOTE);
+}
+
+/// A known limit: a dash alone in a row is in no row with words, so the line stays and prints twice. ~keep
+#[test]
+fn a_line_stays_when_its_dash_stands_alone_in_a_row() {
+    let line = "Heading - late";
+    for (rows, leaves) in [
+        ([["Name"], ["Heading"], ["-"], ["late"]], false),
+        ([["Name"], ["Heading -"], ["late"], ["spare"]], true),
+    ] {
+        let rows: Vec<&[&str]> = rows.iter().map(|row| row.as_slice()).collect();
+        let printed = table(&rows, &["Name", line], &["30 xx 123", NOTE]);
+        let page = vec![block(&["Name", line, "30 xx 123", NOTE])];
+        let text = text_beside(page, &[printed]);
+        assert_eq!(!text.contains(line), leaves, "rows {rows:?}: {text:?}");
+    }
+}
+
 /// Each row with the words of the line must have the dash: the row that pays can be the one without it.
 #[test]
 fn a_dash_in_another_row_does_not_pay_for_a_line_that_ends_in_a_dash() {
@@ -820,6 +927,17 @@ fn a_line_leaves_with_a_money_sign_that_stands_between_two_numbers_of_the_row() 
         let printed = table(&[row, &["Ben", "41", "42"]], &[line, "Ben 41 42"], &[NOTE]);
         let page = vec![block(&["Ben 41 42", line, NOTE])];
         assert_eq!(text_beside(page, &[printed]), NOTE, "row {row:?}, line {line:?}");
+    }
+}
+
+/// A percent sign and the minus of `5-` belong only to the number before them, so the number of the next cell
+/// has no sign. ~keep
+#[test]
+fn a_line_leaves_when_the_cell_before_its_number_ends_in_a_sign() {
+    for (cell, first) in [("12 %", "Ada 12 %"), ("5-", "Ada 5-")] {
+        let printed = table(&[&["Ada", cell, "15", "late"]], &[first, "15 late"], &[NOTE]);
+        let page = vec![block(&[first, "15 late", NOTE])];
+        assert_eq!(text_beside(page, &[printed]), NOTE, "cell {cell:?}");
     }
 }
 
@@ -1056,6 +1174,29 @@ fn a_word_on_the_second_line_left_keeps_its_place() {
     assert_eq!(left.text.get(span.destination..span.destination + 5), Some("night"));
 }
 
+/// The word starts in the line that stays and ends in a line that leaves, so it has no place any more.
+#[test]
+fn a_word_that_ends_in_a_line_that_leaves_loses_its_place() {
+    let lines = [NOTE, "Name Hours Shift", "worked", "Ada 38 early"];
+    let mut paragraph = block(&lines);
+    paragraph.text = lines.join("\n");
+    let destination = paragraph.text.find("door").expect("the word is there");
+    let span = |length| crate::types::internal::OcrSourceSpan {
+        owner: InternalElement::text(ElementKind::Paragraph, "Ada", 0).id,
+        occurrence: 0,
+        replacement: None,
+        insertion: None,
+        panel_order: None,
+        source: 0..length,
+        destination,
+    };
+    paragraph.ocr_source_spans = vec![span("door".len()), span("door\nName".len())];
+    let (kept, _) = checked(&[paragraph], &[table(DUTY, DUTY_LINES, &[NOTE])], HashSet::new());
+    let left = &kept.expect("the block has lines of the table")[0];
+    assert_eq!(left.text, NOTE);
+    assert_eq!(left.ocr_source_spans, [span("door".len())]);
+}
+
 #[test]
 fn a_line_leaves_for_one_of_two_tables_only() {
     let printed = || table(DUTY, DUTY_LINES, &[NOTE]);
@@ -1100,13 +1241,16 @@ fn a_line_of_one_word_leaves_only_between_two_lines_of_the_read() {
 
 #[test]
 fn a_sign_does_not_make_a_line_of_one_word_longer() {
-    let rows: &[&[&str]] = &[&["Ada", "early", "33 %"], &["Ben", "late", "34 %"]];
     let (first, last) = ("Ada early", "Ben late 34 %");
-    let printed = || table(rows, &[first, "33 %", last], &[NOTE]);
-    let below = vec![block(&[first, last, "33 %", NOTE])];
-    assert_eq!(text_beside(below, &[printed()]), format!("33 % {NOTE}"));
-    let between = vec![block(&[first, "33 %", last, NOTE])];
-    assert_eq!(text_beside(between, &[printed()]), NOTE);
+    // The sign is part of a number, but it stands alone before a word. ~keep
+    for word in ["33 %", "< LOD"] {
+        let rows: &[&[&str]] = &[&["Ada", "early", word], &["Ben", "late", "34 %"]];
+        let printed = || table(rows, &[first, word, last], &[NOTE]);
+        let below = vec![block(&[first, last, word, NOTE])];
+        assert_eq!(text_beside(below, &[printed()]), format!("{word} {NOTE}"));
+        let between = vec![block(&[first, word, last, NOTE])];
+        assert_eq!(text_beside(between, &[printed()]), NOTE, "{word:?}");
+    }
 }
 
 /// A known limit: OCR can miss the two words below the table, and then they leave with its lines. ~keep

@@ -82,13 +82,20 @@ fn a_water_log_with_titles_of_two_lines_is_printed_once() {
 }
 
 /// The number below the table is too small for OCR, so it comes from the text layer. A row of the
-/// table has the same number. ~keep
+/// table has the same number.
+///
+/// One step adds words of the text layer that OCR missed to the read. Markdown always runs it, and
+/// plain text only in a build with PaddleOCR (see `ocr_layer_tokens_2952.rs`). Without it, plain text
+/// prints the number once, also at a commit without the check of the table lines. ~keep
 #[test]
 fn a_number_below_the_table_that_only_the_text_layer_has_stays() {
     for format in FORMATS {
         let document = read(NUMBER_BELOW, &config(format.clone()));
         let counts = word_counts(&document);
-        assert_eq!(counts.get("33.2"), Some(&2), "{format:?}: {}", document.content);
+        let adds_layer_words = cfg!(any(feature = "paddle-ocr-ort", feature = "paddle-ocr-tract"));
+        if adds_layer_words || format != OutputFormat::Plain {
+            assert_eq!(counts.get("33.2"), Some(&2), "{format:?}: {}", document.content);
+        }
         assert_eq!(counts.get("Fontaine"), Some(&1), "{format:?}: {}", document.content);
     }
 }
