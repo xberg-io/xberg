@@ -2923,6 +2923,6 @@ fn a_second_number_of_a_table_row_line_prints_below_the_table() {
     primary.ocr_internal_document = None;
     primary.tables = vec![Arc::new(table)];
     assert!(merge(&mut primary, &read("484226")));
-    assert_eq!(primary.content, format!("{markdown}\n484226"));
+    assert_eq!(primary.content, format!("{markdown}\n\n484226"));
     assert_eq!(primary.tables[0].cells, [["Playground sand", "454226"]]);
 }
