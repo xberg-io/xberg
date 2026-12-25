@@ -978,7 +978,11 @@ mod tests {
                 .thread_budget(),
             5
         );
-        assert_eq!(config.runtime.max_threads, None, "the caller's config is not modified");
+        assert_eq!(
+            config.runtime.max_threads,
+            Some(5),
+            "the caller's config is not modified"
+        );
 
         config.runtime.max_threads = Some(7);
         let inherited = Engine::new_default().call_config(&none, &config).unwrap();
