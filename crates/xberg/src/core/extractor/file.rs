@@ -1754,10 +1754,15 @@ mod issue_217_fallback_tests {
                     runtime: crate::core::config::ExtractionRuntime::with_token(CancellationToken::new()),
                     ..Default::default()
                 };
-                extract_file_with_extractor(&path, MIME, &config, Some(&cache))
+                // The OCR request scope around this call keeps out every result of a stopped token,
+                // which would hide whether the document itself counts as partial. ~keep
+                let (_, entry) = extract_file_scoped(&path, MIME, &config, Some(&cache))
                     .await
                     .expect("the stub extractor succeeds");
             }
+                if let Some(entry) = entry {
+                    entry.publish(&config).await;
+                }
             calls.load(Ordering::SeqCst)
         }
 
