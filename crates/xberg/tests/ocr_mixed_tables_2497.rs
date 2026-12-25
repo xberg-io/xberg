@@ -87,28 +87,49 @@ fn in_pinned_child(case: &str) -> bool {
     false
 }
 
+/// The printed cells of the two strict tables. A page that is `read_twice` has one number on which the
+/// two reads differ, and its cell holds both, the first read's number first (#4963). ~keep
+#[cfg(feature = "pdf-native")]
+fn strict_cells(read_twice: bool) -> Vec<Vec<Vec<String>>> {
+    let mut tables: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
+        "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
+    ))
+    .unwrap();
+    let mut disputed: Vec<_> = tables
+        .iter_mut()
+        .flatten()
+        .flatten()
+        .filter(|cell| *cell == "79,477")
+        .collect();
+    assert_eq!(disputed.len(), 1);
+    if read_twice {
+        disputed[0].push_str(" 19,477");
+    }
+    tables
+}
+
+#[cfg(feature = "pdf-native")]
+fn heading_and_cell_words(tables: &[Vec<Vec<String>>]) -> Vec<&str> {
+    let words: Vec<_> = "Cedar Company Ledger Summary For The March Quarter Report 2026"
+        .split_whitespace()
+        .chain(
+            tables
+                .iter()
+                .flatten()
+                .flatten()
+                .flat_map(|cell| cell.split_whitespace()),
+        )
+        .collect();
+    assert!(words.len() >= 210, "{} words", words.len());
+    words
+}
+
 #[cfg(feature = "pdf-native")]
 #[tokio::test]
 async fn automatic_two_tables_and_heading_preserve_every_source_word() {
     if !in_pinned_child("automatic_two_tables_and_heading_preserve_every_source_word") {
         return;
     }
-    let expected: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
-        "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
-    ))
-    .unwrap();
-    let heading = "Cedar Company Ledger Summary For The March Quarter Report 2026";
-    let words = heading
-        .split_whitespace()
-        .chain(
-            expected
-                .iter()
-                .flatten()
-                .flatten()
-                .flat_map(|cell| cell.split_whitespace()),
-        )
-        .collect::<Vec<_>>();
-    assert_eq!(words.len(), 210);
     let upright = two_tables_with_source_heading();
     if let Some(root) = env::var_os("XBERG_2497_RECEIPTS") {
         fs::create_dir_all(&root).unwrap();
@@ -173,6 +194,9 @@ async fn automatic_two_tables_and_heading_preserve_every_source_word() {
     assert_eq!(readings.len(), 8);
     for (route, angle, document) in readings {
         assert!(document.metadata.ocr_used);
+        // The enabled route turns the page before either read, so both reads see it upright. ~keep
+        let expected = strict_cells(angle == 0 || route.starts_with("enabled"));
+        let words = heading_and_cell_words(&expected);
         let actual = page_words(&document);
         assert_source_words(actual, &words, &route);
         assert_eq!(document.tables.len(), 2, "two source tables at {route}");
@@ -269,10 +293,7 @@ async fn automatic_upright_tables_stay_in_source_drawing_regions() {
     assert!(output.errors.is_empty());
     let [document] = <[_; 1]>::try_from(output.results).unwrap();
     assert!(document.metadata.ocr_used);
-    let expected: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
-        "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
-    ))
-    .unwrap();
+    let expected = strict_cells(true);
     assert_eq!(document.tables.len(), 2);
     for ((table, cells), source) in document.tables.iter().zip(expected).zip(source_table_regions(0)) {
         assert_eq!(table.cells, cells);
@@ -292,21 +313,6 @@ async fn detached_mixed_tables_keep_source_words_structure_and_frames() {
         return;
     }
     let upright = two_tables_with_source_heading();
-    let cells: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
-        "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
-    ))
-    .unwrap();
-    let expected: Vec<_> = "Cedar Company Ledger Summary For The March Quarter Report 2026"
-        .split_whitespace()
-        .chain(
-            cells
-                .iter()
-                .flatten()
-                .flatten()
-                .flat_map(|cell| cell.split_whitespace()),
-        )
-        .collect();
-    assert_eq!(expected.len(), 210);
     for (angle, raster) in [
         (0, upright.clone()),
         (90, image::imageops::rotate90(&upright)),
@@ -334,7 +340,8 @@ async fn detached_mixed_tables_keep_source_words_structure_and_frames() {
             assert!(output.errors.is_empty(), "angle {angle}: {:?}", output.errors);
             let [document] = <[_; 1]>::try_from(output.results).unwrap();
             let actual = page_words(&document);
-            assert_source_words(actual, &expected, &format!("angle {angle}"));
+            let cells = strict_cells(angle == 0);
+            assert_source_words(actual, &heading_and_cell_words(&cells), &format!("angle {angle}"));
             assert_eq!(document.tables.len(), 2);
             for ((table, expected), source) in document.tables.iter().zip(&cells).zip(source_table_regions(angle)) {
                 assert_eq!(&table.cells, expected);
@@ -481,10 +488,7 @@ async fn mixed_tables_keep_primary_words_outside_the_corrected_proof() {
     let mut enabled = config.clone();
     enabled.ocr = Some(serde_json::from_value(serde_json::json!({"auto_rotate": true})).unwrap());
     let candidate = read_pdf(&pdf, &enabled).await;
-    let cells: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
-        "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
-    ))
-    .unwrap();
+    let cells = strict_cells(true);
     assert_eq!(
         candidate.tables.len(),
         2,

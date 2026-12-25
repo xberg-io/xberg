@@ -485,7 +485,11 @@ impl PageOcrContext<'_> {
         let sideways_pages: Vec<Option<half_turn::QuarterTurn>> = page_turns
             .iter()
             .zip(&paragraph_rasters)
-            .map(|(&turn, &raster)| half_turn::QuarterTurn::new(turn, raster?))
+            .zip(&all_page_paragraphs)
+            .map(|((&turn, &raster), paragraphs)| {
+                let turn = half_turn::QuarterTurn::new(turn, raster?)?;
+                (!half_turn::text_runs_across(paragraphs.as_deref().unwrap_or_default())).then_some(turn)
+            })
             .collect();
         // The structure pass below reads each page where its text is upright. ~keep
         #[cfg(feature = "pdf")]
