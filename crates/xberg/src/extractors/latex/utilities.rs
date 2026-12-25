@@ -643,8 +643,8 @@ pub(crate) fn split_table_rows(content: &str) -> Vec<Vec<String>> {
     let width = |rows: &[Vec<String>]| rows.iter().map(Vec::len).max();
     let ends_in_macro = rows
         .last()
-        .and_then(|row| row.last()?.strip_suffix(name))
-        .is_some_and(|cell| cell.ends_with('\\'));
+        .and_then(|row| row.last()?.rsplit_once(name))
+        .is_some_and(|(before, after)| before.ends_with('\\') && skip_row_end_macro_arguments(after).is_empty());
     if ends_in_macro || width(&rows_at_macro) < width(&rows) {
         rows_at_macro
     } else {
@@ -697,7 +697,7 @@ fn row_end_macro(source: &str) -> Option<&str> {
 
 /// Whether only a command that stands between rows follows on the source line, and no `&` on the next one.
 fn ends_row_line(text: &str) -> bool {
-    let text = skip_row_break_length(text).trim_start_matches([' ', '\t']);
+    let text = skip_row_end_macro_arguments(text).trim_start_matches([' ', '\t']);
     let next = text.trim_start();
     let is_separator = next.strip_prefix('\\').is_some_and(|command| {
         let name_len = command
@@ -793,7 +793,7 @@ fn split_rows(source: &str, row_end: RowEnd) -> Option<Vec<Vec<String>>> {
             "&" => push_to_cell(&mut row, "&"),
             // The macro stays in its cell, as its meaning is not known.
             _ if !nested && row_end == RowEnd::Macro(name) => {
-                let next = skip_row_break_length(tail);
+                let next = skip_row_end_macro_arguments(tail);
                 push_to_cell(
                     &mut row,
                     &source[source.len() - after.len() - 1..source.len() - next.len()],
@@ -1054,6 +1054,12 @@ fn skip_row_break_length(text: &str) -> &str {
     skip_option(length, '[', ']')
         .filter(|next| !length[1..length.len() - next.len()].contains('['))
         .unwrap_or(rest)
+}
+
+/// Skips what may follow a macro that ends a row: the `*` and length of a row break, or an empty group as in `\nl{}`.
+fn skip_row_end_macro_arguments(text: &str) -> &str {
+    let rest = skip_row_break_length(text);
+    rest.trim_start_matches([' ', '\t']).strip_prefix("{}").unwrap_or(rest)
 }
 
 /// Skips the option at the start of `text`. One that is not closed is cell text.

@@ -2867,14 +2867,35 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
             tabular_cells("Name \\\\\nA \\nl\nB \\nl"),
             [["Name"], ["A \\nl"], ["B \\nl"]]
         );
+        for end in ["\\nl{}", "\\nl {}", "\\nl[2pt]", "\\nl*"] {
+            assert_eq!(
+                tabular_cells(&format!(
+                    "Name & Qty \\\\\nA & 1 {end}\nB & 2 {end} \\hline\nC & 3 \\\\"
+                )),
+                [
+                    ["Name", "Qty"],
+                    ["A", &format!("1 {end}")],
+                    ["B", &format!("2 {end}")],
+                    ["C", "3"]
+                ],
+                "{end}"
+            );
+            assert_eq!(
+                tabular_cells(&format!("Name \\\\\nA {end}\nB {end}")),
+                [["Name"], [&format!("A {end}")], [&format!("B {end}")]],
+                "{end}"
+            );
+        }
     }
 
     #[test]
     fn should_not_end_a_row_at_a_macro_that_is_cell_text() {
-        assert_eq!(
-            tabular_cells("Name & Text \\\\\nA & uses \\LaTeX\nand more \\\\\nB & 2 \\\\"),
-            [["Name", "Text"], ["A", "uses \\LaTeX and more"], ["B", "2"]]
-        );
+        for logo in ["\\LaTeX", "\\LaTeX{}"] {
+            assert_eq!(
+                tabular_cells(&format!("Name & Text \\\\\nA & uses {logo}\nand more \\\\\nB & 2 \\\\")),
+                [["Name", "Text"], ["A", &format!("uses {logo} and more")], ["B", "2"]]
+            );
+        }
         assert_eq!(
             tabular_cells("A & \\yes\n& 1 \\\\\nB & \\yes\n& 2 \\\\"),
             [["A", "\\yes", "1"], ["B", "\\yes", "2"]]
