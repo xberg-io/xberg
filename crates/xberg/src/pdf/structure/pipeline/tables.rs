@@ -838,9 +838,6 @@ pub(super) fn deduplicate_identical_tables(tables: &mut Vec<crate::types::Table>
 #[derive(Clone)]
 pub(super) struct TableCoverage {
     pub(super) bbox: crate::types::BoundingBox,
-    /// Every cell's alphanumeric glyphs, lowercased and concatenated in row-major order.
-    /// Built once per table so the per-segment test is a substring search.
-    pub(super) cell_text: String,
     /// One entry per table row: that row's cells' glyphs, concatenated.
     pub(super) rows: Vec<String>,
     /// One entry per table row: every whitespace-separated word of that row's cells, normalized.
@@ -941,7 +938,6 @@ impl TableCoverage {
         }
         Self {
             bbox,
-            cell_text: row_texts.concat(),
             rows: row_texts,
             row_words,
             words,
