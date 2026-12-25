@@ -7555,6 +7555,9 @@ mod tests {
         ) {
             return;
         }
+        let Some(truth) = vertical_japanese_ground_truth() else {
+            return;
+        };
         let vertical = image::load_from_memory(&vertical).unwrap().to_rgb8();
         let heading = image::load_from_memory(include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -7626,8 +7629,12 @@ mod tests {
         );
         let text: String = result.content.chars().filter(|c| !c.is_whitespace()).collect();
         // Not 胎盤: jpn_vert reads that glyph as 胎, 膨, 計, 肘 or 巾 as the page is resampled by 1-5%,
-        // while 子宮 survived every scale from 0.97x to 1.5x. ~keep
-        assert!(text.contains("子宮") && text.contains("出血"), "{text:?}");
+        // while 子宮 survived every scale from 0.97x to 1.5x. The rest of the body is bounded by its error
+        // rate, for the reason given at `vertical_japanese_cer`. ~keep
+        assert!(text.contains("子宮"), "{text:?}");
+        let cer = vertical_japanese_cer(&text, &truth);
+        eprintln!("mixed page CER: {cer:.4}");
+        assert!(cer <= VERTICAL_JAPANESE_MAX_CER, "CER {cer}: {text:?}");
     }
 
     /// The source text of the Meiji vertical page, from the corpus ground truth.
