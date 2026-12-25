@@ -6,14 +6,6 @@
 //! Format information is centralized in the `FORMATS` registry. All extension-to-MIME
 //! mappings and supported MIME type validation are derived from this single source of truth.
 
-#[cfg(any(
-    feature = "office",
-    feature = "hwpx",
-    feature = "iwork",
-    feature = "archives",
-    feature = "hwp",
-    feature = "email"
-))]
 use crate::extractors::security::SecurityLimits;
 use crate::{Result, XbergError};
 use serde::{Deserialize, Serialize};
