@@ -1333,8 +1333,10 @@ mod tests {
 
     #[test]
     fn should_share_the_document_cell_limit_across_top_level_tables() {
-        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        // A table's records run to the next lower level, so each table has its own paragraph.
+        let mut stream = Vec::new();
         for _ in 0..3 {
+            stream.extend(make_record(TAG_PARA_HEADER, 0, &[0u8; 24]));
             stream.extend(make_record(TAG_TABLE, 1, &table_record_data(2, 2)));
         }
         let mut warnings = Vec::new();
