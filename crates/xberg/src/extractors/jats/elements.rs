@@ -11,9 +11,11 @@ use crate::utils::xml_utils::EntityReader;
 
 /// Extract all content in a single optimized pass.
 /// Combines metadata extraction, content parsing, and table extraction into one pass.
-pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtracted, String, String, Vec<Table>)> {
+pub(super) fn extract_jats_all_in_one(
+    content: &str,
+    budget: &mut SecurityBudget,
+) -> Result<(JatsMetadataExtracted, String, String, Vec<Table>)> {
     let mut reader = EntityReader::from_str(content);
-    let mut budget = SecurityBudget::with_defaults();
     let mut metadata = JatsMetadataExtracted::default();
     let mut body_content = String::new();
     let mut title = String::new();
@@ -105,7 +107,7 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                             }
                         }
 
-                        let id_text = extract_text_content(&mut reader, &mut budget)?;
+                        let id_text = extract_text_content(&mut reader, budget)?;
                         match id_type.as_str() {
                             "doi" => metadata.doi = Some(id_text),
                             "pii" => metadata.pii = Some(id_text),
@@ -114,17 +116,17 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                         continue;
                     }
                     "volume" if in_article_meta => {
-                        let vol_text = extract_text_content(&mut reader, &mut budget)?;
+                        let vol_text = extract_text_content(&mut reader, budget)?;
                         metadata.volume = Some(vol_text);
                         continue;
                     }
                     "issue" if in_article_meta => {
-                        let issue_text = extract_text_content(&mut reader, &mut budget)?;
+                        let issue_text = extract_text_content(&mut reader, budget)?;
                         metadata.issue = Some(issue_text);
                         continue;
                     }
                     "fpage" | "lpage" if in_article_meta => {
-                        let page_text = extract_text_content(&mut reader, &mut budget)?;
+                        let page_text = extract_text_content(&mut reader, budget)?;
                         if let Some(pages) = &mut metadata.pages {
                             pages.push('-');
                             pages.push_str(&page_text);
@@ -134,14 +136,14 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                         continue;
                     }
                     "pub-date" if in_article_meta => {
-                        let date_text = extract_text_content(&mut reader, &mut budget)?;
+                        let date_text = extract_text_content(&mut reader, budget)?;
                         if metadata.publication_date.is_none() {
                             metadata.publication_date = Some(date_text);
                         }
                         continue;
                     }
                     "journal-title" if in_article_meta => {
-                        let journal_text = extract_text_content(&mut reader, &mut budget)?;
+                        let journal_text = extract_text_content(&mut reader, budget)?;
                         if metadata.journal_title.is_none() {
                             metadata.journal_title = Some(journal_text);
                         }
@@ -158,7 +160,7 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                         in_kwd = true;
                     }
                     "corresp" if in_article_meta => {
-                        let corresp_text = extract_text_content(&mut reader, &mut budget)?;
+                        let corresp_text = extract_text_content(&mut reader, budget)?;
                         metadata.corresponding_author = Some(corresp_text);
                         continue;
                     }
@@ -175,7 +177,7 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                                 date_type = val.to_string();
                             }
                         }
-                        let date_text = extract_text_content(&mut reader, &mut budget)?;
+                        let date_text = extract_text_content(&mut reader, budget)?;
                         if !date_text.is_empty() && !date_type.is_empty() {
                             metadata.history_dates.push((date_type, date_text));
                         }
@@ -185,14 +187,14 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                         in_permissions = true;
                     }
                     "copyright-statement" if in_permissions => {
-                        let text = extract_text_content(&mut reader, &mut budget)?;
+                        let text = extract_text_content(&mut reader, budget)?;
                         if !text.is_empty() {
                             metadata.copyright_statement = Some(text);
                         }
                         continue;
                     }
                     "license" if in_permissions => {
-                        let text = extract_text_content(&mut reader, &mut budget)?;
+                        let text = extract_text_content(&mut reader, budget)?;
                         if !text.is_empty() {
                             metadata.license = Some(text);
                         }
@@ -205,7 +207,7 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                         in_section = true;
                     }
                     "title" if (in_section || in_body) && !in_article_title => {
-                        let section_title = extract_text_content(&mut reader, &mut budget)?;
+                        let section_title = extract_text_content(&mut reader, budget)?;
                         if !section_title.is_empty() {
                             body_content.push_str("## ");
                             body_content.push_str(&section_title);
@@ -217,7 +219,7 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                         in_para = true;
                     }
                     "inline-formula" if in_body => {
-                        let latex = extract_formula_latex(&mut reader, &mut budget)?;
+                        let latex = extract_formula_latex(&mut reader, budget)?;
                         if !latex.is_empty() {
                             body_content.push('$');
                             body_content.push_str(&latex);

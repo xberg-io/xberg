@@ -598,7 +598,11 @@ impl InternalDocumentExtractor for JatsExtractor {
             Err(_) => (String::from_utf8_lossy(content).to_string(), true),
         };
 
-        let (jats_metadata, _extracted_content, _title, _tables) = extract_jats_all_in_one(&jats_content)?;
+        let (jats_metadata, _extracted_content, _title, _tables) = {
+            // Its own budget: the document pass below reads the same cells again ~keep
+            let mut budget = SecurityBudget::from_config(config);
+            extract_jats_all_in_one(&jats_content, &mut budget)?
+        };
 
         let mut metadata = Metadata::default();
         let mut subject_parts = Vec::new();

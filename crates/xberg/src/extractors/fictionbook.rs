@@ -695,10 +695,12 @@ impl FictionBookExtractor {
                     let tag = crate::utils::xml_tag_name(name.as_ref());
 
                     if tag == "table" {
-                        if let Ok(cells) = Self::extract_table(&mut reader, budget)
-                            && !cells.is_empty()
-                        {
-                            builder.push_table_from_cells(&cells, None, None);
+                        match Self::extract_table(&mut reader, budget) {
+                            Ok(cells) if !cells.is_empty() => {
+                                builder.push_table_from_cells(&cells, None, None);
+                            }
+                            Err(error @ crate::error::XbergError::Security { .. }) => return Err(error),
+                            _ => {}
                         }
                     } else if tag == "body" {
                         let mut is_notes = false;
@@ -1705,6 +1707,31 @@ mod tests {
 
         assert_eq!(extract(3).expect("within the limit"), [["", "", ""]]);
         assert!(extract(2).is_err());
+    }
+
+    /// A table over the cell limit must fail the extraction, not disappear from it.
+    #[tokio::test]
+    async fn should_reject_a_fictionbook_table_over_the_cell_limit() {
+        let fb2 =
+            "<FictionBook><body><section><table><tr><td>B</td><td/><td/></tr></table></section></body></FictionBook>";
+        let config = |max_table_cells| ExtractionConfig {
+            security_limits: Some(crate::extractors::security::SecurityLimits {
+                max_table_cells,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let extractor = FictionBookExtractor::new();
+        let mime = "application/x-fictionbook+xml";
+
+        let doc = extractor
+            .extract_content(fb2.as_bytes(), mime, &config(3))
+            .await
+            .expect("within the limit");
+        assert_eq!(doc.tables[0].cells, [["B", "", ""]]);
+
+        let result = extractor.extract_content(fb2.as_bytes(), mime, &config(2)).await;
+        assert!(matches!(result, Err(crate::error::XbergError::Security { .. })));
     }
 
     /// A security-limit breach inside a paragraph must fail the extraction, not be dropped.

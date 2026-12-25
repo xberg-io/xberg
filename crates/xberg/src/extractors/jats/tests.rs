@@ -1,5 +1,15 @@
 use super::*;
-use elements::extract_jats_all_in_one;
+
+fn extract_jats_all_in_one(
+    content: &str,
+) -> Result<(
+    metadata::JatsMetadataExtracted,
+    String,
+    String,
+    Vec<crate::types::Table>,
+)> {
+    elements::extract_jats_all_in_one(content, &mut SecurityBudget::with_defaults())
+}
 
 fn element_texts(jats: &str) -> Vec<(String, String)> {
     let mut budget = SecurityBudget::with_defaults();
@@ -82,6 +92,33 @@ fn should_count_self_closed_cells_against_the_cell_limit() {
     let row = "<td/>".repeat(max + 1);
     let jats = format!("<article><body><table><tr>{row}</tr></table></body></article>");
     assert!(extract_jats_all_in_one(&jats).is_err());
+}
+
+/// Both passes over an article follow the configured cell limit, and each counts on its own.
+#[tokio::test]
+async fn should_apply_the_configured_cell_limit_to_the_whole_extraction() {
+    let default_max = crate::extractors::security::SecurityLimits::default().max_table_cells;
+    let row = "<td/>".repeat(default_max);
+    let jats = format!("<article><body><table><tr><td>B</td>{row}</tr></table></body></article>");
+    let config = |max_table_cells| ExtractionConfig {
+        security_limits: Some(crate::extractors::security::SecurityLimits {
+            max_table_cells,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let extractor = JatsExtractor::new();
+
+    let doc = extractor
+        .extract_content(jats.as_bytes(), "application/x-jats+xml", &config(default_max + 1))
+        .await
+        .expect("within the configured limit");
+    assert_eq!(doc.tables[0].cells[0].len(), default_max + 1);
+
+    let result = extractor
+        .extract_content(jats.as_bytes(), "application/x-jats+xml", &config(default_max))
+        .await;
+    assert!(matches!(result, Err(crate::error::XbergError::Security { .. })));
 }
 
 /// A journal writes its equation inside the sentence that refers to it.
