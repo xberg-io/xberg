@@ -606,6 +606,35 @@ class NoteTests(Base):
         assert f"| | {link(H1)} | {H4[:7]} (17 Dec) |" in text
         assert between(H1, H4) in text
 
+    def test_should_leave_a_document_that_no_row_and_no_ok_list_names_out_of_both_totals(self) -> None:
+        # what the grading writes for a removed document that the ledger accepts: nothing at all ~keep
+        self.ok(part([lost("books/b0.epub", 2), lost("books/b1.epub", 8)]))
+        n = self.group_of()
+        at = self.mark()
+        self.ok(part([lost("books/b0.epub", 6)], ok=[]), commit=H2)
+        (note,) = self.comments(n, at)
+        text = note["input"]["body"]
+        assert totals(H1, H2, (1, 2), (1, 6)) in text
+        assert "1 document was not read in one of the two runs, so it is in neither column." in text
+
+    def test_should_name_no_run_after_an_older_reporter_wrote_other_counts(self) -> None:
+        self.ok(part([lost("books/b0.epub", 2)]))
+        n = self.group_of()
+        # an older reporter writes its counts and keeps each key that it does not know ~keep
+        state = CORPUS.decode_state(self.issue(n)["body"])
+        state["counts"]["books/b0.epub"][0] = 5
+        issues = self.state()["issues"]
+        body = issues[str(n)]["body"]
+        mark = CORPUS.STATE_MARK.search(body)
+        issues[str(n)]["body"] = body[: mark.start(1)] + CORPUS.encode_state(state) + body[mark.end(1) :]
+        self.seed(issues=issues)
+        at = self.mark()
+        self.ok(part([lost("books/b0.epub", 9)]), commit=H3)
+        (note,) = self.comments(n, at)
+        text = note["input"]["body"]
+        assert f"| | Before | {H3[:7]} (17 Dec) |" in text
+        assert "compare/" not in text
+
     def test_should_name_no_run_when_a_document_left_the_group_beside_one_not_read(self) -> None:
         self.ok(part([lost("books/b0.epub", 2), lost("books/b1.epub", 8), lost("books/b2.epub", 5)]))
         n = self.group_of()

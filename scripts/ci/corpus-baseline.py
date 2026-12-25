@@ -2396,13 +2396,28 @@ def held_count(state: Record, path: str) -> int | None:
     return held[0] if held else None
 
 
-def comparison(old: Record, new: Record, *, graded: bool) -> tuple[bool, set[str], set[str], set[str]]:
+def counts_key(state: Record) -> str:
+    """A digest of the lost words that a state records for each document."""
+    lost = {p: c[0] for p, c in state.get("counts", {}).items() if c}
+    return hashlib.sha256(json.dumps(lost, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def counting_run(state: Record) -> str | None:
+    """The run that counted the words of a state. An older reporter keeps the record and writes its own counts, so
+    the record names a run only while the counts are the ones that it was written with.
+    """
+    commit, key = state.get("at") or (None, None)
+    return commit if key == counts_key(state) else None
+
+
+def comparison(old: Record, new: Record, *, graded: bool, read: set[str]) -> tuple[bool, set[str], set[str], set[str]]:
     """Whether the comment of a change compares the two runs, and the documents of its totals: those left out of
     both columns, those that lost words before and those that lose words now.
 
     The runs compare only when a document has a counted number in them: `graded` says that this run and the issue
-    can hold one. A document that only one of the two runs read would move a total with no word lost or found, so a
-    comparison leaves it out. With no comparison, nothing is left out and there is no earlier column.
+    can hold one. A comparison leaves out a document that only one of the two runs read, and one that lost words and
+    is not in `read`, the documents of this run. With no comparison, nothing is left out and there is no earlier
+    column.
     """
     was, now = shown_kinds(old), shown_kinds(new)
     lost_now = {p for p, kind in now.items() if kind == "lost"}
@@ -2410,6 +2425,7 @@ def comparison(old: Record, new: Record, *, graded: bool) -> tuple[bool, set[str
         return False, set(), set(), lost_now
     excluded = {p for p in was if (was[p] == "lost") != (now.get(p, "lost") == "lost")}
     lost_was = {p for p, kind in was.items() if kind == "lost"}
+    excluded |= (lost_was | lost_now) - read
     uncounted = {p for p in lost_now if held_count(new, p) is None} | {
         p for p in lost_was if held_count(old, p) is None
     }
@@ -2431,7 +2447,7 @@ def counted_at(old: Record, new: Record, mine: list[Record], kept: list[str], co
     same = was.keys() <= new["docs"].keys() and all(
         was[r["path"]] == "lost" and held_count(old, r["path"]) == r["lost_real"] for r in mine if r["kind"] == "lost"
     )
-    return old.get("at") if same else None
+    return counting_run(old) if same else None
 
 
 def note_changes(
@@ -2940,7 +2956,8 @@ class Reporter:
             new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
             new["rows"] |= {r["path"]: row_digest(r) for r in mine}
             new["back"] = {p: v for p, v in held.items() if p in kept} | back_of(mine)
-            new["at"] = counted_at(state, new, mine, kept, self.a.commit)
+            counted = counted_at(state, new, mine, kept, self.a.commit)
+            new["at"] = [counted, counts_key(new)] if counted else None
             listed = {**listed_lines(issue["body"], kept), **{r["path"]: doc_line(r) for r in mine}}
             title = group_title(state["mime"], shown_kinds(new))
             # The comment comes first: a body that holds the change stops the next comment about it. ~keep
@@ -2972,8 +2989,10 @@ class Reporter:
         names that column and the link. When the issue records none, or it still lists a failed read, the column that
         it shows is not the one of a single run: it says `Before` and there is no link.
         """
-        counted = old.get("at")
-        compared, excluded, lost_was, lost_now = comparison(old, new, graded=not legacy and self.words_graded)
+        counted = counting_run(old)
+        compared, excluded, lost_was, lost_now = comparison(
+            old, new, graded=not legacy and self.words_graded, read=read | set(gone)
+        )
         commit = self.a.commit
         low = counted if counted != commit and not old.get("unread") else None
         was, now = shown_kinds(old), shown_kinds(new)
@@ -3056,8 +3075,8 @@ class Reporter:
                 "back": back_of(group),
                 "trend": None,
                 "oracle": 1,
-                "at": self.a.commit,
             }
+            state["at"] = [self.a.commit, counts_key(state)]
             title = group_title(mime, state["docs"])
             listed = {r["path"]: doc_line(r) for r in group}
             self.opened.append(self.file(title, group_body(self.a, mime, listed, state)))
