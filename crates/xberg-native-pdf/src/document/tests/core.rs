@@ -933,9 +933,11 @@ fn form_images_weigh_their_pixels_and_an_oversized_form_is_not_cached() {
         };
         PdfImage::new(1, 1, ColorSpace::DeviceGray, 8, data)
     };
-    assert_eq!(form_images_bytes(&vec![image(1000)]), size_of::<PdfImage>() + 1000);
+    assert_eq!(form_images_bytes(&[image(1000)]), size_of::<PdfImage>() + 1000);
 
-    let mut cache = BoundedEntryCache::with_byte_budget(8, FORM_IMAGES_CACHE_MAX_BYTES, form_images_bytes);
+    let mut cache = BoundedEntryCache::with_byte_budget(8, FORM_IMAGES_CACHE_MAX_BYTES, |images: &Vec<PdfImage>| {
+        form_images_bytes(images)
+    });
     cache.insert(1u32, vec![image(10)]);
     cache.insert(2u32, vec![image(FORM_IMAGES_CACHE_MAX_BYTES)]);
     assert!(cache.get(&1).is_some());

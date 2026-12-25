@@ -2474,3 +2474,339 @@ fn a_changed_read_with_no_word_boxes_stays_without() {
     assert!(merge(&mut primary, &candidate_document()));
     assert!(word_lines_of(&primary).is_empty(), "{:?}", word_lines_of(&primary));
 }
+
+#[tokio::test]
+async fn a_second_read_on_a_smaller_raster_is_moved_to_the_first_raster_one_time() {
+    let primary = document(&[
+        (
+            "alpha bravo delta",
+            [10, 10, 300, 40],
+            &[
+                ("alpha", [10, 10, 70, 40]),
+                ("bravo", [80, 10, 140, 40]),
+                ("delta", [230, 10, 300, 40]),
+            ],
+        ),
+        (
+            "echo golf",
+            [10, 130, 300, 160],
+            &[("echo", [10, 130, 70, 160]), ("golf", [230, 130, 300, 160])],
+        ),
+    ]);
+    // The same page at half the size, with one more word in each line. ~keep
+    let smaller = document(&[
+        (
+            "alpha bravo charlie delta",
+            [5, 5, 150, 20],
+            &[
+                ("alpha", [5, 5, 35, 20]),
+                ("bravo", [40, 5, 70, 20]),
+                ("charlie", [75, 5, 110, 20]),
+                ("delta", [115, 5, 150, 20]),
+            ],
+        ),
+        (
+            "echo foxtrot golf",
+            [5, 65, 150, 80],
+            &[
+                ("echo", [5, 65, 35, 80]),
+                ("foxtrot", [50, 65, 100, 80]),
+                ("golf", [115, 65, 150, 80]),
+            ],
+        ),
+    ]);
+
+    let (result, _) = run_retry(
+        &scan_config(),
+        with_raster_frame(primary, 400, 200),
+        with_raster_frame(smaller, 200, 100),
+        None,
+    )
+    .await;
+
+    let content = result.unwrap().content;
+    assert_eq!(
+        content.split_whitespace().collect::<Vec<_>>(),
+        ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf"]
+    );
+}
+
+const SHOWN_LINE: LineSpec = (
+    "echo golf",
+    [10, 130, 300, 160],
+    &[("echo", [10, 130, 70, 160]), ("golf", [230, 130, 300, 160])],
+);
+
+/// A first read whose noise filter took the upper line out of the text and left its elements. ~keep
+fn read_with_a_filtered_line() -> ExtractedDocument {
+    let mut read = document(&[
+        (
+            "alpha bravo delta",
+            [10, 10, 300, 40],
+            &[
+                ("alpha", [10, 10, 70, 40]),
+                ("bravo", [80, 10, 140, 40]),
+                ("delta", [230, 10, 300, 40]),
+            ],
+        ),
+        SHOWN_LINE,
+    ]);
+    let shown = document(&[SHOWN_LINE]);
+    read.content = shown.content;
+    read.ocr_internal_document = shown.ocr_internal_document;
+    read
+}
+
+#[test]
+fn a_changed_line_that_only_the_elements_hold_still_prints_once() {
+    let mut primary = read_with_a_filtered_line();
+    assert!(merge(&mut primary, &candidate_document()));
+    assert_eq!(primary.content, "alpha bravo charlie delta\n\necho golf");
+}
+
+#[test]
+fn a_changed_line_that_only_the_elements_hold_goes_into_text_without_a_document() {
+    let mut primary = read_with_a_filtered_line();
+    primary.ocr_internal_document = None;
+    assert!(merge(&mut primary, &candidate_document()));
+    assert_eq!(primary.content, "alpha bravo charlie delta\necho golf");
+}
+
+#[test]
+fn a_changed_line_that_the_text_holds_in_another_shape_is_not_added() {
+    let mut primary = primary_document();
+    primary.content = "**alpha bravo delta**".to_owned();
+    primary.ocr_internal_document = None;
+    assert!(merge(&mut primary, &candidate_document()));
+    assert_eq!(primary.content, "**alpha bravo delta**");
+}
+
+#[test]
+fn a_changed_line_inside_a_table_of_the_read_is_not_added() {
+    // The second copy, outside the table, leaves the words missing: only the place of the line keeps it out. ~keep
+    let row = |top: u32| {
+        (
+            "alpha bravo delta",
+            [10, top, 300, top + 30],
+            [
+                ("alpha", [10, top, 70, top + 30]),
+                ("bravo", [80, top, 140, top + 30]),
+                ("delta", [230, top, 300, top + 30]),
+            ],
+        )
+    };
+    let (in_table, outside) = (row(10), row(200));
+    let mut primary = document(&[
+        (in_table.0, in_table.1, &in_table.2),
+        SHOWN_LINE,
+        (outside.0, outside.1, &outside.2),
+    ]);
+    let shown = document(&[SHOWN_LINE]);
+    primary.content = shown.content;
+    primary.ocr_internal_document = shown.ocr_internal_document;
+    primary.tables = vec![Arc::new(crate::types::Table {
+        bounding_box: Some(BoundingBox {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 400.0,
+            y1: 80.0,
+        }),
+        ..Default::default()
+    })];
+    assert!(merge(&mut primary, &candidate_document()));
+    assert_eq!(primary.content, "echo golf");
+}
+
+/// The line stands above the table and overlaps it, and the noise filter took it out of the text. The match gave
+/// it to a cell of the table, which does not print it. ~keep
+#[test]
+fn a_changed_line_outside_a_table_is_added_even_when_it_is_matched_to_a_cell() {
+    let mut table = annotated_letters_table();
+    table.cells = vec![vec!["Alpha".to_owned()]];
+    table.columns = Some(vec!["Alpha".to_owned()]);
+    table.cell_annotations.truncate(1);
+    table.bounding_box = Some(BoundingBox {
+        x0: 0.0,
+        y0: 100.0,
+        x1: 300.0,
+        y1: 200.0,
+    });
+    let mut primary = document(&[("Alpha", [10, 70, 70, 110], &[("Alpha", [10, 70, 70, 110])])]);
+    primary.content = crate::table_to_markdown(&table).trim_end().to_owned();
+    primary.ocr_internal_document = None;
+    let location = TableCellLocation {
+        table_bounds: table_bounds(&table),
+        ..table_cell_location(0, 0, 0)
+    };
+    primary.tables = vec![Arc::new(table)];
+    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let change = LineChange {
+        line_index: 0,
+        old_text: "Alpha".into(),
+        new_text: "Delta".into(),
+        bounds: lines[0].bounds,
+        added_words: Vec::new(),
+        replaced_words: Vec::new(),
+        table_cell: Some(location),
+        words: lines[0].words.clone(),
+    };
+    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    assert_eq!(
+        primary.content.lines().filter(|line| *line == "Delta").count(),
+        1,
+        "{}",
+        primary.content
+    );
+}
+
+#[test]
+fn a_changed_line_matched_to_a_table_cell_without_a_box_goes_into_the_cell_only() {
+    let mut primary = read_with_a_filtered_line();
+    primary.tables = vec![Arc::new(crate::types::Table {
+        cells: vec![vec!["alpha bravo delta".to_owned()]],
+        ..Default::default()
+    })];
+    assert!(merge(&mut primary, &candidate_document()));
+    assert_eq!(primary.content, "echo golf");
+    assert_eq!(primary.tables[0].cells[0][0], "alpha bravo charlie delta");
+}
+
+/// The backend joins a word that wraps across two lines, so neither line stands in the text as the elements
+/// hold it. ~keep
+#[test]
+fn a_changed_line_that_the_text_holds_with_a_joined_word_is_not_added() {
+    let mut primary = document(&[
+        (
+            "alpha bravo del-",
+            [10, 10, 300, 40],
+            &[
+                ("alpha", [10, 10, 70, 40]),
+                ("bravo", [80, 10, 140, 40]),
+                ("del-", [230, 10, 300, 40]),
+            ],
+        ),
+        (
+            "ta echo",
+            [10, 50, 300, 80],
+            &[("ta", [10, 50, 40, 80]), ("echo", [50, 50, 110, 80])],
+        ),
+    ]);
+    primary.content = "alpha bravo delta\necho".to_owned();
+    primary.ocr_internal_document = None;
+    let candidate = document(&[(
+        "alpha bravo charlie del-",
+        [10, 10, 300, 40],
+        &[
+            ("alpha", [10, 10, 70, 40]),
+            ("bravo", [80, 10, 140, 40]),
+            ("charlie", [150, 10, 220, 40]),
+            ("del-", [230, 10, 300, 40]),
+        ],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "alpha bravo delta\necho");
+}
+
+/// The text after a second read added `charlie` to the line `words` of the elements, when the text of the
+/// first read is `text`.
+fn text_after_a_change(words: &[&str], text: &str) -> String {
+    let read = |words: &[&str]| {
+        let boxed: Vec<(String, [u32; 4])> = (0u32..)
+            .zip(words)
+            .map(|(place, word)| ((*word).to_owned(), [10 + place * 70, 10, 70 + place * 70, 40]))
+            .collect();
+        let width = boxed.last().unwrap().1[2];
+        document_owned(&[(words.join(" "), [10, 10, width, 40], boxed)])
+    };
+    let mut primary = read(words);
+    primary.content = text.to_owned();
+    primary.ocr_internal_document = None;
+    let mut longer = words.to_vec();
+    longer.push("charlie");
+    assert!(merge(&mut primary, &read(&longer)));
+    primary.content
+}
+
+#[test]
+fn a_line_is_added_only_when_most_of_its_words_are_missing() {
+    let cases: [(&[&str], &str, bool); 7] = [
+        (&["alpha", "bravo", "delta", "echo"], "alpha bravo", false),
+        (&["alpha", "bravo", "delta", "echo"], "alpha", true),
+        (&["alpha", "bravo"], "golf", true),
+        (&["alpha", "bravo"], "alpha", false),
+        (&["alpha"], "golf", true),
+        (&["alpha", "bravo", "delta", "97"], "alpha bravo delta", false),
+        (&["alpha", "bravo", "delta", "97"], "alpha bravo 97", false),
+    ];
+    for (words, text, added) in cases {
+        let expected = if added {
+            format!("{text}\n{} charlie", words.join(" "))
+        } else {
+            text.to_owned()
+        };
+        assert_eq!(text_after_a_change(words, text), expected, "{words:?} in {text:?}");
+    }
+}
+
+/// A read of one line for each text and top edge, with one box for each word.
+fn read_of_lines(lines: &[(&str, u32)]) -> ExtractedDocument {
+    let lines: Vec<_> = lines
+        .iter()
+        .map(|(text, top)| {
+            let boxed: Vec<(String, [u32; 4])> = (0u32..)
+                .zip(text.split(' '))
+                .map(|(place, word)| (word.to_owned(), [10 + place * 70, *top, 70 + place * 70, top + 30]))
+                .collect();
+            let width = boxed.last().unwrap().1[2];
+            ((*text).to_owned(), [10, *top, width, top + 30], boxed)
+        })
+        .collect();
+    document_owned(&lines)
+}
+
+/// The text after a second read added a word to `changed`, the first line of `first`, when the text of the
+/// first read is `text` and a table covers the page from 190 down. The text must stay as it is.
+fn assert_the_line_prints_once(first: &[(&str, u32)], text: &str) {
+    let mut primary = read_of_lines(first);
+    primary.content = text.to_owned();
+    primary.ocr_internal_document = None;
+    primary.tables = vec![Arc::new(crate::types::Table {
+        bounding_box: Some(BoundingBox {
+            x0: 0.0,
+            y0: 190.0,
+            x1: 600.0,
+            y1: 300.0,
+        }),
+        ..Default::default()
+    })];
+    let (changed, top) = first[0];
+    let longer = format!("{changed} window");
+    assert!(merge(&mut primary, &read_of_lines(&[(&longer, top)])));
+    assert_eq!(primary.content, text);
+}
+
+#[test]
+fn a_line_with_a_mark_on_an_amount_that_a_table_also_holds_prints_once() {
+    assert_the_line_prints_once(
+        &[
+            ("harbor 1,250_ council garden", 10),
+            ("echo golf", 60),
+            ("garden 1,250", 200),
+            ("market 2024", 250),
+        ],
+        "harbor 1,250 council garden\necho golf",
+    );
+}
+
+#[test]
+fn a_line_that_the_text_holds_without_a_mark_does_not_take_the_words_of_a_removed_line() {
+    assert_the_line_prints_once(
+        &[("alpha bravo_", 10), ("lima mike", 60), ("alpha bravo", 110)],
+        "lima mike\nalpha bravo",
+    );
+}
+
+#[test]
+fn a_line_does_not_count_the_words_of_a_table_row_as_missing() {
+    assert_the_line_prints_once(&[("alpha 12 delta", 10), ("alpha 12", 200)], "alpha 12 deta");
+}
