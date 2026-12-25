@@ -365,7 +365,7 @@ fn tie_to_nbsp(text: &str) -> String {
 fn verb_span_len(text: &str) -> Option<usize> {
     let after_verb = text.strip_prefix("\\verb")?;
     let delim = after_verb.chars().next()?;
-    if delim.is_alphabetic() || delim == '{' {
+    if delim.is_alphabetic() || matches!(delim, '{' | '\n') {
         return None;
     }
     let end = after_verb[delim.len_utf8()..].find(delim)?;
@@ -388,23 +388,37 @@ enum LiteralArgument {
     Braced(usize),
     /// Between two equal characters on one line, as in `\url|...|`. The length is that of the whole command.
     Delimited(usize),
+    /// After the end of `text`, on the next source line.
+    OnNextLine,
 }
 
-/// The literal argument of the command at the start of `text`. `\verb` is read by [`starred_verb_span_len`].
+/// The literal argument of the command at the start of `text`. `\verb` is read by [`starred_verb_span_len`],
+/// unless a line break stands before its delimiter.
 fn literal_argument(text: &str) -> Option<LiteralArgument> {
     let after = text.strip_prefix('\\')?;
     let name_len = after.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(after.len());
     let (name, tail) = after.split_at(name_len);
+    let after_break = skip_line_break(tail);
+    let splits_verb = name == "verb" && (tail.trim().is_empty() || after_break.len() < tail.len());
+    let tail = after_break;
     let argument = match name {
         "url" | "path" | "nolinkurl" => tail,
-        "href" | "lstinline" => skip_command_arguments(tail, "["),
-        "Verb" => skip_command_arguments(tail, "*["),
+        "verb" if splits_verb => tail,
+        "href" | "lstinline" => skip_literal_options(tail, "["),
+        "Verb" => skip_literal_options(tail, "*["),
         "mintinline" => {
-            let language = skip_command_arguments(tail, "[");
-            skip_option(language, '{', '}')?
+            let language = skip_literal_options(tail, "[");
+            if language.trim().is_empty() {
+                language
+            } else {
+                skip_line_break(skip_option(language, '{', '}')?)
+            }
         }
         _ => return None,
     };
+    if argument.trim().is_empty() {
+        return Some(LiteralArgument::OnNextLine);
+    }
     if let Some(inner) = argument.trim_start_matches([' ', '\t']).strip_prefix('{') {
         return Some(LiteralArgument::Braced(text.len() - inner.len()));
     }
@@ -419,11 +433,28 @@ fn literal_argument(text: &str) -> Option<LiteralArgument> {
     Some(LiteralArgument::Delimited(text.len() - rest.len()))
 }
 
+/// Skips one line break, which may stand between a command and its argument. A blank line may not.
+fn skip_line_break(text: &str) -> &str {
+    text.trim_start_matches([' ', '\t'])
+        .strip_prefix('\n')
+        .map_or(text, |next| next.trim_start_matches([' ', '\t']))
+}
+
+/// Skips the options before a literal argument and one line break after them.
+fn skip_literal_options<'a>(text: &'a str, options: &str) -> &'a str {
+    let rest = skip_command_arguments(text, options);
+    if rest.len() < text.len() {
+        skip_line_break(rest)
+    } else {
+        rest
+    }
+}
+
 /// Length of the span at the start of `text` that is literal up to a closing delimiter, such as `\verb|...|`.
 fn delimited_span_len(text: &str) -> Option<usize> {
     starred_verb_span_len(text).or_else(|| match literal_argument(text)? {
         LiteralArgument::Delimited(len) => Some(len),
-        LiteralArgument::Braced(_) => None,
+        LiteralArgument::Braced(_) | LiteralArgument::OnNextLine => None,
     })
 }
 
@@ -431,6 +462,8 @@ fn delimited_span_len(text: &str) -> Option<usize> {
 #[derive(Default)]
 pub(super) struct CommentState {
     url_depth: usize,
+    /// A command at the end of the last source line, whose literal argument may start on the next one.
+    pending: String,
 }
 
 impl CommentState {
@@ -453,10 +486,20 @@ impl CommentState {
     /// Where the comment of the next source line starts. A literal argument may go on from the line
     /// before, but not past a blank line, where TeX ends it with an error.
     fn comment_start(&mut self, text: &str) -> Option<usize> {
+        let pending = std::mem::take(&mut self.pending);
         if text.trim().is_empty() {
             self.url_depth = 0;
             return None;
         }
+        if pending.is_empty() {
+            return self.scan(text);
+        }
+        // The pending command has no comment of its own, so one found here is in `text`.
+        let start = pending.len() + 1;
+        self.scan(&format!("{pending}\n{text}")).map(|index| index - start)
+    }
+
+    fn scan(&mut self, text: &str) -> Option<usize> {
         let mut escaped = false;
         let mut verbatim_end = 0;
         for (index, ch) in text.char_indices() {
@@ -489,6 +532,12 @@ impl CommentState {
                             len
                         }
                         LiteralArgument::Delimited(len) => len,
+                        // This `%` starts a comment inside an option.
+                        LiteralArgument::OnNextLine if text[index..].contains('%') => 1,
+                        LiteralArgument::OnNextLine => {
+                            self.pending = text[index..].trim_end().to_string();
+                            return None;
+                        }
                     };
                 continue;
             }
@@ -899,6 +948,48 @@ fn strip_table_comments(content: &str) -> String {
     source
 }
 
+/// Byte offset in `code` of the `\end{env_name}` that closes the environment, and `depth` after `code`,
+/// which counts the environments of that name that are open.
+fn environment_end(code: &str, env_name: &str, depth: &mut usize) -> Option<usize> {
+    let argument = format!("{{{env_name}}}");
+    for (index, _) in code.match_indices('\\') {
+        let is_marker = |command: &str| {
+            code[index..]
+                .strip_prefix(command)
+                .is_some_and(|rest| rest.strip_prefix(' ').unwrap_or(rest).starts_with(&argument))
+        };
+        if is_marker("\\begin") {
+            *depth += 1;
+        } else if is_marker("\\end") {
+            *depth -= 1;
+            if *depth == 0 {
+                return Some(index);
+            }
+        }
+    }
+    None
+}
+
+/// The body of the first `tabular` in a `table` environment. It ends at its own `\end{tabular}`, not at
+/// that of a `tabular` in one of its cells.
+pub(crate) fn captioned_tabular_body(content: &str) -> Option<String> {
+    let begin_marker = "\\begin{tabular}";
+    let start = find_uncommented(content, begin_marker)?;
+    let mut end = start + begin_marker.len();
+    let mut depth = 1;
+    let mut comments = CommentState::default();
+    for line in content[end..].split_inclusive('\n') {
+        if let Some(index) = environment_end(comments.strip_line(line), "tabular", &mut depth) {
+            end += index;
+            end += content[end..].find('}')? + 1;
+            let lines: Vec<&str> = content[start..end].lines().collect();
+            return Some(collect_environment(&lines, 0, "tabular").0);
+        }
+        end += line.len();
+    }
+    None
+}
+
 /// Collects content of an environment from begin to end.
 ///
 /// Returns the content and the index of the line after \end{environment}.
@@ -914,21 +1005,27 @@ pub(crate) fn collect_environment(lines: &[&str], start_idx: usize, env_name: &s
         _ => comments.strip_line(line),
     };
 
+    let mut content = String::new();
+    let mut open = 1;
     let start_line = code(lines[start_idx]);
     if let Some(begin_pos) = start_line.find(&begin_marker) {
         let after_begin = &start_line[begin_pos + begin_marker.len()..];
-        if let Some(end_pos) = after_begin.find(&end_marker) {
+        if let Some(end_pos) = environment_end(after_begin, env_name, &mut open) {
             let inner = &after_begin[..end_pos];
             return (inner.to_string(), start_idx + 1);
+        }
+        // A nested environment that starts on this line belongs to the content.
+        if after_begin.contains(&begin_marker) {
+            content.push_str(after_begin);
+            content.push('\n');
         }
     }
 
     let end_marker_space = format!("\\end {{{}}}", env_name);
     let begin_marker_space = format!("\\begin {{{}}}", env_name);
 
-    let mut content = String::new();
     let mut i = start_idx + 1;
-    let mut depth: isize = 1;
+    let mut depth = open as isize;
 
     while i < lines.len() {
         let line = lines[i];

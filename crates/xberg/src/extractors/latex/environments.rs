@@ -5,7 +5,7 @@
 
 use super::commands::process_line;
 use super::utilities::{
-    clean_text, collect_environment, extract_braced, extract_env_name, find_uncommented, split_table_rows,
+    captioned_tabular_body, clean_text, collect_environment, extract_braced, extract_env_name, split_table_rows,
 };
 use crate::rendering::common::render_table_markdown;
 use crate::types::Table;
@@ -142,12 +142,7 @@ pub(crate) fn process_table_with_caption(content: &str, output: &mut String, tab
         output.push('\n');
     }
 
-    let end_tag = "\\end{tabular}";
-    if let Some(start) = find_uncommented(content, "\\begin{tabular}")
-        && let Some(end) = find_uncommented(&content[start..], end_tag).map(|e| start + e)
-    {
-        let lines: Vec<&str> = content[start..end + end_tag.len()].lines().collect();
-        let (tabular_content, _) = collect_environment(&lines, 0, "tabular");
+    if let Some(tabular_content) = captioned_tabular_body(content) {
         process_table(&tabular_content, output, tables);
     }
 }

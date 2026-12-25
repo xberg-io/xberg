@@ -600,14 +600,7 @@ impl LatexExtractor {
                         let (env_content, new_i) = collect_environment(&lines, i, "table");
                         let caption = Self::extract_caption(&env_content);
                         let label = Self::extract_label(&env_content);
-                        let end_tag = "\\end{tabular}";
-                        if let Some(start) = utilities::find_uncommented(&env_content, "\\begin{tabular}")
-                            && let Some(end) =
-                                utilities::find_uncommented(&env_content[start..], end_tag).map(|e| start + e)
-                        {
-                            let tabular_content = &env_content[start..end + end_tag.len()];
-                            let inner_lines: Vec<&str> = tabular_content.lines().collect();
-                            let (inner_content, _) = collect_environment(&inner_lines, 0, "tabular");
+                        if let Some(inner_content) = utilities::captioned_tabular_body(&env_content) {
                             let cells = utilities::split_table_rows(&inner_content);
                             if !cells.is_empty() {
                                 let idx = b.push_table_from_cells(&cells, None, None);
@@ -2099,6 +2092,77 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
         let source = "\\begin{document}\n\\begin{quote}\nSee \\url{a\n\nText % \\end{quote}\nLast.\n\\end{quote}\n\nAfter.\n\\end{document}";
         let document = LatexExtractor::build_internal_document(source, false);
         assert!(document.elements.iter().any(|e| e.text == "After."));
+    }
+
+    #[test]
+    fn should_read_a_literal_argument_that_starts_on_the_next_line() {
+        for command in [
+            "\\url\n{a%20b}",
+            "\\url \n  {a%20b}",
+            "\\url\n|a%20b|",
+            "\\verb\n|a%20b|",
+            "\\href\n{a%20b}{link}",
+            "\\lstinline\n[language=C]\n{a%b}",
+            "\\Verb*\n{a%b}",
+            "\\mintinline\n{c}\n{a%b}",
+        ] {
+            let source = format!(
+                "\\begin{{document}}\n\\begin{{figure}}\n\\includegraphics{{plot.png}}\nSee {command} \\end{{figure}}\n\nAfter.\n\\end{{document}}"
+            );
+            let document = LatexExtractor::build_internal_document(&source, false);
+            assert!(document.elements.iter().any(|e| e.text == "After."), "{command}");
+            assert!(
+                LatexExtractor::extract_from_latex(&source).0.contains("After."),
+                "{command}"
+            );
+        }
+        assert_eq!(
+            tabular_cells("A & \\lstinline\n{\\label} \\\\\nB & 2 \\\\"),
+            [["A", "\\lstinline {\\label}"], ["B", "2"]]
+        );
+        assert_eq!(
+            tabular_cells("A & \\verb\n|a & b| \\\\\nB & 2 \\\\"),
+            [["A", "\\verb |a & b|"], ["B", "2"]]
+        );
+        // A blank line ends the command, and a `%` in an option is a comment.
+        for (cell, text) in [
+            ("\\url\n\n{1 % \\end{tabular}\n}", "\\url {1 }"),
+            ("\\lstinline\n\n{1 % \\end{tabular}\n}", "\\lstinline {1 }"),
+            ("\\lstinline[a%b]\nc", "\\lstinline[ac"),
+        ] {
+            assert_eq!(
+                tabular_cells(&format!("A & {cell} \\\\\nB & 2 \\\\")),
+                [["A", text], ["B", "2"]],
+                "{cell}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_keep_the_rows_after_a_nested_table() {
+        let nested = "\\begin{tabular}{l} x \\\\ y \\end{tabular}";
+        let cell = "\\begin{tabular}{l} x y \\end{tabular}";
+        for (tabular, first) in [
+            (format!("{{ll}}\nA & {nested} \\\\\nB & 2 \\\\\n"), "A"),
+            (format!("{{ll}} A & {nested} \\\\\nB & 2 \\\\\n"), "{ll} A"),
+            (format!("{{ll}} A & {nested} \\\\ B & 2 \\\\ "), "{ll} A"),
+            (
+                format!("{{ll}} A & {nested} \\\\\nB & 2 \\\\\n").replace("{l} x", "{l}\nx"),
+                "{ll} A",
+            ),
+        ] {
+            let tabular = format!("\\begin{{tabular}}{tabular}\\end{{tabular}}");
+            for body in [
+                tabular.clone(),
+                format!("\\begin{{table}}\n\\caption{{Budget}}\n{tabular}\n\\end{{table}}"),
+            ] {
+                assert_eq!(
+                    table_cells_of(&format!("\\begin{{document}}\n{body}\n\\end{{document}}")),
+                    [[first, cell], ["B", "2"]],
+                    "{body}"
+                );
+            }
+        }
     }
 
     #[test]
