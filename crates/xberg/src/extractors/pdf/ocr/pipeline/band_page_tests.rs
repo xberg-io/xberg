@@ -497,6 +497,72 @@ async fn a_header_read_with_letters_for_its_marks_prints_once_on_the_selected_pa
     assert!(text.contains("committee reviewed"), "{text:?}");
 }
 
+/// Reads the page twice, as the processor reads a poor scan: the macOS read, and a second read that adds a
+/// body line. The merged page has no table.
+#[cfg(feature = "quality")]
+struct MergedBackend;
+
+#[cfg(feature = "quality")]
+const ADDED_LINE: &str = "<div class='ocr_page' id='page_1' title='image \"unknown\"; bbox 0 0 2550 3300; \
+    ppageno 0; scan_res 300 300'>
+<div class='ocr_carea' id='block_1_1' title=\"bbox 301 448 801 492\">
+<p class='ocr_par' id='par_1_1' lang='eng' title=\"bbox 301 448 801 492\">
+<span class='ocr_line' id='line_1_1' title=\"bbox 301 448 801 492; baseline 0 0\">
+<span class='ocrx_word' id='word_1_1' title='bbox 301 448 541 483; x_wconf 96'>Members</span>
+<span class='ocrx_word' id='word_1_2' title='bbox 561 448 801 483; x_wconf 96'>agreed</span>
+</span>
+</p>
+</div>
+</div>";
+
+#[cfg(feature = "quality")]
+impl Plugin for MergedBackend {
+    fn name(&self) -> &str {
+        BAND
+    }
+    fn version(&self) -> String {
+        "1.0.0".to_owned()
+    }
+    fn initialize(&self) -> crate::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(feature = "quality")]
+#[async_trait::async_trait]
+impl OcrBackend for MergedBackend {
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+    fn supports_language(&self, _: &str) -> bool {
+        true
+    }
+    async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
+        let (content, document) = crate::ocr::processor::merged_page_without_table(MACOS_HOCR, ADDED_LINE, MACOS_TEXT);
+        Ok(crate::ExtractedDocument {
+            content,
+            ocr_internal_document: Some(document),
+            ..Default::default()
+        })
+    }
+}
+
+/// A merged page has the lines of its reads for its tables only. Without a table it has no redrawn row, so the
+/// header prints from the layer and from the read.
+#[cfg(feature = "quality")]
+#[tokio::test]
+#[serial_test::serial]
+async fn a_merged_read_without_a_table_keeps_its_header_row_on_the_selected_page_route() {
+    let text = selected_page_with(Arc::new(MergedBackend), &SCAN_BYTES, SCAN_HEADER, &[1], &config()).await;
+    assert!(text.contains(SCAN_HEADER), "the native header is kept: {text:?}");
+    assert_eq!(words_of(&text, "sample page"), 2, "the OCR row stays: {text:?}");
+    assert!(text.contains("committee reviewed"), "{text:?}");
+    assert!(text.contains("Members agreed"), "the page was read twice: {text:?}");
+}
+
 /// The default macOS build reads each page through an OCR pipeline, whose page reads take their own hints.
 #[tokio::test]
 #[serial_test::serial]

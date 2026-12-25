@@ -194,6 +194,26 @@ pub(super) fn rebuild_with_table(
     .map(|merged| (merged.text, merged.document))
 }
 
+/// Takes the lines of both reads from a merged page with no table. They are there for the record of the
+/// tables. Without them, the band pass of a margin-only page finds no redrawn row in a merged page. ~keep
+pub(super) fn drop_lines_without_table(document: &mut InternalDocument, tables: &[crate::types::OcrTable]) {
+    if tables.is_empty() {
+        document.ocr_word_lines.clear();
+    }
+}
+
+/// The text and the document of two merged reads, as the processor leaves them when it finds no table.
+#[cfg(test)]
+pub(crate) fn merged_page_without_table(
+    first_hocr: &str,
+    second_hocr: &str,
+    first_text: &str,
+) -> (String, InternalDocument) {
+    let mut merged = merge_reads(first_hocr, second_hocr, None, 0, first_text).expect("the second read has more");
+    drop_lines_without_table(&mut merged.document, &[]);
+    (merged.text, merged.document)
+}
+
 /// The merged read: the text of the merged document and the document itself.
 #[derive(Debug)]
 struct Merged {
@@ -1465,11 +1485,10 @@ mod tests {
         );
     }
 
-    /// The top of an invoice: its heading lies inside the box of the one table, and no cell holds it.
-    /// The whole route runs, so the test covers the processor's own call for the table.
+    /// The top of an invoice, with a heading and one table. Its first read is poor, so it is read twice.
+    /// The whole route runs, so a test covers the processor's own call for the table.
     #[cfg(feature = "bundle-tessdata-eng")]
-    #[test]
-    fn a_page_read_twice_prints_its_heading_once_beside_its_table() {
+    fn read_invoice_top(output_format: &str, enable_table_detection: bool) -> crate::types::OcrExtractionResult {
         use super::super::{ImageOcrPolicy, process_image_with_cache_and_policy};
         use crate::core::config::OutputFormat;
 
@@ -1489,20 +1508,47 @@ mod tests {
             psm: SPARSE_SEGMENTATION_PSM,
             automatic_segmentation_retry: true,
             known_full_page_scan: true,
-            output_format: "text".to_owned(),
+            output_format: output_format.to_owned(),
+            enable_table_detection,
             use_cache: false,
             tessdata_path: Some(directory.path().into()),
             ..Default::default()
         };
-        let result = process_image_with_cache_and_policy(
+        process_image_with_cache_and_policy(
             top.get_ref(),
             &config,
             &crate::ocr::cache::OcrCache::new(Some(directory.path().join("cache"))).unwrap(),
             &crate::ocr::processor::api_pool::TesseractApiPool::new(),
-            Some(OutputFormat::Plain),
+            Some(if output_format == "markdown" {
+                OutputFormat::Markdown
+            } else {
+                OutputFormat::Plain
+            }),
             ImageOcrPolicy::Default,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    /// A page that is read once always has its lines, so an empty list also shows that the page was read twice.
+    #[cfg(feature = "bundle-tessdata-eng")]
+    #[test]
+    fn a_page_read_twice_has_the_lines_of_its_reads_only_with_a_table() {
+        let lines = |tables: bool| {
+            let result = read_invoice_top("markdown", tables);
+            assert_eq!(result.tables.len(), usize::from(tables));
+            let document = result.internal_document.expect("a markdown read has a document");
+            assert!(!document.elements.is_empty(), "the page has text beside its table");
+            document.ocr_word_lines.len()
+        };
+        assert!(lines(true) > 0, "the control: the record of the table needs them");
+        assert_eq!(lines(false), 0);
+    }
+
+    /// The heading lies inside the box of the one table, and no cell holds it.
+    #[cfg(feature = "bundle-tessdata-eng")]
+    #[test]
+    fn a_page_read_twice_prints_its_heading_once_beside_its_table() {
+        let result = read_invoice_top("text", true);
         assert_eq!(result.tables.len(), 1);
         let document = result.internal_document.expect("the heading stays beside the table");
         let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
