@@ -822,6 +822,52 @@ fn the_checks_of_a_document_take_half_a_second_of_a_limit_of_five_seconds() {
     assert_eq!(check_budget(&config(None)), None, "no limit, no bound");
 }
 
+/// The clock moves one hour at each reading, so the time that the renders really take does not count. A page
+/// takes four readings, and its check spans one of them: ten checks use the tenth of the limit after forty
+/// hours, before half of the limit.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[test]
+fn the_checks_of_a_document_stop_at_a_tenth_of_its_time_limit() {
+    const PAGES: usize = 20;
+    const HEADER: &str = "Running header";
+    const HOUR: Duration = Duration::from_secs(3600);
+    let content = format!("{}{}", text_at(750, HEADER), short_rows());
+    let kids: String = (0..PAGES).map(|page| format!("{} 0 R ", 5 + page)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {PAGES} >>"),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    objects.extend((0..PAGES).map(|_| {
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 3 0 R \
+         /Resources << /Font << /F1 4 0 R >> >> >>"
+            .to_string()
+    }));
+    let document = pdf_of_objects(&objects);
+    let text = [HEADER; PAGES].join("\n");
+    let boundaries: Vec<PageBoundary> = (0..PAGES)
+        .map(|page| PageBoundary {
+            byte_start: page * (HEADER.len() + 1),
+            byte_end: page * (HEADER.len() + 1) + HEADER.len(),
+            page_number: page as u32 + 1,
+        })
+        .collect();
+    let token = crate::cancellation::CancellationToken::new();
+    token.set_used_deadline(Duration::ZERO, 100 * HOUR);
+    let config = ExtractionConfig {
+        ocr: Some(Default::default()),
+        cancel_token: Some(token.clone()),
+        ..Default::default()
+    };
+
+    let pages = crate::core::clock::stepping::by(HOUR, || candidates(&document, &config, &text, &boundaries));
+
+    assert_eq!(pages.uncovered, (1..=10).collect::<Vec<u32>>());
+    assert_eq!(pages.unchecked, 10);
+    assert!(token.result_is_partial());
+}
+
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
 fn the_check_render_gives_way_to_a_close_time_limit() {

@@ -979,37 +979,43 @@ async fn known_limit_a_bar_chart_in_another_rendering_is_read_as_letters() {
     );
 }
 
-// ~keep The render must begin inside the limit, also on a loaded host; the stall outlasts limit and grace.
+/// Runs `call` with a time limit of one second and a render that is held until the call has returned, and
+/// fails when the call waits for the render. The limit can end before the render or during it, so the caller
+/// accepts both ends. `engine::time_limit_tests` holds what each of them returns.
 #[cfg(feature = "bundle-tessdata-eng")]
-const SLOW_RENDER_LIMIT_SECS: u64 = 20;
-#[cfg(feature = "bundle-tessdata-eng")]
-const SLOW_RENDER_STALL: std::time::Duration = std::time::Duration::from_secs(45);
-
-/// A render that runs on past the time limit and its grace leaves both time limits due when it
-/// returns. The text layer must still come back.
-#[cfg(feature = "bundle-tessdata-eng")]
-#[tokio::test(flavor = "multi_thread")]
-async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
+async fn with_a_held_render<F>(call: impl FnOnce(ExtractInput, ExtractionConfig) -> F) -> F::Output
+where
+    F: std::future::Future,
+{
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    use std::sync::{Arc, Mutex, atomic::AtomicBool, atomic::Ordering};
     use xberg::core::config::{RenderAdmissionDecision, RenderAdmissionHook};
 
-    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
+    let (release, held) = channel::<()>();
+    let (held, overran) = (Mutex::new(held), Arc::new(AtomicBool::new(false)));
+    let hook_overran = Arc::clone(&overran);
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(SLOW_RENDER_LIMIT_SECS),
-        render_admission_hook: Some(RenderAdmissionHook::new(|_| {
-            std::thread::sleep(SLOW_RENDER_STALL);
+        extraction_timeout_secs: Some(1),
+        render_admission_hook: Some(RenderAdmissionHook::new(move |_| {
+            let wait = held.lock().unwrap().recv_timeout(std::time::Duration::from_secs(300));
+            hook_overran.fetch_or(wait == Err(RecvTimeoutError::Timeout), Ordering::SeqCst);
             RenderAdmissionDecision::Admit
         })),
         ..default_config_with_pages()
     };
+    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
 
-    let document = extract(&pdf, &config).await;
+    let result = call(ExtractInput::from_bytes(pdf, "application/pdf", None), config).await;
 
-    assert!(!document.content.trim().is_empty(), "the text layer was lost");
-    assert!(
-        !document.content.chars().any(char::is_alphanumeric),
-        "{}",
-        document.content
-    );
+    assert!(!overran.load(Ordering::SeqCst), "the call waited for the held render");
+    drop(release);
+    result
+}
+
+/// The text layer with its warning, for a call that the limit ended during the render.
+#[cfg(feature = "bundle-tessdata-eng")]
+fn assert_the_layer_is_kept(document: &ExtractedDocument) {
+    assert!(document.content.contains('?'), "the text layer was lost");
     assert!(
         document
             .processing_warnings
@@ -1020,36 +1026,31 @@ async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
     );
 }
 
-/// The batch entry point has its own timer around each input. It must give the same grace.
 #[cfg(feature = "bundle-tessdata-eng")]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_render_slower_than_the_time_limit_returns_the_text_layer_from_a_batch() {
-    use xberg::core::config::{RenderAdmissionDecision, RenderAdmissionHook};
+async fn the_public_call_ends_at_its_time_limit_while_a_render_is_held() {
+    let result = with_a_held_render(|input, config| async move { xberg::extract(input, &config).await }).await;
 
-    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
-    let config = ExtractionConfig {
-        extraction_timeout_secs: Some(SLOW_RENDER_LIMIT_SECS),
-        render_admission_hook: Some(RenderAdmissionHook::new(|_| {
-            std::thread::sleep(SLOW_RENDER_STALL);
-            RenderAdmissionDecision::Admit
-        })),
-        ..default_config_with_pages()
-    };
-    let inputs = vec![ExtractInput::from_bytes(pdf, "application/pdf", None)];
+    match result {
+        Err(error) => assert!(
+            matches!(error, xberg::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error}"
+        ),
+        Ok(result) => assert_the_layer_is_kept(&result.results[0]),
+    }
+}
 
-    let batch = xberg::extract_batch(inputs, &config).await.expect("the batch runs");
+#[cfg(feature = "bundle-tessdata-eng")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_public_batch_ends_at_its_time_limit_while_a_render_is_held() {
+    let batch = with_a_held_render(|input, config| async move { xberg::extract_batch(vec![input], &config).await })
+        .await
+        .expect("the batch runs");
 
-    assert!(batch.errors.is_empty(), "{:?}", batch.errors);
-    let document = &batch.results[0];
-    assert!(!document.content.trim().is_empty(), "the text layer was lost");
-    assert!(
-        document
-            .processing_warnings
-            .iter()
-            .any(|warning| warning.source == "timeout"),
-        "{:?}",
-        document.processing_warnings
-    );
+    match batch.errors.first() {
+        Some(error) => assert_eq!(error.error_type, "timeout", "{error:?}"),
+        None => assert_the_layer_is_kept(&batch.results[0]),
+    }
 }
 
 // ~keep Needs an unoptimized build: an optimized one reads the pages before the shortest limit.

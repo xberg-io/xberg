@@ -1,8 +1,9 @@
 use super::extraction::OutlinedPages;
+use crate::core::clock::now;
 use crate::core::config::ExtractionConfig;
 use crate::pdf::structure::constants::RUNNING_MARGIN_BAND_FRACTION;
 use crate::types::PageBoundary;
-use web_time::{Duration, Instant};
+use std::time::Duration;
 use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::elements::{PathContent, PathOperation};
 use xberg_native_pdf::geometry::Rect;
@@ -105,9 +106,9 @@ pub(super) fn candidates(
                 unchecked += 1;
                 return None;
             }
-            let start = Instant::now();
+            let start = now();
             let added = added_page(doc, index, max_bytes, allowance, pictures_are_read);
-            spent += start.elapsed();
+            spent += now().saturating_duration_since(start);
             added.then(|| {
                 let hidden = super::ocr::VisibleRasterProof::paints_no_text(doc, index);
                 (page, margin_only || hidden, hidden, true)

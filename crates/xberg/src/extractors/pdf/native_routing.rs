@@ -177,7 +177,7 @@ pub(super) async fn read_within_limit<T>(
         // The page loop paces itself. This bound is for a read that does not come back. ~keep
         if let Some((deadline, end_work)) = token.page_read_pace() {
             let left = deadline
-                .saturating_duration_since(web_time::Instant::now())
+                .saturating_duration_since(crate::core::clock::now())
                 .saturating_sub(end_work);
             let run = tokio::time::timeout(left, run).await.ok();
             if run.is_none() {
@@ -701,7 +701,7 @@ mod limit_tests {
 
     fn limited(limit: Duration) -> (ExtractionConfig, CancellationToken) {
         let token = CancellationToken::new();
-        token.set_deadline(web_time::Instant::now() + limit);
+        token.set_deadline(crate::core::clock::now() + limit);
         let config = ExtractionConfig {
             cancel_token: Some(token.clone()),
             ..Default::default()
@@ -709,7 +709,7 @@ mod limit_tests {
         (config, token)
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_read_that_does_not_come_back_is_a_cut_stage() {
         let (config, token) = limited(Duration::from_millis(50));
         let mut routing = OcrRoutingState::default();
@@ -719,7 +719,7 @@ mod limit_tests {
         assert_eq!(routing.fallback_warnings.len(), 1);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_read_leaves_the_time_that_the_work_after_it_needs() {
         let (config, _) = limited(Duration::from_millis(600));
         // The work before the read took 400 ms, so the work after it needs more than the 200 ms left. ~keep

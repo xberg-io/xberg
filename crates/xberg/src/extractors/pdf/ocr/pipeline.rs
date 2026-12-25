@@ -2669,13 +2669,13 @@ impl MixedOcrContext<'_> {
                 break;
             }
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-            let started = web_time::Instant::now();
+            let started = crate::core::clock::now();
             if !self.run_page_batch(batch_start).await? {
                 break;
             }
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             {
-                longest_batch = longest_batch.max(started.elapsed());
+                longest_batch = longest_batch.max(crate::core::clock::now().saturating_duration_since(started));
             }
         }
         drop(page_loop);
@@ -2693,7 +2693,7 @@ impl MixedOcrContext<'_> {
         let Some((deadline, end_work)) = token.page_read_pace() else {
             return false;
         };
-        if deadline.saturating_duration_since(web_time::Instant::now()) >= longest_batch + end_work {
+        if deadline.saturating_duration_since(crate::core::clock::now()) >= longest_batch + end_work {
             return false;
         }
         let pending: Vec<usize> = self.page_indices[batch_start..].to_vec();
