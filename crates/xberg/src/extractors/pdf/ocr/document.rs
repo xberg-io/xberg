@@ -2952,7 +2952,17 @@ pub(super) fn attach_page_ocr_payload(
     elements: Vec<crate::types::OcrElement>,
     page_number: u32,
 ) {
+    use crate::types::internal::{ElementKind, InternalElement};
+
     if doc.tables.is_empty() {
+        // Plain and the join of native lines find a table by its element. ~keep
+        let has_element = |element: &InternalElement| matches!(element.kind, ElementKind::Table { .. });
+        if !doc.elements.iter().any(has_element) {
+            for table_index in 0..tables.len() as u32 {
+                let element = InternalElement::text(ElementKind::Table { table_index }, "", 0);
+                doc.push_element(element.with_page(page_number));
+            }
+        }
         doc.tables = tables;
     }
     if !elements.is_empty() {

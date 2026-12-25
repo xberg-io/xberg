@@ -176,15 +176,8 @@ fn insert_lines(document: &mut InternalDocument, read: &str, placed: &[(usize, &
     }
 }
 
-/// The holders of a read of tables alone: the element of a table holds the line of its first row. Without an
-/// element a table would follow every line, so each table gets one.
-fn table_holders(document: &mut InternalDocument, read: &str) -> Vec<Option<usize>> {
-    let is_table = |element: &InternalElement| matches!(element.kind, ElementKind::Table { .. });
-    if !document.elements.iter().any(is_table) {
-        for table_index in 0..document.tables.len() as u32 {
-            document.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0));
-        }
-    }
+/// The holders of a read of tables alone: the element of a table holds the line of its first row.
+fn table_holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> {
     let mut tables = document
         .elements
         .iter()
@@ -228,6 +221,7 @@ fn holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::document::attach_page_ocr_payload;
     use super::*;
     use crate::types::internal::{Relationship, RelationshipKind, RelationshipTarget};
 
@@ -285,28 +279,20 @@ mod tests {
             cells: vec![vec![head.into(), "South".into()], vec!["1".into(), "137".into()]],
             ..Default::default()
         };
-        let with_elements = |elements: &[u32]| {
-            let mut document = InternalDocument::new("ocr");
-            document.tables = vec![table("Year"), table("Month")];
-            for &table_index in elements {
-                document.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0));
-            }
-            document
-        };
+        let mut document = InternalDocument::new("ocr");
+        attach_page_ocr_payload(&mut document, vec![table("Year"), table("Month")], Vec::new(), 2);
         // The first table is printed as plain text, the second one as Markdown. ~keep
         let read = "Year South\n1 137\n\n| Month | South |\n| --- | --- |\n| 1 | 137 |";
-        for mut document in [with_elements(&[]), with_elements(&[0, 1])] {
-            insert_lines(&mut document, read, &[(0, "Above"), (3, "Between"), (6, "Below")]);
-            let order: Vec<String> = document
-                .elements
-                .iter()
-                .map(|element| match element.kind {
-                    ElementKind::Table { table_index } => format!("table {table_index}"),
-                    _ => element.text.clone(),
-                })
-                .collect();
-            assert_eq!(order, ["Above", "table 0", "Between", "table 1", "Below"]);
-        }
+        insert_lines(&mut document, read, &[(0, "Above"), (3, "Between"), (6, "Below")]);
+        let order: Vec<String> = document
+            .elements
+            .iter()
+            .map(|element| match element.kind {
+                ElementKind::Table { table_index } => format!("table {table_index}"),
+                _ => element.text.clone(),
+            })
+            .collect();
+        assert_eq!(order, ["Above", "table 0", "Between", "table 1", "Below"]);
     }
 
     #[test]
