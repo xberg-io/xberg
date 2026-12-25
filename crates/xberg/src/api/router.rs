@@ -881,7 +881,9 @@ mod tests {
             let Some(cache) = crate::utils::test_support::child_test_root(CLEAR_CHILD_CASE) else {
                 return;
             };
-            std::fs::write(cache.join("entry.msgpack"), b"cached").unwrap();
+            let entry = cache.join("extraction/entry.msgpack");
+            std::fs::create_dir(cache.join("extraction")).unwrap();
+            std::fs::write(&entry, b"cached").unwrap();
 
             let response = admin_router(Some(ADMIN))
                 .oneshot(
@@ -899,7 +901,7 @@ mod tests {
             let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
             let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(body["removed_files"], 1);
-            assert!(!cache.join("entry.msgpack").exists());
+            assert!(!entry.exists());
         }
 
         #[tokio::test]
