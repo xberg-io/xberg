@@ -29,6 +29,7 @@ mod small_caps_fold;
 mod space_span_weight;
 mod style_marks;
 mod style_redraw;
+mod text_on_a_curve;
 mod tj_array_scans;
 mod turned_runs;
 mod turned_text_matrix_extents;

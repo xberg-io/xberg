@@ -6,11 +6,11 @@
 use super::super::*;
 use super::extraction_and_rotation::create_test_font;
 
-const SIZE: f32 = 10.0;
+pub(super) const SIZE: f32 = 10.0;
 /// The advance of one Courier glyph at [`SIZE`].
-const ADVANCE: f32 = 6.0;
+pub(super) const ADVANCE: f32 = 6.0;
 
-fn extract(stream: &str) -> Vec<TextSpan> {
+pub(super) fn extract(stream: &str) -> Vec<TextSpan> {
     let mut font = create_test_font();
     font.base_font = "Courier".to_string();
     let mut extractor = TextExtractor::new();
@@ -40,15 +40,15 @@ fn glyph_run(word: &str, x: f32, y: f32, angle: impl Fn(usize) -> f32, gap: (usi
     stream
 }
 
-fn straight(word: &str, x: f32, y: f32, degrees: f32) -> String {
+pub(super) fn straight(word: &str, x: f32, y: f32, degrees: f32) -> String {
     glyph_run(word, x, y, |_| degrees, (usize::MAX, 0.0))
 }
 
-fn texts(spans: &[TextSpan]) -> Vec<&str> {
+pub(super) fn texts(spans: &[TextSpan]) -> Vec<&str> {
     spans.iter().map(|span| span.text.trim()).collect()
 }
 
-fn span_reading<'a>(spans: &'a [TextSpan], text: &str) -> &'a TextSpan {
+pub(super) fn span_reading<'a>(spans: &'a [TextSpan], text: &str) -> &'a TextSpan {
     spans
         .iter()
         .find(|span| span.text.trim() == text)

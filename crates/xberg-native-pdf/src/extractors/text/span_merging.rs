@@ -6,7 +6,7 @@
 //! items unchanged. ~keep
 
 use super::turned_runs::{
-    FoldMarks, PEN_TOLERANCE_EM, RunAnchor, SAME_LINE_TOLERANCE_PT, move_span_origin, turned_runs,
+    FoldMarks, PEN_TOLERANCE_EM, RunAnchor, SAME_LINE_TOLERANCE_PT, move_span_origin, turned_runs, word_starts,
 };
 use super::*;
 use crate::text::complex_script_detector::is_han_or_kana;
@@ -31,6 +31,7 @@ impl<'doc> TextExtractor<'doc> {
                 FoldMarks {
                     continues_pen: self.pen_continuations.contains(&key),
                     ocr_layer: self.ocr_layer_spans.contains(&key),
+                    starts_word: false,
                 }
             })
             .collect();
@@ -92,13 +93,16 @@ impl<'doc> TextExtractor<'doc> {
 
     /// Folds one turned run in its own frame: each span moves to its distance along the run's
     /// baseline, upright, the fold joins them as it joins upright text, and each joined span moves
-    /// back to the page origin and rotation of its first span. ~keep
+    /// back to the page origin and rotation of its first span. A span that starts a word of the
+    /// run (`word_starts`) joins with a space. ~keep
     fn fold_turned_run(&self, run: Vec<(TextSpan, FoldMarks)>) -> Vec<TextSpan> {
+        let starts_word = word_starts(&run);
         let mut anchors: Vec<RunAnchor> = Vec::with_capacity(run.len());
         let mut along = 0.0f32;
         let mut local: Vec<TextSpan> = Vec::with_capacity(run.len());
         let mut marks = Vec::with_capacity(run.len());
-        for (mut span, mut mark) in run {
+        for ((mut span, mut mark), starts_word) in run.into_iter().zip(starts_word) {
+            mark.starts_word = starts_word;
             if let (Some(previous), Some(previous_span)) = (anchors.last(), local.last()) {
                 let pen = previous.along + previous_span.bbox.width;
                 along = previous.along + previous.offset_to(&span).0;
@@ -393,6 +397,12 @@ impl<'doc> TextExtractor<'doc> {
                 && prev_tail_char.is_some_and(|c| c.is_alphabetic())
                 && curr_head_char.is_some_and(|c| c.is_alphabetic());
 
+            // A span that starts a word of a turned run is no letter of the word before it, in
+            // any font or size: neither glue joins it. ~keep
+            let starts_word = marks[span_idx].starts_word;
+            let cross_font_word_glue = cross_font_word_glue && !starts_word;
+            let small_caps_glue = small_caps_glue && !starts_word;
+
             let has_small_caps_size_step =
                 (current.font_size - span.font_size).abs() > 0.1 * current.font_size.max(span.font_size);
 
@@ -420,6 +430,7 @@ impl<'doc> TextExtractor<'doc> {
                 && !large_gap_indicates_column
                 && !ink_rows.has_script_in_gap(&current.bbox, &span.bbox))
                 || (same_line && has_split_boundary && same_mcid)
+                || starts_word
                 || (cross_font_word_glue && same_mcid)
                 || (small_caps_glue && same_mcid);
 
@@ -564,6 +575,13 @@ impl<'doc> TextExtractor<'doc> {
                         if prev_ar && next_ar {
                             space_decision.insert_space = false;
                         }
+                    }
+
+                    // A span that starts a word of a turned run is a word break by the run's own
+                    // steps. The gap in the font's measure does not decide it. A space glyph drawn
+                    // before the span is that break already. ~keep
+                    if starts_word {
+                        space_decision.insert_space = !current.text.ends_with(char::is_whitespace);
                     }
 
                     tracing::trace!(target: LOG_TARGET,
