@@ -1,7 +1,10 @@
 //! The page text of a read without native glyphs: the read, with the native lines put in by position.
 
 use super::super::document::{LineAt, LineBox, PageLineBoxes, insert_elements, known_line_boxes, line_key};
-use super::super::hidden_layer::{lines_not_read_in_place, missing_native_lines, place_lines};
+use super::super::hidden_layer::{
+    drop_hidden_lines_in_tables, lines_not_read_in_place, missing_native_lines, place_lines,
+};
+use super::super::native_word_coverage::native_box;
 use super::MergeGeometrySession;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
@@ -25,7 +28,16 @@ pub(super) fn join(
     missing_native_lines(native, read)?;
     // Geometry is optional evidence: without it the lines follow the read. ~keep
     let boxes = shown_boxes(&page, geometry);
-    let missing = lines_not_read_in_place(native, boxes.as_ref());
+    let mut missing = lines_not_read_in_place(native, boxes.as_ref());
+    let tables = page
+        .documents
+        .get(&page.number)
+        .map_or(&[][..], |document| &document.tables);
+    if !tables.is_empty()
+        && let Some(painted) = painted_boxes(page.number, geometry)
+    {
+        drop_hidden_lines_in_tables(&mut missing, &painted, tables);
+    }
     let (joined, placed) = place_lines(read, &missing, boxes.as_ref());
     if let Some(document) = page.documents.get_mut(&page.number) {
         insert_lines(document, read, &placed);
@@ -47,14 +59,36 @@ fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -
     if boxes.layer.is_empty() || boxes.ocr.is_empty() {
         return None;
     }
-    let doc = &geometry.document.as_ref()?.as_ref()?.doc;
-    let index = (page.number as usize).checked_sub(1)?;
-    let rotation = doc.get_page_rotation(index).ok()?;
-    let media_box = doc.get_page_media_box(index).ok()?;
+    let turn = page_turn(page.number, geometry)?;
     for line in &mut boxes.layer {
-        line.bbox = turned(line.bbox, rotation, media_box);
+        line.bbox = turn(line.bbox);
     }
     Some(boxes)
+}
+
+/// The boxes of the text that paints, on the page as it is shown.
+fn painted_boxes(page_number: u32, geometry: &MergeGeometrySession<'_>) -> Option<Vec<LineBox>> {
+    let doc = &geometry.document.as_ref()?.as_ref()?.doc;
+    let spans = doc
+        .extract_painting_spans((page_number as usize).checked_sub(1)?)
+        .ok()?;
+    let turn = page_turn(page_number, geometry)?;
+    Some(
+        spans
+            .iter()
+            .filter(|span| !span.text.trim().is_empty())
+            .map(|span| turn(native_box(span.bbox)))
+            .collect(),
+    )
+}
+
+/// The turn from the page before its `/Rotate` to the page as it is shown.
+fn page_turn(page_number: u32, geometry: &MergeGeometrySession<'_>) -> Option<impl Fn(LineBox) -> LineBox + use<>> {
+    let doc = &geometry.document.as_ref()?.as_ref()?.doc;
+    let index = (page_number as usize).checked_sub(1)?;
+    let rotation = doc.get_page_rotation(index).ok()?;
+    let media_box = doc.get_page_media_box(index).ok()?;
+    Some(move |line| turned(line, rotation, media_box))
 }
 
 /// The first row of each table, at the top edge of the table: the places of a read that holds tables alone.

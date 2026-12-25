@@ -5711,11 +5711,15 @@ impl MixedOcrContext<'_> {
                     && let Some((_, read)) = remaining.inputs(layer, text)
                     && let Some(first) = (if self.pages.band_kept.contains(page_number) {
                         super::document::band_lines_to_put_first(
-                            source,
+                            &self.lines_no_table_prints(*page_number, source),
                             read,
                             super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(page_number), None),
                             self.band_redrawn_rows.get(page_number).unwrap_or(&no_redrawn_rows),
                         )
+                        .map(|first| super::document::LayerFirst {
+                            source_layer: source.to_string(),
+                            ..first
+                        })
                     } else {
                         mixed_layer_lines_to_put_first(
                             source,
@@ -5758,6 +5762,23 @@ impl MixedOcrContext<'_> {
             clean_native_ink_pages,
             page_layers_first,
         })
+    }
+
+    /// The `layer` of a page without the hidden lines that a table of its read prints. The whole layer when a
+    /// text of the page paints.
+    fn lines_no_table_prints<'t>(&self, page_number: u32, layer: &'t str) -> std::borrow::Cow<'t, str> {
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        if let Some(document) = self.structured_ocr_pages.get(&page_number)
+            && !document.tables.is_empty()
+            && super::VisibleRasterProof::paints_no_text(&self.render_doc, page_number.saturating_sub(1) as usize)
+        {
+            let mut printed = super::hidden_layer::printed_by_a_cell(&document.tables);
+            let lines: Vec<&str> = layer.lines().filter(|line| !printed(line)).collect();
+            return lines.join("\n").into();
+        }
+        #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+        let _ = page_number;
+        layer.into()
     }
 
     /// The factors from the raster pixels of this page's paragraphs to page points.

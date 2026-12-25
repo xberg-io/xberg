@@ -56,6 +56,21 @@ pub(in crate::extractors::pdf::ocr) fn lines_not_read_in_place<'a>(
         .collect()
 }
 
+/// Take each hidden line that a cell of the read prints out of `missing`. A line is hidden when no box of
+/// `painted`, the text that paints, lies on its place. ~keep
+pub(in crate::extractors::pdf::ocr) fn drop_hidden_lines_in_tables(
+    missing: &mut Vec<MissingLine<'_>>,
+    painted: &[LineBox],
+    tables: &[crate::types::Table],
+) {
+    let is_hidden = |line: &MissingLine<'_>| {
+        line.place
+            .is_some_and(|place| !painted.iter().any(|painted| place.owns(painted)))
+    };
+    let mut printed = super::printed_by_a_cell(tables);
+    missing.retain(|line| !(is_hidden(line) && printed(line.text)));
+}
+
 /// The read with the lines of `missing` inserted by position, and for each of them the index of the
 /// read line it now precedes (the number of read lines when it follows them all). A line without a
 /// box follows the read.
@@ -130,6 +145,42 @@ mod tests {
             ocr: vec![half("admission at", 72.0, 300.0), half("the door", 310.0, 540.0)],
         };
         assert!(lines_not_read_in_place("Admission at the door", Some(&boxes)).is_empty());
+    }
+
+    #[test]
+    fn a_hidden_line_leaves_only_when_a_cell_prints_it() {
+        let tables = [crate::types::Table {
+            cells: vec![
+                vec!["Table B-2. Year".into(), "Depot Basis South".into()],
+                vec!["1".into(), "137".into()],
+            ],
+            ..Default::default()
+        }];
+        let boxes = |lines: &[&str]| PageLineBoxes {
+            layer: lines
+                .iter()
+                .zip([700.0, 680.0, 660.0])
+                .map(|(line, y)| at(line, y))
+                .collect(),
+            ocr: vec![at("elsewhere", 100.0)],
+        };
+        let first_line = at("", 700.0).bbox;
+        for (native, painted, left) in [
+            ("Table B-2.\nDepot Basis", &[][..], &[][..]),
+            // A painted line with the words of a table is a second copy that the page holds. ~keep
+            ("Table B-2.\nDepot Basis", &[first_line][..], &["Table B-2."][..]),
+            ("Table B-2.\nDepot Audit", &[], &["Depot Audit"]),
+            ("Table B-2.\nTable B-2.", &[], &["Table B-2."]),
+            ("Depot Basis\nBasis South", &[], &["Basis South"]),
+            ("Year Depot", &[], &["Year Depot"]),
+            ("137\nSouth", &[], &["137", "South"]),
+        ] {
+            let lines: Vec<&str> = native.lines().collect();
+            let mut missing = lines_not_read_in_place(native, Some(&boxes(&lines)));
+            drop_hidden_lines_in_tables(&mut missing, painted, &tables);
+            let texts: Vec<&str> = missing.iter().map(|line| line.text).collect();
+            assert_eq!(texts, left, "{native:?} {painted:?}");
+        }
     }
 
     #[test]

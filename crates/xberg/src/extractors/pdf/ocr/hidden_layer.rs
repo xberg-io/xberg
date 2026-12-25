@@ -20,7 +20,9 @@ mod embedded_gap;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use embedded_gap::embedded_gap_placement;
 mod placed_lines;
-pub(in crate::extractors::pdf::ocr) use placed_lines::{lines_not_read_in_place, place_lines};
+pub(in crate::extractors::pdf::ocr) use placed_lines::{
+    drop_hidden_lines_in_tables, lines_not_read_in_place, place_lines,
+};
 #[path = "hidden_layer/visible_raster.rs"]
 mod visible_raster;
 pub(in crate::extractors::pdf) use visible_raster::VisibleRasterProof;
@@ -1055,6 +1057,28 @@ pub(super) fn table_read_holds_native_words(native: &str, text: &str, tables: &[
     keeps_native_lines_in_order(&outside_cells.join("\n"), text)
 }
 
+/// Judges one line after the other: whether a cell of `tables` prints it, as a run of its words that no line
+/// before it took. A line of one word is never judged so: a page number is another text than a cell with the
+/// same number. ~keep
+pub(super) fn printed_by_a_cell(tables: &[crate::types::Table]) -> impl FnMut(&str) -> bool {
+    let mut cells: Vec<_> = tables
+        .iter()
+        .flat_map(|table| table.cells.iter().flatten())
+        .map(|cell| {
+            let words: Vec<_> = cell.split_whitespace().collect();
+            let left = word_counts(words.iter().copied());
+            (words, left)
+        })
+        .collect();
+    move |line: &str| {
+        let line: Vec<_> = line.split_whitespace().collect();
+        line.len() > 1
+            && cells
+                .iter_mut()
+                .any(|(words, left)| count_sequence(words, &line) > 0 && take_words(left, &line))
+    }
+}
+
 /// The typed-table rule for a probed page. It applies only to a short layer, so a page that already prints
 /// much of its text from the layer stays as it is.
 pub(super) fn short_layer_table_read(native: &str, text: &str, tables: &[crate::types::Table]) -> bool {
@@ -1070,11 +1094,11 @@ fn word_counts<'a>(words: impl IntoIterator<Item = &'a str>) -> std::collections
 }
 
 /// Take `words` out of `pool`, each as often as it stands there. Takes nothing when one of them is short.
-fn take_words<'a>(pool: &mut std::collections::HashMap<&'a str, usize>, words: &[&'a str]) -> bool {
+fn take_words(pool: &mut std::collections::HashMap<&str, usize>, words: &[&str]) -> bool {
     let wanted = word_counts(words.iter().copied());
     if wanted
         .iter()
-        .any(|(word, count)| pool.get(word).is_none_or(|held| held < count))
+        .any(|(word, count)| pool.get(*word).is_none_or(|held| held < count))
     {
         return false;
     }
