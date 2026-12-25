@@ -4638,6 +4638,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             }
                         }
                         "w:tc" => {
+                            let builds_grid = retains_tables && table_stack.len() == 1;
                             if let Some(ctx) = table_stack.last_mut()
                                 && let Some(cell) = ctx.current_cell.take()
                                 && let Some(ref mut row) = ctx.current_row
@@ -4649,9 +4650,10 @@ impl<R: Read + Seek> DocxParser<R> {
                                     page_breaks.text_since_break = ctx.text_since_break_before_deleted_cell;
                                     ctx.row_deleted_cells += 1;
                                 } else {
-                                    // A spanned cell fills one grid column per spanned column.
+                                    // A spanned cell fills one grid column per spanned column. A nested
+                                    // or note table is flattened into paragraphs and builds no grid.
                                     let span = cell.properties.as_ref().and_then(|p| p.grid_span).unwrap_or(1);
-                                    budget.add_cells(span.max(1) as usize)?;
+                                    budget.add_cells(if builds_grid { span.max(1) as usize } else { 1 })?;
                                     ctx.row_live_cells += 1;
                                     row.cells.push(cell);
                                 }
