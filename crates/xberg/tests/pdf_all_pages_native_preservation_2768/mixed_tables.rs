@@ -448,7 +448,12 @@ fn assert_table_rectangles(document: &ExtractedDocument, expected: &[[f64; 4]], 
             [bbox.x0, bbox.y0, bbox.x1, bbox.y1]
         })
         .collect();
-    assert_eq!(actual.len(), expected.len(), "{page}: {actual:?}");
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "{page}: {actual:?}, warnings {:?}",
+        document.processing_warnings
+    );
     assert!(
         actual
             .iter()

@@ -1896,7 +1896,8 @@ fn is_implicit_whole_image_psm(
         && effective.tesseract_config.as_ref().and_then(|c| c.psm) == Some(WHOLE_IMAGE_TESSERACT_PSM)
 }
 
-/// Record that a read the extraction can do without failed, and keep the result out of the cache.
+/// Record that a read the extraction can do without failed, and keep the result out of the cache
+/// unless a security limit refused the read.
 /// Only the kind of the error is published: backend messages can quote paths and document text.
 #[cfg(any(
     not(target_arch = "wasm32"),
@@ -1915,7 +1916,16 @@ pub(crate) fn optional_read_failed(
         format!("Optional OCR retry ({what}) failed ({category}); kept the first read."),
     );
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    crate::core::extractor::cacheability::invalidate_current();
+    if !refused_by_security_limit(error) {
+        crate::core::extractor::cacheability::invalidate_current();
+    }
+}
+
+/// Whether a read ended because the picture does not fit a security limit. The same request ends the
+/// same way every time, so the result it left can be cached. ~keep
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn refused_by_security_limit(error: &crate::XbergError) -> bool {
+    error.to_string().contains("exceeds security_limits.")
 }
 
 /// Re-read `primary`, a read of `image_bytes` with `effective`, as a single column when it is an
@@ -10498,6 +10508,29 @@ mod tests {
             retained.processing_warnings[0].message,
             "Layout-region OCR failed after whole-image OCR succeeded; retained whole-image output"
         );
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn an_optional_read_that_a_security_limit_refuses_keeps_the_result_cacheable() {
+        use crate::core::extractor::cacheability;
+
+        for (message, cacheable) in [
+            (
+                "The image exceeds security_limits.max_content_size (10 bytes) at its source resolution",
+                true,
+            ),
+            ("the engine stopped", false),
+        ] {
+            let kept = cacheability::scope(async {
+                let mut warnings = Vec::new();
+                super::optional_read_failed(&mut warnings, "unbinarized", &crate::XbergError::ocr(message));
+                assert_eq!(warnings.len(), 1, "a refused read is still reported");
+                cacheability::is_cacheable()
+            })
+            .await;
+            assert_eq!(kept, cacheable, "{message}");
+        }
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]

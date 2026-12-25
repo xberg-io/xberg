@@ -23,6 +23,8 @@ fn sha(bytes: impl AsRef<[u8]>) -> String {
 // The stock read comes from the same run, because Tesseract's low-confidence text on this page
 // differs between x86_64 and aarch64. Only the recovery's effect on that text is pinned. ~keep
 fn assert_projection(content: &str, stock: &str) {
+    // The empty page marker of the baseline leaves its separator before the text. ~keep
+    let stock = stock.trim_start_matches('\n');
     assert!(content.len() > stock.len(), "right-column recovery absent");
     let cut: usize = content
         .chars()
@@ -158,13 +160,16 @@ fn pinned_config(use_cache: bool, use_ocr_cache: bool, tessdata: &std::path::Pat
     config
 }
 
-/// Page markers turn the right-column recovery off, and an empty marker leaves the text unchanged. ~keep
 async fn read_stock(bytes: &[u8], tessdata: &std::path::Path) -> xberg::types::ExtractedDocument {
-    let config = pinned_config(true, true, tessdata);
+    let config = pinned_config(false, false, tessdata);
     read_stock_with(bytes, config).await
 }
 
-async fn read_stock_with(bytes: &[u8], config: xberg::ExtractionConfig) -> xberg::types::ExtractedDocument {
+/// Page markers turn the right-column recovery off, and an empty marker leaves the text unchanged. ~keep
+async fn read_stock_with(bytes: &[u8], mut config: xberg::ExtractionConfig) -> xberg::types::ExtractedDocument {
+    let pages = config.pages.as_mut().unwrap();
+    pages.insert_page_markers = true;
+    pages.marker_format = String::new();
     read_pinned(&xberg::engine::Engine::new_default(), bytes, &config).await
 }
 
@@ -236,7 +241,7 @@ async fn markdown_adds_the_right_column_once_and_keeps_every_other_word() {
     let bytes = pinned_page();
     let mut config = pinned_config(false, false, tessdata.path());
     config.output_format = xberg::OutputFormat::Markdown;
-    let mut stock_config = pinned_config(true, true, tessdata.path());
+    let mut stock_config = pinned_config(false, false, tessdata.path());
     stock_config.output_format = xberg::OutputFormat::Markdown;
     let doc = read_pinned(&xberg::engine::Engine::new_default(), &bytes, &config).await;
     let stock = read_stock_with(&bytes, stock_config).await;

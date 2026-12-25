@@ -118,6 +118,26 @@ async fn extract_with_structure(
     document
 }
 
+/// The printed cells of the two strict tables. A page that is `read_twice` has one number on which the
+/// two reads differ, and its cell holds both, the first read's number first (#4963). ~keep
+fn strict_cells(read_twice: bool) -> Vec<Vec<Vec<String>>> {
+    let mut tables: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
+        "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
+    ))
+    .unwrap();
+    let mut disputed: Vec<_> = tables
+        .iter_mut()
+        .flatten()
+        .flatten()
+        .filter(|cell| *cell == "79,477")
+        .collect();
+    assert_eq!(disputed.len(), 1);
+    if read_twice {
+        disputed[0].push_str(" 19,477");
+    }
+    tables
+}
+
 #[track_caller]
 fn assert_tables(document: &ExtractedDocument, expected: &[Vec<Vec<String>>], frame: (f64, f64)) {
     assert_eq!(document.tables.len(), 2, "two independently owned tables");
@@ -141,7 +161,7 @@ fn assert_tables(document: &ExtractedDocument, expected: &[Vec<Vec<String>>], fr
         .flatten()
         .flat_map(|cell| cell.split_whitespace())
         .collect::<Vec<_>>();
-    assert_eq!(words.len(), 200);
+    assert!(matches!(words.len(), 200 | 201), "{} words", words.len());
     assert_eq!(page_words(document), words);
     assert_eq!(page.content.trim(), document.content.trim());
     assert!(document.ocr_elements.is_none());
@@ -231,13 +251,11 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
         }
     }
 
-    let expected: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
-        "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
-    ))
-    .unwrap();
+    let both_readings = strict_cells(true);
+    let expected = strict_cells(false);
     assert_eq!(expected.iter().map(Vec::len).collect::<Vec<_>>(), [20, 20]);
     let upright = include_bytes!("fixtures/ocr/multitable_orientation_2497/strict-two-tables-0.pdf");
-    assert_tables(&extract(upright, None).await, &expected, (612.48, 792.));
+    assert_tables(&extract(upright, None).await, &both_readings, (612.48, 792.));
     let rotated = include_bytes!("fixtures/ocr/multitable_orientation_2497/strict-two-tables-90.pdf");
     let forced = extract(
         rotated,
@@ -247,7 +265,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
         }),
     )
     .await;
-    assert_tables(&forced, &expected, (792., 612.48));
+    assert_tables(&forced, &both_readings, (792., 612.48));
     let implicit = extract(rotated, None).await;
     assert_tables(&implicit, &expected, (792., 612.48));
     for (actual, control) in implicit.tables.iter().zip(forced.tables) {

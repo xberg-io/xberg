@@ -1949,8 +1949,8 @@ mod tests {
         assert_eq!(start(0, "two"), two);
     }
 
-    /// A page whose rendering diverges anchors on its first line with a letter, not on the bare
-    /// list marker that also stands in the page before.
+    /// A page whose rendering diverges anchors on its first line with a letter, not on the bare list
+    /// marker that also stands in the page before, and starts at its own marker in front of that line.
     #[test]
     fn recompute_boundaries_anchors_a_diverged_list_page_on_its_first_words() {
         let first = "Tools\n\n-\n\nAlpha writes one-off letters";
@@ -1960,7 +1960,7 @@ mod tests {
 
         let boundaries = recompute_boundaries_from_pages(content, &pages);
 
-        assert_eq!(boundaries[1].byte_start, content.find("Access").unwrap());
+        assert_eq!(boundaries[1].byte_start, content.find("- \n\nAccess").unwrap());
     }
 
     /// A page that follows more than the slack of text that belongs to no page is still found.

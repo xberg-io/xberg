@@ -1688,9 +1688,19 @@ impl OcrRequest<'_> {
                 }
                 ocr_elements = Some(extraction.elements);
             }
-            _ => {
+            first_read => {
                 if let Some(tsv_data) = merged_tsv.or(tsv_data_for_tables) {
-                    let elements = parse_tsv_to_elements(tsv_data, config.min_confidence, config.page_number);
+                    let mut elements = parse_tsv_to_elements(tsv_data, config.min_confidence, config.page_number);
+                    if !script_merged && merged_tsv.is_some() {
+                        let first_read = first_read.map(|extraction| extraction.elements).unwrap_or_default();
+                        iterator_elements::describe_merged_words(&mut elements, &first_read);
+                    }
+                    // The words of a page merged from two segmentations are more than the first read
+                    // counted; the script retry records its own count. ~keep
+                    if !script_merged && merged_tsv.is_some() && metadata.contains_key("word_count") {
+                        let words = elements.iter().filter(|element| element.level == OcrElementLevel::Word);
+                        metadata.insert("word_count".to_string(), words.count().into());
+                    }
                     // A page merged from two segmentations is still one engine's language, so its
                     // dictionary judges the merged words. ~keep
                     if !script_merged

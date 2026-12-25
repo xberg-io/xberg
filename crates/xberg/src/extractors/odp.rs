@@ -187,7 +187,10 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
                 // `process_page_object` recurses into `draw:g` (and nested
                 // frames within it) on its own (#116). ~keep
                 for page_child in page.children() {
-                    if page_child.is_element() && !matches!(page_child.tag_name().name(), "notes" | "annotation") {
+                    if page_child.is_element()
+                        && !matches!(page_child.tag_name().name(), "notes" | "annotation")
+                        && !repeats_slide_name(page_child, slide_name)
+                    {
                         process_page_object(
                             page_child,
                             0,
@@ -248,6 +251,29 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
     extract_odp_master_page_text(package, &mut builder)?;
 
     Ok(builder.build())
+}
+
+/// Whether `node` is a title frame that holds only the text of the slide's name, which is already the
+/// slide's heading. Converted presentations name each slide after its title. ~keep
+fn repeats_slide_name(node: roxmltree::Node, slide_name: Option<&str>) -> bool {
+    let is_title = node
+        .attribute((PRESENTATION_NS, "class"))
+        .is_some_and(|class| class == "title");
+    let holds_more_than_text = || {
+        node.descendants().any(|child| {
+            matches!(
+                child.tag_name().name(),
+                "image" | "title" | "desc" | "a" | "annotation" | "note"
+            )
+        })
+    };
+    is_title
+        && !holds_more_than_text()
+        && slide_name.is_some_and(|name| {
+            let paragraphs = odp_text_paragraphs(node);
+            let title = paragraphs.iter().flat_map(|(_, text)| text.split_whitespace());
+            name.split_whitespace().next().is_some() && title.eq(name.split_whitespace())
+        })
 }
 
 /// Deepest frame and group nesting read as drawing objects.
@@ -1416,6 +1442,32 @@ mod tests {
         assert_eq!(
             paragraphs_with_roles(body),
             owned(&[("Launch Plan", None), ("The narwhal milestone ships in spring.", None)])
+        );
+    }
+
+    #[test]
+    fn a_title_frame_that_repeats_the_slide_name_should_be_written_once() {
+        let title = |name: &str, content: &str| {
+            format!(
+                r#"<draw:page xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" draw:name="{name}"><draw:frame presentation:class="title">{content}</draw:frame><draw:rect><text:p>A Look</text:p></draw:rect></draw:page>"#
+            )
+        };
+        let list = "<draw:text-box><text:list><text:list-header><text:p>A  Look</text:p></text:list-header></text:list></draw:text-box>";
+
+        assert_eq!(
+            paragraphs_with_roles(&title("A Look", list)),
+            owned(&[("A Look", None)])
+        );
+        assert_eq!(
+            paragraphs_with_roles(&title("page1", list)).len(),
+            2,
+            "a slide name that is not the title replaces no text"
+        );
+        let described = format!("{list}<svg:desc>chart description</svg:desc>");
+        let kept = paragraphs_with_roles(&title("A Look", &described));
+        assert!(
+            kept.contains(&("chart description".to_string(), Some("alt-text".to_string()))),
+            "{kept:?}"
         );
     }
 

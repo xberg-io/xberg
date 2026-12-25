@@ -63,6 +63,48 @@ impl QuarterTurn {
     }
 }
 
+/// Whether the boxes of a page turned a quarter turn show its text running across the raster, not
+/// along the turn. A PDF `/Rotate` can turn a scan whose text was upright: the backend then reads
+/// the sideways raster without reporting an orientation, and its boxes come back upright.
+///
+/// Each paragraph votes, with its letters, for the direction in which its box gives the letters a
+/// likelier width for their row height. A tie keeps the reported turn. ~keep
+pub(super) fn text_runs_across(paragraphs: &[PdfParagraph]) -> bool {
+    const LETTER_WIDTH_PER_ROW: f32 = 0.45;
+    let (mut across, mut along) = (0usize, 0usize);
+    for paragraph in paragraphs {
+        let segments = || paragraph.lines.iter().flat_map(|line| &line.segments);
+        let row_letters = |line: &crate::pdf::structure::types::PdfLine| {
+            line.segments.iter().map(|segment| segment.text.chars().count()).sum()
+        };
+        let longest: usize = paragraph.lines.iter().map(row_letters).max().unwrap_or(0);
+        let extent = |low: fn(&crate::pdf::hierarchy::SegmentData) -> (f32, f32)| {
+            let (from, to) = segments()
+                .map(low)
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(from, to), (start, length)| {
+                    (from.min(start), to.max(start + length))
+                });
+            to - from
+        };
+        let width = extent(|segment| (segment.x, segment.width));
+        let height = extent(|segment| (segment.y, segment.height));
+        if longest < 2 || !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
+            continue;
+        }
+        let cells = longest as f32 / paragraph.lines.len() as f32;
+        let unlikeliness =
+            |along_row: f32, down_rows: f32| (along_row / (down_rows * cells * LETTER_WIDTH_PER_ROW)).ln().abs();
+        let letters: usize = paragraph.lines.iter().map(row_letters).sum();
+        let (upright, turned) = (unlikeliness(width, height), unlikeliness(height, width));
+        if upright < turned {
+            across += letters;
+        } else if turned < upright {
+            along += letters;
+        }
+    }
+    across > along
+}
+
 fn turn_quarter(paragraphs: &mut [PdfParagraph], turn: QuarterTurn) {
     for paragraph in paragraphs {
         paragraph.block_bbox = paragraph.block_bbox.map(|bbox| turn.map(bbox));
@@ -396,6 +438,37 @@ mod tests {
         assert_eq!(read_turn(0, Some(90)), 90);
         assert_eq!(read_turn(270, None), 270);
         assert_eq!(read_turn(0, None), 0);
+    }
+
+    /// A backend can read the rows of a raster that a PDF `/Rotate` turned, and report no orientation.
+    /// Its boxes then lie across the page raster although the page was turned. ~keep
+    #[test]
+    fn the_boxes_tell_text_across_the_raster_from_text_along_the_turn() {
+        let rows = [
+            "Docling bundles PDF document conversion to",
+            "JSON and Markdown in an easy self contained",
+            "package",
+        ];
+        let stacked = |width: f32, height: f32| {
+            let row = height / rows.len() as f32;
+            let segments = rows
+                .iter()
+                .enumerate()
+                .map(|(index, text)| segment(text, 302.0, 2882.0 + row * (rows.len() - 1 - index) as f32, width, row));
+            paragraph(segments.collect(), None)
+        };
+        let short = |width: f32, height: f32| paragraph(vec![segment("package", 10.0, 10.0, width, height)], None);
+
+        assert!(text_runs_across(&[stacked(1795.0, 301.0)]));
+        assert!(!text_runs_across(&[stacked(301.0, 1795.0)]));
+        assert!(text_runs_across(&[short(320.0, 77.0)]));
+        assert!(!text_runs_across(&[short(77.0, 320.0)]));
+        assert!(
+            !text_runs_across(&[stacked(301.0, 1795.0), short(320.0, 77.0)]),
+            "the longer text decides"
+        );
+        assert!(!text_runs_across(&[short(80.0, 80.0)]), "a tie keeps the turn");
+        assert!(!text_runs_across(&[]));
     }
 
     /// A line near the top of the upright page stands along a side edge of the raster.

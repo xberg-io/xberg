@@ -133,10 +133,19 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
     let engine = xberg::engine::Engine::builder()
         .with_cache_backend(std::sync::Arc::new(xberg::engine::seams::NoopCache))
         .build();
+    // The second read, which the default limit refuses on this page, adds the opening quote. ~keep
+    let caption = CAPTION.replace("header triple", "header \u{201c}triple");
     let read = async |use_cache: bool| {
         let config = ExtractionConfig {
             use_cache,
             include_document_structure: true,
+            output_format: xberg::OutputFormat::Plain,
+            // The default limit refuses the second read of three pages, and a refused read has no
+            // result that the cache could hold. ~keep
+            security_limits: Some(xberg::extractors::security::SecurityLimits {
+                max_content_size: 512 * 1024 * 1024,
+                ..Default::default()
+            }),
             ocr: Some(OcrConfig {
                 tessdata_path: Some(models.path().to_path_buf()),
                 ..Default::default()
@@ -156,7 +165,11 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
             .expect("extract the pinned scan");
         assert!(output.errors.is_empty(), "{:?}", output.errors);
         let [document] = <[_; 1]>::try_from(output.results).unwrap();
-        assert!(document.content.ends_with(CAPTION), "the caption is one prose block");
+        assert!(
+            document.content.ends_with(&caption),
+            "the caption is one prose block: {:?}",
+            document.content.rsplit("\n\n").take(4).collect::<Vec<_>>()
+        );
         serde_json::to_value((&document.content, &document.tables, &document.pages, &document.document)).unwrap()
     };
     trace.assert_identical_cold_warm_and_off(read).await;

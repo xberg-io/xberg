@@ -5,7 +5,7 @@ use crate::ocr::conversion::{iterator_word_to_element, tesseract_elements_with_l
 use crate::ocr::error::OcrError;
 use crate::ocr::hocr_parser::RetainedWordConfidenceStats;
 use crate::ocr::processor::dictionary::WordDictionary;
-use crate::types::OcrElement;
+use crate::types::{OcrElement, OcrElementLevel};
 use std::collections::HashMap;
 use xberg_tesseract::{TessPolyBlockType, TesseractAPI};
 
@@ -274,4 +274,67 @@ pub(super) fn extract_elements_via_iterator(
         non_text_block_word_count,
         dict_invalid_word_ratio,
     })
+}
+
+/// Marks the elements of a page merged from two segmentations as read by the engine, which is what they
+/// are: their word table holds the engine's own words. A word that the first read holds with the same
+/// text and box takes its font and layout metadata too.
+pub(super) fn describe_merged_words(merged: &mut [OcrElement], first_read: &[OcrElement]) {
+    let key = |element: &OcrElement| (element.text.clone(), element.geometry.to_aabb());
+    let known: HashMap<_, _> = first_read
+        .iter()
+        .filter(|element| element.level == OcrElementLevel::Word)
+        .map(|element| (key(element), &element.backend_metadata))
+        .collect();
+    for element in merged {
+        element
+            .backend_metadata
+            .insert("backend".to_string(), "tesseract-iterator".into());
+        if element.level == OcrElementLevel::Word
+            && let Some(metadata) = known.get(&key(element))
+        {
+            element
+                .backend_metadata
+                .extend(metadata.iter().map(|(name, value)| (name.clone(), value.clone())));
+        }
+    }
+}
+
+#[cfg(test)]
+mod merged_word_tests {
+    use super::*;
+    use crate::types::{OcrBoundingGeometry, OcrConfidence};
+
+    fn word(text: &str, left: u32, backend: &str) -> OcrElement {
+        let geometry = OcrBoundingGeometry::Rectangle {
+            left,
+            top: 5,
+            width: 20,
+            height: 10,
+        };
+        OcrElement::new(text, geometry, OcrConfidence::from_tesseract(90.0))
+            .with_level(OcrElementLevel::Word)
+            .with_metadata("backend", backend.into())
+    }
+
+    #[test]
+    fn merged_words_are_engine_words_and_keep_the_font_the_first_read_saw() {
+        let first_read = [word("Total", 10, "tesseract-iterator").with_metadata("is_bold", true.into())];
+        let mut merged = vec![
+            word("Total", 10, "tesseract"),
+            word("Total", 60, "tesseract"),
+            word("Tax", 10, "tesseract"),
+        ];
+        describe_merged_words(&mut merged, &first_read);
+        assert!(
+            merged
+                .iter()
+                .all(|element| element.backend_metadata["backend"] == "tesseract-iterator")
+        );
+        let bold: Vec<bool> = merged
+            .iter()
+            .map(|element| element.backend_metadata.contains_key("is_bold"))
+            .collect();
+        assert_eq!(bold, [true, false, false]);
+    }
 }

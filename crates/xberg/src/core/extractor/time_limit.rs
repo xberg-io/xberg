@@ -256,6 +256,20 @@ mod tests {
         assert!(!token.is_cancelled());
     }
 
+    /// A page loop that sees the deadline first ends by itself, before anything asked it to stop.
+    #[test]
+    fn begin_grace_waits_for_the_pages_of_a_loop_that_the_limit_ended() {
+        let token = CancellationToken::new();
+        let pages = token.enter_page_loop();
+        token.note_unread_page(3);
+        drop(pages);
+
+        let outcome = begin_grace(Some(&token), 3, Instant::now());
+
+        assert!(outcome.is_ok(), "the pages that were read must not be discarded");
+        assert!(!token.is_cancelled());
+    }
+
     #[test]
     fn finish_grace_names_the_first_unread_page_of_a_partial_result() {
         let token = CancellationToken::new();
