@@ -1414,7 +1414,7 @@ match ({trait}, {python_source}, {msg}) {
 version_from = "Cargo.toml"
 workspace_root = "."
 # GeoJSON names its geometry types in PascalCase, and Python and Node take them as argument names. ~keep
-crate_attributes = ["allow(deprecated)", "allow(non_snake_case)"]
+crate_attributes = ["allow(deprecated)", "allow(nonstandard_style)"]
 # ~keep Load the canonical Result alias before Alef recursively reads public APIs (xberg-io/alef#813).
 sources = [
   "crates/xberg/src/error.rs",

@@ -521,7 +521,7 @@ fn a_whole_read_that_keeps_the_marked_script_arms_no_retry_and_stands_on_its_own
         automatic.processing_warnings
     );
     assert_eq!(
-        automatic.ocr_page_failures.iter().count(),
+        automatic.ocr_page_failures.len(),
         0,
         "every read succeeded: {:?}",
         automatic.ocr_page_failures
