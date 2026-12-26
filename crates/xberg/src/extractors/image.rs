@@ -3132,6 +3132,10 @@ mod image_split_line_retry;
 ))]
 #[path = "image_unbinarized_retry.rs"]
 mod image_unbinarized_retry;
+#[cfg(all(auto_rotate, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) use image_unbinarized_retry::keeping_first_read;
+#[cfg(all(test, auto_rotate, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) use image_unbinarized_retry::keeps_first_read;
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
