@@ -787,3 +787,61 @@ fn a_structure_tree_page_is_not_judged_as_an_isolated_folio() {
     let markdown = crate::rendering::render_markdown(&document);
     assert_eq!(markdown.matches(title).count(), 1, "{markdown}");
 }
+
+/// Three dense pages that each end with `foot_of(page)` in the bottom band; returns the pages
+/// whose line was marked as a running footer.
+fn marked_footers(foot_of: impl Fn(usize) -> String) -> Vec<usize> {
+    let mut pages: Vec<Vec<PdfParagraph>> = (0..3)
+        .map(|index| {
+            let mut body = outline_para(PACKET_BODY);
+            body.block_bbox = Some((50.0, 400.0, 500.0, 420.0));
+            let mut foot = outline_para(&foot_of(index));
+            foot.block_bbox = Some((50.0, 30.0, 400.0, 42.0));
+            vec![body, foot]
+        })
+        .collect();
+    classify_running_margin_regions(&mut pages, &[PageBandFrame::from_height(792.0); 3], false, false, None);
+    pages
+        .iter()
+        .enumerate()
+        .filter(|(_, page)| page[1].is_page_furniture)
+        .map(|(index, _)| index)
+        .collect()
+}
+
+#[test]
+fn a_margin_line_whose_figures_are_not_page_counters_is_content() {
+    for figures in [
+        ["1,234.56", "2,981.10", "3,400.00"],
+        ["$4,210.00", "$4,305.00", "$4,400.00"],
+        ["1234", "2981", "3400"],
+        ["$1", "$2", "$3"],
+    ] {
+        let marked = marked_footers(|page| format!("Balance carried forward: {}", figures[page]));
+        assert_eq!(marked, Vec::<usize>::new(), "{figures:?}");
+    }
+}
+
+#[test]
+fn a_figure_after_the_word_page_is_content_unless_it_is_that_pages_counter() {
+    let amounts = ["1,234.56", "2,981.10", "3,400.00"];
+    let marked = marked_footers(|page| format!("Total carried from this page {}", amounts[page]));
+    assert_eq!(marked, Vec::<usize>::new());
+
+    let counts = [500, 700, 900];
+    let marked = marked_footers(|page| format!("Page {} lists a total of {}", page + 1, counts[page]));
+    assert_eq!(marked, Vec::<usize>::new());
+}
+
+#[test]
+fn a_margin_line_with_a_page_counter_is_still_running_margin() {
+    assert_eq!(marked_footers(|page| format!("Annual report {}", 17 + page)), [0, 1, 2]);
+    assert_eq!(
+        marked_footers(|page| format!("Annual report, page {} of 9", page + 4)),
+        [0, 1, 2]
+    );
+    assert_eq!(
+        marked_footers(|page| format!("Manual 2024, section {}-{}", [3, 3, 4][page], [11, 12, 1][page])),
+        [0, 1, 2]
+    );
+}

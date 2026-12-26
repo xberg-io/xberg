@@ -290,6 +290,8 @@ const SCRIPT_GAP_REMAINDER_EM: f32 = 0.75;
 // A run narrower than this many ems is a label, a marker or a cell rather than a prose line.
 const LABEL_RUN_MAX_EM: f32 = 8.0;
 const MIN_LABEL_VALUE_ROWS: usize = 3;
+/// Rows of a numeric table, one after the other, that keep a column cut out of a region whose other rows are prose.
+const MIN_NUMERIC_TABLE_RUN: usize = 6;
 // Body lines starting left of a column cut, beside a strip of short runs, that make the strip the
 // body's hanging margin rather than a column. One is a stray; two are the body's own left edge.
 const MIN_MARGIN_BODY_LINES: usize = 2;
@@ -898,13 +900,17 @@ impl XYCutStrategy {
     /// hand them over without keeping a copy for an error path. `column_gutter` is as for
     /// [`Self::partition_region`]. ~keep
     pub fn order_spans(&self, mut spans: Vec<TextSpan>, column_gutter: Option<f32>) -> Vec<OrderedTextSpan> {
-        // The `bbox` of a turned run lies along its own baseline and can reach into the next column.
-        // The cuts need the area it covers on the page. ~keep
+        // The `bbox` of a turned run lies along its own baseline. Where it reaches over the gutter
+        // from a run that stands in one column, the cuts need the area the run covers. Any other
+        // turned run keeps its box: a narrow one opens cuts through the words around it. ~keep
         let mut turned_boxes: Vec<Option<Rect>> = vec![None; spans.len()];
-        for (span, turned_box) in spans.iter_mut().zip(&mut turned_boxes) {
-            let painted = span.page_bbox();
-            if painted != span.bbox {
-                *turned_box = Some(std::mem::replace(&mut span.bbox, painted));
+        if let Some(gutter) = column_gutter {
+            let crosses = |area: &Rect| area.left() < gutter && area.right() > gutter;
+            for (span, turned_box) in spans.iter_mut().zip(&mut turned_boxes) {
+                let painted = span.page_bbox();
+                if crosses(&span.bbox) && !crosses(&painted) {
+                    *turned_box = Some(std::mem::replace(&mut span.bbox, painted));
+                }
             }
         }
 
@@ -2328,6 +2334,12 @@ impl XYCutStrategy {
             return None;
         }
 
+        // The rows of a table with one label and one number per row have one gap each, as prose lines do. ~keep
+        let lines = group_indices_into_lines(all_spans, indices);
+        if self.cuts_numeric_table_rows(all_spans, indices, &lines, best_center) {
+            return None;
+        }
+
         Some(best_center)
     }
 
@@ -3157,7 +3169,7 @@ impl XYCutStrategy {
             return None;
         }
 
-        if self.cuts_numeric_table_rows(all_spans, lines, split_x) {
+        if self.cuts_numeric_table_rows(all_spans, indices, lines, split_x) {
             return None;
         }
 
@@ -3340,8 +3352,17 @@ impl XYCutStrategy {
     /// because two prose columns share baselines; a prose line is neither a number nor short,
     /// so it never counts here. Cutting would read a table column by column (1602.03238 page
     /// 24 read the first value column before the second), so the caller falls back to a row
-    /// cut. `lines` is the region's `group_indices_into_lines`. ~keep
-    fn cuts_numeric_table_rows(&self, all_spans: &[TextSpan], lines: &[Vec<usize>], split_x: f32) -> bool {
+    /// cut. A table above a list in two columns shares the region with the list, whose rows can
+    /// outnumber its own, so a run of `MIN_NUMERIC_TABLE_RUN` such rows is enough where a row cut can
+    /// part the table from the list, which then gets its column cut. Without one the list would be read
+    /// across its columns. `lines` is the region's `group_indices_into_lines`. ~keep
+    fn cuts_numeric_table_rows(
+        &self,
+        all_spans: &[TextSpan],
+        indices: &[usize],
+        lines: &[Vec<usize>],
+        split_x: f32,
+    ) -> bool {
         let run = |line: &[usize]| -> (f32, f32, f32, f32, bool) {
             let (left, right, y, font) = line.iter().fold((f32::MAX, f32::MIN, f32::MIN, 0.0f32), |acc, &i| {
                 let span = &all_spans[i];
@@ -3357,6 +3378,8 @@ impl XYCutStrategy {
         };
         let mut paired_rows = 0usize;
         let mut numeric_rows = 0usize;
+        let mut run_rows = 0usize;
+        let mut longest_run = 0usize;
         for pair in lines.windows(2) {
             let (left_min, left_max, left_y, left_font, left_numeric) = run(&pair[0]);
             let (right_min, _, right_y, _, right_numeric) = run(&pair[1]);
@@ -3367,9 +3390,14 @@ impl XYCutStrategy {
             let left_is_cell = left_numeric || left_max - left_min < LABEL_RUN_MAX_EM * left_font;
             if right_numeric && left_is_cell {
                 numeric_rows += 1;
+                run_rows += 1;
+                longest_run = longest_run.max(run_rows);
+            } else {
+                run_rows = 0;
             }
         }
         numeric_rows >= MIN_LABEL_VALUE_ROWS && numeric_rows * 5 >= paired_rows * 3
+            || longest_run >= MIN_NUMERIC_TABLE_RUN && self.find_vertical_split_indexed(all_spans, indices).is_some()
     }
 
     /// Fallback column split: find the deepest trough between the two
@@ -5347,6 +5375,72 @@ mod tests {
                 == 20,
             "the title is at place {place}, inside or after the right column"
         );
+    }
+
+    /// A table above a list in two columns: the rows of the table keep their numbers, with a turned label at
+    /// their left as in table 14-21 of the Intel manual (#5156) and without one. The list still reads by column.
+    #[test]
+    fn a_numeric_table_above_a_list_in_two_columns_keeps_its_rows() {
+        let named = |text: String, x: f32, y: f32, width: f32| {
+            let mut span = make_body_span(x, y, width, 9.0);
+            span.text = text;
+            span
+        };
+        for turned_label in [false, true] {
+            let mut spans = Vec::new();
+            for row in 0..18 {
+                let y = 680.0 - row as f32 * 15.0;
+                spans.push(named(format!("tree {row}"), 120.0, y, 60.0));
+                spans.push(named(format!("{}", 3000 + row * 137), 290.0, y, 22.0));
+            }
+            for row in 0..20 {
+                let y = 370.0 - row as f32 * 15.0;
+                spans.push(named(format!("left words of row {row}"), 120.0, y, 130.0));
+                spans.push(named(format!("right words of row {row}"), 340.0, y, 130.0));
+            }
+            if turned_label {
+                let mut label = named("a turned label of the rows".to_owned(), 90.0, 435.0, 240.0);
+                label.rotation_degrees = 90.0;
+                spans.push(label);
+            }
+
+            let ordered = XYCutStrategy::new().order_spans(spans, Some(300.0));
+
+            let texts: Vec<&str> = ordered
+                .iter()
+                .filter(|item| item.span.rotation_degrees == 0.0)
+                .map(|item| item.span.text.as_str())
+                .collect();
+            let mut expected: Vec<String> = (0..18)
+                .flat_map(|row| [format!("tree {row}"), format!("{}", 3000 + row * 137)])
+                .collect();
+            expected.extend((0..20).map(|row| format!("left words of row {row}")));
+            expected.extend((0..20).map(|row| format!("right words of row {row}")));
+            assert_eq!(texts, expected, "turned label: {turned_label}");
+        }
+    }
+
+    /// A right column of prose that starts with a list of years: the left lines are prose, not labels.
+    #[test]
+    fn numbers_at_the_head_of_a_prose_column_do_not_join_the_columns() {
+        let mut spans = Vec::new();
+        for row in 0..24 {
+            let y = 680.0 - row as f32 * 12.0;
+            let mut left = make_body_span(72.0, y, 210.0, 10.0);
+            left.text = format!("left prose of the line number {row} here");
+            let mut right = make_body_span(320.0, y, if row < 8 { 22.0 } else { 210.0 }, 10.0);
+            right.text = if row < 8 {
+                format!("{}", 1990 + row)
+            } else {
+                format!("right prose of the line number {row} here")
+            };
+            spans.extend([left, right]);
+        }
+
+        let ordered = XYCutStrategy::new().order_spans(spans, Some(300.0));
+
+        let first_right = ordered.iter().position(|item| item.span.bbox.x > 300.0).unwrap();
+        assert_eq!(first_right, 24, "the whole left column is read first");
     }
 
     /// fix-543 unit: the canonical repro shape — left-column 2-line

@@ -115,6 +115,7 @@ impl<'doc> TextExtractor<'doc> {
         self.spans.clear();
         self.span_sequence_counter = 0;
         self.word_spaced_spans.clear();
+        self.stretched_spans.clear();
         self.pen_seam = None;
         self.forget_drawn_end();
         self.pen_continuations.clear();
@@ -211,7 +212,11 @@ impl<'doc> TextExtractor<'doc> {
         self.stamp_span_styles();
 
         self.merge_adjacent_spans();
-        self.spans = span_gaps::split_spans_at_glyph_gaps(std::mem::take(&mut self.spans), &self.word_spaced_spans);
+        self.spans = span_gaps::split_spans_at_glyph_gaps(
+            std::mem::take(&mut self.spans),
+            &self.word_spaced_spans,
+            &self.stretched_spans,
+        );
     }
 
     /// Add each span's `/BaseFont` to its style runs when `read_styles` is set.

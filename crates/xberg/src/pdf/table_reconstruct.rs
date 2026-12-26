@@ -1424,6 +1424,16 @@ fn post_process_table_inner(
             );
             return None;
         }
+        if is_short_paragraph(&processed) {
+            tracing::debug!(
+                target: "xberg::table_reconstruct",
+                reason = "short_paragraph",
+                rows = processed.len(),
+                cols = processed[0].len(),
+                "post_process_table_inner: rejected table"
+            );
+            return None;
+        }
         if let Some(row) = processed
             .windows(2)
             .position(|pair| line_returns_to_row_start(&pair[0], &pair[1]))
@@ -3339,6 +3349,46 @@ fn line_returns_to_row_start(above: &[String], below: &[String]) -> bool {
         && broken.split_whitespace().count() >= MIN_RETURNING_LINE_WORDS
         && broken.ends_with(char::is_lowercase)
         && below[first].trim().starts_with(char::is_lowercase)
+}
+
+/// Fewest words of each full line of a paragraph that was cut into cells.
+const MIN_PARAGRAPH_LINE_WORDS: usize = 8;
+
+/// Whether the grid is one paragraph whose lines were cut at wide word spaces.
+///
+/// `row_continuation_flow` needs more rows than a paragraph of three lines has. Here every line but the
+/// last is long, each line runs on into the next, and the last line is the end of a sentence that stands
+/// alone at the left. A digit anywhere, or a last row with a second cell, keeps the grid. ~keep
+fn is_short_paragraph(grid: &[Vec<String>]) -> bool {
+    let Some((last, lines)) = grid.split_last() else {
+        return false;
+    };
+    let text = |row: &[String]| {
+        row.iter()
+            .map(|cell| cell.trim())
+            .filter(|cell| !cell.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let runs_on = |pair: &[Vec<String>]| {
+        let (above, below) = (text(&pair[0]), text(&pair[1]));
+        if above.ends_with(['.', '?', '!']) {
+            below.starts_with(char::is_uppercase)
+        } else {
+            below.starts_with(char::is_lowercase)
+        }
+    };
+    let ends_the_paragraph = last.split_first().is_some_and(|(first, rest)| {
+        let first = first.trim();
+        first.starts_with(char::is_lowercase) && first.ends_with('.') && rest.iter().all(|cell| cell.trim().is_empty())
+    });
+    lines.len() >= 2
+        && ends_the_paragraph
+        && grid.windows(2).all(runs_on)
+        && lines
+            .iter()
+            .all(|row| text(row).split_whitespace().count() >= MIN_PARAGRAPH_LINE_WORDS)
+        && !grid.iter().flatten().any(|cell| cell.contains(char::is_numeric))
 }
 
 /// Recurring numeric tracks are positive table evidence strong enough to
@@ -5284,6 +5334,58 @@ mod tests {
             "",
         ]);
         assert!(line_returns_to_row_start(&broken, &returned));
+    }
+
+    #[test]
+    fn a_paragraph_of_three_lines_cut_into_cells_is_not_a_table() {
+        let paragraphs = [
+            vec![
+                row(&[
+                    "Beyond the courtyard,",
+                    "a narrow pathway",
+                    "led toward the lighthouse. During",
+                ]),
+                row(&[
+                    "at midday,",
+                    "the keeper inspected a brass compass and",
+                    "repaired a cracked",
+                ]),
+                row(&["window before supper.", "", ""]),
+            ],
+            vec![
+                row(&["Across the quiet harbor, fishing boats arrived", "with silver baskets."]),
+                row(&[
+                    "Neighbors delivered warm bread to the dock and counted",
+                    "lamps while the",
+                ]),
+                row(&["evening tide rose gently.", ""]),
+            ],
+        ];
+        for paragraph in paragraphs {
+            assert!(is_short_paragraph(&paragraph), "{paragraph:?}");
+            assert_eq!(post_process_table(paragraph, false, false), None);
+        }
+    }
+
+    #[test]
+    fn a_small_table_of_words_is_not_a_paragraph() {
+        let table = |last: [&str; 2], value: &str| {
+            vec![
+                row(&["Name of the option in the file", "What the option does there"]),
+                row(&["maximum number of open network", value]),
+                row(&last),
+            ]
+        };
+        let value = "how many clients may wait";
+        assert!(is_short_paragraph(&table(["connections.", ""], value)));
+        assert!(!is_short_paragraph(&table(["connections.", "in the queue"], value)));
+        assert!(!is_short_paragraph(&table(["connections", ""], value)));
+        assert!(!is_short_paragraph(&table(["Connections.", ""], value)));
+        assert!(!is_short_paragraph(&table(
+            ["connections.", ""],
+            "up to 100 clients may wait"
+        )));
+        assert!(!is_short_paragraph(&table(["connections.", ""], "limit")));
     }
 
     #[test]

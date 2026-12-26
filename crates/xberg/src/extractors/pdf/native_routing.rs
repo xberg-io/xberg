@@ -46,6 +46,8 @@ pub(super) struct OcrRoutingState {
     pub(super) page_texts: Option<Vec<String>>,
     pub(super) document_page_texts: Option<Vec<String>>,
     pub(super) results_map: Option<ahash::AHashMap<u32, String>>,
+    /// The gate sent the whole document to OCR, and page acceptance reads it page by page.
+    pub(super) reads_every_page: bool,
     pub(super) structured_pages: Option<ahash::AHashMap<u32, InternalDocument>>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     pub(super) picture_pages: ahash::AHashMap<u32, picture_layer::RetainedPicturePage>,

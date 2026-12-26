@@ -2,15 +2,16 @@
 
 The workflow `ci-corpus-baseline.yaml` reads every test document in `test_documents` whole with the release CLI. It reads the tracked files and the objects of `corpus.lock.json`, without the repository tooling listed in `scripts/ci/corpus-baseline/tooling.json`. A lost word fails the run when an independent reading of the document holds it (`scripts/ci/README.md`, "Which lost words count"), unless the ledger names that loss.
 
-No word list is stored in the repository. The reference is the newest live artifact `corpus-words` from main.
+No word list is stored in the repository. The reference is the newest live artifact `corpus-words` from main of this repository.
 
 ## When CI runs
 
 The workflow runs nightly and on a manual dispatch from main, in two shards. It has no pull request trigger and no push trigger.
-Each run downloads that artifact and compares its new lists with it. The newest artifact wins, so a rebaseline run becomes the reference. A manual check run uploads nothing, so it is never the reference.
-Only the nightly run and a manual run with the `rebaseline` input upload lists. The artifact holds the commit in `commit.txt`, and it expires after 90 days.
+Each run downloads that artifact and compares its new lists with it. The newest artifact wins, so a rebaseline run becomes the reference. A re-run of an older run uploads nothing when the reference is of a newer commit. A manual check run uploads nothing, so it is never the reference.
+Only the nightly run and a manual run with the `rebaseline` input upload lists. The artifact holds the commit in `commit.txt`, and it expires after 90 days. A red nightly run uploads the old lists again, unchanged, when they lack the lists of a newer rule, with the lists of the run in the folder `since/` (`scripts/ci/README.md`, "A reference from before a rule").
 A `rebaseline` run compares nothing: it judges its lists against the floors alone and publishes them as the new reference.
 If no live artifact exists, because none was published or every one expired, the run compares nothing and judges its lists against the floors alone. It prints `no reference existed`. A nightly run or a rebaseline run then publishes its lists as the reference.
+If live artifacts of that name exist but none is from main of this repository, the run fails; a `rebaseline` run publishes a new reference.
 If the artifact is listed but the download fails, or it holds no `manifest.tsv` or `commit.txt`, the run fails.
 If the reference lists a document as `ok` and holds no word list for it, the run fails with `INCOMPLETE`.
 A manual run waits for a running or a waiting nightly run. It never cancels it, so the nightly run always reaches the step that publishes the lists. Up to 100 runs wait in the queue; when it is full, GitHub cancels the newest run.
@@ -23,9 +24,11 @@ The step that joins the shards stops when a shard holds fewer rows than its head
 
 | file | content |
 |---|---|
-| `manifest.tsv` | `path status words ocr noise cost_s mime` per document, and header lines (commits, `# documents`, `# words-format <n>`, `# output-format <name>`) |
+| `manifest.tsv` | `path status words ocr noise cost_s mime` per document, and header lines (commits, `# documents`, `# words-format <n>`, `# grading <n>`, `# output-format <name>`) |
 | `words/<path>.tsv` | `count<TAB>word`, sorted; one file for each document that reads `ok` |
 | `other/<path>.tsv` | the other reading of each hyphen between two words of the document, in the form of `words/` |
+| `numbers/<path>.tsv` | the numbers of the document as they are printed, in the form of `words/`; `unsigned ` stands before one with no sign and no separator, and `open ` before the second entry of one that follows a dash that is no sign |
+| `since/` | the lists of a later run, for the rules that the lists above do not serve; most references have none |
 | `commit.txt` | the commit of the run that wrote the lists |
 
 `mime` is the `mime_type` that the CLI reports for the document, or `-` when the document does not read.
@@ -48,9 +51,11 @@ the text option values that the extractor prints (`scripts/ci/README.md`, "Which
 
 | line | fails the run | meaning |
 |---|---|---|
-| `LOST <path> <word> x<n>` | yes | the document has fewer copies of the word than the reference, and `n` of the missing copies count: the independent reading holds them, or the document has no reading and no OCR read it |
+| `LOST <path> <word> x<n>` | yes | the document has fewer copies of the word than the reference, and `n` of the missing copies count: the independent reading holds them, or the document has no reading and no OCR read it. A number is compared in the same way, with its sign and its separators |
+| `REPEATED <path> ...` | yes | more than 30% of the text of the document is a second copy that neither the reference nor the independent reading holds |
 | `FORMAT ...` | yes | the reference names another output format than `config.json`, or none: no word is graded |
 | `NOTCOMPARED ...` | no | the word lists of the reference are of an older format: no word is graded, and every other finding stays |
+| `NOTGRADED ...` | no | the reference has no lists for the numbers, the repeated text and the scans that only Tesseract reads: the words alone are graded |
 | `UNCONFIRMED <path> reading=<source>: ...` | no | the document lost words and none of them counts: the reading holds none of them, or an OCR document has no reading (`none`) |
 | `STATUS <path> baseline=ok now=<b>` | yes | the document read `ok` before and ends in `error` or `timeout` now |
 | `STALE <path>` | yes | the reference lists a document that the run does not read any more, for example a path added to `tooling.json` |
@@ -73,7 +78,7 @@ A document that did not read in the reference and does not read now is not a los
 `intended_losses.tsv` holds one line for each accepted lost word: `<path><TAB><word><TAB><count in the reference><TAB><count now><TAB><reason>`.
 A line accepts the loss of that word in that document from the first count to the second count, and no other loss.
 A later loss of another word, or of the same word from other counts, fails.
-A document that stops being read has the word `*`, the word total of the reference and `0`.
+A document that stops being read has the word `*`, the word total of the reference and `0`. A document that prints its text twice has the word `*`, the word total of the reference and the word total now.
 A document that read `ok` and now ends in `error` or `timeout` is never accepted.
 After the reference holds the loss, the line has no effect while the word stays out of the document. If the word comes back and a later run loses it again from the same count, the line accepts that loss too. Remove the line when the reference holds the change.
 

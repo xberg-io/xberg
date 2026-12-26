@@ -1409,7 +1409,7 @@ fn reconstruct_page_region_tables(
             let expected = sections.len();
             let mut built = Vec::with_capacity(expected);
             for section in sections {
-                let mut reconstructed = reconstruct_region_tables(
+                let mut reconstructed = reconstruct_region_grids(
                     &section.words,
                     page_height,
                     page_number,
@@ -2373,6 +2373,30 @@ fn reconstruct_region_tables(
     horizontal_rules: usize,
     column_rules: &source_columns::PageRules<'_>,
 ) -> Vec<Table> {
+    let tables = reconstruct_region_grids(
+        region,
+        page_height,
+        page_number,
+        allow_single_column,
+        horizontal_rules,
+        column_rules,
+    );
+    match tables.as_slice() {
+        [parent] => split_at_repeated_header(region, parent, page_height).unwrap_or(tables),
+        _ => tables,
+    }
+}
+
+/// The tables of a region before [`split_at_repeated_header`]. A section below its own title is one
+/// table even when it prints its header group twice. ~keep
+fn reconstruct_region_grids(
+    region: &[crate::pdf::table_reconstruct::HocrWord],
+    page_height: f32,
+    page_number: u32,
+    allow_single_column: bool,
+    horizontal_rules: usize,
+    column_rules: &source_columns::PageRules<'_>,
+) -> Vec<Table> {
     let parent = match source_columns::reconstruct_region_table(
         region,
         page_height,
@@ -2395,10 +2419,7 @@ fn reconstruct_region_tables(
         }
     };
     if parent.cells.first().map_or(0, Vec::len) < SIDE_BY_SIDE_MIN_PARENT_COLUMNS {
-        return match split_at_repeated_header(region, &parent, page_height) {
-            Some(tables) => tables,
-            None => vec![parent],
-        };
+        return vec![parent];
     }
 
     let Some((left_region, right_region)) = split_side_by_side_region(region) else {
@@ -2451,6 +2472,9 @@ fn split_at_repeated_header(
     page_height: f32,
 ) -> Option<Vec<Table>> {
     let header = parent.cells.first()?;
+    if header.len() >= SIDE_BY_SIDE_MIN_PARENT_COLUMNS {
+        return None;
+    }
     let width = header.len() / 2;
     let (labels, repeated) = header.split_at(width);
     if width < 2

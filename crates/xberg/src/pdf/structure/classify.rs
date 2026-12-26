@@ -2402,7 +2402,7 @@ fn looks_like_standalone_heading_text(text: &str) -> bool {
 /// "Allrightsreserved" match. The second key is the sorted list of words, so the same words
 /// joined in a different order match: a stamp whose values join as "A B" on some pages and "B A"
 /// on others is one repeated line, not two lines that each fall under the page threshold.
-/// The third key masks digit runs, so a running line that carries a per-page counter
+/// The third key masks plain integers, so a running line that carries a per-page counter
 /// ("45209 Federal Register / Vol. 91", "Frm 00030") still repeats, including against
 /// its pages that print no counter. The fourth drops a `Page N of M` counter from the
 /// masked key, so a running head that the counter joins on some pages and stands apart
@@ -2421,7 +2421,7 @@ fn margin_text_keys(normalized: &str) -> Vec<String> {
     words.sort_unstable();
     let word_set_key = format!("words|{}", words.join(" "));
     let mut keys = vec![alphanum_key, word_set_key];
-    if let Some(masked) = digit_masked_margin_key(normalized) {
+    if let Some((masked, _)) = digit_masked_margin_key(normalized) {
         let without_counter = masked.replace(PAGE_COUNTER_MASK, "");
         if without_counter != masked {
             keys.push(without_counter);
@@ -2434,79 +2434,25 @@ fn margin_text_keys(normalized: &str) -> Vec<String> {
 /// A `Page N of M` counter inside a line, as [`digit_masked_margin_key`] spells it.
 const PAGE_COUNTER_MASK: &str = "page#of#";
 
-/// How a key of [`digit_masked_margin_key`] starts.
-const MASKED_MARGIN_KEY: &str = "masked|";
-
 /// Letters a margin line must keep once its digits are masked: rows of figures, bare
 /// page counters and numbered markers carry too few to tell one line from another. ~keep
 const MIN_MASKED_MARGIN_KEY_LETTERS: usize = 8;
 
-/// The margin line's alphanumerics with each interior digit run replaced by `#` and
-/// leading or trailing digit runs dropped, for lines with enough letters to identify
-/// them without their numbers. Dropping the edge runs matches a running head whose page
-/// number sits on alternate sides, or is absent on some pages, against itself.
-fn digit_masked_margin_key(normalized: &str) -> Option<String> {
-    let mut masked = String::new();
-    let mut letters = 0usize;
-    let mut in_digit_run = false;
-    for character in normalized.chars().filter(|c| c.is_alphanumeric()) {
-        if character.is_ascii_digit() {
-            if !in_digit_run {
-                masked.push('#');
-            }
-            in_digit_run = true;
-        } else {
-            masked.push(character);
-            letters += 1;
-            in_digit_run = false;
-        }
-    }
-    (letters >= MIN_MASKED_MARGIN_KEY_LETTERS).then(|| format!("{MASKED_MARGIN_KEY}{}", masked.trim_matches('#')))
-}
+const MASKED_KEY_PREFIX: &str = "masked|";
 
-/// Whether `key` is one of [`margin_text_keys`] that ignores the numbers of the line.
-fn is_masked_margin_key(key: &str) -> bool {
-    key.starts_with(MASKED_MARGIN_KEY)
-}
-
-/// The numbers printed in lines whose text is the same once digits are masked, by page.
-///
-/// The same words with other numbers can be a running line with a counter, or a row of data under a label
-/// that each page prints. A number of a running line is on another page too, or goes up by one per page. ~keep
-#[derive(Default)]
-struct MarginNumbers {
-    /// Pages that print a number.
-    constants: ahash::AHashMap<i128, usize>,
-    /// Pages on which a number less its page index has this value.
-    counters: ahash::AHashMap<i128, usize>,
-}
-
-impl MarginNumbers {
-    /// Add the numbers of one page.
-    fn add_page(&mut self, page_idx: usize, numbers: &ahash::AHashSet<i128>) {
-        for &number in numbers {
-            *self.constants.entry(number).or_insert(0) += 1;
-            *self.counters.entry(number - page_idx as i128).or_insert(0) += 1;
-        }
-    }
-
-    /// Whether every number of a line on `page_idx` is one that runs over the pages.
-    fn all_run(&self, page_idx: usize, numbers: &[i128]) -> bool {
-        let on_another_page = |count: Option<&usize>| count.is_some_and(|&pages| pages > 1);
-        numbers.iter().all(|number| {
-            on_another_page(self.constants.get(number))
-                || on_another_page(self.counters.get(&(number - page_idx as i128)))
-        })
-    }
-}
-
-/// The numbers of a line. One with too many digits to compare counts as zero, which no page counts up from. ~keep
-fn line_numbers(normalized: &str) -> Vec<i128> {
-    normalized
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|run| !run.is_empty())
-        .map(|run| run.parse().unwrap_or(0))
-        .collect()
+/// The margin line's alphanumerics with each plain integer replaced by `#` and leading or
+/// trailing masked numbers dropped, for lines with enough letters to identify them without
+/// their numbers, and the figures the mask hides. Dropping the edge runs matches a running head
+/// whose page number sits on alternate sides, or is absent on some pages, against itself.
+fn digit_masked_margin_key(normalized: &str) -> Option<(String, Vec<u128>)> {
+    let line = super::margin_figures::margin_line(normalized, true);
+    let letters = line.key.chars().filter(|c| *c != '#' && !c.is_ascii_digit()).count();
+    (letters >= MIN_MASKED_MARGIN_KEY_LETTERS).then(|| {
+        (
+            format!("{MASKED_KEY_PREFIX}{}", line.key.trim_matches('#')),
+            line.figures,
+        )
+    })
 }
 
 pub(super) fn reads_vertically(para: &PdfParagraph) -> bool {
@@ -2552,9 +2498,7 @@ fn page_frame_or_fallback(
 /// Only considers paragraphs whose bounding box falls in the page margins
 /// (top or bottom 10%) and reads across the page. If the same text appears
 /// there on >50% of pages, it's running furniture. Text matches when its characters
-/// match, or when its words match in any order (see `margin_text_keys`). A line that matches only
-/// with its digits masked is removed only when its numbers run over the pages (see [`MarginNumbers`]):
-/// figures under a repeated label are data (#5157).
+/// match, or when its words match in any order (see `margin_text_keys`).
 ///
 /// A line in the band `classify_running_margin_regions` treats as a header or footer is
 /// left alone when the caller asked to keep that band: this pass catches lines repeated on
@@ -2574,24 +2518,27 @@ pub(super) fn mark_cross_page_repeating_text(
 
     let mut key_page_count: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
     let mut first_seen_page: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
-    let mut margin_numbers: ahash::AHashMap<String, MarginNumbers> = ahash::AHashMap::new();
+    let mut masked_figures: ahash::AHashMap<String, std::collections::BTreeMap<usize, Vec<u128>>> =
+        ahash::AHashMap::new();
 
     for (page_idx, page) in all_pages.iter().enumerate() {
         let frame = page_frame_or_fallback(page_frames, page_idx);
 
         let mut seen: ahash::AHashSet<String> = ahash::AHashSet::new();
-        let mut page_numbers: ahash::AHashMap<String, ahash::AHashSet<i128>> = ahash::AHashMap::new();
         for para in page {
             if margin_candidate_band(para, frame).is_none() {
                 continue;
             }
             let normalized = paragraph_plain_text(para).trim().to_lowercase();
+            let figures = digit_masked_margin_key(&normalized).map_or_else(Vec::new, |(_, figures)| figures);
             for key in margin_text_keys(&normalized) {
-                if is_masked_margin_key(&key) {
-                    page_numbers
+                if key.starts_with(MASKED_KEY_PREFIX) && !figures.is_empty() {
+                    masked_figures
                         .entry(key.clone())
                         .or_default()
-                        .extend(line_numbers(&normalized));
+                        .entry(page_idx)
+                        .or_default()
+                        .extend(figures.iter().copied());
                 }
                 if seen.insert(key.clone()) {
                     let count = key_page_count.entry(key.clone()).or_insert(0);
@@ -2602,9 +2549,6 @@ pub(super) fn mark_cross_page_repeating_text(
                 }
             }
         }
-        for (key, numbers) in page_numbers {
-            margin_numbers.entry(key).or_default().add_page(page_idx, &numbers);
-        }
     }
 
     let threshold = all_pages.len() / 2;
@@ -2613,6 +2557,11 @@ pub(super) fn mark_cross_page_repeating_text(
         .iter()
         .filter(|(_, count)| **count > threshold)
         .map(|(key, _)| key)
+        .filter(|key| {
+            masked_figures
+                .get(*key)
+                .is_none_or(super::margin_figures::figures_follow_pages)
+        })
         .collect();
 
     if repeating.is_empty() {
@@ -2641,16 +2590,9 @@ pub(super) fn mark_cross_page_repeating_text(
                 continue;
             }
             let normalized = paragraph_plain_text(para).trim().to_lowercase();
-            let numbers = line_numbers(&normalized);
             let matched: Vec<String> = margin_text_keys(&normalized)
                 .into_iter()
                 .filter(|key| repeating.contains(key))
-                .filter(|key| {
-                    !is_masked_margin_key(key)
-                        || margin_numbers
-                            .get(key)
-                            .is_some_and(|known| known.all_run(page_idx, &numbers))
-                })
                 .collect();
             let Some(earliest) = matched.iter().filter_map(|key| first_seen_page.get(key).copied()).min() else {
                 continue;
@@ -4609,6 +4551,32 @@ mod tests {
             pages.iter().flatten().all(|paragraph| !paragraph.is_page_furniture),
             "rows that differ only in their numbers and carry few letters are content"
         );
+    }
+
+    #[test]
+    fn test_cross_page_repeating_text_keeps_lines_with_varying_figures() {
+        for figures in [
+            ["1,234.56", "2,981.10", "3,400.00", "3,512.75"],
+            ["1234", "2981", "3400", "3512"],
+        ] {
+            let mut pages: Vec<Vec<PdfParagraph>> = figures
+                .iter()
+                .enumerate()
+                .map(|(i, figure)| {
+                    vec![
+                        make_margin_body(&format!("Balance carried forward: {figure}")),
+                        make_body_center(&format!("Body {i}")),
+                    ]
+                })
+                .collect();
+
+            mark_cross_page_repeating_text(&mut pages, &band_frames(&[792.0; 4]), false, false);
+
+            assert!(
+                pages.iter().flatten().all(|paragraph| !paragraph.is_page_furniture),
+                "{figures:?}"
+            );
+        }
     }
 
     #[test]

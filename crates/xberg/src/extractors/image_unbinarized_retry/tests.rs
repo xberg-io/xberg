@@ -3194,3 +3194,85 @@ fn a_shorter_number_that_fills_the_place_of_a_longer_one_is_printed_beside_it() 
     assert!(merge(&mut merged, &read("88,302,100")));
     assert_eq!(printed_lines(&merged), ["Total Revenues 188,302,100 88,302,100"]);
 }
+
+/// The row `Snow removal 21` of a tinted scan: the first read is sure of `21`, the second reads `2` and is not.
+#[test]
+fn an_unsure_second_number_that_lost_a_digit_is_not_added() {
+    let read = |number: &str, confidence: f64| {
+        let mut read = document(&[(
+            &format!("Snow removal {number}"),
+            [100, 100, 342, 118],
+            &[
+                ("Snow", [100, 100, 150, 118]),
+                ("removal", [160, 100, 250, 118]),
+                (number, [300, 100, 342, 118]),
+            ],
+        )]);
+        for word in read.ocr_elements.as_mut().unwrap() {
+            if word.text == number {
+                word.confidence.recognition = confidence;
+            }
+        }
+        read
+    };
+    let merged = |first: (&str, f64), second: (&str, f64)| {
+        let mut merged = read(first.0, first.1);
+        merge(&mut merged, &read(second.0, second.1));
+        printed_lines(&merged).join("|")
+    };
+    assert_eq!(merged(("21", 0.97), ("2", 0.56)), "Snow removal 21");
+    assert_eq!(
+        merged(("21", 0.97), ("2", 0.8)),
+        "Snow removal 21 2",
+        "a surer reading counts"
+    );
+    assert_eq!(
+        merged(("21", 0.7), ("2", 0.56)),
+        "Snow removal 21 2",
+        "the first read is unsure too"
+    );
+    assert_eq!(
+        merged(("21", 0.97), ("27", 0.56)),
+        "Snow removal 21 27",
+        "another digit is another number"
+    );
+}
+
+/// The cells of Mach 3.31 and 3.32 of a tilted table. The second read holds `55.` of the upper row in the line
+/// of the lower one, where the first read has `53.` in the upper row.
+#[test]
+fn another_reading_of_a_number_in_the_row_above_prints_beside_that_number() {
+    let first = document(&[
+        (
+            "2.02074 53. 393",
+            [1264, 1258, 1475, 1276],
+            &[
+                ("2.02074", [1264, 1258, 1322, 1276]),
+                ("53.", [1405, 1258, 1428, 1276]),
+                ("393", [1441, 1258, 1475, 1276]),
+            ],
+        ),
+        (
+            "2.03165 55. 564",
+            [1263, 1281, 1475, 1301],
+            &[
+                ("2.03165", [1263, 1281, 1324, 1301]),
+                ("55.", [1405, 1282, 1428, 1300]),
+                ("564", [1441, 1282, 1475, 1301]),
+            ],
+        ),
+    ]);
+    let second = document(&[(
+        "2.03165 55. 55. 564",
+        [1263, 1258, 1475, 1301],
+        &[
+            ("2.03165", [1263, 1281, 1324, 1301]),
+            ("55.", [1405, 1258, 1428, 1276]),
+            ("55.", [1405, 1282, 1428, 1300]),
+            ("564", [1441, 1282, 1475, 1301]),
+        ],
+    )]);
+    let mut merged = first;
+    merge(&mut merged, &second);
+    assert_eq!(printed_lines(&merged), ["2.02074 53. 55. 393", "2.03165 55. 564"]);
+}

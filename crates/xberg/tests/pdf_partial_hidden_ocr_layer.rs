@@ -266,7 +266,7 @@ async fn plain_auto_recovers_words_missing_from_a_partial_hidden_layer() {
             missing.push((percent, words(&automatic).len()));
         } else {
             assert!(automatic.metadata.ocr_used);
-            assert!(automatic.tables.is_empty());
+            assert!(automatic.tables.is_empty(), "{:?}", automatic.tables);
         }
     }
     assert!(

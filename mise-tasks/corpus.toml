@@ -24,5 +24,6 @@ description = "Run the unit tests of the corpus baseline script"
 run = """
 python3 -m unittest scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_only.py \
   scripts/ci/test_corpus_reach.py scripts/ci/test_corpus_report.py scripts/ci/test_corpus_report_flow.py \
-  scripts/ci/test_corpus_baseline_retry.py scripts/ci/test_corpus_grading.py scripts/ci/test_corpus_grading_inputs.py
+  scripts/ci/test_corpus_baseline_retry.py scripts/ci/test_corpus_grading.py scripts/ci/test_corpus_grading_inputs.py \
+  scripts/ci/test_corpus_blind_spots.py
 """

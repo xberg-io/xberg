@@ -1059,16 +1059,20 @@ fn numbers_disagree(known: &Word, candidate: &Word) -> bool {
     is_number(&known.key) && is_number(&candidate.key) && known.key != candidate.key
 }
 
-/// Whether the candidate is the start or the end of a number that `known` prints whole, read on its own.
+/// Whether the candidate is the start or the end of a number that `known` prints whole.
 ///
-/// Its box is then as much narrower as it has fewer characters. A shorter number that fills the place of the
-/// longer one is another reading of it and no piece.
+/// Read on its own, its box is as much narrower as it has fewer characters. A shorter number that fills the
+/// place of the longer one is another reading of it, unless it is an unsure reading of a number that the
+/// first read is sure of: that one lost a digit.
 fn is_piece_of_number(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
     let (whole, piece) = (word_chars(known) as f64, word_chars(candidate) as f64);
     numbers_disagree(known, candidate)
         && (known.key.starts_with(&candidate.key) || known.key.ends_with(&candidate.key))
         && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE
-        && mapped.width() * whole <= known.bounds.width() * (piece + 0.5)
+        && (mapped.width() * whole <= known.bounds.width() * (piece + 0.5)
+            || piece < whole
+                && known.confidence >= MIN_REPLACEMENT_CONFIDENCE
+                && candidate.confidence < MAX_REPLACED_CONFIDENCE)
 }
 
 /// Whether `known` already occupies the place `candidate` maps to, whatever either reads there.
@@ -1232,6 +1236,20 @@ fn second_reading(
         candidate_index,
         word: added_candidate(candidate_word, known.bounds)?,
     })
+}
+
+/// The candidate number as another reading of a number that stands in a line other than `own_line`. A line
+/// of the second read can hold words of two close rows, and the number belongs beside the one it re-reads.
+fn second_reading_on_another_line(
+    (own_line, lines): (usize, &[TextLine]),
+    (candidate_index, candidate_word): (usize, &Word),
+    mapped: BoxBounds,
+) -> Option<SecondReading> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != own_line)
+        .find_map(|(index, line)| second_reading(index, line, candidate_index, candidate_word, mapped))
 }
 
 /// Whether `candidate_line` sits inside `primary_line`, in the default read's pixel frame.
@@ -1716,6 +1734,14 @@ fn merge_line(
         let already_present = word_coincides(&primary_line.words, candidate_word, &mapped)
             || coincides_with_added(&added, candidate_word, &mapped);
         if already_present {
+            continue;
+        }
+        if let Some(reading) = second_reading_on_another_line(
+            (primary_index, primary_lines),
+            (candidate_index, candidate_word),
+            mapped,
+        ) {
+            second_readings.push(reading);
             continue;
         }
         if let Some(word) = added_candidate(candidate_word, mapped) {

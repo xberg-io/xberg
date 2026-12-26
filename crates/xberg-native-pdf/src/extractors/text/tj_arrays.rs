@@ -94,6 +94,9 @@ impl<'doc> TextExtractor<'doc> {
             .read_styles
             .then(|| buffer.text_styles(&text, !reordered))
             .flatten();
+        if let Some(stretch) = buffer.stretch() {
+            self.stretched_spans.insert(self.span_sequence_counter, stretch);
+        }
 
         let mut span = TextSpan {
             provenance: None,

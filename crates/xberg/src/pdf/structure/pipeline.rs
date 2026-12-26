@@ -7754,29 +7754,14 @@ pub(super) fn running_margin_key(
     if text.is_empty() || has_deferred_layout_class(paragraph, hints) {
         return None;
     }
-    Some((running_margin_key_text(&text), header))
-}
-
-/// Comparison key for a margin line, blind to the folio.
-///
-/// A running header or footer repeats its words on every page and changes only the
-/// page number it carries, so `ACME REPORT - PAGE 3` and `ACME REPORT - PAGE 4` are one
-/// running line. Two running lines that differ in their words still differ in the key.
-fn running_margin_key_text(text: &str) -> String {
-    let mut key = String::with_capacity(text.len());
-    let mut in_digits = false;
-    for ch in text.chars() {
-        if ch.is_ascii_digit() {
-            if !in_digits {
-                key.push('#');
-                in_digits = true;
-            }
-        } else {
-            in_digits = false;
-            key.push(ch);
-        }
-    }
-    key
+    // A section label is its number, and `is_section_title_of_page` decides which labels are
+    // running lines, so every number in it is masked. ~keep
+    let key = if is_letterless_section_label(&text) {
+        super::margin_figures::mask_all_numbers(&text)
+    } else {
+        super::margin_figures::margin_line(&text, false).key
+    };
+    Some((key, header))
 }
 
 fn has_deferred_layout_class(paragraph: &PdfParagraph, hints: Option<&[LayoutHint]>) -> bool {
@@ -7966,6 +7951,44 @@ fn running_page_carrier_keys(
     carriers
 }
 
+/// Adds the figures each margin line of a page hides from its key, under that key.
+fn record_running_margin_figures(
+    page_index: usize,
+    page: &[PdfParagraph],
+    frame: PageBandFrame,
+    hints: Option<&[LayoutHint]>,
+    figures: &mut RunningMarginFigures,
+) {
+    let mut record = |paragraph: &PdfParagraph| {
+        if let Some(key) = running_margin_key(paragraph, frame, hints) {
+            let text = paragraph_text_whitespace_collapsed(paragraph);
+            if is_letterless_section_label(&text) {
+                return;
+            }
+            let hidden = super::margin_figures::margin_line(&text, false).figures;
+            if !hidden.is_empty() {
+                figures
+                    .entry(key)
+                    .or_default()
+                    .entry(page_index)
+                    .or_default()
+                    .extend(hidden);
+            }
+        }
+    };
+    for paragraph in page {
+        if paragraph.lines.len() <= 1 {
+            record(paragraph);
+        } else if reaches_margin_band(paragraph, frame) {
+            for line in [paragraph.lines.first(), paragraph.lines.last()].into_iter().flatten() {
+                record(&edge_line_paragraph(paragraph, line));
+            }
+        }
+    }
+}
+
+type RunningMarginFigures = ahash::AHashMap<(String, bool), std::collections::BTreeMap<usize, Vec<u128>>>;
+
 /// A letterless section label (`§ 2.1`) with a heading level in the top margin band.
 fn is_head_section_label(paragraph: &PdfParagraph, frame: PageBandFrame) -> bool {
     paragraph.heading_level.is_some()
@@ -8045,6 +8068,7 @@ fn classify_running_margin_regions(
     let mut text_page_occurrences = ahash::AHashMap::<(String, bool), usize>::new();
     let mut body_pages = 0usize;
     let mut text_pages = 0usize;
+    let mut figures = RunningMarginFigures::new();
     for (page_index, page) in pages.iter().enumerate() {
         let frame = frames
             .get(page_index)
@@ -8055,6 +8079,7 @@ fn classify_running_margin_regions(
         // count toward the share of text pages on every page with text. A sparse page that holds
         // text without the line lowers that share and can stop the classification.
         let (keys, has_body_text) = running_page_keys(page, frame, hints);
+        record_running_margin_figures(page_index, page, frame, hints, &mut figures);
         if page.iter().any(|paragraph| paragraph_alphanum_len(paragraph) > 0) {
             text_pages += 1;
             for key in running_page_carrier_keys(page, frame, hints, &keys) {
@@ -8091,6 +8116,9 @@ fn classify_running_margin_regions(
             .filter_map(|(index, paragraph)| {
                 let key = running_margin_key(paragraph, frame, hints)?;
                 let on_every_page = occurrences.get(&key).copied() == Some(body_pages)
+                    && figures
+                        .get(&key)
+                        .is_none_or(super::margin_figures::figures_follow_pages)
                     && text_page_occurrences.get(&key).copied().unwrap_or(0) * RUNNING_MARGIN_SHARE_DENOMINATOR
                         >= text_pages * RUNNING_MARGIN_SHARE_NUMERATOR;
                 let is_title = on_every_page

@@ -27,6 +27,7 @@ mod run_continuation_bounds;
 mod script_gap_merge;
 mod small_caps_fold;
 mod space_span_weight;
+mod stretched_text;
 mod style_marks;
 mod style_redraw;
 mod tj_array_scans;
