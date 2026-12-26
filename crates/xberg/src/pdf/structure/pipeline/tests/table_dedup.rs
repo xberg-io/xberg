@@ -677,6 +677,27 @@ fn should_keep_a_turned_heading_whose_number_the_table_holds_only_as_a_time() {
     }
 }
 
+/// A line below a table whose words occur in a row cell but leave out a word of that cell is
+/// not the table's copy: `TOTAL GooDS` is not `TOTAL NON GOODS`.
+#[test]
+fn a_line_that_takes_part_of_a_row_cell_is_not_carried() {
+    let table = table_coverage(&cell_table(
+        1,
+        (0.0, 0.0, 400.0, 200.0),
+        &[&["TOTAL NON GOODS", "(1,200)"], &["TOTAL PRODUCE", "88,885"]],
+    ))
+    .expect("box");
+    let filtered = filter_segments_by_table_bboxes(
+        vec![
+            printed_at("TOTAL GooDS", 10.0, 10.0),
+            printed_at("TOTAL NON GOODS", 10.0, 30.0),
+        ],
+        std::slice::from_ref(&table),
+    );
+    let kept: Vec<&str> = filtered.iter().map(|segment| segment.text.as_str()).collect();
+    assert_eq!(kept, ["TOTAL GooDS"]);
+}
+
 /// A turned heading whose words are only the digits of a cell inside the table box is kept, while
 /// a copy of the cell's printed time is still dropped.
 #[test]

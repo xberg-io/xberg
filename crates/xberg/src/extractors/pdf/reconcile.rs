@@ -568,6 +568,27 @@ fn assign_page_tables(state: &mut PageContentState) -> Option<Vec<crate::types::
         merge_mixed_ocr_tables(&mut state.tables, accepted_pages);
     }
 
+    // OCR tables are numbered from one on their own page. Restore that after the page tables
+    // have been merged and deduplicated, so a layout table and a backend table on one page do
+    // not leave the survivor with `table-2`. ~keep
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    if state.extraction_method.used_ocr() {
+        let mut per_page: ahash::AHashMap<u32, usize> = ahash::AHashMap::new();
+        let ocr_pages = state.routing.structured_pages.as_ref();
+        for table in &mut state.tables {
+            if table.table_id.is_none() {
+                continue;
+            }
+            let ocr_page = state.extraction_method == ExtractionMethod::Ocr
+                || ocr_pages.is_some_and(|pages| pages.contains_key(&table.page_number));
+            if ocr_page {
+                let next = per_page.entry(table.page_number).or_default();
+                *next += 1;
+                table.table_id = Some(format!("table-{next}"));
+            }
+        }
+    }
+
     assign_tables_and_images_to_pages(
         state.page_contents.take(),
         &state.tables,
