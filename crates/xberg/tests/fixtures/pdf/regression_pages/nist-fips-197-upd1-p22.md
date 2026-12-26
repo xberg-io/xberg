@@ -1,3 +1,5 @@
+**(in hexadecimal format)**
+
 |  | Table 4. SBOX(): |  |  |  | substitution values |  |  |  | for the byte xy (in | y |  |  | hexadecimal format) |  |  |  |  |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 |  |  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | a | b | c | d | e | f |

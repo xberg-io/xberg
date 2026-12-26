@@ -1,5 +1,7 @@
 12 Lavanya V Salian, Samala Rathan, Debojyoti Ghosh
 
+and resolving efficiency
+
 | Table 6. The shortest well-resolved wave ω f and resolving with tolerance error ϵ t = 0.0001. |  |  |  |  | efficiency | e of different schemes |  |  |  |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Schemes/order |  | 4-T |  | 6-T |  | 8-T |  | 10-P |  |
