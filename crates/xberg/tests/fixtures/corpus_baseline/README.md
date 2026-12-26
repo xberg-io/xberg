@@ -2,7 +2,7 @@
 
 The workflow `ci-corpus-baseline.yaml` reads every test document in `test_documents` whole with the release CLI. It reads the tracked files and the objects of `corpus.lock.json`, without the repository tooling listed in `scripts/ci/corpus-baseline/tooling.json`. A lost word fails the run when an independent reading of the document holds it (`scripts/ci/README.md`, "Which lost words count"), unless the ledger names that loss.
 
-No word list is stored in the repository. The reference is the newest live artifact `corpus-words` from main.
+No word list is stored in the repository. The reference is the newest live artifact `corpus-words` from main of this repository.
 
 ## When CI runs
 
@@ -11,6 +11,7 @@ Each run downloads that artifact and compares its new lists with it. The newest 
 Only the nightly run and a manual run with the `rebaseline` input upload lists. The artifact holds the commit in `commit.txt`, and it expires after 90 days. A red nightly run uploads the old lists again, unchanged, when they lack the lists of a newer rule, with the lists of the run in the folder `since/` (`scripts/ci/README.md`, "A reference from before a rule").
 A `rebaseline` run compares nothing: it judges its lists against the floors alone and publishes them as the new reference.
 If no live artifact exists, because none was published or every one expired, the run compares nothing and judges its lists against the floors alone. It prints `no reference existed`. A nightly run or a rebaseline run then publishes its lists as the reference.
+If live artifacts of that name exist but none is from main of this repository, the run fails; a `rebaseline` run publishes a new reference.
 If the artifact is listed but the download fails, or it holds no `manifest.tsv` or `commit.txt`, the run fails.
 If the reference lists a document as `ok` and holds no word list for it, the run fails with `INCOMPLETE`.
 A manual run waits for a running or a waiting nightly run. It never cancels it, so the nightly run always reaches the step that publishes the lists. Up to 100 runs wait in the queue; when it is full, GitHub cancels the newest run.

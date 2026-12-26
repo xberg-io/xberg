@@ -691,17 +691,21 @@ def nightly_test_violations(workflow: dict, mise_tasks: str) -> list[str]:
     return []
 
 
-# The fake `gh` answers the artifact list from payload.json and applies the step's own `--jq` text with the real jq, so
-# the expression that picks the reference is on the tested path.
+# The fake `gh` answers the artifact list from payload.json and page-2.json as the real one does: the first page alone
+# without --paginate, the pages in one array with --slurp, and a `--jq` text on each page by itself. The jq is the real
+# one, so the expression that picks the reference is on the tested path. A download takes exactly one run.
 FAKE_GH = (
     "#!/bin/sh\n"
-    'echo "$1 $2 $3" >> calls\n'
+    'echo "$*" >> calls\n'
     'case "$1" in\n'
     '  run) test -z "$FAKE_DOWNLOAD_FAILS" || exit 1\n'
+    '    case "$3" in "" | *[!0-9]*) exit 9 ;; esac\n'
     '    mkdir -p "$7"; echo "d.txt" > "$7/manifest.tsv"; echo "run-$3" > "$7/commit.txt" ;;\n'
     '  api) test -z "$FAKE_API_FAILS" || exit 1\n'
-    '    while [ $# -gt 0 ]; do test "$1" = --jq && expr="$2"; shift; done\n'
-    '    jq -r "$expr" payload.json ;;\n'
+    "    expr=. pages=payload.json slurp=\n"
+    '    while [ $# -gt 0 ]; do case "$1" in --jq) expr="$2" ;; --slurp) slurp=-s ;;\n'
+    '      --paginate) test ! -e page-2.json || pages="payload.json page-2.json" ;; esac; shift; done\n'
+    '    jq -r $slurp "$expr" $pages ;;\n'
     "esac\n"
 )
 # Every step that reads the reference: (workflow, job, step).
@@ -870,7 +874,8 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         code, calls, reference = run_download([scheduled])
         assert (code, reference) == (0, "run-7")
         listing = "repos/o/r/actions/artifacts?name=corpus-words&per_page=100"
-        assert calls.splitlines() == [f"api {listing} --jq", "run download 7"]
+        download = "run download 7 --name corpus-words --dir reference"
+        assert calls.splitlines() == [f"api --paginate --slurp {listing}", download]
 
         def no_reference(artifacts: list[dict]) -> bool:
             code, calls, reference = run_download(artifacts)
@@ -883,7 +888,7 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         # only artifacts from main count
         other = artifact(11, "2026-12-11T10:00:00Z", branch="feature")
         assert run_download([other, scheduled])[::2] == (0, "run-7")
-        assert no_reference([other])
+        assert run_download([other])[0] == 1
         assert no_reference([])
         # a rebaseline run asks nothing of GitHub, and the input reaches the step
         assert self.check_step("Download the reference lists")["env"]["REBASELINE"] == "${{ inputs.rebaseline }}"
@@ -907,19 +912,34 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             steps = yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][job]["steps"]
             text = next(s["run"] for s in steps if s.get("name") == name)
 
-            def downloaded(artifacts: list[dict], text: str = text) -> list[str]:
+            def downloaded(*pages: list[dict], text: str = text) -> list[str] | None:
+                """The runs that the step downloads when the list has these pages; none when the step fails."""
                 files = {"bin/gh": FAKE_GH, "bin/python3": "#!/bin/sh\n", "parts/0/findings.json": "{}"}
-                done, root = self.run_script(text, {**files, "payload.json": json.dumps({"artifacts": artifacts})}, {})
+                for file, page in zip(("payload.json", "page-2.json"), pages, strict=False):
+                    files[file] = json.dumps({"artifacts": page})
+                done, root = self.run_script(text, files, {})
                 self.addCleanup(shutil.rmtree, root)
-                assert done.returncode == 0, done.stderr
-                return [line for line in (root / "calls").read_text().splitlines() if line.startswith("run ")]
+                calls = (root / "calls").read_text().splitlines()
+                runs = [line.split()[2] for line in calls if line.startswith("run download ")]
+                assert done.returncode == 0 or (done.returncode, runs) == (1, []), done.stderr
+                return runs if done.returncode == 0 else None
 
-            with self.subTest(job=job):
-                assert downloaded([own, artifact(8, later)]) == ["run download 8"]
+            with self.subTest(job=job, newest="its own"):
+                assert downloaded([own, artifact(8, later)]) == ["8"]
             for case, other in refused.items():
                 with self.subTest(job=job, newest=case):
-                    assert downloaded([other, own]) == ["run download 7"]
-                    assert downloaded([other]) == []
+                    assert downloaded([other, own]) == ["7"]
+                    # an expired list is no reference, as if none was published; a live one that does not count is an error
+                    assert downloaded([other]) == ([] if case == "expired" else None)
+            with self.subTest(job=job, newest="nothing"):
+                assert downloaded([]) == []
+            with self.subTest(job=job, newest="a full page of others"):
+                others = [artifact(100 + n, later, head_repository=2) for n in range(100)]
+                assert downloaded(others, [own]) == ["7"]
+                assert downloaded(others, [refused["expired"]]) is None
+            with self.subTest(job=job, newest="one of its own on each page"):
+                assert downloaded([artifact(8, later)], [own]) == ["8"]
+                assert downloaded([own], [artifact(8, later)]) == ["8"]
 
     def test_no_other_step_reads_the_reference(self) -> None:
         readers = [
