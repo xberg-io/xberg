@@ -25,7 +25,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
 # `fancy-regex` only: no `onig`, and above all no `esaxx_fast` (esaxx-rs/cpp forces
 # `/MT` and breaks Windows MSVC linking, GH#1389). esaxx_fast only speeds BPE training.
-tokenizers = { version = "1.0", default-features = false, features = ["fancy-regex"] }
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 unicode-normalization-alignments = "0.1"
 unicode_categories = "0.1"
 

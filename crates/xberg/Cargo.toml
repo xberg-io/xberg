@@ -1436,7 +1436,7 @@ tar = { version = "^0.4", optional = true }
 tempfile = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tiff = { version = "0.11", optional = true }
-tokenizers = { version = "1.0", optional = true, default-features = false, features = ["fancy-regex"] }
+tokenizers = { version = "0.23", optional = true, default-features = false, features = ["fancy-regex"] }
 tokio = { workspace = true, optional = true }
 toml = { workspace = true }
 tower = { version = "0.5", features = ["timeout", "limit", "util"], optional = true }
@@ -1524,7 +1524,7 @@ liter-llm = { workspace = true, optional = true, features = [
 ] }
 # Xberg resolves pretrained tokenizer files through its shared hf-hub 1 client;
 # keep tokenizers' separate `http` client disabled to avoid a second cache stack.
-tokenizers = { version = "1.0", default-features = false, features = ["fancy-regex"], optional = true }
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"], optional = true }
 # Candle-based VLM OCR backends - pure-Rust transformer inference, not on WASM yet.
 # candle-core is pinned default-features=false (workspace Cargo.toml), so it links NO GPU deps
 # by default — CPU inference links cleanly on every native target (Linux/macOS/Windows), which is
@@ -1565,7 +1565,7 @@ liter-llm = { workspace = true, optional = true, features = [
     "vertex-auth",
 ] }
 # Keep tokenizers' separate `http` client disabled; Xberg uses the shared hf-hub 1 resolver.
-tokenizers = { version = "1.0", default-features = false, features = ["fancy-regex"], optional = true }
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"], optional = true }
 # ureq on Windows: ring-backed rustls + platform-verifier (WinCrypt OS trust store, no openssl).
 ureq = { version = "3.6", default-features = false, features = [
     "rustls",
