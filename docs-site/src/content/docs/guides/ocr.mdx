@@ -715,11 +715,15 @@ max_threads = 2
 | --- | --- |
 | `backend_options.detection.*` | CRAFT thresholds, canvas size, magnification, box size, and line grouping |
 | `backend_options.recognition.*` | Decoder, beam width, batch size, allow/block lists, contrast retry, and confidence filtering |
-| `backend_options.concurrency.max_threads` | Cap Sceptre's worker and inference thread pools |
+| `backend_options.concurrency.max_threads` | Cap Sceptre's worker thread pool, and its inference threads on the tract and candle backends |
 | `backend_options.model.cache_dir` | Override the Hugging Face cache root on desktop/server ORT builds |
 | `backend_options.model.registry_owner` | Use an approved mirror of the checksum-pinned model repositories |
 | `backend_options.model.detector_path` | Required CRAFT model path on Android/iOS tract builds |
 | `backend_options.model.recognizer_path` | Required selected Gen2 recognizer path on Android/iOS tract builds |
+
+On ONNX Runtime, Sceptre inference runs on the
+[shared thread pool](/guides/concurrency/#onnx-runtime-one-shared-thread-pool-and-pooled-sessions) sized by
+`OrtSessionOptions::max_threads`, so `backend_options.concurrency.max_threads` does not cap its inference threads.
 
 Set languages with `ocr.language`; Xberg overrides `backend_options.model.languages`. Xberg also selects ORT or tract
 for the build target, so portable configuration should not set `backend_options.model.backend`.

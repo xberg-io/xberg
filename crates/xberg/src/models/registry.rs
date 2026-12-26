@@ -113,9 +113,17 @@ fn preset_entries(
     revision: &'static str,
     checksums: &str,
 ) -> impl Iterator<Item = ModelManifestEntry> {
+    // Pinned with their presets, but no engine reads them, so nothing downloads them. ~keep
+    const UNREAD: [&str; 4] = [
+        "opensearch-v3-distill/vocab.txt",
+        "potion-base-8m/special_tokens_map.json",
+        "potion-base-8m/tokenizer_config.json",
+        "potion-base-8m/vocab.txt",
+    ];
     crate::models::download::parse_sha256_manifest(checksums)
         .unwrap_or_default()
         .into_iter()
+        .filter(|(path, _)| !UNREAD.contains(&path.as_str()))
         .map(move |(path, sha256)| hub_entry(family, repo, revision, &path, sha256, pinned_size(repo, &path)))
 }
 
@@ -386,6 +394,17 @@ pub fn warm(target: WarmTarget<'_>) -> crate::Result<()> {
         WarmTarget::LateInteraction(config) => crate::late_interaction::warm_engine(config),
     }
 }
+
+#[cfg(all(
+    test,
+    any(
+        feature = "embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    )
+))]
+mod warm_tests;
 
 #[cfg(test)]
 mod tests {
@@ -861,136 +880,6 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "Embedding error: Unknown late-interaction preset: no-such-preset"
-        );
-    }
-
-    /// Warm into an empty cache, check the preset's files landed there, then warm again with the
-    /// files gone: only an engine kept from the first call can satisfy the second.
-    #[cfg(any(
-        feature = "embeddings",
-        feature = "reranker",
-        feature = "sparse-embeddings",
-        feature = "late-interaction"
-    ))]
-    fn assert_warm_downloads_and_reuses(
-        root: &std::path::Path,
-        repo: &str,
-        model_file: &str,
-        additional_files: &[String],
-        warm_root: impl Fn() -> crate::Result<()>,
-    ) {
-        warm_root().expect("the first warm downloads and loads the model");
-
-        let repo_dir = root.join(format!("models--{}", repo.replace('/', "--")));
-        let snapshots: Vec<_> = std::fs::read_dir(repo_dir.join("snapshots"))
-            .expect("the repository is cached under the configured root")
-            .map(|entry| entry.expect("snapshot entry").path())
-            .collect();
-        for file in std::iter::once(model_file).chain(additional_files.iter().map(String::as_str)) {
-            assert!(
-                snapshots.iter().any(|snapshot| snapshot.join(file).is_file()),
-                "{file} is missing under {repo_dir:?}"
-            );
-        }
-
-        // Windows cannot remove files that a loaded session still maps.
-        #[cfg(unix)]
-        {
-            std::fs::remove_dir_all(&repo_dir).expect("remove the cached repository");
-            warm_root().expect("the loaded engine is reused");
-            assert!(!repo_dir.exists(), "the second warm downloaded the model again");
-        }
-    }
-
-    #[cfg(feature = "embeddings")]
-    #[test]
-    #[ignore = "network: downloads the preset from Hugging Face into an empty cache"]
-    fn warming_an_embedding_preset_downloads_and_reuses_it() {
-        let root = tempfile::tempdir().expect("temporary cache root");
-        let preset = crate::embeddings::get_preset("fast").expect("preset");
-        let config = crate::core::config::EmbeddingConfig {
-            model: crate::core::config::EmbeddingModelType::Preset {
-                name: preset.name.clone(),
-            },
-            cache_dir: Some(root.path().to_path_buf()),
-            ..Default::default()
-        };
-
-        assert_warm_downloads_and_reuses(
-            root.path(),
-            &preset.model_repo,
-            &preset.model_file,
-            &preset.additional_files,
-            || warm(WarmTarget::Embedding(&config)),
-        );
-    }
-
-    #[cfg(feature = "reranker")]
-    #[test]
-    #[ignore = "network: downloads the preset from Hugging Face into an empty cache"]
-    fn warming_a_reranker_preset_downloads_and_reuses_it() {
-        let root = tempfile::tempdir().expect("temporary cache root");
-        let preset = crate::reranking::get_preset("jina-reranker-v1-turbo-en").expect("preset");
-        let config = crate::core::config::RerankerConfig {
-            model: crate::core::config::RerankerModelType::Preset {
-                name: preset.name.clone(),
-            },
-            cache_dir: Some(root.path().to_path_buf()),
-            ..Default::default()
-        };
-
-        assert_warm_downloads_and_reuses(
-            root.path(),
-            &preset.model_repo,
-            &preset.model_file,
-            &preset.additional_files,
-            || warm(WarmTarget::Reranker(&config)),
-        );
-    }
-
-    #[cfg(feature = "sparse-embeddings")]
-    #[test]
-    #[ignore = "network: downloads the preset from Hugging Face into an empty cache"]
-    fn warming_a_sparse_embedding_preset_downloads_and_reuses_it() {
-        let root = tempfile::tempdir().expect("temporary cache root");
-        let preset = crate::sparse_embeddings::get_preset("opensearch-v3-distill").expect("preset");
-        let config = crate::core::config::SparseEmbeddingConfig {
-            model: crate::core::config::SparseEmbeddingModelType::Preset {
-                name: preset.name.clone(),
-            },
-            cache_dir: Some(root.path().to_path_buf()),
-            ..Default::default()
-        };
-
-        assert_warm_downloads_and_reuses(
-            root.path(),
-            &preset.model_repo,
-            &preset.model_file,
-            &preset.additional_files,
-            || warm(WarmTarget::SparseEmbedding(&config)),
-        );
-    }
-
-    #[cfg(feature = "late-interaction")]
-    #[test]
-    #[ignore = "network: downloads the preset from Hugging Face into an empty cache"]
-    fn warming_a_late_interaction_preset_downloads_and_reuses_it() {
-        let root = tempfile::tempdir().expect("temporary cache root");
-        let preset = crate::late_interaction::get_preset("colbert").expect("preset");
-        let config = crate::core::config::LateInteractionConfig {
-            model: crate::core::config::LateInteractionModelType::Preset {
-                name: preset.name.clone(),
-            },
-            cache_dir: Some(root.path().to_path_buf()),
-            ..Default::default()
-        };
-
-        assert_warm_downloads_and_reuses(
-            root.path(),
-            &preset.model_repo,
-            &preset.model_file,
-            &preset.additional_files,
-            || warm(WarmTarget::LateInteraction(&config)),
         );
     }
 }

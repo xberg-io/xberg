@@ -149,8 +149,8 @@ struct ModelSessionKey {
     acceleration: ModelAccelerationKey,
     /// Intra-op threads the session was built with, or 0 when it runs on the shared ONNX Runtime
     /// pool, where the budget is ignored and so cannot tell two sessions apart. Without that
-    /// pool (`sceptre-ocr-ort` supplies its own environment) each session owns its threads, so a
-    /// pooled session built for another budget must not be handed out.
+    /// pool (an environment xberg did not build) each session owns its threads, so a pooled
+    /// session built for another budget must not be handed out.
     threads: usize,
 }
 
@@ -992,14 +992,11 @@ mod availability_tests {
         }
         // Under the shared ONNX Runtime pool the key carries no thread budget, so a session
         // built for one budget serves another instead of evicting and rebuilding it.
-        // `sceptre-ocr-ort` supplies the environment, which has no shared pool. ~keep
-        let shared = cfg!(not(feature = "sceptre-ocr-ort"));
         let cache = ModelCache::with_capacity(1);
         let stored = ModelSessionKey::new(acceleration_key(0), 1);
         let lookup = ModelSessionKey::new(acceleration_key(0), 8);
-        assert_eq!(
+        assert!(
             stored == lookup,
-            shared,
             "sessions under the shared pool must share a key across thread budgets"
         );
         drop(
@@ -1027,10 +1024,6 @@ mod availability_tests {
             .unwrap();
 
         assert!(lease.matches_session(&lookup));
-        assert_eq!(
-            **lease,
-            if shared { 1 } else { 2 },
-            "only a shared-pool session is reused across thread budgets"
-        );
+        assert_eq!(**lease, 1, "only a shared-pool session is reused across thread budgets");
     }
 }

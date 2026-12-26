@@ -1,6 +1,8 @@
 use std::process::Command;
 use std::sync::{Arc, Barrier};
 
+use ort::AsPointer as _;
+
 const CHILD_ENV: &str = "XBERG_SCEPTRE_ORT_CHILD";
 const CONCURRENT_CALLERS: usize = 4;
 const EXPECTED_OUTPUT: f32 = 42.0;
@@ -51,7 +53,7 @@ fn infer(sceptre_first: bool) {
 fn assert_shared_environment() {
     let xberg = super::ort_environment().expect("initialize Xberg environment");
     let sceptre = sceptre::ort_environment().expect("initialize Sceptre environment");
-    assert!(std::ptr::eq(xberg, sceptre));
+    assert_eq!(xberg.ptr(), sceptre.ptr());
 }
 
 #[test]
@@ -61,6 +63,7 @@ fn should_run_sceptre_after_xberg_initialization() {
         infer(true);
         infer(false);
         assert_shared_environment();
+        assert!(super::shared_thread_pool_active());
     });
 }
 
@@ -70,6 +73,32 @@ fn should_run_xberg_after_sceptre_initialization() {
         infer(true);
         infer(false);
         infer(true);
+        assert_shared_environment();
+        assert!(
+            !super::shared_thread_pool_active(),
+            "Sceptre's own environment has no shared pool"
+        );
+    });
+}
+
+#[test]
+fn should_build_the_shared_pool_on_the_sceptre_ocr_route() {
+    use crate::plugins::OcrBackend;
+
+    isolated("should_build_the_shared_pool_on_the_sceptre_ocr_route", || {
+        let backend = crate::sceptre_ocr::SceptreOcrBackend::new().expect("create Sceptre backend");
+        let config = crate::OcrConfig {
+            backend_options: Some(serde_json::json!({"model": {"backend": "ort"}})),
+            ..Default::default()
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("create test executor");
+        runtime
+            .block_on(backend.process_image(b"invalid image", &config))
+            .expect_err("stop at image decoding before downloading models");
+        assert!(super::shared_thread_pool_active());
         assert_shared_environment();
     });
 }
@@ -83,7 +112,12 @@ fn should_run_concurrent_xberg_and_sceptre_inference() {
                 let barrier = Arc::clone(&barrier);
                 std::thread::spawn(move || {
                     barrier.wait();
-                    infer(index % 2 == 0)
+                    let sceptre_first = index % 2 == 0;
+                    // Sceptre's OCR route takes xberg's environment before its own first request. ~keep
+                    if sceptre_first {
+                        super::ort_environment().expect("initialize Xberg environment");
+                    }
+                    infer(sceptre_first)
                 })
             })
             .collect();

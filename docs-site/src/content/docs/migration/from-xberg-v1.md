@@ -410,6 +410,10 @@ let result = xberg::extract_with_options(input, &config, &options).await?;
 CLI flags and the `[concurrency]` section of CLI and server config files keep working. `ExtractionConfig::from_file`,
 the other `from_*_file` loaders and `discover` reject that section.
 
+On ONNX Runtime, every session in the process now computes on one shared thread pool sized by
+`OrtSessionOptions::max_threads` at the first model load. The Sceptre backend option `concurrency.max_threads` no longer
+caps Sceptre's inference threads; set `OrtSessionOptions::max_threads` before the first model load instead.
+
 ## OCR mode
 
 One `ocr_mode` on `ExtractionConfig` and `FileExtractionConfig` replaces four switches:
