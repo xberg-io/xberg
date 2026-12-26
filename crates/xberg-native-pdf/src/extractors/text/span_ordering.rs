@@ -507,7 +507,9 @@ impl<'doc> TextExtractor<'doc> {
         self.spans.retain(|span| {
             placed.contains(&span.sequence)
                 && !Self::is_content_duplicate_span(span, &lost_at)
-                && !lost.iter().any(|own| Self::is_geometric_duplicate_span(span, Some(own)))
+                && !lost
+                    .iter()
+                    .any(|own| Self::is_geometric_duplicate_span(span, Some(own)))
         });
     }
 
