@@ -138,7 +138,7 @@ fn only_json_of_json_dot_and_custom_renderer_content_has_the_picture_words_witho
                 "{format_name}, {setting}: one OCR call, on the picture"
             );
             assert!(
-                run.document.pages.is_none(),
+                run.document.pages.is_empty(),
                 "{format_name}, {setting}: pages were not requested"
             );
             if format_name == "custom renderer" {
@@ -456,9 +456,7 @@ impl xberg::plugins::Plugin for PageContentOnlyRenderer {
 
 impl xberg::plugins::Renderer for PageContentOnlyRenderer {
     fn render_result(&self, result: &xberg::types::ExtractedDocument) -> xberg::Result<String> {
-        Ok(crate::helpers::pages_written(
-            result.pages.as_deref().unwrap_or_default(),
-        ))
+        Ok(crate::helpers::pages_written(result.pages.as_slice()))
     }
 
     fn capabilities(&self) -> xberg::RendererCapabilities {

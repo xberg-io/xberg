@@ -431,7 +431,7 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
             );
         }
         doc.tables = result.tables.into_iter().map(std::sync::Arc::unwrap_or_clone).collect();
-        doc.images = result.images.unwrap_or_default();
+        doc.images = result.images;
         doc.uris = result.uris;
         doc.children = Some(result.children).filter(|children| !children.is_empty());
         doc.annotations = Some(result.annotations).filter(|annotations| !annotations.is_empty());
@@ -439,15 +439,16 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
         doc.ocr_page_failures = result.ocr_page_failures;
         doc.llm_usage = Some(result.llm_usage).filter(|usage| !usage.is_empty());
         let ocr_method = matches!(extraction_method, Some(crate::types::extraction::ExtractionMethod::Ocr));
-        if let Some(pages) = result.pages.as_ref() {
-            doc.ocr_text_pages = pages
+        if !result.pages.is_empty() {
+            doc.ocr_text_pages = result
+                .pages
                 .iter()
                 .filter(|page| ocr_method || page.ocr_confidence.is_some())
                 .map(|page| page.page_number)
                 .collect();
         }
-        doc.prebuilt_pages = result.pages;
-        doc.prebuilt_ocr_elements = result.ocr_elements;
+        doc.prebuilt_pages = Some(result.pages).filter(|pages| !pages.is_empty());
+        doc.prebuilt_ocr_elements = Some(result.ocr_elements).filter(|elements| !elements.is_empty());
         doc.revisions = Some(result.revisions).filter(|revisions| !revisions.is_empty());
         doc.form_fields = result.form_fields;
         doc.formulas = result.formulas;

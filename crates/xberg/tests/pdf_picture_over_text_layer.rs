@@ -276,7 +276,8 @@ impl OcrBackend for ReadBySize {
             .is_some_and(|config| config.include_elements);
         document.ocr_elements = picture
             .filter(|picture| picture.boxed && wants_boxes)
-            .map(Picture::word_boxes);
+            .map(Picture::word_boxes)
+            .unwrap_or_default();
         Ok(document)
     }
     fn supports_language(&self, _language: &str) -> bool {
@@ -334,7 +335,7 @@ fn extract(backend: &'static str, pages: &[Page]) -> ExtractedDocument {
 }
 
 fn page_content(document: &ExtractedDocument, page_number: u32) -> &str {
-    let pages = document.pages.as_ref().expect("page extraction is on");
+    let pages = &document.pages;
     let page = pages.iter().find(|page| page.page_number == page_number);
     &page.expect("the result has the page").content
 }
@@ -709,11 +710,11 @@ fn an_images_block_prints_the_layer_lines_once_and_keeps_the_whole_read() {
         let has_placeholder = document.content.contains("![");
         let shows_placeholder = inject_placeholders && format_shows_pictures;
         assert_eq!(has_placeholder, shows_placeholder, "{backend}: {:?}", document.content);
-        let images = document.images.as_ref().expect("the images block keeps the pictures");
+        let images = &document.images;
         let read = images[0].ocr_result.as_ref().expect("the picture was read");
         assert_eq!(read.content, whole_read, "{backend}");
         assert!(
-            read.ocr_elements.is_none(),
+            read.ocr_elements.is_empty(),
             "{backend}: the caller asked for no elements"
         );
     }

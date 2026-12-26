@@ -89,7 +89,7 @@ fn actual_html(config: &ExtractionConfig) -> DerivedResult {
     );
     let result = derive_with_surfaces(source, false, OutputFormat::Markdown, true);
     assert_eq!(result.content, "JaneDoe tail");
-    assert!(result.pages.is_none());
+    assert!(result.pages.is_empty());
     assert!(result.redaction_report.is_none());
     result
 }

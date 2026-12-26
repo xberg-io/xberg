@@ -27,7 +27,6 @@ fn markdown_page(relative: &str, page: u32) -> Option<String> {
     Some(
         document
             .pages
-            .expect("page extraction requested")
             .into_iter()
             .find(|entry| entry.page_number == page)
             .unwrap_or_else(|| panic!("missing page {page} of {relative}"))

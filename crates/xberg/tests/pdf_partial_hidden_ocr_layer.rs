@@ -185,7 +185,7 @@ async fn extract(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 
 fn words(doc: &ExtractedDocument) -> Vec<&str> {
     let content = doc.content.split_whitespace().collect::<Vec<_>>();
-    let pages = doc.pages.as_deref().expect("one extracted page");
+    let pages = &doc.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     assert_eq!(pages[0].content.split_whitespace().collect::<Vec<_>>(), content);
@@ -409,7 +409,7 @@ fn trailing_cut_scan(raster: &Stream, cut: bool, extra: Option<&str>) -> (String
 }
 
 fn assert_page_words(document: &ExtractedDocument, page: usize, expected: &[&str]) {
-    let pages = document.pages.as_ref().expect("page content");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[page].page_number as usize, page + 1);
     let actual = pages[page].content.split_whitespace().collect::<Vec<_>>();
@@ -450,8 +450,8 @@ async fn multipage_hidden_layers_recover_only_the_pages_missing_picture_words() 
         assert_eq!(automatic.content.split_whitespace().count(), 162);
         for (page, cut) in [first_cut, second_cut].into_iter().enumerate() {
             assert_page_words(&automatic, page, &expected(COMPLETE));
-            let output = &automatic.pages.as_ref().expect("page content")[page];
-            let native_page = &native.pages.as_ref().expect("native pages")[page];
+            let output = &automatic.pages[page];
+            let native_page = &native.pages[page];
             if cut {
                 assert_ne!(
                     output.content,
@@ -482,11 +482,7 @@ async fn complete_scans_and_native_neighbors_preserve_their_original_page_conten
             assert_page_words(&automatic, page, &expected(COMPLETE));
         }
         let native_page = if native_first { 0 } else { 1 };
-        assert!(
-            automatic.pages.as_ref().expect("pages")[native_page]
-                .ocr_confidence
-                .is_none()
-        );
+        assert!(automatic.pages[native_page].ocr_confidence.is_none());
     }
 
     let pdf = pages_pdf(vec![
@@ -516,9 +512,9 @@ async fn multipage_recovery_keeps_unmatched_hidden_words_on_their_own_page() {
     )
     .await;
     let automatic = extract(&pdf, &default_tesseract()).await;
-    let native_first = &native.pages.as_ref().expect("native pages")[0].content;
+    let native_first = &native.pages[0].content;
     assert!(native_first.contains("X512"));
-    assert_eq!(automatic.pages.as_ref().expect("pages")[0].content, *native_first);
+    assert_eq!(automatic.pages[0].content, *native_first);
     assert_page_words(&automatic, 1, &expected(COMPLETE));
 }
 
@@ -699,7 +695,7 @@ async fn low_confidence_ocr_does_not_replace_an_invisible_layer() {
         },
     )
     .await;
-    let confidence = forced.pages.as_ref().and_then(|pages| pages[0].ocr_confidence.as_ref());
+    let confidence = forced.pages[0].ocr_confidence.as_ref();
     let score = confidence
         .and_then(|confidence| confidence.score)
         .expect("calibrated score");
@@ -840,10 +836,10 @@ async fn stock_use_native_probe_publishes_text_without_tables_and_keeps_page_ran
     assert_eq!(document.extraction_method, Some(ExtractionMethod::Mixed));
     assert_eq!(words(&document), expected(COMPLETE));
     assert!(document.tables.is_empty());
-    let page = &document.pages.as_ref().unwrap()[0];
+    let page = &document.pages[0];
     assert!(page.tables.is_empty());
     assert!(!document.content.contains("| --- |"));
-    let boundaries = document.metadata.pages.as_ref().unwrap().boundaries.as_ref().unwrap();
+    let boundaries = &document.metadata.pages.as_ref().unwrap().boundaries;
     assert_eq!(boundaries.len(), 1);
     let boundary = &boundaries[0];
     assert_eq!(boundary.page_number, page.page_number);
@@ -927,7 +923,7 @@ async fn a_symbol_layer_page_is_read_inside_a_document_with_native_pages() {
         assert_page_words(&automatic, page, &expected(COMPLETE));
     }
     assert!(
-        automatic.pages.as_ref().expect("pages")[0].ocr_confidence.is_none(),
+        automatic.pages[0].ocr_confidence.is_none(),
         "the native page was read by OCR"
     );
 }
@@ -1129,7 +1125,7 @@ async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error()
         if first_unread == 2 {
             continue;
         }
-        let pages = document.pages.as_deref().expect("page contents");
+        let pages = &document.pages;
         for page in &pages[..first_unread - 1] {
             let read: Vec<&str> = page.content.split_whitespace().collect();
             assert_eq!(read, expected(BODY), "page {}", page.page_number);

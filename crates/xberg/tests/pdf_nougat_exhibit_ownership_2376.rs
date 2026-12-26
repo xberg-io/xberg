@@ -36,7 +36,7 @@ fn assert_painted_exhibit_table(bytes: &[u8], last_identifier: &str) {
         ..Default::default()
     };
     let result = helpers::extract_bytes_document_blocking(bytes, "application/pdf", &config).unwrap();
-    assert_eq!(result.pages.as_ref().unwrap().len(), 105);
+    assert_eq!(result.pages.len(), 105);
     let p91: Vec<_> = result.tables.iter().filter(|table| table.page_number == 91).collect();
     assert_eq!(p91.len(), 1);
     assert_eq!(

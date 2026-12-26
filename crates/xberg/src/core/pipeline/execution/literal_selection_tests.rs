@@ -91,8 +91,8 @@ async fn edited(
         );
     }
     assert_eq!(result.formatted_content.as_deref(), Some("Public baseline.\n"));
-    assert_eq!(result.pages.as_ref().unwrap().len(), 1);
-    assert_eq!(result.pages.as_ref().unwrap()[0].content, "Public baseline.\n");
+    assert_eq!(result.pages.len(), 1);
+    assert_eq!(result.pages[0].content, "Public baseline.\n");
     let calls: Calls = Arc::default();
     let cache = cache(Some(Arc::new(Edit {
         formatted,
@@ -348,8 +348,8 @@ async fn captured_generated_heading_and_list_keep_existing_markdown_path() {
     builder.end_list();
     let mut result = derive_with_surfaces(builder.build(), false, OutputFormat::Markdown, true);
     let formatted = result.formatted_content.clone().unwrap();
-    let pages = serde_json::to_value(result.pages.as_ref().unwrap()).unwrap();
-    assert_eq!(result.pages.as_ref().unwrap().len(), 1);
+    let pages = serde_json::to_value(&result.pages).unwrap();
+    assert_eq!(result.pages.len(), 1);
     assert!(formatted.contains("Public heading") && formatted.contains("Public item"));
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, &formatted, &crate::rendering::comrak_options());
@@ -376,7 +376,7 @@ async fn captured_generated_heading_and_list_keep_existing_markdown_path() {
     let config = config(RedactionStrategy::Mask, &["AbsentUnique"], &[]);
     late(&mut result, &cache(None), &config).await.unwrap();
     assert_eq!(result.formatted_content.as_deref(), Some(formatted.as_str()));
-    assert_eq!(serde_json::to_value(result.pages.as_ref().unwrap()).unwrap(), pages);
+    assert_eq!(serde_json::to_value(&result.pages).unwrap(), pages);
     assert_eq!(result.redaction_report.as_ref().unwrap().total_redacted, 0);
     assert!(result.processing_warnings.is_empty());
 }
@@ -424,9 +424,7 @@ async fn budget_case(limits: crate::extractors::security::SecurityLimits) -> (De
     assert!(limits.max_nesting_depth > 3);
     config.security_limits = Some(limits);
     let (result, cache) = edited(BUDGET_LITERAL, None, &config).await;
-    assert!(
-        result.pages.as_ref().unwrap()[0].content.len() <= config.security_limits.as_ref().unwrap().max_content_size
-    );
+    assert!(result.pages[0].content.len() <= config.security_limits.as_ref().unwrap().max_content_size);
     (result, cache, config)
 }
 

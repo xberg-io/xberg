@@ -702,9 +702,8 @@ fn sync_page_structure_blank_flags(
 ) {
     if let Some(content_pages) = page_contents
         && let Some(ref mut page_structure) = pdf_metadata.page_structure
-        && let Some(ref mut info_pages) = page_structure.pages
     {
-        for info in info_pages.iter_mut() {
+        for info in page_structure.pages.iter_mut() {
             if let Some(content_page) = content_pages.iter().find(|p| p.page_number == info.number) {
                 info.is_blank = content_page.is_blank;
             }

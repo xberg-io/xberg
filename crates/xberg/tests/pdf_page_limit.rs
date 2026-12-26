@@ -35,7 +35,7 @@ fn config(backend: &str) -> ExtractionConfig {
 
 fn check_prefix(backend: &str) {
     let full = run(input(None), &config(backend)).unwrap();
-    let all_boundaries = full.metadata.pages.unwrap().boundaries.unwrap();
+    let all_boundaries = full.metadata.pages.unwrap().boundaries;
     assert_eq!(all_boundaries.last().unwrap().page_number, 3);
     for (limit, visible) in [(Some(1), 1), (Some(2), 2), (Some(3), 3), (Some(8), 3), (None, 3)] {
         let doc = run(input(limit), &config(backend)).unwrap();
@@ -68,17 +68,17 @@ fn check_prefix(backend: &str) {
         assert_eq!(run(input(limit), &no_metadata).unwrap().counts.pages, expected_count);
         assert!(doc.content.contains("First page body"));
         assert_eq!(doc.content.contains("Last page body"), visible == 3);
-        assert!(doc.pages.iter().flatten().all(|p| p.page_number as usize <= visible));
+        assert!(doc.pages.iter().all(|p| p.page_number as usize <= visible));
         let pages = doc.metadata.pages.unwrap();
         assert_eq!(pages.total_count, 3);
         let expected = all_boundaries
             .iter()
             .map(|p| p.page_number)
             .take_while(|&p| p as usize <= visible);
-        assert!(pages.boundaries.unwrap().iter().map(|p| p.page_number).eq(expected));
+        assert!(pages.boundaries.iter().map(|p| p.page_number).eq(expected));
         assert!(matches!(doc.metadata.format, Some(FormatMetadata::Pdf(pdf)) if pdf.page_count == Some(3)));
         if backend == "native" {
-            let returned = doc.pages.unwrap();
+            let returned = doc.pages;
             assert_eq!(returned.len(), visible);
             if visible >= 2 {
                 assert!(returned[1].content.trim().is_empty());
@@ -266,7 +266,7 @@ fn truncated_pdf_does_not_inherit_a_visible_page_for_an_out_of_range_figure() {
             let truncated = limit == Some(1);
             let mut request = ExtractInput::from_bytes(bytes.clone(), "application/pdf", None);
             request.pdf_page_limit = limit;
-            let images = run(request, &config).unwrap().images.unwrap();
+            let images = run(request, &config).unwrap().images;
             let expected = if has_explicit_page && truncated {
                 None
             } else {
@@ -790,7 +790,7 @@ async fn mixed_batch_keeps_per_input_limits_and_cached_results_separate() {
         assert_eq!(batch.results.len(), items.len());
         for (doc, request) in batch.results.iter().zip(&items) {
             let visible = usize::try_from(request.pdf_page_limit.unwrap_or(3)).unwrap();
-            assert_eq!(doc.pages.as_ref().unwrap().len(), visible);
+            assert_eq!(doc.pages.len(), visible);
             assert_eq!(doc.content.contains("Last page body"), visible == 3);
             assert_eq!(doc.counts.pages, 3);
         }
@@ -815,7 +815,7 @@ async fn json_inputs_limit_only_pdfs() {
     let json = serde_json::to_string(&[input(Some(2)), text]).unwrap();
     let output = xberg::extract_batch_json(&json, &config).await.unwrap();
     assert!(output.errors.is_empty(), "{:?}", output.errors);
-    assert_eq!(output.results[0].pages.as_ref().unwrap().len(), 2);
+    assert_eq!(output.results[0].pages.len(), 2);
     assert_eq!(output.results[1].content.trim(), "Plain text");
     assert!(
         output.results[1]

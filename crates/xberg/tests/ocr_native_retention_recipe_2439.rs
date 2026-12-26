@@ -79,7 +79,7 @@ async fn run(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 
 #[cfg(feature = "bundle-tessdata-eng")]
 fn page_metrics(document: &ExtractedDocument, expected: &[Vec<String>]) -> Vec<serde_json::Value> {
-    let pages = document.pages.as_ref().expect("requested all per-page outputs");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 8);
     pages
         .iter()
@@ -175,7 +175,7 @@ async fn observe_recipe() -> RecipeObservation {
     )
     .unwrap();
     assert!(automatic.metadata.ocr_used, "the scanned pages must execute real OCR");
-    let native_pages = native.pages.as_ref().unwrap();
+    let native_pages = &native.pages;
     assert!(native_pages[..4].iter().all(|page| words(&page.content).is_empty()));
     for index in 4..8 {
         assert_eq!(
@@ -212,8 +212,8 @@ async fn should_retain_all_native_source_words_in_the_public_scan_first_half_rec
 #[ignore = "requires hash-pinned public recipe and real OCR"]
 async fn should_preserve_exact_native_page8_content_and_order_in_the_public_recipe() {
     let observation = observe_recipe().await;
-    let native = &observation.native.pages.as_ref().unwrap()[7];
-    let automatic = &observation.automatic.pages.as_ref().unwrap()[7];
+    let native = &observation.native.pages[7];
+    let automatic = &observation.automatic.pages[7];
     assert_eq!(
         automatic.content, native.content,
         "page8 must retain complete native content and order"
@@ -255,14 +255,14 @@ async fn should_keep_one_exact_native_recipe_page_when_system_ocr_repeats_its_wo
     .await;
     let automatic = run(&bytes, &config).await;
     assert_eq!(automatic.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
-    let native = native.pages.unwrap();
+    let native = native.pages;
     let source_words: BTreeSet<&str> = expected[7].iter().map(String::as_str).collect();
     let document_page8_words: Vec<_> = words(&automatic.content)
         .into_iter()
         .filter(|word| source_words.contains(word.as_str()))
         .collect();
     assert_eq!(document_page8_words, expected[7]);
-    let automatic_pages = automatic.pages.unwrap();
+    let automatic_pages = automatic.pages;
     assert_eq!(automatic_pages.len(), 8);
     assert_eq!(words(&native[7].content), expected[7]);
     assert_eq!(automatic_pages[7].content, native[7].content);

@@ -67,10 +67,10 @@ fn assert_mixed_tables(
     forced: &ExtractedDocument,
     native_text_read: bool,
 ) {
-    let pages = actual.pages.as_ref().unwrap();
+    let pages = &actual.pages;
     let last = pages.len() - 1;
-    let source = native.pages.as_ref().unwrap();
-    let recognized = forced.pages.as_ref().unwrap();
+    let source = &native.pages;
+    let recognized = &forced.pages;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
     assert!(
         !source[last - 1].tables.is_empty(),
@@ -206,10 +206,7 @@ async fn detected_scan_without_native_elements_renders_the_accepted_table() {
         "the table rectangle is its recognition-frame rectangle in page points: {bbox:?}"
     );
     super::plain_contract::assert_page_ranges(&actual);
-    super::plain_contract::assert_scanned_table_body(
-        &actual.pages.as_ref().unwrap()[0],
-        &forced.pages.as_ref().unwrap()[0],
-    );
+    super::plain_contract::assert_scanned_table_body(&actual.pages[0], &forced.pages[0]);
 }
 
 #[tokio::test]
@@ -241,7 +238,7 @@ async fn selected_scan_renders_prose_before_and_after_the_ocr_table() {
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
     super::plain_contract::assert_page_ranges(&actual);
     assert_eq!(actual.tables.len(), 1);
-    let body = &actual.pages.as_ref().unwrap()[0].content;
+    let body = &actual.pages[0].content;
     let before = body
         .find("Quarterly report introduction")
         .unwrap_or_else(|| panic!("recognized introductory prose: {body}"));
@@ -325,7 +322,7 @@ async fn selected_scan_keeps_section_labels_that_table_assembly_drops() {
     config.output_format = xberg::core::config::OutputFormat::Plain;
     let actual = read(&scan_with_labelled_tables(), &config).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
-    let body = &actual.pages.as_ref().unwrap()[0].content;
+    let body = &actual.pages[0].content;
     let at = |word: &str| {
         assert_eq!(body.matches(word).count(), 1, "{word} once in the page: {body}");
         body.find(word).unwrap()
@@ -352,7 +349,7 @@ async fn selected_scan_keeps_repeated_table_captions_and_plain_rows() {
     config.output_format = xberg::core::config::OutputFormat::Plain;
     let actual = read(&scan_with_appended_tables(&REPEATED_LABELLED_TABLES), &config).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
-    let body = &actual.pages.as_ref().unwrap()[0].content;
+    let body = &actual.pages[0].content;
     for label in ["Revenues", "Spending"] {
         assert_eq!(body.matches(label).count(), 1, "{label} once in the page: {body}");
     }
@@ -567,7 +564,7 @@ async fn layout_route_reports_the_detected_table_in_page_points_after_undoing_pd
 async fn layout_route_keeps_a_standalone_image_table_in_pixels() {
     let image = include_bytes!("../fixtures/ocr/gh1785_shaded_rows.png");
     let actual = read_with_layout(image, "image/png").await;
-    let regions = &actual.pages.as_ref().unwrap()[0].layout_regions;
+    let regions = &actual.pages[0].layout_regions;
     let table_region = regions
         .iter()
         .find(|region| region.class_name == "table")

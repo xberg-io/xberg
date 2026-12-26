@@ -50,7 +50,7 @@ fn chart_axis_titles_and_ticks_are_extracted() {
         assert!(words.contains(sentence), "an axis title splits: {sentence}");
     }
     // Page 10 holds six charts; the counts are those of `pdftotext -raw`.
-    let pages = document.pages.expect("pages were requested");
+    let pages = document.pages;
     for (tick, copies) in [("2", 14), ("4", 13), ("8", 9)] {
         assert_eq!(word_count(&pages[9].content, tick), copies, "{tick}");
     }

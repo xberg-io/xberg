@@ -103,7 +103,7 @@ fn assert_cut_short(result: &ExtractedDocument, total: usize) {
     let first_unread = first_unread_page(&warning.message)
         .unwrap_or_else(|| panic!("the warning must name the first unread page: {}", warning.message));
 
-    let pages = result.pages.as_deref().expect("page contents were requested");
+    let pages = &result.pages;
     let pages_read = pages.iter().filter(|page| !page.content.trim().is_empty()).count();
     assert!(
         pages_read >= 1,

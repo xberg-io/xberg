@@ -166,11 +166,11 @@ async fn a_mixed_pdf_reads_its_scan_page_under_either_annotation_setting() {
         let (result, reads) = read_mixed(annotations, false).await;
         assert_scan_page_read(&format!("annotations {annotations:?}"), &result, reads);
         assert!(
-            result.pages.is_none(),
+            result.pages.is_empty(),
             "annotations {annotations:?}: no page content was asked for"
         );
     }
     let (result, reads) = read_mixed(Some(true), true).await;
     assert_scan_page_read("annotations and page content", &result, reads);
-    assert_eq!(result.pages.as_ref().map(Vec::len), Some(2));
+    assert_eq!(result.pages.len(), 2);
 }

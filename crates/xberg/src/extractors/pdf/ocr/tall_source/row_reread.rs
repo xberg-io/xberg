@@ -28,9 +28,8 @@ fn split_row<'a>(
         return None;
     }
     let mut text = lines(result);
-    let mut boxes = result
-        .ocr_elements
-        .as_ref()?
+    let mut boxes = Some(result.ocr_elements.as_slice())
+        .filter(|items| !items.is_empty())?
         .iter()
         .filter(|e| e.level == OcrElementLevel::Line)
         .peekable();
@@ -231,9 +230,9 @@ pub(super) async fn reread(
         if index < 2
             && read
                 .ocr_elements
-                .as_ref()
-                .and_then(|elements| {
-                    let line = elements.iter().find(|element| element.level == OcrElementLevel::Line)?;
+                .iter()
+                .find(|element| element.level == OcrElementLevel::Line)
+                .and_then(|line| {
                     owned_box(line, read.content.trim(), &rows, band, source.width).map(|line| line.columns)
                 })
                 .as_ref()
@@ -353,26 +352,24 @@ mod tests {
         };
         let mut result = ExtractedDocument {
             content: lines.iter().map(|line| line.0).collect::<Vec<_>>().join("\n\n"),
-            ocr_elements: Some(
-                lines
-                    .iter()
-                    .map(|&(text, left, right, top)| {
-                        crate::types::OcrElement::new(
-                            text,
-                            OcrBoundingGeometry::Rectangle {
-                                left,
-                                top,
-                                width: right - left,
-                                height: 6,
-                            },
-                            crate::types::OcrConfidence {
-                                detection: None,
-                                recognition: 0.99,
-                            },
-                        )
-                    })
-                    .collect(),
-            ),
+            ocr_elements: lines
+                .iter()
+                .map(|&(text, left, right, top)| {
+                    crate::types::OcrElement::new(
+                        text,
+                        OcrBoundingGeometry::Rectangle {
+                            left,
+                            top,
+                            width: right - left,
+                            height: 6,
+                        },
+                        crate::types::OcrConfidence {
+                            detection: None,
+                            recognition: 0.99,
+                        },
+                    )
+                })
+                .collect(),
             ..Default::default()
         };
         result

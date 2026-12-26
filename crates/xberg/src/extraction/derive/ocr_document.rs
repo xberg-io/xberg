@@ -84,11 +84,9 @@ fn validate_metadata(
     {
         metadata.json_values(properties.values())?;
     }
-    if let Some(elements) = result.ocr_elements.as_ref() {
-        metadata.charge(elements.len())?;
-        for element in elements {
-            metadata.json_values(element.backend_metadata.values())?;
-        }
+    metadata.charge(result.ocr_elements.len())?;
+    for element in &result.ocr_elements {
+        metadata.json_values(element.backend_metadata.values())?;
     }
     if let Some(crate::types::FormatMetadata::Code(code)) = result.metadata.format.as_ref()
         && let Some(data) = code.data.as_ref()
@@ -214,10 +212,7 @@ fn convert_node(node: &DocumentNode) -> crate::Result<InternalElement> {
 }
 
 fn validate_payload_fields(result: &ExtractedDocument) -> crate::Result<()> {
-    if !result.tables.is_empty()
-        || result.images.as_ref().is_some_and(|images| !images.is_empty())
-        || !result.uris.is_empty()
-    {
+    if !result.tables.is_empty() || !result.images.is_empty() || !result.uris.is_empty() {
         return Err(invalid_document("unsupported OCR asset references"));
     }
     if has_document_outputs(result) || has_enrichment_outputs(result) {
@@ -238,7 +233,7 @@ fn validate_payload_fields(result: &ExtractedDocument) -> crate::Result<()> {
 }
 
 fn has_document_outputs(result: &ExtractedDocument) -> bool {
-    result.pages.is_some()
+    !result.pages.is_empty()
         || !result.chunks.is_empty()
         || !result.elements.is_empty()
         || !result.annotations.is_empty()

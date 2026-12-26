@@ -74,7 +74,7 @@ impl PostProcessor for Mutate {
             Edit::LateInjectHtml => {
                 let html = "<p>Jane<strong>Doe</strong> tail</p>";
                 result.formatted_content = Some(html.into());
-                let page = &mut result.pages.as_mut().unwrap()[0];
+                let page = &mut result.pages[0];
                 page.content = html.into();
                 page.native_content = Some("JaneDoe raw".into());
             }
@@ -91,20 +91,16 @@ impl PostProcessor for Mutate {
                         result: Box::new(nested),
                     }];
                 } else {
-                    result.images = Some(vec![crate::types::ExtractedImage {
+                    result.images = vec![crate::types::ExtractedImage {
                         ocr_result: Some(Box::new(nested)),
                         ..Default::default()
-                    }]);
+                    }];
                 }
             }
             Edit::ReplaceFormatted => result.formatted_content = Some("<p>Ja<strong>neDoe</strong> tail</p>".into()),
             Edit::RemoveFormatted => result.formatted_content = None,
-            Edit::ReplacePage => {
-                result.pages.as_mut().unwrap()[0].content = "<p>Jane<strong>Doe</strong> replaced</p>".into()
-            }
-            Edit::ReplaceNative => {
-                result.pages.as_mut().unwrap()[0].native_content = Some("Jane<strong>Doe</strong> raw".into())
-            }
+            Edit::ReplacePage => result.pages[0].content = "<p>Jane<strong>Doe</strong> replaced</p>".into(),
+            Edit::ReplaceNative => result.pages[0].native_content = Some("Jane<strong>Doe</strong> raw".into()),
         }
         self.receipts.lock().push(Receipt {
             before_plain,
@@ -154,9 +150,9 @@ fn actual_html(config: &ExtractionConfig, edit: Edit) -> DerivedResult {
     let result = derive_with_surfaces(source, false, OutputFormat::Html, true);
     assert_eq!(result.content, "JaneDoe tail");
     if matches!(edit, Edit::ReplacePage | Edit::ReplaceNative | Edit::LateInjectHtml) {
-        assert_eq!(result.pages.as_ref().unwrap().len(), 1);
+        assert_eq!(result.pages.len(), 1);
     } else {
-        assert!(result.pages.is_none());
+        assert!(result.pages.is_empty());
     }
     assert!(result.redaction_report.is_none());
     result
@@ -362,7 +358,7 @@ async fn sealed_html_rejects_nested_injection(edit: Edit, path: &str) {
     assert_eq!(receipt.before_plain, "[REDACTED] tail");
     assert_eq!(receipt.after_plain, receipt.before_plain);
     assert_eq!(receipt.after_formatted, receipt.before_formatted);
-    assert!(result.pages.is_none());
+    assert!(result.pages.is_empty());
     let child = receipt.after_serialized.pointer(path).unwrap();
     assert_eq!(child["metadata"]["output_format"], "html");
     assert_eq!(child["content"], "<p>Jane<strong>Doe</strong> nested</p>");

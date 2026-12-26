@@ -351,7 +351,7 @@ fn a_scan_the_whole_read_read_blank_does_not_drop_the_retry_nor_warn_of_an_unrea
         "the marked page must keep its native text: {:?}",
         automatic.content
     );
-    let pages = automatic.pages.as_ref().unwrap();
+    let pages = &automatic.pages;
     assert!(
         pages[1].content.trim().is_empty(),
         "the scan stays unread: {:?}",

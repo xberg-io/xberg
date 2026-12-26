@@ -18,7 +18,6 @@ pub(super) fn namespace_batch_images(document: &mut ExtractedDocument, number: u
     let names: Vec<String> = document
         .images
         .iter()
-        .flatten()
         .filter(|image| !image.data.is_empty())
         .map(|image| image_file_name("", image))
         .collect();
@@ -40,16 +39,12 @@ fn rewrite_references(document: &mut ExtractedDocument, names: &[String], prefix
         shift(&mut chunk.metadata.byte_end);
         insert_prefix(&mut chunk.content, names, prefix);
     }
-    let boundaries = document
-        .metadata
-        .pages
-        .as_mut()
-        .and_then(|pages| pages.boundaries.as_mut());
+    let boundaries = document.metadata.pages.as_mut().map(|pages| &mut pages.boundaries);
     for boundary in boundaries.into_iter().flatten() {
         shift(&mut boundary.byte_start);
         shift(&mut boundary.byte_end);
     }
-    for page in document.pages.iter_mut().flatten() {
+    for page in document.pages.iter_mut() {
         insert_prefix(&mut page.content, names, prefix);
     }
     for element in document.elements.iter_mut() {
@@ -157,14 +152,14 @@ mod tests {
         let document = |data: &[u8]| {
             let mut document = ExtractedDocument::default();
             document.content = format!("a {reference} b image_0.png {reference}");
-            document.images = Some(vec![make_image(0, "png", data)]);
+            document.images = vec![make_image(0, "png", data)];
             document
         };
         let mut documents = [document(b"first"), document(b"second")];
 
         for (index, document) in documents.iter_mut().enumerate() {
             let prefix = namespace_batch_images(document, index + 1);
-            write_extracted_images(document.images.as_deref().unwrap(), dir.path(), &prefix).unwrap();
+            write_extracted_images(&document.images, dir.path(), &prefix).unwrap();
         }
 
         assert_eq!(std::fs::read(dir.path().join("doc1_image_0.png")).unwrap(), b"first");
@@ -179,21 +174,21 @@ mod tests {
     fn rewritten_references_move_the_byte_offsets_after_them() {
         let mut document = ExtractedDocument::default();
         document.content = "![](image_0.png) tail".to_string();
-        document.images = Some(vec![make_image(0, "png", b"x")]);
+        document.images = vec![make_image(0, "png", b"x")];
         document.metadata.pages = Some(xberg::PageStructure {
             total_count: 1,
             unit_type: xberg::PageUnitType::Page,
-            boundaries: Some(vec![xberg::PageBoundary {
+            boundaries: vec![xberg::PageBoundary {
                 byte_start: 0,
                 byte_end: document.content.len(),
                 page_number: 1,
-            }]),
-            pages: None,
+            }],
+            pages: Vec::new(),
         });
 
         namespace_batch_images(&mut document, 1);
 
-        let boundary = &document.metadata.pages.unwrap().boundaries.unwrap()[0];
+        let boundary = &document.metadata.pages.unwrap().boundaries[0];
         assert_eq!((boundary.byte_start, boundary.byte_end), (0, document.content.len()));
     }
 }

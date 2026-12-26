@@ -187,7 +187,7 @@ fn six_column_dot_leader_scan_keeps_every_row_in_html() {
     assert_eq!(result.content.matches("<th>").count(), HEADER.len());
     assert_eq!(result.content.matches("<td>").count(), 12 * HEADER.len());
 
-    let pages = result.pages.as_deref().expect("requested page output");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     let [table] = result.tables.as_slice() else {
         unreachable!()
@@ -205,7 +205,7 @@ fn six_column_dot_leader_picture_keeps_every_row_in_html() {
     assert_table_matches_source(&result);
 
     assert_source_rows_once(&result.content, "picture document HTML");
-    let [page] = result.pages.as_deref().expect("requested page output") else {
+    let [page] = result.pages.as_slice() else {
         panic!("expected one source page");
     };
     assert_source_rows_once_as_text(&page.content, "picture page text");

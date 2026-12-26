@@ -27,7 +27,7 @@ fn a_schematic_keeps_both_copies_of_each_repeated_label() {
         ..Default::default()
     };
     let result = helpers::extract_bytes_document_blocking(&bytes, "application/pdf", &config).expect("extraction");
-    let pages = result.pages.expect("the text of each page");
+    let pages = result.pages;
     let words: Vec<&str> = pages[1].content.split(|c: char| !c.is_alphanumeric()).collect();
     for label in ["START", "STOP", "48V", "50A"] {
         let copies = words.iter().filter(|word| **word == label).count();

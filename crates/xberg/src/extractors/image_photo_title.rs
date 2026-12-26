@@ -324,7 +324,7 @@ fn certify_words(document: &ExtractedDocument, mask: &GrayImage) -> Option<Vec<M
     if !preprocessing.skipped_resize || preprocessing.new_dimensions.is_some() || preprocessing.resize_error.is_some() {
         return None;
     }
-    let elements = document.ocr_elements.as_deref()?;
+    let elements = Some(document.ocr_elements.as_slice()).filter(|elements| !elements.is_empty())?;
     let mut lines = elements.iter().filter(|element| element.level == OcrElementLevel::Line);
     let line = lines.next()?;
     if lines.next().is_some() {
@@ -524,9 +524,10 @@ async fn recover(
     let Some(frame) = source_frame(primary) else {
         return Ok(None);
     };
-    let Some(original) = primary.ocr_elements.as_deref() else {
+    let original = primary.ocr_elements.as_slice();
+    if original.is_empty() {
         return Ok(None);
-    };
+    }
     check_cancelled(cancel)?;
     let budget = config.security_limits.clone().unwrap_or_default().max_content_size;
     #[cfg(feature = "tokio-runtime")]

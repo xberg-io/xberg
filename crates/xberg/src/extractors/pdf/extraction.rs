@@ -736,13 +736,11 @@ pub(crate) fn apply_annotation_text_fallback(
         *target.boundaries = Some(rebuilt_boundaries.clone());
     }
     if let Some(page_structure) = target.pdf_metadata.page_structure.as_mut() {
-        page_structure.boundaries = Some(rebuilt_boundaries);
-        if let Some(pages) = page_structure.pages.as_mut() {
-            for page in pages {
-                page.is_blank = native_pages
-                    .get(page.number.saturating_sub(1) as usize)
-                    .map(|content| crate::extraction::blank_detection::is_page_text_blank(content));
-            }
+        page_structure.boundaries = rebuilt_boundaries;
+        for page in &mut page_structure.pages {
+            page.is_blank = native_pages
+                .get(page.number.saturating_sub(1) as usize)
+                .map(|content| crate::extraction::blank_detection::is_page_text_blank(content));
         }
     }
 }
@@ -979,7 +977,7 @@ pub(crate) fn extract_all_from_native_document(
                 // the original extraction order no longer index it. ~keep
                 if !reordered_boundaries.is_empty() {
                     if let Some(ref mut page_structure) = pdf_metadata.page_structure {
-                        page_structure.boundaries = Some(reordered_boundaries.clone());
+                        page_structure.boundaries = reordered_boundaries.clone();
                     }
                     if boundaries.is_some() {
                         boundaries = Some(reordered_boundaries);

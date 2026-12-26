@@ -175,7 +175,7 @@ fn neutral_rgb_scan_recovers_the_same_words_after_lossless_page_paint_compressio
         assert!(result.metadata.ocr_used);
         assert!(used_strips(&result), "{:?}", result.processing_warnings);
         assert_eq!(words(&result.content), expected);
-        let pages = result.pages.as_ref().unwrap();
+        let pages = &result.pages;
         assert_eq!(pages.len(), 1);
         assert_eq!(words(&pages[0].content), expected);
     }
@@ -209,7 +209,7 @@ fn assert_large_text_recovery(input: &[u8], source_width: u64) {
     let result = extract(input, &config);
     assert!(used_strips(&result), "{:?}", result.processing_warnings);
     assert_eq!(words(&result.content), expected);
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(words(&pages[0].content), expected);
     let frames = result.metadata.additional["ocr_source_strip_original_frames"]

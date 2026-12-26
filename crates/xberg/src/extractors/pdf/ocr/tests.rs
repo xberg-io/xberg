@@ -1258,11 +1258,11 @@ Name: ___
     fn backend_result_with_one_element(page_number: u32) -> crate::types::ExtractedDocument {
         crate::types::ExtractedDocument {
             content: "scanned prose".to_string(),
-            ocr_elements: Some(vec![crate::types::OcrElement {
+            ocr_elements: vec![crate::types::OcrElement {
                 text: "word".to_string(),
                 page_number,
                 ..Default::default()
-            }]),
+            }],
             ..Default::default()
         }
     }

@@ -64,13 +64,7 @@ fn preprocessing(document: &ExtractedDocument) -> ImagePreprocessingMetadata {
         .metadata
         .image_preprocessing
         .clone()
-        .or_else(|| {
-            document
-                .pages
-                .as_deref()
-                .and_then(|pages| pages.first())
-                .and_then(|page| page.image_preprocessing.clone())
-        })
+        .or_else(|| document.pages.first().and_then(|page| page.image_preprocessing.clone()))
         .expect("a page-like raster must take the default preprocessing")
 }
 
@@ -124,8 +118,10 @@ fn one_hundred_dpi_tinted_table_resamples_and_keeps_its_numbers() {
     );
 
     let kept = assert_kept(&document.content, KEPT_100_DPI_9PX, "document");
-    if let Some(pages) = document.pages.as_deref() {
-        let [page] = pages else { panic!("one source page") };
+    if !document.pages.is_empty() {
+        let [page] = document.pages.as_slice() else {
+            panic!("one source page")
+        };
         assert_eq!(assert_kept(&page.content, KEPT_100_DPI_9PX, "page"), kept);
     }
 }

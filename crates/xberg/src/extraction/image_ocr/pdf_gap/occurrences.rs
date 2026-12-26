@@ -65,7 +65,7 @@ fn read(doc: &ExtractedDocument, frame: (u32, u32), scale: (u32, u32), n: usize,
     {
         return None;
     }
-    let elements = doc.ocr_elements.as_deref()?;
+    let elements = Some(doc.ocr_elements.as_slice()).filter(|elements| !elements.is_empty())?;
     if elements.len() > MAX_WORDS + n {
         return None;
     }

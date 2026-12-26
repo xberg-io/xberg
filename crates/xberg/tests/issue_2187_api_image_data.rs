@@ -40,12 +40,12 @@ impl DocumentExtractor for ImageFixture {
         let mut document = ExtractedDocument::default();
         document.content = "image response fixture".to_owned();
         document.mime_type = MIME.into();
-        document.images = Some(vec![
+        document.images = vec![
             serde_json::from_value(json!({
                 "data": IMAGE, "format": "png", "image_index": 0, "description": "kept metadata"
             }))
             .expect("image fixture must deserialize"),
-        ]);
+        ];
         Ok(document)
     }
     fn supported_mime_types(&self) -> &[&str] {

@@ -1669,7 +1669,7 @@ mod tests {
         doc.push_element(InternalElement::text(ElementKind::Paragraph, PANEL_READ, 0).with_page(1));
         let read = ExtractedDocument {
             content: PANEL_READ.to_string(),
-            ocr_elements: Some(boxes(PANEL_READ)),
+            ocr_elements: boxes(PANEL_READ),
             ..Default::default()
         };
         let mut image = ExtractedImage {

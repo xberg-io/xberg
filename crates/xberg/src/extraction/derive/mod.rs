@@ -1436,7 +1436,7 @@ fn derive(
     let uris = derive_uris(&mut doc);
     let code_intelligence = derive_code_intelligence(&mut doc);
 
-    let images = if doc.images.is_empty() { None } else { Some(doc.images) };
+    let images = doc.images;
 
     // Typed per-page coordinate frames: keep a 1.x document readable by folding its
     // `metadata.additional` arrays into the typed fields when the typed carrier is empty,
@@ -1476,8 +1476,8 @@ fn derive(
         extraction_method,
         tables: share_tables_with_pages(doc.tables, pages.as_deref()),
         images,
-        pages,
-        ocr_elements,
+        pages: pages.unwrap_or_default(),
+        ocr_elements: ocr_elements.unwrap_or_default(),
         pdf_page_coordinate_frames,
         ocr_page_coordinate_frames,
         document,

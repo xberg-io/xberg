@@ -320,7 +320,7 @@ async fn should_ocr_doc_pictures_through_public_pipeline_and_respect_flags() {
         assert_eq!(output.results.len(), 1);
         let result = &output.results[0];
         assert_eq!(result.content.contains("DOC IMAGE MARKER ALPHA BRAVO"), expected_ocr);
-        assert_eq!(result.images.as_ref().map_or(0, Vec::len), usize::from(extract_images));
+        assert_eq!(result.images.len(), usize::from(extract_images));
         let before = result.content.find("BEFORE").expect("native before");
         let after = result.content.find("AFTER").expect("native after");
         assert!(before < after);
@@ -377,10 +377,7 @@ async fn should_ocr_image_only_doc_without_placeholders_or_retained_bytes() {
         assert_eq!(output.errors.len(), 0, "{:?}", output.errors);
         assert_eq!(output.results.len(), 1);
         assert!(output.results[0].content.contains("DOC IMAGE MARKER ALPHA BRAVO"));
-        assert_eq!(
-            output.results[0].images.as_ref().map_or(0, Vec::len),
-            usize::from(extract_images)
-        );
+        assert_eq!(output.results[0].images.len(), usize::from(extract_images));
     }
 }
 

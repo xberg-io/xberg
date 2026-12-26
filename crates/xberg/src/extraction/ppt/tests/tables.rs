@@ -134,6 +134,40 @@ fn should_keep_table_cells_out_of_the_slide_text() {
     assert_eq!(slides[0].tables, vec![table(&[&["Day"], &["1"]])]);
 }
 
+/// The content of a table group whose cells sit on a diagonal, so it spans `side` x `side`.
+fn diagonal_table(side: i32) -> Vec<u8> {
+    let cells: Vec<Vec<u8>> = (0..side)
+        .map(|i| cell([i * 10, i * 10, i * 10 + 10, i * 10 + 10], "x"))
+        .collect();
+    group(MSO_PROPERTY_TABLE_PROPERTIES, &cells)
+}
+
+#[test]
+fn should_fail_with_a_security_error_when_tables_exceed_max_table_cells() {
+    let limits = crate::extractors::security::SecurityLimits {
+        max_table_cells: 15,
+        ..Default::default()
+    };
+    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&limits);
+    let body = diagonal_table(3);
+    let within = read_table(&body, 0, body.len(), &mut budget).expect("9 of 15 cells");
+    assert_eq!(within.map(|rows| rows.len()), Some(3));
+
+    // The limit covers the document, so a second table of the same size passes it.
+    let error = read_table(&body, 0, body.len(), &mut budget).expect_err("18 of 15 cells");
+    assert!(error.to_string().contains("max_table_cells"), "{error}");
+}
+
+#[test]
+fn should_keep_a_table_over_ten_thousand_cells_within_the_default_limit() {
+    let body = diagonal_table(101);
+    let table = read_table(&body, 0, body.len(), &mut budget())
+        .expect("10,201 cells are within the default limit")
+        .expect("a table group");
+    assert_eq!(table.len(), 101);
+    assert!(table.iter().all(|row| row.len() == 101));
+}
+
 fn budget() -> crate::extractors::security::SecurityBudget {
     crate::extractors::security::SecurityBudget::from_limits(&Default::default())
 }

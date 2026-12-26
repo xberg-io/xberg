@@ -99,7 +99,7 @@ fn a_tall_german_scan_recovers_every_source_word_from_its_strips() {
         document.processing_warnings
     );
     assert_eq!(words(&document.content), expected);
-    let pages = document.pages.as_ref().unwrap();
+    let pages = &document.pages;
     assert_eq!(words(&pages[0].content), expected);
 
     let mut blocked = config;

@@ -45,7 +45,7 @@ fn should_keep_ocr_element_when_geometry_is_missing() {
     doc.push_element(ocr_element("unboxed", None, 1));
 
     let result = derive_extraction_result(doc, false, OutputFormat::Plain);
-    let elements = result.ocr_elements.expect("OCR elements must be derived");
+    let elements = result.ocr_elements;
 
     assert_eq!(
         elements.len(),
@@ -86,5 +86,5 @@ fn should_derive_no_ocr_elements_when_document_has_none() {
 
     let result = derive_extraction_result(doc, false, OutputFormat::Plain);
 
-    assert!(result.ocr_elements.is_none());
+    assert!(result.ocr_elements.is_empty());
 }
