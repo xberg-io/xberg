@@ -7500,17 +7500,30 @@ mod tests {
             single("step restoration. Orange line", 54.0, 395.1),
         ])]);
         assert!(!words.iter().any(|word| word.contains("associstep")), "{words:?}");
-        let words = paragraph_words(vec![paragraph_from_lines([
-            single("that these profiles are associ-", 315.0, 400.1),
-            single("step restoration. Orange line", 54.0, 388.0),
-        ])]);
-        assert!(!words.iter().any(|word| word.contains("associstep")), "{words:?}");
         // At the head of the column to the right the word goes on.
         let words = paragraph_words(vec![paragraph_from_lines([
             single("the cleft are summa-", 50.0, 100.0),
             single("rized to one pulse", 280.0, 700.0),
         ])]);
         assert!(words.contains(&"summarized".to_owned()), "{words:?}");
+    }
+
+    /// A Course in Machine Learning, page 117: a bold letter before the tail makes the tail a run of its own.
+    #[test]
+    fn a_hyphen_joins_the_line_below_a_tail_that_follows_a_run_of_another_style() {
+        let words = paragraph_words(vec![paragraph_from_lines([
+            column_line(vec![column_segment("cor-", 356.1, 16.9, 500.0)], 500.0),
+            column_line(
+                vec![column_segment(
+                    "responding to the first layer weights and a vector of weights",
+                    72.0,
+                    267.1,
+                    486.1,
+                )],
+                486.1,
+            ),
+        ])]);
+        assert_eq!(words.first().map(String::as_str), Some("corresponding"), "{words:?}");
     }
 
     /// IRS Publication 590-B, page 29: the line starts with a run of its own before this tail.

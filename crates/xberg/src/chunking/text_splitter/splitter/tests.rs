@@ -364,6 +364,27 @@ fn should_keep_the_mark_of_a_list_item_with_its_text() {
 }
 
 #[test]
+fn should_keep_the_opening_mark_of_a_line_with_the_line() {
+    for (mark, line) in [
+        ("##", "## The compass of the harbour"),
+        ("{", "  {\"id\": 17, \"label\": \"the compass of the harbour\"},"),
+    ] {
+        let text = format!("The harbour is old.\n\n{line}\n");
+        for capacity in 20..=text.len() {
+            let chunks: Vec<_> = MarkdownSplitter::new(capacity).chunks(&text).collect();
+            assert!(
+                chunks
+                    .iter()
+                    .all(|chunk| chunk.lines().last().is_none_or(|last| last.trim() != mark)),
+                "{capacity}: {chunks:?}"
+            );
+            let joined: String = chunks.concat().split_whitespace().collect();
+            assert_eq!(joined, text.split_whitespace().collect::<String>(), "{capacity}");
+        }
+    }
+}
+
+#[test]
 fn should_keep_a_closing_code_fence_with_its_code() {
     let text = "Some prose here.\n\n```\ncode\n```\n\nMore prose follows here.";
     let chunks: Vec<_> = MarkdownSplitter::new(40).chunks(text).collect();

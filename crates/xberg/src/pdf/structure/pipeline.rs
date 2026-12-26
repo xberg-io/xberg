@@ -8531,9 +8531,8 @@ const MIN_LINE_STEP_IN_HEIGHTS: f32 = 0.8;
 /// column, wholly beside `previous`.
 ///
 /// To the right, `next` holds the rest of the word only at the head of its column, above `previous`. To the
-/// left, `previous` can be the tail of its line, after a run of another style, and `next` a short last line
-/// that ends before that tail starts. A line that starts less than a line lower, or that is about as wide as
-/// the tail, is no such line. ~keep
+/// left, `previous` can be the tail of its line, after a run of another style, and `next` the first run of
+/// the line below, which ends before that tail starts. Less than a line lower, it is in another column. ~keep
 pub(super) fn line_end_is_in_another_column(previous: &PdfLine, next: &PdfLine) -> bool {
     fn runs(line: &PdfLine) -> Vec<&SegmentData> {
         line.segments
@@ -8557,8 +8556,7 @@ pub(super) fn line_end_is_in_another_column(previous: &PdfLine, next: &PdfLine) 
     if next.0 - previous.1 > MAX_RUN_GAP_IN_COLUMN_EM * first.font_size {
         return drop >= -line_height;
     }
-    next.1 <= previous.0
-        && (drop < MIN_LINE_STEP_IN_HEIGHTS * line_height || (next.1 - next.0) * 2.0 >= previous.1 - previous.0)
+    next.1 <= previous.0 && drop < MIN_LINE_STEP_IN_HEIGHTS * line_height
 }
 
 /// Rejoin words that a hyphen split across a visual line boundary inside a paragraph.
