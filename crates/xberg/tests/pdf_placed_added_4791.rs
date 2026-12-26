@@ -744,3 +744,24 @@ async fn a_large_letter_beside_the_same_small_letter_is_added() {
     let with = read(&[format!("{page}{}", placed(large))], OutputFormat::Plain).await;
     assert_eq!(with.matches('W').count(), 2, "{with}");
 }
+
+/// A line-end hyphen in placed text stays when the document prints the compound unbroken elsewhere.
+#[tokio::test]
+async fn a_compound_broken_in_placed_text_keeps_its_hyphen() {
+    let label = format!(
+        "{}{}",
+        line(300.0, 750.0, "Isokinetic suspended-"),
+        line(300.0, 738.0, "sediment sampler")
+    );
+    let page = format!(
+        "{}{}{}",
+        body(),
+        line(60.0, 500.0, "The gauge records suspended-sediment load"),
+        placed(&label)
+    );
+    let content = read(&[page], OutputFormat::Plain).await;
+    assert!(
+        content.ends_with("Isokinetic suspended-sediment sampler"),
+        "{content:?}"
+    );
+}

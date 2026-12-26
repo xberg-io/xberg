@@ -27,11 +27,15 @@ pub(crate) struct PlacedText {
 const WARNING_SOURCE: &str = "pdf_placed_text";
 
 /// Read the added lines of each page. A document without placed text has none, and costs no read.
-pub(crate) fn read(doc: &PdfDocument, config: &ExtractionConfig) -> Result<PlacedText> {
+/// `document_text` is the text of the document without them: a compound that it prints keeps its
+/// hyphen at a line end of the added lines.
+pub(crate) fn read(doc: &PdfDocument, config: &ExtractionConfig, document_text: &str) -> Result<PlacedText> {
     let mut placed = PlacedText::default();
     if !doc.saw_placed_text() {
         return Ok(placed);
     }
+    let mut hyphens = Default::default();
+    crate::pdf::structure::pipeline::record_hyphen_witnesses(document_text, &mut hyphens);
     let margins = PageMarginFractions::from_extraction_config(Some(config));
     let token = config.runtime.cancel_token.as_ref();
     let page_count = doc
@@ -66,6 +70,7 @@ pub(crate) fn read(doc: &PdfDocument, config: &ExtractionConfig) -> Result<Place
                 });
                 Ok(crate::pdf::structure::pipeline::added_text_paragraphs(
                     super::hierarchy::project_added_spans(spans),
+                    &mut hyphens,
                 ))
             },
             |panic| format!("panicked: {panic}"),
@@ -288,9 +293,9 @@ mod tests {
         };
         let token = config.runtime.cancel_token.as_ref().expect("token");
 
-        assert_eq!(read(&pdf, &config).expect("read").additions.len(), 1);
+        assert_eq!(read(&pdf, &config, "").expect("read").additions.len(), 1);
         token.request_stop();
-        let placed = read(&pdf, &config).expect("read");
+        let placed = read(&pdf, &config, "").expect("read");
 
         assert!(placed.additions.is_empty());
         assert!(placed.warnings[0].message.contains("page 1"));
@@ -303,7 +308,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert!(read(&pdf, &margins).expect("read").additions.is_empty());
+        assert!(read(&pdf, &margins, "").expect("read").additions.is_empty());
 
         let cancelled = crate::cancellation::CancellationToken::new();
         cancelled.cancel();
@@ -311,7 +316,7 @@ mod tests {
             runtime: crate::core::config::ExtractionRuntime::with_token(cancelled),
             ..Default::default()
         };
-        assert!(matches!(read(&pdf, &config), Err(PdfError::Cancelled)));
+        assert!(matches!(read(&pdf, &config, ""), Err(PdfError::Cancelled)));
     }
 
     #[test]
