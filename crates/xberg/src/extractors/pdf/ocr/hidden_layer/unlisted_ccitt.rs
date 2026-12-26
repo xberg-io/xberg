@@ -173,9 +173,7 @@ impl<'a> Search<'a> {
             return Some(());
         }
         self.spend(WORK_PER_STREAM)?;
-        let names = if self.doc.is_encrypted() {
-            None
-        } else if matches!(stream, Object::Stream { .. }) {
+        let names = if matches!(stream, Object::Stream { .. }) {
             let content = stream.decode_stream_data().ok()?;
             self.spend(content.len())?;
             let names = names_in(&content);

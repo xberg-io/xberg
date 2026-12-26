@@ -890,14 +890,15 @@ fn the_measure_looks_at_no_more_pages_than_the_iteration_limit() {
     assert_eq!(added(3), vec![1, 2, 3]);
 }
 
+fn stream(dictionary: &str, content: &str) -> String {
+    format!(
+        "<< {dictionary} /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    )
+}
+
 /// A page of marks that also draws a small picture in a place that the list of its pictures leaves out.
 fn page_with_picture_in(place: &str, filter: &str, samples: &str) -> PdfDocument {
-    let stream = |dictionary: &str, content: &str| {
-        format!(
-            "<< {dictionary} /Length {} >>\nstream\n{content}\nendstream",
-            content.len()
-        )
-    };
     let box_and_picture = "/BBox [0 0 60 30] /Resources << /XObject << /P 6 0 R >> >>";
     let form = format!("/Type /XObject /Subtype /Form /Group << /S /Transparency /CS /DeviceGray >> {box_and_picture}");
     let draw = "q 60 0 0 30 0 0 cm /P Do Q";
@@ -978,15 +979,130 @@ fn a_page_with_a_ccitt_picture_that_is_not_in_the_list_is_not_measured() {
     assert_eq!(measured(ccitt, "ff001001>"), Vec::<&str>::new());
 }
 
+const STAMP: &str = "/Annots [<< /Type /Annot /Subtype /Stamp /Rect [0 0 9 9] /AP << /N 5 0 R >> >>]";
+
+/// The objects of a page with the entries `page` and the content `content`. `others` are the objects from 5 on.
+fn page_and_objects(page: &str, content: &str, others: &[String]) -> Vec<String> {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R {page} >>"),
+        stream("", content),
+    ];
+    objects.extend_from_slice(others);
+    objects
+}
+
+/// A small picture with the entries `entries`.
+fn small_picture(entries: &str) -> String {
+    let size = "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 1 /ColorSpace /DeviceGray";
+    stream(&format!("{size} {entries}"), "ff001001>")
+}
+
+/// Each case is one page, with a CCITT filter and with a plain one.
+#[test]
+fn the_search_for_unlisted_pictures_follows_each_way_to_draw_one() {
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 9 9]";
+    let draws = "/Resources << /XObject << /P 6 0 R >> >>";
+    let pattern = "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 9 9] /XStep 9 /YStep 9";
+    let stamp = |picture: &str, mask: &str| {
+        let drawn = stream(&format!("{form} {draws}"), "/P Do");
+        let objects = [drawn, small_picture(picture), small_picture(mask)];
+        page_and_objects(STAMP, "", &objects)
+    };
+    let cases = |ccitt: &str| {
+        let filter = format!("/Filter [/AHx {ccitt}]");
+        let inline = format!("BI /W 8 /H 8 /BPC 1 /CS /G /F [/AHx {ccitt}] ID ff001001> EI");
+        [
+            ("a picture", stamp(&filter, "")),
+            ("a mask", stamp("/Filter /AHx /Mask 7 0 R", &filter)),
+            ("a soft mask", stamp("/Filter /AHx /SMask 7 0 R", &filter)),
+            (
+                "an inline picture",
+                page_and_objects(STAMP, "", &[stream(form, &inline)]),
+            ),
+            (
+                "the font of a graphics state",
+                page_and_objects(
+                    "/Resources << /ExtGState << /G << /Font [5 0 R 9] >> >> >>",
+                    "/G gs BT (a) Tj ET",
+                    &[
+                        format!("<< /Type /Font /Subtype /Type3 /CharProcs << /a 7 0 R >> {draws} >>"),
+                        small_picture(&filter),
+                        stream("", "/P Do"),
+                    ],
+                ),
+            ),
+            (
+                "a name with an escape",
+                page_and_objects(
+                    "/Resources << /Pattern << /T 5 0 R >> >>",
+                    "/Pattern cs /#54 scn 0 0 9 9 re f",
+                    &[stream(&format!("{pattern} {draws}"), "/P Do"), small_picture(&filter)],
+                ),
+            ),
+        ]
+    };
+    for (ccitt, admitted) in [("", true), ("/CCF", false), ("/CCITTFaxDecode", false)] {
+        for (case, objects) in cases(ccitt) {
+            assert_eq!(admits(&pdf_of_objects(&objects)), admitted, "{case}, {ccitt:?}");
+        }
+    }
+}
+
+/// The document decrypts a stream when it loads it. A stream that it cannot decrypt draws nothing.
+#[test]
+fn the_search_for_unlisted_pictures_reads_an_encrypted_file() {
+    let encrypted = |stream_filter: &str, picture: &str, broken: bool| {
+        let draws = "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /P 6 0 R >> >>";
+        let others = [stream(draws, "/P Do"), small_picture(picture)];
+        let source = bytes_of_objects(&page_and_objects(STAMP, "", &others));
+        let mut document = lopdf::Document::load_mem(&source).unwrap();
+        let id = lopdf::Object::string_literal(vec![7; 16]);
+        document.trailer.set("ID", vec![id.clone(), id]);
+        let aes: std::sync::Arc<dyn lopdf::encryption::crypt_filters::CryptFilter> =
+            std::sync::Arc::new(lopdf::encryption::crypt_filters::Aes128CryptFilter);
+        let state = lopdf::EncryptionState::try_from(lopdf::EncryptionVersion::V4 {
+            document: &document,
+            encrypt_metadata: true,
+            crypt_filters: [(b"StdCF".to_vec(), aes)].into(),
+            stream_filter: stream_filter.as_bytes().to_vec(),
+            string_filter: b"StdCF".to_vec(),
+            owner_password: "owner",
+            user_password: "",
+            permissions: lopdf::Permissions::PRINTABLE,
+        })
+        .unwrap();
+        document.encrypt(&state).unwrap();
+        if broken {
+            let form = document.get_object_mut((5, 0)).unwrap().as_stream_mut().unwrap();
+            form.set_content(vec![0xff; 5]);
+        }
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).unwrap();
+        let doc = PdfDocument::from_bytes(bytes).unwrap();
+        assert!(doc.is_encrypted());
+        doc
+    };
+    let (plain, ccitt) = ("/Filter /AHx", "/Filter [/AHx /CCF]");
+    for (stream_filter, picture, broken, admitted) in [
+        ("StdCF", plain, false, true),
+        ("StdCF", ccitt, false, false),
+        ("Identity", plain, false, true),
+        ("Identity", ccitt, false, false),
+        ("StdCF", ccitt, true, true),
+    ] {
+        assert_eq!(
+            admits(&encrypted(stream_filter, picture, broken)),
+            admitted,
+            "{stream_filter}, {picture}, broken: {broken}"
+        );
+    }
+}
+
 /// A page that draws `forms` equal forms, and lists the first one under `more` other names. With such names, a
 /// form has no resources of its own, so each form looks through those of the page.
 fn page_of_forms(forms: usize, form: &str, more: usize) -> PdfDocument {
-    let stream = |dictionary: &str, content: &str| {
-        format!(
-            "<< {dictionary} /Length {} >>\nstream\n{content}\nendstream",
-            content.len()
-        )
-    };
     let content: String = (0..forms).map(|at| format!("/F{at} Do\n")).collect();
     let drawn: String = (0..forms).map(|at| format!("/F{at} {} 0 R ", at + 6)).collect();
     let others: String = (0..more).map(|at| format!("/G{at} 6 0 R ")).collect();
@@ -1086,12 +1202,6 @@ fn the_search_for_unlisted_pictures_opens_a_form_once() {
 /// Two forms draw one form that inherits its resources, and only those of the second hold a CCITT picture.
 #[test]
 fn the_search_for_unlisted_pictures_opens_a_form_again_with_other_resources() {
-    let stream = |dictionary: &str, content: &str| {
-        format!(
-            "<< {dictionary} /Length {} >>\nstream\n{content}\nendstream",
-            content.len()
-        )
-    };
     let form = |resources: &str, content: &str| {
         let resources = match resources {
             "" => String::new(),
