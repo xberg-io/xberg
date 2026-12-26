@@ -784,17 +784,19 @@ fn attach_unrepresented_content(
     let table_source = |_: &crate::types::Table| ElementSource::Native;
     // Before the injection, which appends at the end and leaves the read's lines of the table in place. ~keep
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let is_plain = config.output_format == crate::core::config::OutputFormat::Plain;
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     let withheld = match selected.origin {
-        // Plain text has no table structure, so an element would only repeat the lines of the read. ~keep
-        _ if config.output_format == crate::core::config::OutputFormat::Plain => ahash::AHashSet::new(),
         PdfDocumentOrigin::Mixed => match routing.results_map.as_ref() {
-            Some(read_pages) => super::read_page_tables::print_tables_of_read_pages(doc, &|page| {
-                read_pages.get(&page).is_some_and(|text| !text.trim().is_empty())
-            }),
+            Some(read_pages) => super::read_page_tables::print_tables_of_read_pages(
+                doc,
+                &|page| read_pages.get(&page).is_some_and(|text| !text.trim().is_empty()),
+                is_plain,
+            ),
             None => ahash::AHashSet::new(),
         },
         PdfDocumentOrigin::Ocr if !ocr_tables.every_table => {
-            super::read_page_tables::print_tables_of_read_pages(doc, &|page| page > 0)
+            super::read_page_tables::print_tables_of_read_pages(doc, &|page| page > 0, is_plain)
         }
         PdfDocumentOrigin::Ocr | PdfDocumentOrigin::Native => ahash::AHashSet::new(),
     };
