@@ -102,4 +102,4 @@ I I
 
 &#95;50
 
-\-IO0 4 8 12 16 20 24 28 32 Cone semivertex ongle, o-, degrees *CnttRT* 7.--Varialion of Math number at the .&#95;urface of a cone with cone semivertex angle for various upstream Math numbers. Perfect gas, $-y = 1.405$.
+\-IO0 4 8 12 16 20 24 28 32 Cone semivertex ongle, o-, degrees *Cn*RT* 7.--Varialion of Math number at the .&#95;urface of a cone with cone semivertex angle for various upstream Math numbers. Perfect gas, $-y = 1.405$.

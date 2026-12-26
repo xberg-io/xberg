@@ -33,7 +33,7 @@ equation for
 
 *p_ pt* _
 
-*(py" (T']v-1 (a'_* "&#95;-' *p,-----\\---/* --\\T-t/ --\\&#95;/ [isen, perf] (35) BERNOULLIttS
+*(py" (T']v-1 (a'_* "&#95;-' *p,-----\\---/* --\\T-t/ --\\&#95;/ [isen, perf] (35) BERNOULLI*S
 
 **EQUATION**
 
