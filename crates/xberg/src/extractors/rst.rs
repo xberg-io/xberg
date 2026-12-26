@@ -478,6 +478,22 @@ impl RstReferences<'_> {
                 .any(|(colon, _)| colon > 0 && name[colon + 1..].chars().next().is_none_or(char::is_whitespace))
     }
 
+    /// The address of the anonymous target `__ address` on `lines[index]`, the short form of
+    /// `.. __: address`. As in docutils it is explicit markup only in a block of its own, here below a
+    /// blank line or other explicit markup; otherwise the line is text. An alias (`name_`) is no address.
+    fn anonymous_target<'a>(lines: &[&'a str], index: usize) -> Option<&'a str> {
+        let url = lines[index].trim().strip_prefix("__ ")?.trim();
+        let starts_block = index.checked_sub(1).is_none_or(|above| {
+            let above = lines[above].trim();
+            above.is_empty() || above.starts_with(".. ") || above.starts_with("__ ")
+        });
+        let goes_on = lines
+            .get(index + 1)
+            .is_some_and(|next| !next.trim().is_empty() && Self::column(next) > Self::column(lines[index]));
+        let is_address = !url.is_empty() && !url.contains(char::is_whitespace) && !url.ends_with('_');
+        (starts_block && !goes_on && is_address).then_some(url)
+    }
+
     /// Whether `rest` is a substitution definition: `|name| directive::`.
     fn is_substitution(rest: &str) -> bool {
         rest.strip_prefix('|')
@@ -2370,22 +2386,16 @@ impl RstExtractor {
                 let label = &trimmed[4..4 + colon_pos];
                 let url = trimmed[4 + colon_pos + 2..].trim();
                 if !url.is_empty() && !label.is_empty() {
-                    let idx = b.push_paragraph(
-                        label,
-                        vec![TextAnnotation {
-                            start: 0,
-                            end: label.len() as u32,
-                            kind: AnnotationKind::Link {
-                                url: url.to_string(),
-                                title: None,
-                            },
-                        }],
-                        None,
-                        None,
-                    );
-                    // Markdown and HTML show the link; plain output shows the source line ~keep
-                    b.merge_attribute(idx, crate::types::internal::MARKDOWN_PLAIN_TEXT_ATTRIBUTE, trimmed);
+                    Self::push_target(&mut b, label, url, trimmed);
                 }
+                i += 1;
+                continue;
+            }
+
+            if !literal[i]
+                && let Some(url) = RstReferences::anonymous_target(&lines, i)
+            {
+                Self::push_target(&mut b, "_", url, trimmed);
                 i += 1;
                 continue;
             }
@@ -2697,6 +2707,21 @@ impl RstExtractor {
         let mut doc = b.build();
         Self::push_link_uris(&mut doc);
         Ok(doc)
+    }
+
+    /// Show the hyperlink target on the line `source` as its name, linked to `url`.
+    fn push_target(b: &mut InternalDocumentBuilder, label: &str, url: &str, source: &str) {
+        let link = TextAnnotation {
+            start: 0,
+            end: label.len() as u32,
+            kind: AnnotationKind::Link {
+                url: url.to_string(),
+                title: None,
+            },
+        };
+        let idx = b.push_paragraph(label, vec![link], None, None);
+        // Markdown and HTML show the link; plain output shows the source line ~keep
+        b.merge_attribute(idx, crate::types::internal::MARKDOWN_PLAIN_TEXT_ATTRIBUTE, source);
     }
 
     /// Record the target of every link of the elements and table cells as a URI of the document. Plain
@@ -3336,6 +3361,44 @@ Second paragraph.
                 vec![]
             )
         );
+    }
+
+    fn uri_addresses(rst: &str) -> Vec<String> {
+        RstExtractor::build_internal_document(rst, false)
+            .uris
+            .into_iter()
+            .map(|uri| uri.url.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn should_list_the_address_of_a_short_anonymous_target() {
+        for (rst, expected) in [
+            (
+                "T\n=\n\nSee the paper__.\n\n__ https://example.org/anon\n",
+                &["https://example.org/anon"][..],
+            ),
+            (
+                "__ https://example.org/a\n__ https://example.org/b\n",
+                &["https://example.org/a", "https://example.org/b"],
+            ),
+            (".. a comment\n__ https://example.org/c\n", &["https://example.org/c"]),
+        ] {
+            assert_eq!(uri_addresses(rst), expected, "{rst:?}");
+        }
+    }
+
+    #[test]
+    fn should_read_a_double_underscore_line_that_is_no_target_as_text() {
+        for rst in [
+            "A paragraph\n__ https://example.org/x\n",
+            "Example::\n\n    __ https://example.org/x\n",
+            "__ https://example.org/x and more words\n",
+            "__ alias_\n",
+            "__ https://example.org/\n   continued\n",
+        ] {
+            assert!(uri_addresses(rst).is_empty(), "{rst:?}");
+        }
     }
 
     #[test]

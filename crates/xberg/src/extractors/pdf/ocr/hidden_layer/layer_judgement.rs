@@ -13,9 +13,10 @@ const MIN_JUDGED_LAYER_WORDS: usize = 20;
 
 /// Largest percentages of the read's words, and of a long invisible layer's own words, that the two may
 /// share while a confident read still replaces the layer. Such a layer lacks most of its page and has much
-/// of the rest wrong. Of the audited NACA 1135 pages, p25 shares 17% of the read and 52% of its own words
-/// (#4816); every other page shares 28% or more of the read. ~keep
-const MAX_REPLACEABLE_SHARE_OF_READ_PERCENT: usize = 20;
+/// of the rest wrong. Of the audited NACA 1135 pages, p25 shares 22% of the read and 51% of its own words
+/// (#4816); every other page shares 29% or more of the read. The read must print each cell once: repeated
+/// cells (#5153) make it longer and the share smaller. ~keep
+const MAX_REPLACEABLE_SHARE_OF_READ_PERCENT: usize = 25;
 const MAX_REPLACEABLE_LONG_LAYER_OVERLAP_PERCENT: usize = 60;
 /// A layer shorter than this many words says too little about the page for those shares. ~keep
 const MIN_LONG_LAYER_WORDS: usize = 200;

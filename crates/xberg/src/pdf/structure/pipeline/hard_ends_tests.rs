@@ -192,6 +192,48 @@ fn hard_end_leaves_a_lowercase_comma_list_joined() {
     assert_eq!(marks(&page), [false, false, false, false, false]);
 }
 
+/// A list set alone, one entry for each width, each ending in `mark`. Only the first line held the next
+/// word, and with no room to spare: the edge is 103, and "Entry1" needs 23 of the 23 left.
+fn lone_list(widths: &[f32], mark: &str) -> Vec<PdfParagraph> {
+    let lines = widths.iter().enumerate().map(|(index, &width)| {
+        let leading = if index == 1 { (18.0, 5.0) } else { (40.0, 5.0) };
+        text_line(&format!("Entry{index}{mark}"), width, Some(leading))
+    });
+    vec![paragraph(lines.collect())]
+}
+
+#[test]
+fn hard_end_splits_a_short_list_set_alone_after_each_end_mark() {
+    for mark in [";", "."] {
+        let mut page = lone_list(&[80.0, 103.0, 70.0, 75.0], mark);
+        mark_hard_ends(&mut page);
+        assert_eq!(marks(&page), [true, true, true, false], "{mark:?}");
+    }
+}
+
+#[test]
+fn hard_end_leaves_a_run_that_is_not_a_list_joined() {
+    for (widths, mark, why) in [
+        (&[80.0, 103.0, 70.0][..], ";", "three lines"),
+        (&[80.0, 103.0, 70.0, 75.0][..], ",", "commas"),
+        (&[80.0, 103.0, 70.0, 75.0][..], "", "no end mark"),
+        (&[103.0, 103.0, 103.0, 103.0][..], ";", "no line held the next word"),
+        (&[280.0, 303.0, 270.0, 275.0][..], ";", "long lines"),
+    ] {
+        let mut page = lone_list(widths, mark);
+        mark_hard_ends(&mut page);
+        assert_eq!(marks(&page), vec![false; widths.len()], "{why}");
+    }
+}
+
+#[test]
+fn hard_end_does_not_count_a_line_broken_inside_a_word_as_a_list_entry() {
+    let mut page = lone_list(&[80.0, 103.0, 70.0, 75.0], ";");
+    page[0].lines[3].end = LineEnd::InsideWord;
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, false, false, false]);
+}
+
 #[test]
 fn hard_end_leaves_a_capitalised_list_with_no_end_marks_joined() {
     // By layout and capitals this list equals a name that wraps over two lines. This is a known limit of

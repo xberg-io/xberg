@@ -3011,3 +3011,186 @@ fn a_merged_read_keeps_the_page_as_the_first_read_left_it_when_the_caller_asks()
         "a second read that adds nothing keeps no copy"
     );
 }
+
+const NUMBER_ROWS: [[&str; 5]; 4] = [
+    ["3.01", "2489", "3481", "3481", "1631"],
+    ["3.02", "2452", "3466", "2903", "1618"],
+    ["3.03", "2416", "3452", "2914", "1604"],
+    ["3.04", "2380", "3437", "2926", "1591"],
+];
+
+/// A read of [`NUMBER_ROWS`] without the word at `(row, column)` of `missing`, its boxes turned by
+/// `turn` pixels of height per pixel of width, as an undeskewed raster holds them.
+fn number_table_read(turn: f64, missing: Option<(usize, usize)>) -> ExtractedDocument {
+    let lines: Vec<OwnedLineSpec> = NUMBER_ROWS
+        .iter()
+        .enumerate()
+        .map(|(row, cells)| {
+            let words: Vec<(String, [u32; 4])> = cells
+                .iter()
+                .enumerate()
+                .filter(|(column, _)| missing != Some((row, *column)))
+                .map(|(column, cell)| {
+                    let (x, y) = (100 + 500 * column as u32, 200 + 100 * row as u32);
+                    let left = x + (turn * f64::from(y)).round() as u32;
+                    let top = y - (turn * f64::from(x)).round() as u32;
+                    ((*cell).to_owned(), [left, top, left + 90, top + 30])
+                })
+                .collect();
+            let bounds = words.iter().fold([u32::MAX, u32::MAX, 0, 0], |line, (_, word)| {
+                [
+                    line[0].min(word[0]),
+                    line[1].min(word[1]),
+                    line[2].max(word[2]),
+                    line[3].max(word[3]),
+                ]
+            });
+            let text = words
+                .iter()
+                .map(|(word, _)| word.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            (text, bounds, words)
+        })
+        .collect();
+    document_owned(&lines)
+}
+
+fn printed_lines(document: &ExtractedDocument) -> Vec<&str> {
+    document.content.lines().filter(|line| !line.is_empty()).collect()
+}
+
+#[test]
+fn a_turned_second_read_of_the_same_numbers_adds_none_of_them_again() {
+    let mut primary = number_table_read(0.0, None);
+    let content = primary.content.clone();
+    assert!(!merge(&mut primary, &number_table_read(0.04, None)));
+    assert_eq!(primary.content, content);
+    assert_eq!(
+        printed_lines(&primary),
+        [
+            "3.01 2489 3481 3481 1631",
+            "3.02 2452 3466 2903 1618",
+            "3.03 2416 3452 2914 1604",
+            "3.04 2380 3437 2926 1591",
+        ]
+    );
+    assert_eq!(words_of(&primary), NUMBER_ROWS.concat());
+}
+
+/// At this turn a line's box reaches over the next row, so the words of one second-read line come from two rows.
+#[test]
+fn a_turned_second_read_whose_lines_mix_two_rows_adds_no_number_again() {
+    let mut primary = number_table_read(0.0, None);
+    let content = primary.content.clone();
+    let second = number_table_read(0.07, None);
+    let rows: Vec<Vec<String>> = build_lines(second.ocr_elements.as_deref().unwrap(), true)
+        .iter()
+        .map(|line| line.words.iter().map(|word| word.text.clone()).collect())
+        .collect();
+    assert!(
+        rows.iter().zip(&NUMBER_ROWS).any(|(read, row)| read != row),
+        "the lines mix two rows: {rows:?}"
+    );
+    merge(&mut primary, &second);
+    assert_eq!(primary.content, content);
+    assert_eq!(words_of(&primary), NUMBER_ROWS.concat());
+}
+
+#[test]
+fn a_turned_second_read_adds_the_missing_one_of_two_equal_neighbouring_numbers() {
+    for turn in [0.04, 0.07] {
+        let mut primary = number_table_read(0.0, Some((0, 3)));
+        assert!(merge(&mut primary, &number_table_read(turn, None)));
+        assert_eq!(
+            printed_lines(&primary),
+            [
+                "3.01 2489 3481 3481 1631",
+                "3.02 2452 3466 2903 1618",
+                "3.03 2416 3452 2914 1604",
+                "3.04 2380 3437 2926 1591",
+            ],
+            "turn {turn}"
+        );
+        assert_eq!(words_of(&primary).iter().filter(|word| **word == "3481").count(), 2);
+        assert_eq!(words_of(&primary).len(), 20);
+    }
+}
+
+/// The rows are 24 pixels apart, and boxes 32 pixels tall reach into the next row, so the second read holds
+/// both rows in one line.
+#[test]
+fn a_second_read_line_over_two_close_rows_adds_no_number_of_the_other_row() {
+    let first = document(&[
+        (
+            "4717 10.76 911",
+            [100, 100, 500, 118],
+            &[
+                ("4717", [100, 100, 148, 118]),
+                ("10.76", [220, 100, 270, 118]),
+                ("911", [360, 100, 396, 118]),
+            ],
+        ),
+        (
+            "4712 10.83 920",
+            [100, 124, 500, 156],
+            &[
+                ("4712", [100, 124, 148, 142]),
+                ("10.83", [220, 124, 270, 156]),
+                ("920", [360, 124, 396, 142]),
+            ],
+        ),
+    ]);
+    let second = document(&[(
+        "4712 10.76 10.83 920",
+        [100, 100, 500, 156],
+        &[
+            ("4712", [100, 124, 148, 142]),
+            ("10.76", [220, 100, 270, 118]),
+            ("10.83", [220, 124, 270, 156]),
+            ("920", [360, 124, 396, 142]),
+        ],
+    )]);
+    let mut merged = first.clone();
+    assert!(!merge(&mut merged, &second));
+    assert_eq!(merged.content, first.content);
+}
+
+#[test]
+fn a_piece_of_a_number_the_first_read_prints_whole_is_not_added() {
+    let first = document(&[(
+        "4.483 88,302,100",
+        [100, 100, 400, 118],
+        &[("4.483", [100, 100, 150, 118]), ("88,302,100", [300, 100, 400, 118])],
+    )]);
+    let second = document(&[(
+        "4. 483 8,302,100",
+        [100, 100, 400, 118],
+        &[
+            ("4.", [100, 100, 115, 118]),
+            ("483", [120, 100, 150, 118]),
+            ("8,302,100", [310, 100, 400, 118]),
+        ],
+    )]);
+    let mut merged = first.clone();
+    assert!(!merge(&mut merged, &second));
+    assert_eq!(merged.content, first.content);
+}
+
+#[test]
+fn a_shorter_number_that_fills_the_place_of_a_longer_one_is_printed_beside_it() {
+    let read = |number: &str| {
+        document(&[(
+            &format!("Total Revenues {number}"),
+            [100, 100, 400, 118],
+            &[
+                ("Total", [100, 100, 150, 118]),
+                ("Revenues", [160, 100, 250, 118]),
+                (number, [300, 100, 400, 118]),
+            ],
+        )])
+    };
+    let mut merged = read("188,302,100");
+    assert!(merge(&mut merged, &read("88,302,100")));
+    assert_eq!(printed_lines(&merged), ["Total Revenues 188,302,100 88,302,100"]);
+}

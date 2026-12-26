@@ -2434,6 +2434,9 @@ fn margin_text_keys(normalized: &str) -> Vec<String> {
 /// A `Page N of M` counter inside a line, as [`digit_masked_margin_key`] spells it.
 const PAGE_COUNTER_MASK: &str = "page#of#";
 
+/// How a key of [`digit_masked_margin_key`] starts.
+const MASKED_MARGIN_KEY: &str = "masked|";
+
 /// Letters a margin line must keep once its digits are masked: rows of figures, bare
 /// page counters and numbered markers carry too few to tell one line from another. ~keep
 const MIN_MASKED_MARGIN_KEY_LETTERS: usize = 8;
@@ -2458,7 +2461,52 @@ fn digit_masked_margin_key(normalized: &str) -> Option<String> {
             in_digit_run = false;
         }
     }
-    (letters >= MIN_MASKED_MARGIN_KEY_LETTERS).then(|| format!("masked|{}", masked.trim_matches('#')))
+    (letters >= MIN_MASKED_MARGIN_KEY_LETTERS).then(|| format!("{MASKED_MARGIN_KEY}{}", masked.trim_matches('#')))
+}
+
+/// Whether `key` is one of [`margin_text_keys`] that ignores the numbers of the line.
+fn is_masked_margin_key(key: &str) -> bool {
+    key.starts_with(MASKED_MARGIN_KEY)
+}
+
+/// The numbers printed in lines whose text is the same once digits are masked, by page.
+///
+/// The same words with other numbers can be a running line with a counter, or a row of data under a label
+/// that each page prints. A number of a running line is on another page too, or goes up by one per page. ~keep
+#[derive(Default)]
+struct MarginNumbers {
+    /// Pages that print a number.
+    constants: ahash::AHashMap<i128, usize>,
+    /// Pages on which a number less its page index has this value.
+    counters: ahash::AHashMap<i128, usize>,
+}
+
+impl MarginNumbers {
+    /// Add the numbers of one page.
+    fn add_page(&mut self, page_idx: usize, numbers: &ahash::AHashSet<i128>) {
+        for &number in numbers {
+            *self.constants.entry(number).or_insert(0) += 1;
+            *self.counters.entry(number - page_idx as i128).or_insert(0) += 1;
+        }
+    }
+
+    /// Whether every number of a line on `page_idx` is one that runs over the pages.
+    fn all_run(&self, page_idx: usize, numbers: &[i128]) -> bool {
+        let on_another_page = |count: Option<&usize>| count.is_some_and(|&pages| pages > 1);
+        numbers.iter().all(|number| {
+            on_another_page(self.constants.get(number))
+                || on_another_page(self.counters.get(&(number - page_idx as i128)))
+        })
+    }
+}
+
+/// The numbers of a line. One with too many digits to compare counts as zero, which no page counts up from. ~keep
+fn line_numbers(normalized: &str) -> Vec<i128> {
+    normalized
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|run| !run.is_empty())
+        .map(|run| run.parse().unwrap_or(0))
+        .collect()
 }
 
 pub(super) fn reads_vertically(para: &PdfParagraph) -> bool {
@@ -2504,7 +2552,9 @@ fn page_frame_or_fallback(
 /// Only considers paragraphs whose bounding box falls in the page margins
 /// (top or bottom 10%) and reads across the page. If the same text appears
 /// there on >50% of pages, it's running furniture. Text matches when its characters
-/// match, or when its words match in any order (see `margin_text_keys`).
+/// match, or when its words match in any order (see `margin_text_keys`). A line that matches only
+/// with its digits masked is removed only when its numbers run over the pages (see [`MarginNumbers`]):
+/// figures under a repeated label are data (#5157).
 ///
 /// A line in the band `classify_running_margin_regions` treats as a header or footer is
 /// left alone when the caller asked to keep that band: this pass catches lines repeated on
@@ -2524,17 +2574,25 @@ pub(super) fn mark_cross_page_repeating_text(
 
     let mut key_page_count: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
     let mut first_seen_page: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
+    let mut margin_numbers: ahash::AHashMap<String, MarginNumbers> = ahash::AHashMap::new();
 
     for (page_idx, page) in all_pages.iter().enumerate() {
         let frame = page_frame_or_fallback(page_frames, page_idx);
 
         let mut seen: ahash::AHashSet<String> = ahash::AHashSet::new();
+        let mut page_numbers: ahash::AHashMap<String, ahash::AHashSet<i128>> = ahash::AHashMap::new();
         for para in page {
             if margin_candidate_band(para, frame).is_none() {
                 continue;
             }
             let normalized = paragraph_plain_text(para).trim().to_lowercase();
             for key in margin_text_keys(&normalized) {
+                if is_masked_margin_key(&key) {
+                    page_numbers
+                        .entry(key.clone())
+                        .or_default()
+                        .extend(line_numbers(&normalized));
+                }
                 if seen.insert(key.clone()) {
                     let count = key_page_count.entry(key.clone()).or_insert(0);
                     if *count == 0 {
@@ -2543,6 +2601,9 @@ pub(super) fn mark_cross_page_repeating_text(
                     *count += 1;
                 }
             }
+        }
+        for (key, numbers) in page_numbers {
+            margin_numbers.entry(key).or_default().add_page(page_idx, &numbers);
         }
     }
 
@@ -2580,9 +2641,16 @@ pub(super) fn mark_cross_page_repeating_text(
                 continue;
             }
             let normalized = paragraph_plain_text(para).trim().to_lowercase();
+            let numbers = line_numbers(&normalized);
             let matched: Vec<String> = margin_text_keys(&normalized)
                 .into_iter()
                 .filter(|key| repeating.contains(key))
+                .filter(|key| {
+                    !is_masked_margin_key(key)
+                        || margin_numbers
+                            .get(key)
+                            .is_some_and(|known| known.all_run(page_idx, &numbers))
+                })
                 .collect();
             let Some(earliest) = matched.iter().filter_map(|key| first_seen_page.get(key).copied()).min() else {
                 continue;
@@ -4425,6 +4493,38 @@ mod tests {
                 "page {i}: neither line is on more than half the pages"
             );
         }
+    }
+
+    /// A block of labelled figures at the foot of each page, with other figures on each page (#5157).
+    #[test]
+    fn figures_under_labels_repeated_on_each_page_stay() {
+        let page_heights = vec![792.0_f32; 6];
+        let mut pages: Vec<Vec<PdfParagraph>> = (0..6)
+            .map(|page| {
+                let (counted, present) = (102 + 37 * page, 107 + 37 * page);
+                vec![make_margin_body(&format!(
+                    "Households counted {counted} Volunteers present {present}"
+                ))]
+            })
+            .collect();
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
+        assert!(pages.iter().flatten().all(|para| !para.is_page_furniture));
+    }
+
+    #[test]
+    fn a_running_line_with_a_counter_and_a_fixed_number_is_still_removed() {
+        let page_heights = vec![792.0_f32; 6];
+        let mut pages: Vec<Vec<PdfParagraph>> = (0..6)
+            .map(|page| {
+                vec![make_margin_body(&format!(
+                    "Survey report 2024 sheet {} of the district",
+                    12 + page
+                ))]
+            })
+            .collect();
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
+        assert!(!pages[0][0].is_page_furniture, "the first one stays");
+        assert!(pages[1..].iter().flatten().all(|para| para.is_page_furniture));
     }
 
     /// 2026-14578 prints `NNNNN Federal Register / Vol. 91 ...` atop every page, its page number

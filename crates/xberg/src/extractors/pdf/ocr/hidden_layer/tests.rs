@@ -577,14 +577,14 @@ fn a_long_layer_that_lacks_most_of_its_page_yields_to_ocr() {
     let words = |prefix: &str, range: std::ops::Range<usize>| range.map(|n| format!("{prefix}{n}")).collect::<Vec<_>>();
     let layer = |right: usize, wrong: usize| [words("page", 0..right), words("junk", 0..wrong)].concat().join(" ");
     let read = words("page", 0..1000).join(" ");
-    assert!(supersedes(&layer(200, 200), &read), "20% of the page, half of it wrong");
-    assert!(!supersedes(&layer(201, 200), &read), "more than 20% of the page");
+    assert!(supersedes(&layer(250, 250), &read), "25% of the page, half of it wrong");
+    assert!(!supersedes(&layer(251, 250), &read), "more than 25% of the page");
     assert!(
-        !supersedes(&layer(200, 100), &read),
+        !supersedes(&layer(250, 125), &read),
         "two thirds of the layer are right"
     );
     assert!(
-        !supersedes(&layer(200, 0), &read),
+        !supersedes(&layer(250, 0), &read),
         "a right layer of one part of the page stays"
     );
     assert!(!supersedes(&layer(80, 80), &read), "160 words are too few to judge");
