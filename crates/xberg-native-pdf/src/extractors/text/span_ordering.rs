@@ -475,6 +475,62 @@ impl<'doc> TextExtractor<'doc> {
         })
     }
 
+    /// In a read that judges placed text: the page's own spans, before the doubles go.
+    pub(super) fn own_spans_of_judged_read(&self) -> Option<Vec<TextSpan>> {
+        let placed = self.placed_paint.placed.as_ref()?;
+        Some(
+            self.spans
+                .iter()
+                .filter(|span| !placed.contains(&span.sequence))
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// In a read that judges placed text, after the doubles went: keep the placed spans only. A placed
+    /// span that took the place of a span of the page is a second drawing of it and goes too. `own` is
+    /// what [`Self::own_spans_of_judged_read`] gave.
+    pub(super) fn keep_added_placed_spans(&mut self, own: Option<Vec<TextSpan>>) {
+        let (Some(own), Some(placed)) = (own, self.placed_paint.placed.clone()) else {
+            return;
+        };
+        let kept: std::collections::HashSet<usize> = self.spans.iter().map(|span| span.sequence).collect();
+        let mut lost_at: AHashMap<String, Vec<(f32, f32, f32)>> = AHashMap::new();
+        let mut lost = Vec::new();
+        for span in own.into_iter().filter(|span| !kept.contains(&span.sequence)) {
+            lost_at
+                .entry(span.text.clone())
+                .or_default()
+                .push((span.bbox.x, span.bbox.y, span.rotation_degrees));
+            lost.push(span);
+        }
+        self.spans.retain(|span| {
+            placed.contains(&span.sequence)
+                && !Self::is_content_duplicate_span(span, &lost_at)
+                && !lost.iter().any(|own| Self::is_geometric_duplicate_span(span, Some(own)))
+        });
+    }
+
+    /// In a read that judges placed text, after the join: drop each added span that the joined text of
+    /// the page holds at the same place, by the test for a repeated run. `own` is the page's own spans in
+    /// reading order, before the doubles went.
+    pub(super) fn drop_second_drawings(&mut self, own: Vec<TextSpan>) {
+        let added = std::mem::replace(&mut self.spans, own);
+        self.deduplicate_overlapping_spans();
+        self.merge_adjacent_spans();
+        let joined = span_gaps::split_spans_at_glyph_gaps(std::mem::take(&mut self.spans), &self.word_spaced_spans);
+        let mut held: AHashMap<String, Vec<(f32, f32, f32)>> = AHashMap::new();
+        for span in &joined {
+            held.entry(span.text.clone())
+                .or_default()
+                .push((span.bbox.x, span.bbox.y, span.rotation_degrees));
+        }
+        self.spans = added
+            .into_iter()
+            .filter(|span| !Self::is_content_duplicate_span(span, &held))
+            .collect();
+    }
+
     pub(super) fn deduplicate_overlapping_spans(&mut self) {
         if self.spans.is_empty() {
             return;

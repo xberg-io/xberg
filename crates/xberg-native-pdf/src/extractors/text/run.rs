@@ -207,12 +207,18 @@ impl<'doc> TextExtractor<'doc> {
         // `"Chibueze,1,2★ Caleb,3,4† …"`. ~keep
         self.sort_spans_preserving_script_geometry();
 
+        let own = self.own_spans_of_judged_read();
         self.deduplicate_overlapping_spans();
+        let page_text = own.clone();
+        self.keep_added_placed_spans(own);
 
         self.stamp_span_styles();
 
         self.merge_adjacent_spans();
         self.spans = span_gaps::split_spans_at_glyph_gaps(std::mem::take(&mut self.spans), &self.word_spaced_spans);
+        if let Some(page_text) = page_text {
+            self.drop_second_drawings(page_text);
+        }
     }
 
     /// Add each span's `/BaseFont` to its style runs when `read_styles` is set.

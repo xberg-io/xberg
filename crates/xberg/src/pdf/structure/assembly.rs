@@ -3677,6 +3677,18 @@ fn plain_line_text(line: &PdfLine) -> PlainLine {
     }
 }
 
+/// The text of `paragraph` without markup.
+pub(super) fn plain_paragraph_text(
+    paragraph: &PdfParagraph,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> String {
+    if paragraph.lines.is_empty() {
+        paragraph.text.clone()
+    } else {
+        join_line_texts_plain(&paragraph.lines, hyphen_witnesses)
+    }
+}
+
 /// Join the texts of the lines of one paragraph into a single plain string (no markup).
 ///
 /// Each line is built from its own segments first; this pass reads only the last word of the

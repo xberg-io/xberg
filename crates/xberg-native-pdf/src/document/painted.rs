@@ -64,13 +64,13 @@ impl PdfDocument {
     }
 
     /// Whether a read so far met a `/PlacedPDF` tag, so that a page can have added text
-    /// ([`PdfDocument::shown_placed_lines`]).
+    /// ([`PdfDocument::shown_placed_spans`]).
     pub fn saw_placed_text(&self) -> bool {
         self.saw_placed_text.load(Ordering::Relaxed)
     }
 
     /// Note a `/PlacedPDF` tag, and say whether this reader judges its text by what the page shows.
-    /// Only the reader of [`PdfDocument::shown_placed_lines`] does.
+    /// Only the reader of [`PdfDocument::shown_placed_spans`] does.
     pub(crate) fn judges_placed_visibility(&self, has_tag: bool) -> bool {
         if has_tag {
             self.saw_placed_text.store(true, Ordering::Relaxed);

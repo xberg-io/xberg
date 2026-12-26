@@ -40,7 +40,9 @@ fn pdf_with(pages: &[String], entries: &str) -> Vec<u8> {
     for (page, content) in pages.iter().enumerate() {
         objects.push(format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] {entries} /Contents {} 0 R \
-             /Resources << /Font << /F1 3 0 R >> /Properties << /Off 4 0 R >> >> >>",
+             /Resources << /Font << /F1 3 0 R /F2 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold \
+             /Encoding /WinAnsiEncoding >> >> /ExtGState << /Half << /ca 0.2 >> >> \
+             /Properties << /Off 4 0 R >> >> >>",
             6 + 2 * page
         ));
         objects.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()));
@@ -142,6 +144,29 @@ async fn text_that_the_page_already_gives_is_not_added() {
         assert_eq!(text.matches("Sta").count(), 1, "{text}");
         let copy = format!("{}{}", body(), placed(&line(60.0, 720.0, &format!("{PAGE_LINE} 00"))));
         assert_eq!(read(&[copy], format.clone()).await, read(&[body()], format).await);
+    }
+}
+
+/// Placed text draws words of a line again, at their place on the page. The read of the page holds
+/// their glyphs, though not as a run of their own.
+#[tokio::test]
+async fn words_drawn_again_at_their_place_are_not_added() {
+    // "The " is 20.01 wide in Helvetica at 10 points.
+    let content = placed(&line(80.01, 720.0, "river survey records"));
+    for (with, without) in with_and_without(&content).await {
+        assert_eq!(with, without);
+    }
+}
+
+/// A smaller copy of a line of the page at another place is page content, and so is each of two equal
+/// labels that stand close to each other.
+#[tokio::test]
+async fn visible_copies_at_other_places_are_added() {
+    let copy = format!("{PAGE_LINE} 00");
+    assert_adds(&format!("BT /F1 6 Tf 300 400 Td ({copy}) Tj ET\n"), &copy).await;
+    let labels = format!("{}{}", line(300.0, 750.0, LABEL), line(300.0, 738.0, LABEL));
+    for (with, _) in with_and_without(&placed(&labels)).await {
+        assert_eq!(with.matches(LABEL).count(), 2, "{with}");
     }
 }
 
@@ -366,6 +391,78 @@ async fn a_turned_page_takes_its_shown_placed_line() {
         .expect("extraction must succeed");
     let text = &result.results[0].content;
     assert_eq!(text.matches(LABEL).count(), 1, "{text}");
+}
+
+/// The page text after `placed_content` is the page text without it, then `added`.
+async fn assert_adds(placed_content: &str, added: &str) {
+    for (with, without) in with_and_without(&placed(placed_content)).await {
+        assert_eq!(with, format!("{without}\n\n{added}"), "{placed_content}");
+    }
+}
+
+/// The added text is built into lines and words as the page text is.
+#[tokio::test]
+async fn an_added_word_in_two_fonts_is_one_word() {
+    assert_adds(
+        "BT /F1 10 Tf 300 750 Td (Alpha) Tj /F2 10 Tf (word) Tj ET\n",
+        "Alphaword",
+    )
+    .await;
+}
+
+/// The box of the paint holds the label; its ink does not. ~keep
+#[tokio::test]
+async fn a_later_paint_that_has_no_ink_on_the_label_hides_nothing() {
+    for paint in ["1 g 340 700 m 440 700 l 440 770 l f", "0.5 w 340 700 m 440 770 l S"] {
+        assert_adds(&format!("{}{paint}\n", line(300.0, 750.0, LABEL)), LABEL).await;
+    }
+}
+
+#[tokio::test]
+async fn a_see_through_paint_hides_nothing() {
+    let content = format!("{}/Half gs 1 0 0 rg 340 745 100 16 re f\n", line(300.0, 750.0, LABEL));
+    assert_adds(&content, LABEL).await;
+}
+
+/// A box over most of the last word takes the whole word out, and a box over less than half of it
+/// leaves the whole word. No part of a word is added. ~keep
+#[tokio::test]
+async fn a_word_under_a_later_paint_is_added_whole_or_not_at_all() {
+    for (left, added) in [(372.5, "Quartz marker"), (381.2, LABEL)] {
+        let content = format!("{}1 g {left} 740 100 30 re f\n", line(300.0, 750.0, LABEL));
+        assert_adds(&content, added).await;
+    }
+}
+
+/// Placed text draws a word of the page again, one show for each letter. ~keep
+#[tokio::test]
+async fn a_second_drawing_of_a_page_word_letter_by_letter_adds_nothing() {
+    const WORD: [(&str, f32); 10] = [
+        ("L", 5.56),
+        ("I", 2.78),
+        ("G", 7.78),
+        ("H", 7.22),
+        ("T", 6.11),
+        ("H", 7.22),
+        ("O", 7.78),
+        ("U", 7.22),
+        ("S", 6.67),
+        ("E", 6.67),
+    ];
+    for (spacing, shift) in [(0.0, 0.0), (0.0, 0.3), (1.0, 0.0)] {
+        let page = format!("BT /F1 10 Tf {spacing} Tc 60 400 Td (LIGHTHOUSE) Tj 0 Tc ET\n");
+        let mut x = 60.0 + shift;
+        let mut letters = String::new();
+        for (letter, width) in WORD {
+            letters.push_str(&line(x, 400.0, letter));
+            x += width + spacing;
+        }
+        for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+            let with = read(&[format!("{}{page}{}", body(), placed(&letters))], format.clone()).await;
+            let without = read(&[format!("{}{page}", body())], format).await;
+            assert_eq!(with, without, "spacing {spacing}, shift {shift}");
+        }
+    }
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

@@ -1113,7 +1113,7 @@ pub struct PdfDocument {
     /// Set by a read that met a `/PlacedPDF` tag.
     pub(crate) saw_placed_text: AtomicBool,
     /// A second reader of these bytes that judges placed text by what the page shows, made on first
-    /// use (`PdfDocument::shown_placed_lines`).
+    /// use (`PdfDocument::shown_placed_spans`).
     pub(crate) shown_reader: std::sync::OnceLock<Option<Box<PdfDocument>>>,
     /// Small-text density evidence for a single-page document.
     small_painted_text: std::sync::OnceLock<bool>,

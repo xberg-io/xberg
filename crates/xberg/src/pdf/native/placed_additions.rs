@@ -58,16 +58,15 @@ pub(crate) fn read(doc: &PdfDocument, config: &ExtractionConfig) -> Result<Place
         }
         let lines = super::guard_native_panic(
             || {
-                let lines = doc.shown_placed_lines(index).map_err(|error| error.to_string())?;
+                let mut spans = doc.shown_placed_spans(index).map_err(|error| error.to_string())?;
                 let (_, low, _, high) = doc.get_page_media_box(index).map_err(|error| error.to_string())?;
                 let (bottom, top) = (low.min(high), low.max(high));
-                Ok(lines
-                    .into_iter()
-                    .filter(|(_, bbox)| {
-                        baseline_is_inside_page_margins(bbox.y + bbox.height / 2.0, bottom, top, margins)
-                    })
-                    .map(|(line, _)| line)
-                    .collect::<Vec<_>>())
+                spans.retain(|span| {
+                    baseline_is_inside_page_margins(span.bbox.y + span.bbox.height / 2.0, bottom, top, margins)
+                });
+                Ok(crate::pdf::structure::pipeline::added_text_paragraphs(
+                    super::hierarchy::project_added_spans(spans),
+                ))
             },
             |panic| format!("panicked: {panic}"),
         );

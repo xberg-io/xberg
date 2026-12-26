@@ -45,6 +45,34 @@ impl ClipShape {
     }
 }
 
+/// What a paint covers inside its box.
+#[derive(Debug)]
+enum Outline {
+    /// A stroked line: the points within `reach` of it.
+    Line { from: Point, to: Point, reach: f32 },
+    /// A fill: the inside of its path.
+    Fill(ClipShape),
+}
+
+impl Outline {
+    fn holds(&self, point: Point) -> bool {
+        match self {
+            Outline::Line { from, to, reach } => {
+                let (dx, dy) = (to.x - from.x, to.y - from.y);
+                let length = dx * dx + dy * dy;
+                let along = if length > 0.0 {
+                    (((point.x - from.x) * dx + (point.y - from.y) * dy) / length).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let (x, y) = (from.x + along * dx - point.x, from.y + along * dy - point.y);
+                x * x + y * y <= reach * reach
+            }
+            Outline::Fill(shape) => shape.holds(point),
+        }
+    }
+}
+
 /// A box on the page: a clip, a cover or a glyph.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ClipBox {
@@ -115,7 +143,9 @@ type Cell = (u8, u8, i32, i32);
 /// cell holds its covers in paint order. ~keep
 #[derive(Debug, Default)]
 struct Covers {
-    cells: HashMap<Cell, Vec<(usize, ClipBox)>>,
+    cells: HashMap<Cell, Vec<(usize, ClipBox, Option<u32>)>>,
+    /// The outlines of the covers that have one.
+    outlines: Vec<Outline>,
     /// The pairs of sizes that hold a cover.
     sizes: HashSet<(u8, u8)>,
 }
@@ -139,12 +169,17 @@ impl Covers {
         self.cells.is_empty()
     }
 
-    /// Add a cover. The caller adds them in paint order.
-    fn push(&mut self, order: usize, cover: ClipBox) {
+    /// Add a cover that paints its box, or only the part of it that `outline` holds. The caller adds the
+    /// covers in paint order.
+    fn push(&mut self, order: usize, cover: ClipBox, outline: Option<Outline>) {
         // A box without an area paints nothing. ~keep
         if !cover.has_area() {
             return;
         }
+        let outline = outline.map(|outline| {
+            self.outlines.push(outline);
+            (self.outlines.len() - 1) as u32
+        });
         let wide = Self::size_of(cover.max_x - cover.min_x);
         let high = Self::size_of(cover.max_y - cover.min_y);
         self.sizes.insert((wide, high));
@@ -153,7 +188,7 @@ impl Covers {
                 self.cells
                     .entry((wide, high, column, row))
                     .or_default()
-                    .push((order, cover));
+                    .push((order, cover, outline));
             }
         }
     }
@@ -166,8 +201,11 @@ impl Covers {
         self.sizes.iter().any(|&(wide, high)| {
             let cell = (wide, high, Self::index(wide, x), Self::index(high, y));
             self.cells.get(&cell).is_some_and(|covers| {
-                let later = covers.partition_point(|&(cover_order, _)| cover_order <= order);
-                covers[later..].iter().any(|&(_, cover)| cover.holds_exactly(x, y))
+                let later = covers.partition_point(|&(cover_order, _, _)| cover_order <= order);
+                covers[later..].iter().any(|&(_, cover, outline)| {
+                    cover.holds_exactly(x, y)
+                        && outline.is_none_or(|index| self.outlines[index as usize].holds(Point { x, y }))
+                })
             })
         })
     }
@@ -211,7 +249,7 @@ pub(super) struct PlacedPaint {
     /// The box around the path in hand.
     path: Option<ClipBox>,
     /// The box of each part of the path in hand, for a stroke, which paints the outline only.
-    segments: Vec<ClipBox>,
+    segments: Vec<(ClipBox, Option<(Point, Point)>)>,
     /// The first and the current point of the subpath in hand, on the page.
     pen: Option<(Point, Point)>,
     /// A clip waits for the path to end; `true` under the even-odd rule.
@@ -226,6 +264,8 @@ pub(super) struct PlacedPaint {
     /// The `Tm × CTM` of each placed span that can show, by sequence number, and the last clip path
     /// in force for it.
     spans: HashMap<usize, (Matrix, Option<usize>)>,
+    /// In a judged read, the sequence numbers of the placed spans that the rule rejects.
+    pub(super) placed: Option<HashSet<usize>>,
 }
 
 impl PlacedPaint {
@@ -262,14 +302,31 @@ impl PlacedPaint {
     }
 
     /// Note a paint over `cover`, as far as the clip and the form let it through.
-    fn cover(&mut self, order: usize, mut cover: ClipBox) {
+    fn cover(&mut self, order: usize, cover: ClipBox) {
+        self.cover_outlined(order, cover, None);
+    }
+
+    /// Note a paint over the part of `cover` that `outline` holds.
+    fn cover_outlined(&mut self, order: usize, mut cover: ClipBox, outline: Option<Outline>) {
         if self.state.off {
             return;
         }
         for clip in self.state.clip.iter().chain(&self.state.frame) {
             cover = cover.within(*clip);
         }
-        self.covers.push(order, cover);
+        self.covers.push(order, cover, outline);
+    }
+
+    /// The path in hand as the outline of a fill, if it is within the bound on points.
+    fn fill_outline(&self, even_odd: bool) -> Option<Outline> {
+        (self.outline_points <= MAX_CLIP_POINTS && !self.outline.is_empty()).then(|| {
+            Outline::Fill(ClipShape {
+                paths: self.outline.clone(),
+                even_odd,
+                outer: None,
+                points: self.outline_points,
+            })
+        })
     }
 
     /// Keep the box of each part of the path, as the construction operator `op` draws it.
@@ -287,8 +344,9 @@ impl PlacedPaint {
             Operator::Rectangle { x, y, width, height } => {
                 let round = [at(x, y), at(x + width, y), at(x + width, y + height), at(x, y + height)];
                 for side in 0..4 {
-                    let side = ClipBox::at(round[side]).with(ClipBox::at(round[(side + 1) % 4]));
-                    self.segments.push(side);
+                    let (from, to) = (round[side], round[(side + 1) % 4]);
+                    self.segments
+                        .push((ClipBox::at(from).with(ClipBox::at(to)), Some((from, to))));
                 }
                 self.add_to_outline(None, &round);
                 self.pen = Some((round[0], round[0]));
@@ -303,15 +361,20 @@ impl PlacedPaint {
         let from = Some(current);
         match controls {
             None => {
-                self.segments.push(ClipBox::at(current).with(ClipBox::at(end)));
+                self.segments
+                    .push((ClipBox::at(current).with(ClipBox::at(end)), Some((current, end))));
                 self.add_to_outline(from, &[end]);
             }
             Some((one, two)) => {
                 let one = one.unwrap_or(current);
-                let part = [one, two, end].map(ClipBox::at);
-                self.segments
-                    .push(part.into_iter().fold(ClipBox::at(current), ClipBox::with));
-                self.add_to_outline(from, &chords([current, one, two, end]));
+                let points = chords([current, one, two, end]);
+                let mut start = current;
+                for &point in &points {
+                    self.segments
+                        .push((ClipBox::at(start).with(ClipBox::at(point)), Some((start, point))));
+                    start = point;
+                }
+                self.add_to_outline(from, &points);
             }
         }
         self.pen = Some((first, end));
@@ -423,11 +486,12 @@ impl<'doc> TextExtractor<'doc> {
         let reach = self.state_stack.current().line_width / 2.0 * ctm.a.hypot(ctm.b).max(ctm.c.hypot(ctm.d));
         // Text still in the `TJ` buffer was painted before this operator. ~keep
         let order = self.cover_order();
+        let (fill_hides, stroke_hides) = (self.paint_hides(false), self.paint_hides(true));
         let paint = &mut self.placed_paint;
         match op {
-            Operator::InlineImage { .. } => paint.cover(order, unit_square(&ctm)),
+            Operator::InlineImage { .. } if fill_hides => paint.cover(order, unit_square(&ctm)),
             // A shading paints all of the clip. ~keep
-            Operator::PaintShading { .. } => paint.cover(order, EVERYWHERE),
+            Operator::PaintShading { .. } if fill_hides => paint.cover(order, EVERYWHERE),
             _ => {}
         }
         if matches!(
@@ -435,7 +499,9 @@ impl<'doc> TextExtractor<'doc> {
             Operator::CloseStroke | Operator::CloseFillStroke | Operator::CloseFillStrokeEvenOdd | Operator::ClosePath
         ) && let Some((first, current)) = paint.pen
         {
-            paint.segments.push(ClipBox::at(current).with(ClipBox::at(first)));
+            paint
+                .segments
+                .push((ClipBox::at(current).with(ClipBox::at(first)), Some((current, first))));
             paint.pen = Some((first, first));
         }
         if matches!(
@@ -446,9 +512,15 @@ impl<'doc> TextExtractor<'doc> {
                 | Operator::FillStrokeEvenOdd
                 | Operator::CloseFillStroke
                 | Operator::CloseFillStrokeEvenOdd
-        ) && let Some(path) = paint.path
+        ) && fill_hides
+            && let Some(path) = paint.path
         {
-            paint.cover(order, path);
+            let even_odd = matches!(
+                op,
+                Operator::FillEvenOdd | Operator::FillStrokeEvenOdd | Operator::CloseFillStrokeEvenOdd
+            );
+            let outline = paint.fill_outline(even_odd);
+            paint.cover_outlined(order, path, outline);
         }
         if matches!(
             op,
@@ -458,10 +530,12 @@ impl<'doc> TextExtractor<'doc> {
                 | Operator::FillStrokeEvenOdd
                 | Operator::CloseFillStroke
                 | Operator::CloseFillStrokeEvenOdd
-        ) {
-            for segment in std::mem::take(&mut paint.segments) {
-                paint.cover(order, segment.grown(reach));
-                paint.segments.push(segment);
+        ) && stroke_hides
+        {
+            for (segment, line) in std::mem::take(&mut paint.segments) {
+                let outline = line.map(|(from, to)| Outline::Line { from, to, reach });
+                paint.cover_outlined(order, segment.grown(reach), outline);
+                paint.segments.push((segment, line));
             }
         }
         paint.follow(op, &ctm);
@@ -519,7 +593,9 @@ impl<'doc> TextExtractor<'doc> {
     pub(super) fn cover_with_image(&mut self) {
         let square = unit_square(&self.state_stack.current().ctm);
         let order = self.cover_order();
-        self.placed_paint.cover(order, square);
+        if self.paint_hides(false) {
+            self.placed_paint.cover(order, square);
+        }
     }
 
     /// Whether a form of the page holds the `/PlacedPDF` tag that the page itself lacks: the paint must
@@ -628,20 +704,51 @@ impl<'doc> TextExtractor<'doc> {
 
     /// Read the line width that a `gs` sets: it widens a stroke that can cover text. ~keep
     pub(super) fn track_ext_g_state(&mut self, name: &str) {
-        let width = self.document.zip(self.resources.as_ref()).and_then(|(doc, resources)| {
+        let read = self.document.zip(self.resources.as_ref()).and_then(|(doc, resources)| {
             let load = |object: &Object| match object.as_reference() {
                 Some(reference) => doc.load_object(reference).ok(),
                 None => Some(object.clone()),
             };
-            load(resources)
+            let state = load(resources)
                 .and_then(|r| r.as_dict().and_then(|d| d.get("ExtGState")).and_then(&load))
-                .and_then(|s| s.as_dict().and_then(|d| d.get(name)).and_then(&load))
-                .and_then(|state| state.as_dict().and_then(|d| d.get("LW")).and_then(&load))
+                .and_then(|s| s.as_dict().and_then(|d| d.get(name)).and_then(&load))?;
+            let dict = state.as_dict()?;
+            let number = |key: &str| {
+                dict.get(key)
+                    .and_then(&load)
+                    .and_then(|value| value.as_real().or_else(|| value.as_integer().map(|value| value as f64)))
+            };
+            let blend = dict
+                .get("BM")
+                .and_then(&load)
+                .and_then(|value| value.as_name().map(str::to_string));
+            Some((number("LW"), number("ca"), number("CA"), blend))
         });
-        let width = width.and_then(|width| width.as_real().or_else(|| width.as_integer().map(|width| width as f64)));
+        let Some((width, fill, stroke, blend)) = read else {
+            return;
+        };
+        let state = self.state_stack.current_mut();
         if let Some(width) = width {
-            self.state_stack.current_mut().line_width = width as f32;
+            state.line_width = width as f32;
         }
+        // The alpha and the blend mode say whether a paint hides what lies under it. ~keep
+        if let Some(fill) = fill {
+            state.fill_alpha = fill as f32;
+        }
+        if let Some(stroke) = stroke {
+            state.stroke_alpha = stroke as f32;
+        }
+        if let Some(blend) = blend {
+            state.blend_mode = blend;
+        }
+    }
+
+    /// Whether a paint in the graphics state in hand hides what lies under it: it is opaque and replaces
+    /// the colour under it.
+    fn paint_hides(&self, stroke: bool) -> bool {
+        let state = self.state_stack.current();
+        let alpha = if stroke { state.stroke_alpha } else { state.fill_alpha };
+        alpha >= 1.0 && matches!(state.blend_mode.as_str(), "Normal" | "Compatible")
     }
 
     /// In a read that judges placed text by what the page shows, keep the placed spans only, without the
@@ -654,12 +761,15 @@ impl<'doc> TextExtractor<'doc> {
             return;
         }
         let stopped = || document.is_some_and(|document| document.stopped_by_caller());
+        self.placed_paint.placed = Some(noted.keys().copied().collect());
         for span in std::mem::take(&mut self.spans) {
             // A stopped read searches no more covers, so it shows nothing more. ~keep
             if stopped() {
                 break;
             }
+            // The page's own text stays until the doubles are removed. ~keep
             let Some((rendering, shape)) = noted.get(&span.sequence) else {
+                self.spans.push(span);
                 continue;
             };
             if shape.is_none() && self.placed_paint.covers.is_empty() {
@@ -731,6 +841,20 @@ fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn
     if !shown.contains(&false) {
         return vec![span];
     }
+    // A word is one piece: it shows when most of its glyphs show. The whitespace after it goes with it. ~keep
+    let mut shown = shown;
+    let (mut start, mut whole) = (0, false);
+    for run in chars.chunk_by(|one, other| one.is_whitespace() == other.is_whitespace()) {
+        let range = start..start + run.len();
+        start = range.end;
+        if !run[0].is_whitespace() {
+            whole = shown[range.clone()].iter().filter(|&&glyph| glyph).count() * 2 > run.len();
+        }
+        shown[range].fill(whole);
+    }
+    if !shown.contains(&false) {
+        return vec![span];
+    }
     let scale = rendering.advance_scale().max(f32::EPSILON);
     let mut pieces = Vec::new();
     let mut start = 0;
@@ -791,7 +915,7 @@ mod tests {
             max_y,
         };
         let mut covers = Covers::default();
-        covers.push(1, boxed(8.0, 8.0, 15.0, 15.0));
+        covers.push(1, boxed(8.0, 8.0, 15.0, 15.0), None);
         assert!(covers.hide(boxed(7.8, 7.8, 14.8, 14.8), 0));
     }
 
@@ -805,7 +929,7 @@ mod tests {
         let mut all = Vec::new();
         for order in 0..3000 {
             let cover = boxed(&mut state, &extents);
-            covers.push(order / 3, cover);
+            covers.push(order / 3, cover, None);
             all.push((order / 3, cover));
         }
         let mut hidden = 0;

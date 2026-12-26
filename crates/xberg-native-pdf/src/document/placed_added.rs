@@ -11,6 +11,7 @@ use crate::error::Result;
 use crate::extractors::TextExtractor;
 use crate::geometry::Rect;
 use crate::layout::TextSpan;
+use crate::optional_content::ExcludedLayers;
 
 use super::{PdfDocument, ReadingOrder};
 
@@ -18,24 +19,15 @@ use super::{PdfDocument, ReadingOrder};
 const SAME_PLACE_SHARE: f32 = 0.25;
 /// Two glyphs are on one baseline if their bottom edges differ by at most this, in points.
 const SAME_BASELINE: f32 = 1.0;
-/// Two words are on one line if their centres differ by at most this part of the lower word.
-const SAME_LINE_SHARE: f32 = 0.3;
-
 impl PdfDocument {
-    /// The lines of placed text that page `page_index` shows and that the text of the page, read from
-    /// top to bottom without the layers that are off by default, does not hold. Each line has its
-    /// box, and the lines are from top to bottom.
-    pub fn shown_placed_lines(&self, page_index: usize) -> Result<Vec<(String, Rect)>> {
+    /// The spans of placed text that page `page_index` shows, cut to the words that the text of the
+    /// page does not hold, in the order of the read from top to bottom.
+    pub fn shown_placed_spans(&self, page_index: usize) -> Result<Vec<TextSpan>> {
         if !self.page_holds_placed_tag(page_index)? {
             return Ok(Vec::new());
         }
         let hidden_layers = crate::optional_content::compute_default_off_layers(self);
-        let held = self.extract_spans_filtered_with_reading_order_with_layers(
-            page_index,
-            ReadingOrder::TopToBottom,
-            hidden_layers.clone(),
-            HashSet::new(),
-        )?;
+        let held = self.glyphs_of_the_page(page_index, hidden_layers.clone())?;
         let Some(reader) = self.shown_reader.get_or_init(|| self.new_shown_reader()) else {
             return Ok(Vec::new());
         };
@@ -52,8 +44,20 @@ impl PdfDocument {
             (right - left).abs(),
             (top - bottom).abs(),
         );
-        let words = words_not_held(&shown, &Glyphs::of(&held));
-        Ok(join_lines(words.into_iter().filter(|word| word.is_on(&page))))
+        // The read of the page can print placed text that the judged read rejects. What it prints is
+        // never added, whatever layer drew it.
+        Ok(spans_not_held(&shown, &held, &page))
+    }
+
+    /// The places of the glyphs that the read of the page gives. A glyph at one of them is not added.
+    fn glyphs_of_the_page(&self, page_index: usize, hidden_layers: ExcludedLayers) -> Result<Glyphs> {
+        let spans = self.extract_spans_filtered_with_reading_order_with_layers(
+            page_index,
+            ReadingOrder::TopToBottom,
+            hidden_layers,
+            HashSet::new(),
+        )?;
+        Ok(Glyphs::of(&spans))
     }
 
     /// Whether the content of the page, or a form that it names, holds a `/PlacedPDF` tag.
@@ -108,67 +112,74 @@ impl Glyphs {
     }
 }
 
-struct Word {
-    text: String,
-    bbox: Rect,
-    turned: bool,
+/// Whether the centre of `bbox` lies on `page`.
+fn centre_is_on(bbox: &Rect, page: &Rect) -> bool {
+    let x = bbox.x + bbox.width / 2.0;
+    let y = bbox.y + bbox.height / 2.0;
+    x >= page.x && x <= page.x + page.width && y >= page.y && y <= page.y + page.height
 }
 
-impl Word {
-    fn is_on(&self, page: &Rect) -> bool {
-        let x = self.bbox.x + self.bbox.width / 2.0;
-        let y = self.bbox.y + self.bbox.height / 2.0;
-        x >= page.x && x <= page.x + page.width && y >= page.y && y <= page.y + page.height
-    }
-}
-
-/// The words of `spans` of which most glyphs are not in `held`, in the order of `spans`.
-fn words_not_held(spans: &[TextSpan], held: &Glyphs) -> Vec<Word> {
-    let mut words = Vec::new();
+/// The spans of `spans` cut to their words on `page` of which most glyphs are not in `held`. A span that
+/// keeps each word is returned as it is. Words that follow each other in a span stay in one piece, with
+/// the whitespace between them.
+fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpan> {
+    let mut kept = Vec::new();
     // Text of size 0 paints nothing. ~keep
     for span in spans.iter().filter(|span| span.bbox.height > 0.0) {
         let glyphs = span.to_chars();
-        for run in glyphs.split(|glyph| glyph.char.is_whitespace()) {
-            let new = run.iter().filter(|glyph| !held.holds(glyph.char, &glyph.bbox)).count();
-            if new * 2 <= run.len() {
-                continue;
+        // The glyph ranges of the words, and whether each is kept. ~keep
+        let mut words: Vec<(usize, usize, bool)> = Vec::new();
+        let mut start = None;
+        for index in 0..=glyphs.len() {
+            let inside = glyphs.get(index).is_some_and(|glyph| !glyph.char.is_whitespace());
+            match (start, inside) {
+                (None, true) => start = Some(index),
+                (Some(from), false) => {
+                    let run = &glyphs[from..index];
+                    let new = run.iter().filter(|glyph| !held.holds(glyph.char, &glyph.bbox)).count();
+                    let bbox = run
+                        .iter()
+                        .map(|glyph| glyph.bbox)
+                        .reduce(|one, other| one.union(&other));
+                    let on_page = bbox.is_some_and(|bbox| centre_is_on(&bbox, page));
+                    words.push((from, index, new * 2 > run.len() && on_page));
+                    start = None;
+                }
+                _ => {}
             }
-            let bbox = run
+        }
+        if words.is_empty() || words.iter().all(|word| !word.2) {
+            continue;
+        }
+        if words.iter().all(|word| word.2) {
+            kept.push(span.clone());
+            continue;
+        }
+        let count = glyphs.len();
+        for group in words.chunk_by(|one, other| one.2 == other.2).filter(|group| group[0].2) {
+            let range = group[0].0..group[group.len() - 1].1;
+            let Some(bbox) = glyphs[range.clone()]
                 .iter()
                 .map(|glyph| glyph.bbox)
-                .reduce(|one, other| one.union(&other));
-            if let Some(bbox) = bbox {
-                words.push(Word {
-                    text: run.iter().map(|glyph| glyph.char).collect(),
-                    bbox,
-                    turned: span.rotation_degrees != 0.0,
-                });
+                .reduce(|one, other| one.union(&other))
+            else {
+                continue;
+            };
+            let mut piece = span.clone();
+            piece.text = glyphs[range.clone()].iter().map(|glyph| glyph.char).collect();
+            piece.bbox = bbox;
+            if span.char_widths.len() == count {
+                piece.char_widths = span.char_widths[range.clone()].to_vec();
+            } else {
+                piece.char_widths.clear();
             }
+            if span.char_x_offsets.len() == count {
+                piece.char_x_offsets = span.char_x_offsets[range].to_vec();
+            } else {
+                piece.char_x_offsets.clear();
+            }
+            kept.push(piece);
         }
     }
-    words
-}
-
-fn join_lines(words: impl Iterator<Item = Word>) -> Vec<(String, Rect)> {
-    let mut lines: Vec<(String, Rect)> = Vec::new();
-    let mut last: Option<(Rect, bool)> = None;
-    for word in words {
-        let centre = |bbox: &Rect| bbox.y + bbox.height / 2.0;
-        let follows = last.filter(|(before, turned)| {
-            !turned
-                && !word.turned
-                && (centre(before) - centre(&word.bbox)).abs() <= SAME_LINE_SHARE * before.height.min(word.bbox.height)
-                && word.bbox.x >= before.x
-        });
-        match (follows, lines.last_mut()) {
-            (Some(_), Some((text, bbox))) => {
-                text.push(' ');
-                text.push_str(&word.text);
-                *bbox = bbox.union(&word.bbox);
-            }
-            _ => lines.push((word.text.clone(), word.bbox)),
-        }
-        last = Some((word.bbox, word.turned));
-    }
-    lines
+    kept
 }

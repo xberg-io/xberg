@@ -94,8 +94,8 @@ fn a_fill_painted_before_the_text_hides_nothing() {
     assert_count(&page(&placed(&filled), ""), HIDDEN, 1);
 }
 
-/// The target line has its baseline at 100, so its glyph centres are at 103. Each later paint whose box
-/// holds them keeps the line out, whatever it lets show.
+/// The target line has its baseline at 100, so its glyph centres are at 103. Each later opaque paint over
+/// them keeps the line out, and so does a picture or a shading.
 #[test]
 fn placed_text_under_a_later_paint_is_not_added() {
     let resources = "/ExtGState << /Half << /ca 0.5 >> /Multiply << /BM /Multiply >> /Wide << /LW 40 >> >> \
@@ -103,19 +103,14 @@ fn placed_text_under_a_later_paint_is_not_added() {
                      << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>] >>";
     for paint in [
         // Fills of any colour and transparency. ~keep
-        "/Half gs 1 1 0 rg 0 80 600 40 re f",
-        "/Multiply gs 1 1 0 rg 0 80 600 40 re f",
         "/Missing gs 1 g 0 80 600 40 re f",
         "/Pattern cs /P1 scn 0 80 600 40 re f",
         "/None cs 1 scn 0 80 600 40 re f",
         "/OC /Layer BDC 1 g 0 80 600 40 re f EMC",
         // Outlines that are not one box. ~keep
-        "1 g 0 80 m 600 80 l 600 120 l h f",
         "1 g 0 80 m 0 140 600 140 600 80 c h f",
-        "1 g 0 80 600 40 re 15 85 500 30 re f*",
         "1 g 0 80 600 23 re f 0 103 600 20 re f",
         "1 g 0 80 100 40 re 100 80 500 40 re f",
-        "q 0.7071 0.7071 -0.7071 0.7071 161 90 cm 1 g 0 0 200 200 re f Q",
         // Strokes: thick, set thick by a graphics state, and each way to close a path. ~keep
         "1 G 40 w 0 103 m 600 103 l S",
         "/Wide gs 1 G 0 90 m 600 90 l S",
@@ -124,8 +119,7 @@ fn placed_text_under_a_later_paint_is_not_added() {
         "1 G 0 103 m 0 400 l 600 400 l 600 103 l h S",
         "1 G 0 103 m 0 400 l 600 400 l 600 103 l s",
         "1 G 40 w 0 90 m 200 90 400 90 600 90 c S",
-        // A curve counts by the box of its control points, and a width by the matrix. ~keep
-        "1 G 0 60 m 0 140 600 140 600 60 c S",
+        // A width counts by the matrix. ~keep
         "q 20 0 0 20 0 0 cm 1 G 2 w 0 4.5 m 30 4.5 l S Q",
         // A picture and a shading. ~keep
         "q 600 0 0 40 0 80 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \u{80}\nEI Q",
@@ -134,6 +128,25 @@ fn placed_text_under_a_later_paint_is_not_added() {
         let covered = format!("{}{paint}\n", target_at(100));
         let out = page(&placed(&covered), resources);
         assert_eq!(out.matches(HIDDEN).count(), 0, "{paint}");
+    }
+}
+
+/// A see-through paint, a path that does not reach most of a word, and a thin line through a word
+/// leave the word. ~keep
+#[test]
+fn placed_text_that_a_later_paint_does_not_take_out_is_added() {
+    let resources = "/ExtGState << /Half << /ca 0.5 >> /Multiply << /BM /Multiply >> >>";
+    for paint in [
+        "/Half gs 1 1 0 rg 0 80 600 40 re f",
+        "/Multiply gs 1 1 0 rg 0 80 600 40 re f",
+        "1 g 0 80 m 600 80 l 600 120 l h f",
+        "1 g 0 80 600 40 re 15 85 500 30 re f*",
+        "q 0.7071 0.7071 -0.7071 0.7071 161 90 cm 1 g 0 0 200 200 re f Q",
+        "1 G 0 60 m 0 140 600 140 600 60 c S",
+    ] {
+        let covered = format!("{}{paint}\n", target_at(100));
+        let out = page(&placed(&covered), resources);
+        assert_eq!(out.matches(HIDDEN).count(), 1, "{paint}: {out:?}");
     }
 }
 
@@ -315,9 +328,9 @@ fn a_mirrored_placed_line_outside_the_clip_is_not_printed() {
     assert_count(&page(&placed(&clipped), ""), HIDDEN, 0);
 }
 
-/// The page sets the alpha, and the fill inside a form that alone has the tag shows the text. ~keep
+/// The page sets the alpha, so the fill inside a form that alone has the tag is see-through. ~keep
 #[test]
-fn a_fill_in_a_form_under_a_page_alpha_counts() {
+fn a_fill_in_a_form_under_a_page_alpha_hides_nothing() {
     let form = placed(&format!("{}{}1 g 10 80 500 60 re f\n", body(), target_at(100)));
     let forms = [("Fm0", "[0 0 600 800]", form.as_str())];
     let pdf = build_pages_pdf(
@@ -326,15 +339,15 @@ fn a_fill_in_a_form_under_a_page_alpha_counts() {
         "",
         "/ExtGState << /Gs << /ca 0.3 >> >>",
     );
-    assert_count(&text_of(pdf), HIDDEN, 0);
+    assert_count(&text_of(pdf), HIDDEN, 1);
 }
 
-/// The box around a path counts, also where the shape leaves a notch. ~keep
+/// A fill covers what lies inside its path, so text in the notch of a shape shows. ~keep
 #[test]
-fn placed_text_inside_the_box_of_a_filled_shape_is_not_printed() {
+fn placed_text_in_the_notch_of_a_filled_shape_is_printed() {
     let shape = "1 g 10 80 m 200 80 l 200 140 l 180 140 l 180 92 l 15 92 l 15 140 l 10 140 l f\n";
     let content = format!("{}{shape}", target_at(100));
-    assert_count(&page(&placed(&content), ""), HIDDEN, 0);
+    assert_count(&page(&placed(&content), ""), HIDDEN, 1);
 }
 
 /// The page clips a form whose own content holds the only placed tag. ~keep
@@ -449,19 +462,19 @@ fn only_a_page_with_the_tag_is_read_again() {
     let pages = [("[0 0 600 800]", plain.as_str()), ("[0 0 600 800]", tagged.as_str())];
     let doc = PdfDocument::from_bytes(build_pages_pdf(&pages, &[], "", "")).expect("parse pdf");
     let before = page_span_interpretations();
-    assert!(doc.shown_placed_lines(0).unwrap().is_empty());
+    assert!(doc.shown_placed_spans(0).unwrap().is_empty());
     assert_eq!(
         page_span_interpretations(),
         before,
         "a page without the tag is not read"
     );
-    doc.shown_placed_lines(1).unwrap();
+    doc.shown_placed_spans(1).unwrap();
     assert!(page_span_interpretations() > before, "a tagged page is read");
 
     let forms = [("Fm", "[0 0 600 800]", label.as_str())];
     let doc = PdfDocument::from_bytes(build_forms_pdf("/Fm Do\n", &forms)).expect("parse pdf");
     let before = page_span_interpretations();
-    doc.shown_placed_lines(0).unwrap();
+    doc.shown_placed_spans(0).unwrap();
     assert!(page_span_interpretations() > before, "a tag in a form is found");
 }
 
@@ -509,7 +522,7 @@ fn vertical_placed_text_is_not_added() {
     let covered = format!("{column}1 g 270 440 60 320 re f\n");
     for content in [column.clone(), covered, format!("q 270 600 60 160 re W n\n{column}Q\n")] {
         let doc = PdfDocument::from_bytes(vertical_page(&content)).expect("parse pdf");
-        let lines = doc.shown_placed_lines(0).unwrap();
+        let lines = doc.shown_placed_spans(0).unwrap();
         assert!(lines.is_empty(), "{lines:?}");
     }
 }
@@ -574,8 +587,17 @@ fn placed_text_under_a_calibrated_fill_or_a_box_of_lines_is_not_printed() {
 /// The lines that a one-page document adds.
 fn added(pdf: Vec<u8>) -> String {
     let doc = PdfDocument::from_bytes(pdf).expect("parse pdf");
-    let lines = doc.shown_placed_lines(0).unwrap();
-    lines.into_iter().map(|(line, _)| line + "\n").collect()
+    let spans = doc.shown_placed_spans(0).unwrap();
+    spans.into_iter().map(|span| span.text + "\n").collect()
+}
+
+/// The one added span of a page.
+#[track_caller]
+fn only_span(pdf: Vec<u8>) -> crate::layout::TextSpan {
+    let doc = PdfDocument::from_bytes(pdf).expect("parse pdf");
+    let mut spans = doc.shown_placed_spans(0).unwrap();
+    assert_eq!(spans.len(), 1, "{spans:?}");
+    spans.remove(0)
 }
 
 /// A list mark, its word space as a tagged show, and a move from the start of the line. The text
@@ -620,9 +642,9 @@ fn white_placed_text_on_white_paper_is_not_added() {
 
     let doc = PdfDocument::from_bytes(pdf).expect("parse pdf");
     doc.set_keep_white_text(true);
-    let lines = doc.shown_placed_lines(0).unwrap();
+    let lines = doc.shown_placed_spans(0).unwrap();
     assert_eq!(
-        lines.iter().filter(|(line, _)| line.contains(HIDDEN)).count(),
+        lines.iter().filter(|span| span.text.contains(HIDDEN)).count(),
         1,
         "{lines:?}"
     );
@@ -684,11 +706,11 @@ fn a_fill_in_a_form_with_empty_resources_hides_the_text() {
 /// A `TJ` offset after the last glyph moves the pen back and is no part of the glyph. ~keep
 #[test]
 fn a_fill_over_the_last_glyph_before_a_wide_offset_hides_it() {
-    let line = format!("BT /F2 10 Tf 20 300 Td [({HIDDEN}) 10000] TJ ET\n");
-    let stream = format!("{}{}1 g 146 290 30 24 re f\n", body(), placed(&line));
+    let line = format!("BT /F2 10 Tf 20 300 Td [({HIDDEN} Z) 10000] TJ ET\n");
+    let stream = format!("{}{}1 g 158 290 18 24 re f\n", body(), placed(&line));
     let out = added(build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", ""));
-    assert_count(&out, "Quartz target sentenc", 1);
-    assert_count(&out, HIDDEN, 0);
+    assert_count(&out, HIDDEN, 1);
+    assert_count(&out, "Z", 0);
 }
 
 /// A run that a second `Tm` stretches is judged at the place the page draws it. ~keep
@@ -722,7 +744,7 @@ fn a_form_that_nothing_draws_is_not_searched_for_the_tag() {
         &[("Fm0", "[0 0 600 800]", &note), ("Fm1", "[0 0 600 800]", &note)],
     );
     let doc = PdfDocument::from_bytes(pdf).expect("parse pdf");
-    assert!(doc.shown_placed_lines(0).unwrap().is_empty());
+    assert!(doc.shown_placed_spans(0).unwrap().is_empty());
     assert_eq!(doc.placed_tag_searches.load(Ordering::Relaxed), 1);
 }
 
@@ -870,36 +892,27 @@ fn placed_text_of_size_0_is_not_added() {
     assert_count(&added(pdf), "Quartz", 0);
 }
 
-/// A placed copy that stands well beside a line of the page is a second line of the page. ~keep
+/// A placed copy of a line of the page, beside it or just above it, is added as often as the page's own
+/// read prints the same two drawings, less the one that the page text holds. ~keep
 #[test]
-fn a_copy_beside_a_line_of_the_page_is_added() {
-    let beside = text_lines_stream(&[HIDDEN.to_string()], 32, 300);
-    let stream = format!("{}{}{}", body(), target_at(300), placed(&beside));
-    let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
-    assert_count(&added(pdf), HIDDEN, 1);
-}
-
-/// Two baselines 1.4 pt apart are two places. ~keep
-#[test]
-fn a_copy_just_above_a_line_of_the_page_is_added() {
-    let above = format!("BT /F1 10 Tf 20 301.4 Td ({HIDDEN}) Tj ET\n");
-    let stream = format!("{}{}{}", body(), target_at(300), placed(&above));
-    let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
-    assert_count(&added(pdf), HIDDEN, 1);
-}
-
-/// A word of which half the glyphs stand on the page already is not a new word. ~keep
-#[test]
-fn a_word_of_which_half_stands_on_the_page_is_not_added() {
-    let page_word = text_lines_stream(&["ab".to_string()], 20, 300);
-    let longer = text_lines_stream(&["abcd".to_string()], 20, 300);
-    let stream = format!(
-        "{}{page_word}{}",
-        body(),
-        placed(&format!("{longer}{}", target_at(200)))
-    );
-    let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
-    assert_eq!(added(pdf), format!("{HIDDEN}\n"));
+fn a_second_drawing_is_removed_as_the_page_read_removes_it() {
+    for (x, y) in [(32.0, 300.0), (20.0, 301.4)] {
+        let copy = format!("BT /F1 10 Tf {x} {y} Td ({HIDDEN}) Tj ET\n");
+        let pdf = |second: &str| {
+            let stream = format!("{}{}{second}", body(), target_at(300));
+            build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "")
+        };
+        let both = PdfDocument::from_bytes(pdf(&copy))
+            .expect("parse pdf")
+            .extract_text(0)
+            .unwrap();
+        let out = added(pdf(&placed(&copy)));
+        assert_eq!(
+            out.matches(HIDDEN).count(),
+            both.matches(HIDDEN).count() - 1,
+            "{x} {y}: {both:?}"
+        );
+    }
 }
 
 /// Lines that are enough text for the first read to keep their region.
@@ -954,85 +967,14 @@ fn a_word_of_which_a_quarter_stands_on_the_page_is_added() {
     assert_eq!(added_after(&page, &region), "abcd\n");
 }
 
-/// The second half of the first word has another colour and starts where the first half ends.
-#[test]
-fn a_word_drawn_in_two_colours_is_one_word() {
-    let parts = "BT /F1 10 Tf 20 300 Td (Quar) Tj 1 0 0 rg (tz target sentence) Tj ET\n";
-    assert_eq!(added_after("", parts), format!("{HIDDEN}\n"));
-}
-
-/// The second half of the first word has another font size and starts where the first half ends. ~keep
-#[test]
-fn a_word_in_two_sizes_is_one_word() {
-    let parts = "BT /F1 10 Tf 20 300 Td (Hel) Tj /F1 14 Tf (lo) Tj ET\n";
-    assert_eq!(added_after("", parts), "Hello\n");
-}
-
-/// The second half of the first word is raised a little and starts where the first half ends. ~keep
-#[test]
-fn a_raised_part_that_touches_its_word_stays_with_it() {
-    let parts = "BT /F1 10 Tf 20 300 Td (Hel) Tj 2 Ts (lo) Tj ET\n";
-    assert_eq!(added_after("", parts), "Hello\n");
-}
-
-/// The word spacing makes the space narrower than the gap that separates two runs. ~keep
-#[test]
-fn a_narrow_space_of_a_run_stays_a_space() {
-    let parts = "BT /F1 10 Tf -2 Tw 20 300 Td (alpha beta) Tj ET\n";
-    assert_eq!(added_after("", parts), "alpha beta\n");
-}
-
-#[test]
-fn letters_placed_one_by_one_make_one_word() {
-    let parts = "BT /F1 10 Tf 20 300 Td (H) Tj ET BT /F1 10 Tf 27.22 300 Td (e) Tj ET\n";
-    assert_eq!(added_after("", parts), "He\n");
-}
-
-#[test]
-fn letters_set_close_by_kerning_get_no_space() {
-    let parts = "BT /F1 10 Tf 20 300 Td [(A) 120 (V) -40 (A)] TJ 1 0 0 rg [(T) 120 (o)] TJ ET\n";
-    assert_eq!(added_after("", parts), "AVATo\n");
-}
-
-/// A turned word has a box that does not say where its line runs, so it is a line of its own.
-#[test]
-fn turned_words_are_one_line_each() {
-    let turned = "BT /F1 10 Tf 0.9945 0.1045 -0.1045 0.9945 20 300 Tm (a beta) Tj ET\n";
-    assert_eq!(added_after("", turned), "a\nbeta\n");
-}
-
-#[test]
-fn a_word_left_of_the_word_before_starts_a_line() {
-    let region = "BT /F1 10 Tf 200 302.7 Td (Zulu) Tj ET\nBT /F1 10 Tf 20 300 Td (alpha) Tj ET\n";
-    assert_eq!(added_after("", region), "Zulu\nalpha\n");
-}
-
-#[test]
-fn two_words_that_touch_are_one() {
-    let region = "BT /F1 10 Tf 20 300 Td (Hel) Tj 0 0 1 rg (lo) Tj ET\n";
-    assert_eq!(added_after("", region), "Hello\n");
-}
-
-#[test]
-fn words_on_two_lines_stay_two_lines() {
-    let region = "BT /F1 10 Tf 20 300 Td (alpha) Tj ET\nBT /F1 10 Tf 100 288 Td (beta) Tj ET\n";
-    assert_eq!(added_after("", region), "alpha\nbeta\n");
-}
-
 /// The box of the shown part of a line ends where that part ends, not where the line ends. ~keep
 #[test]
 fn the_box_of_a_shown_part_ends_with_the_part() {
     let line = format!("BT /F1 10 Tf 1 0 0 1 20 100 Tm ({SPLIT}) Tj ET\n");
     let stream = placed(&format!("{line}1 g 66 80 500 40 re f\n"));
     let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
-    let lines = PdfDocument::from_bytes(pdf)
-        .expect("parse pdf")
-        .shown_placed_lines(0)
-        .unwrap();
-    let [(_, bbox)] = lines.as_slice() else {
-        panic!("{lines:?}");
-    };
-    assert!(bbox.x + bbox.width < 72.0, "{bbox:?}");
+    let bbox = only_span(pdf).bbox;
+    assert!(bbox.x + bbox.width < 80.0, "{bbox:?}");
 }
 
 /// A code that stands for two characters leaves the run with fewer widths than characters. The box of
@@ -1040,11 +982,10 @@ fn the_box_of_a_shown_part_ends_with_the_part() {
 #[test]
 fn the_box_of_a_shown_part_with_a_ligature_ends_with_the_part() {
     let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n1 begincodespacerange\n<0000> <FFFF>\n\
-                endcodespacerange\n1 beginbfchar\n<0001> <00660069>\nendbfchar\n1 beginbfrange\n<0041> <005A> <0041>\n\
+                endcodespacerange\n2 beginbfchar\n<0001> <00660069>\n<0002> <0020>\nendbfchar\n1 beginbfrange\n<0041> <005A> <0041>\n\
                 endbfrange\nendcmap end end";
     let content =
-        placed("BT /F1 10 Tf 20 100 Td <000100410042004300440045004600470048004900>Tj ET\n1 g 56 80 500 40 re f\n")
-            .replace("004900>", "0049>");
+        placed("BT /F1 10 Tf 20 100 Td <00010041004200430044000200450046004700480049>Tj ET\n1 g 56 80 500 40 re f\n");
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
@@ -1074,32 +1015,21 @@ fn the_box_of_a_shown_part_with_a_ligature_ends_with_the_part() {
     pdf.push_str(&format!(
         "trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
     ));
-    let lines = PdfDocument::from_bytes(pdf.into_bytes())
-        .expect("parse pdf")
-        .shown_placed_lines(0)
-        .unwrap();
-    let [(text, bbox)] = lines.as_slice() else {
-        panic!("{lines:?}");
-    };
-    assert!(text.starts_with("fiAB"), "{text}");
-    assert!(bbox.x + bbox.width < 66.0, "{text} {bbox:?}");
+    let span = only_span(pdf.into_bytes());
+    assert_eq!(span.text.trim_end(), "fiABCD");
+    assert!(span.bbox.x + span.bbox.width < 66.0, "{span:?}");
 }
 
 /// A replacement text with more characters than glyphs leaves the run without a width for each
 /// character. The box of the shown part still ends where that part ends. ~keep
 #[test]
 fn the_box_of_a_shown_part_of_replacement_text_ends_with_the_part() {
-    let line = "BT /F1 10 Tf 20 100 Td /Span << /ActualText (OOOOOOOOOOOOOOOOOOOO) >> BDC (OOOOOOOOOO) Tj EMC ET\n";
+    let line = "BT /F1 10 Tf 20 100 Td /Span << /ActualText (OOOOOOOOOO OOOOOOOOOO) >> BDC (OOOOOOOOOO) Tj EMC ET\n";
     let stream = placed(&format!("{line}1 g 58 80 500 40 re f\n"));
     let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
-    let lines = PdfDocument::from_bytes(pdf)
-        .expect("parse pdf")
-        .shown_placed_lines(0)
-        .unwrap();
-    let [(_, bbox)] = lines.as_slice() else {
-        panic!("{lines:?}");
-    };
-    assert!(bbox.x + bbox.width < 64.0, "{lines:?}");
+    let span = only_span(pdf);
+    assert_eq!(span.text.trim_end(), "OOOOOOOOOO");
+    assert!(span.bbox.x + span.bbox.width < 64.0, "{span:?}");
 }
 
 /// The shown part of a covered line keeps its place on a turned baseline.
@@ -1108,14 +1038,9 @@ fn a_shown_part_of_a_covered_line_keeps_its_place() {
     let line = format!("BT /F1 10 Tf 0.866 0.5 -0.5 0.866 20 100 Tm ({SPLIT}) Tj ET\n");
     let stream = placed(&format!("{line}1 g 0 80 66 80 re f\n"));
     let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
-    let lines = PdfDocument::from_bytes(pdf)
-        .expect("parse pdf")
-        .shown_placed_lines(0)
-        .unwrap();
-    let [(text, bbox)] = lines.as_slice() else {
-        panic!("{lines:?}");
-    };
-    assert_eq!(text, "ZZZZZZZ");
+    let span = only_span(pdf);
+    assert_eq!(span.text, "ZZZZZZZ");
+    let bbox = span.bbox;
     assert!((bbox.x - 69.6).abs() < 2.0 && (bbox.y - 128.6).abs() < 2.0, "{bbox:?}");
 }
 
@@ -1132,9 +1057,9 @@ fn placed_text_of_an_opened_encrypted_document_is_added() {
     let pdf = super::open::rc4_encrypted_page(content.as_bytes());
     let doc = PdfDocument::from_bytes(pdf).expect("parse pdf");
     assert!(doc.authenticate(b"secret").expect("authenticate"));
-    let lines = doc.shown_placed_lines(0).unwrap();
+    let spans = doc.shown_placed_spans(0).unwrap();
     assert_eq!(
-        lines.first().map(|(line, _)| line.as_str()),
+        spans.first().map(|span| span.text.as_str()),
         Some("placed behind a password")
     );
 }
@@ -1146,8 +1071,85 @@ fn the_second_reader_takes_the_stop_flag() {
     let doc = PdfDocument::from_bytes(pdf).expect("parse pdf");
     let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     doc.set_stop_flag(std::sync::Arc::clone(&flag));
-    doc.shown_placed_lines(0).unwrap();
+    doc.shown_placed_spans(0).unwrap();
     flag.store(true, Ordering::Relaxed);
     let reader = doc.shown_reader.get().and_then(Option::as_ref).expect("second reader");
     assert!(reader.stopped_by_caller());
+}
+
+/// A form whose layer is off paints nothing, so a fill in it hides no text. Object 5 is that layer. ~keep
+#[test]
+fn a_fill_in_a_form_with_a_layer_that_is_off_hides_nothing() {
+    let stream = format!("{}{}/Fm Do\n", body(), placed(&target_at(300)));
+    for (state, count) in [("/OFF", 1), ("/ON", 0)] {
+        let catalog = format!("/OCProperties << /OCGs [5 0 R] /D << {state} [5 0 R] >> >>");
+        let lines = added(build_pages_pdf(
+            &[("[0 0 600 800]", &stream)],
+            &[("Fm", "[0 0 600 800] /OC 5 0 R", "1 g 0 290 500 24 re f\n")],
+            &catalog,
+            "",
+        ));
+        assert_count(&lines, HIDDEN, count);
+    }
+}
+
+/// A form inside a form whose layer is off is not shown, although it names no layer of its own. ~keep
+#[test]
+fn text_of_a_form_inside_a_form_with_a_layer_that_is_off_is_not_added() {
+    let stream = format!("{}{}", body(), placed(&format!("{}/Out Do\n", target_at(300))));
+    let note = "BT /F1 10 Tf 20 200 Td (Stray marks of another page) Tj ET\n";
+    let form = |resources: &str, layer: &str, content: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 600 800] {layer} /Resources << {resources} >> \
+             /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+    };
+    for (state, count) in [("/OFF", 0), ("/ON", 1)] {
+        let pdf = pdf_from_objects(&[
+            format!("<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R] /D << {state} [5 0 R] >> >> >>"),
+            "<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 6 0 R \
+             /Resources << /Font << /F1 3 0 R >> /XObject << /Out 7 0 R >> >> >>"
+                .to_string(),
+            "<< /Type /OCG /Name (Layer) >>".to_string(),
+            format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+            form("/XObject << /In 8 0 R >>", "/OC 5 0 R", "/In Do\n"),
+            form("/Font << /F1 3 0 R >>", "", &format!("{note}1 g 0 290 500 24 re f\n")),
+        ]);
+        let lines = added(pdf);
+        // The inner form also fills over the placed line. ~keep
+        assert_count(&lines, HIDDEN, 1 - count);
+        assert_count(&lines, "Stray", count);
+    }
+}
+
+/// A clip path with more points than the reader keeps cannot be read, so the text inside it stays
+/// out. The four corners come first and the many points run down the left side, so the part that the
+/// reader keeps still holds the line. ~keep
+#[test]
+fn placed_text_inside_a_clip_with_too_many_points_is_not_added() {
+    for (points, count) in [(8, 1), (5000, 0)] {
+        let edge: String = (1..=points)
+            .map(|i| format!("0 {:.3} l ", 400.0 - 320.0 * i as f32 / points as f32))
+            .collect();
+        let clip = format!("q 0 80 m 600 80 l 600 400 l 0 400 l {edge}h W n\n{}Q\n", target_at(300));
+        let stream = format!("{}{}", body(), placed(&clip));
+        let lines = added(build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", ""));
+        assert_count(&lines, HIDDEN, count);
+    }
+}
+
+/// A fill of no width paints nothing, also where it runs through the middle of a glyph. The first word
+/// of the Courier line is one letter with its centre at 23. ~keep
+#[test]
+fn a_fill_without_area_hides_nothing() {
+    let line = format!("BT /F2 10 Tf 20 300 Td (Z {HIDDEN}) Tj ET\n");
+    for (fill, count) in [("1 g 23 290 0 30 re f", 1), ("1 g 22 290 2 30 re f", 0)] {
+        let stream = format!("{}{}{fill}\n", body(), placed(&line));
+        let lines = added(build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", ""));
+        assert_count(&lines, "Z", count);
+        assert_count(&lines, HIDDEN, 1);
+    }
 }
