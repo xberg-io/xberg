@@ -13,7 +13,9 @@ use std::fmt::Write as _;
 use std::io::Read as _;
 
 use flate2::read::GzDecoder;
-use xberg::{ElementType, ExtractedDocument, ExtractionConfig, OcrConfig, OcrMode, OutputFormat, ResultFormat};
+use xberg::{
+    ElementType, ExtractInput, ExtractedDocument, ExtractionConfig, OcrConfig, OcrMode, OutputFormat, ResultFormat,
+};
 
 /// NACA Report 1135, page 31 (public domain): two flow tables with a poor hidden text layer. The gate
 /// sends the page to OCR, which finds no table on it.
@@ -67,6 +69,15 @@ fn rows(content: &str) -> Vec<&str> {
     content.lines().filter(|line| line.starts_with('|')).collect()
 }
 
+fn alnum(text: &str) -> String {
+    text.chars().filter(|character| character.is_alphanumeric()).collect()
+}
+
+fn has_line_content(content: &str, expected: &str) -> bool {
+    let needle = alnum(expected);
+    content.lines().any(|line| alnum(line).contains(&needle))
+}
+
 fn table_lines(page: &[u8], ocr_mode: OcrMode) -> usize {
     let (content, ocr_used) = markdown(page, ocr_mode);
     assert!(ocr_used, "OCR reads the page");
@@ -96,6 +107,43 @@ fn an_automatic_read_prints_as_many_table_rows_as_a_forced_one() {
     assert_eq!(automatic, forced);
 }
 
+fn plain(page: &[u8], ocr_mode: OcrMode) -> String {
+    let mut pdf = Vec::new();
+    GzDecoder::new(page).read_to_end(&mut pdf).unwrap();
+    extract(&pdf, ocr_mode, OutputFormat::Plain, ResultFormat::Unified).content
+}
+
+#[test]
+fn plain_output_keeps_the_values_of_a_read_table() {
+    for ocr_mode in [OcrMode::Auto, OcrMode::Force] {
+        let content = plain(PAGE, ocr_mode.clone());
+        for value in ["2.368166", "2.368348"] {
+            assert!(
+                alnum(&content).contains(&alnum(value)),
+                "{ocr_mode:?}: missing {value} in Plain output:\n{content}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_right_number_stays_beside_a_table_that_misreads_it() {
+    let (content, ocr_used) = markdown(PAGE, OcrMode::Auto);
+    assert!(ocr_used, "OCR reads the page");
+    for line in [
+        "491 3397",
+        "2.371015 98. 009 6. 662 3909",
+        "8. 904 2742",
+        "349. 8",
+        "2, 381616 100, 282 6.173 3891",
+    ] {
+        assert!(
+            has_line_content(&content, line),
+            "missing right line {line:?}:\n{content}"
+        );
+    }
+}
+
 #[test]
 fn a_replaced_page_keeps_its_table_rows_beside_a_page_that_keeps_its_text() {
     let alone = table_lines(PAGE_40, OcrMode::Auto);
@@ -105,6 +153,42 @@ fn a_replaced_page_keeps_its_table_rows_beside_a_page_that_keeps_its_text() {
         assert!(ocr_used, "OCR reads the scanned page");
         assert!(content.contains("ordinary running text that keeps its own words"));
         assert_eq!(rows(&content).len(), alone);
+    }
+}
+
+#[tokio::test]
+async fn an_automatic_read_prints_no_table_of_a_rejected_text_layer() {
+    if helpers::skip_if_missing("pdf/non_ascii_text.pdf") {
+        return;
+    }
+    let path = helpers::get_test_documents_dir().join("pdf/non_ascii_text.pdf");
+    let pdf = std::fs::read(&path).expect("non_ascii_text fixture");
+    let models = tempfile::tempdir().unwrap();
+    let english = xberg_tesseract::bundled_eng_traineddata().expect("bundled English");
+    std::fs::write(models.path().join("eng.traineddata"), english).unwrap();
+    let config = ExtractionConfig {
+        use_cache: false,
+        output_format: OutputFormat::Markdown,
+        ocr: Some(OcrConfig {
+            backend: "tesseract".into(),
+            language: vec!["eng".into()],
+            tessdata_path: Some(models.path().to_path_buf()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut input = ExtractInput::from_bytes(pdf, "application/pdf", None);
+    input.pdf_page_limit = Some(2);
+    let output = xberg::extract(input, &config).await.unwrap();
+    assert!(output.errors.is_empty());
+    let [document] = <[_; 1]>::try_from(output.results).unwrap();
+    assert!(document.metadata.ocr_used);
+    for unreadable in ["HPHLQGH", "XQG VWHOOW"] {
+        assert!(
+            !document.content.contains(unreadable),
+            "rejected layer table leaked {unreadable:?}:\n{}",
+            document.content
+        );
     }
 }
 
