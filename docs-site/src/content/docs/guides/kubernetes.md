@@ -13,7 +13,7 @@ The server listens on all interfaces and refuses to start without authentication
 
 ```bash title="Terminal"
 kubectl create secret generic xberg-api-token --from-literal=token="$(openssl rand -hex 32)"
-helm install xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0 \
+helm install xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0-rc.1 \
   --set xberg.apiTokenSecret.name=xberg-api-token
 ```
 
@@ -29,7 +29,7 @@ Every published chart is signed with [cosign](https://docs.sigstore.dev/) using 
 
 ```bash title="Terminal"
 cosign verify \
-  ghcr.io/xberg-io/charts/xberg:2.0.0 \
+  ghcr.io/xberg-io/charts/xberg:2.0.0-rc.1 \
   --certificate-identity-regexp '^https://github.com/xberg-io/xberg/.github/workflows/publish-helm.yaml@.*$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -100,7 +100,7 @@ autoscaling:
 
 ```bash title="Terminal"
 helm install xberg oci://ghcr.io/xberg-io/charts/xberg \
-  --version 2.0.0 \
+  --version 2.0.0-rc.1 \
   -f values.yaml
 ```
 
@@ -111,7 +111,7 @@ the admin token, which the chart reads from `xberg.adminTokenSecret`. Until it i
 
 ```bash title="Terminal"
 kubectl create secret generic xberg-admin-token --from-literal=token="$(openssl rand -hex 32)"
-helm upgrade xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0 \
+helm upgrade xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0-rc.1 \
   --reuse-values --set xberg.adminTokenSecret.name=xberg-admin-token
 ```
 
@@ -208,7 +208,7 @@ A `ReadWriteOnce` volume can only attach to one node, so the chart defaults to `
 ## Upgrade and uninstall
 
 ```bash title="Terminal"
-helm upgrade xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0 -f values.yaml
+helm upgrade xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0-rc.1 -f values.yaml
 helm uninstall xberg
 ```
 

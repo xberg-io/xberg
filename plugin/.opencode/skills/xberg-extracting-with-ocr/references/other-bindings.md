@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6
-Source-Hash: blake3:8786ae7639eb36e734a4b8e9b800d1af51e02d2bddbbfd0491c84495abd481a7
+Content-Hash: blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8
+Source-Hash: blake3:9130668e69ea2e55d7beac650df7bb82662cf4a556ecf448b459bec5a0a779f0
 Schema-Version: v1
 -->
 
@@ -96,13 +96,13 @@ See the [Ruby binding documentation](https://github.com/xberg-io/xberg/tree/main
 
 ## Java
 
-**Installation:** add to your Maven `pom.xml` (the binding version tracks the core release, currently `2.0.0`):
+**Installation:** add to your Maven `pom.xml` (the binding version tracks the core release, currently `2.0.0-rc.1`):
 
 ```xml
 <dependency>
     <groupId>io.xberg</groupId>
     <artifactId>xberg</artifactId>
-    <version>2.0.0</version>
+    <version>2.0.0-rc.1</version>
 </dependency>
 ```
 
@@ -227,12 +227,12 @@ See the [PHP binding documentation](https://github.com/xberg-io/xberg/tree/main/
 
 ## Elixir
 
-**Installation:** add to your `mix.exs` dependencies (the binding version tracks the core release, currently `2.0.0`):
+**Installation:** add to your `mix.exs` dependencies (the binding version tracks the core release, currently `2.0.0-rc.1`):
 
 ```elixir
 def deps do
   [
-    {:xberg, "~> 2.0.0"}
+    {:xberg, "~> 2.0.0-rc.1"}
   ]
 end
 ```
