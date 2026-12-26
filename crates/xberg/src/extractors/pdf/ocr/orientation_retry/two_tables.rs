@@ -12,7 +12,9 @@ use crate::types::{BoundingBox, ExtractedDocument, OcrBoundingGeometry, OcrEleme
 
 const MAX_CELLS: usize = 1024;
 use crate::ocr::tesseract_backend::orientation_evidence::{MAX_BYTES, MAX_WORDS};
-const MAX_WORK: usize = MAX_WORDS * MAX_CELLS;
+/// Two reads are compared, each already capped at [`MAX_WORDS`] captured words. ~keep
+const MAX_PAIR_WORDS: usize = MAX_WORDS * 2;
+const MAX_WORK: usize = MAX_PAIR_WORDS * MAX_CELLS;
 const PROSE_WORK_PASSES: usize = 3;
 
 pub(super) fn complete_text(
@@ -153,7 +155,7 @@ fn remaining_work(
     limits: &SecurityLimits,
 ) -> Option<usize> {
     let elements = words.len().saturating_add(primary.len());
-    if elements > MAX_WORDS {
+    if elements > MAX_PAIR_WORDS {
         return None;
     }
     let mut bytes = reads
@@ -1483,6 +1485,24 @@ mod tests {
             prove(&tight),
             None,
             "one work unit of prose work short must refuse the read"
+        );
+    }
+
+    #[test]
+    fn two_reads_each_within_the_capture_word_bound_fit_the_work_budget() {
+        let (candidate, primary) = two_table_candidate();
+        let words = vec![candidate.ocr_elements[0].clone(); MAX_WORDS - 10];
+        let primary_words = vec![primary.ocr_elements[0].clone(); MAX_WORDS - 10];
+        assert!(words.len() + primary_words.len() > MAX_WORDS);
+        assert!(
+            remaining_work(
+                [&candidate.tables[0], &candidate.tables[1]],
+                [&candidate, &primary],
+                &words,
+                &primary_words,
+                &Default::default(),
+            )
+            .is_some()
         );
     }
 
