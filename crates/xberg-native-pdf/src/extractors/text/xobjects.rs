@@ -346,6 +346,7 @@ impl<'doc> TextExtractor<'doc> {
                     }
                     cached.replay_pen_continuations(&mut self.pen_continuations, self.span_sequence_counter);
                     cached.replay_invisible(&mut self.invisible_spans, self.span_sequence_counter);
+                    cached.replay_added_char_spacing(&mut self.added_char_spacing, self.span_sequence_counter);
                     (cached.required_depth, cached.replay(&mut self.span_sequence_counter))
                 });
             if let Some((required_depth, spans)) = cached_spans {
@@ -698,7 +699,8 @@ impl<'doc> TextExtractor<'doc> {
                         &self.fonts,
                     )
                     .with_pen_continuations(new_continuations, sequence_start)
-                    .with_invisible(&self.invisible_spans[invisible_start..], sequence_start);
+                    .with_invisible(&self.invisible_spans[invisible_start..], sequence_start)
+                    .with_added_char_spacing(&self.added_char_spacing, sequence_start..self.span_sequence_counter);
                     doc.xobject_spans_cache
                         .lock_or_recover()
                         .insert(spans_cache_key, cached);

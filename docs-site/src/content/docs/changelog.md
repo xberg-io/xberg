@@ -1512,6 +1512,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** two columns below a full-width table are read by their own gutter instead of the gaps of the table, so the lines of the columns no longer mix, and a heading centred above them stays whole (#5009).
 - **pdf:** a hyphen at the end of a line no longer joins that line to the other column of the page.
 - **chunking:** the mark or number of a list item stays in the chunk of its text, so a chunk no longer ends in a bare `-` and takes the page of the next item (#5122).
+- **pdf:** a decimal point that a page draws after the digits around it now stands between them: `D = 0 .0044 + 0 018.Re` reads `D = 0.0044 + 0.018 Re`. A string that spaces its points or its digits apart with character spacing is cut around the number or the point drawn in that room, and a space read from a positioning step is dropped where a point drawn later fills it (#5105).
 
 ### Security
 

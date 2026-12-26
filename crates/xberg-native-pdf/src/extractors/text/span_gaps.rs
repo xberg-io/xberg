@@ -10,14 +10,30 @@
 //! word separator, so the neighbours cannot fuse and the line stays one span. A space the pen was
 //! set back to draw separates no word from the text before it: it only carries the pen to the next
 //! column.
+//!
+//! A second cut runs before the spans are sorted and joined, for decimal points that stand apart
+//! from their digits: a formula can draw its digits first and then its points in one string that
+//! spaces them apart with `Tc`, or the reverse. The spaced span is cut around the other ink, so
+//! each piece sorts to its own place.
 
 use super::*;
 use crate::layout::TextStyles;
+use crate::text::rtl_detector::is_rtl_text;
 use std::collections::{HashMap, HashSet};
 
 /// Multiple of the font size, widened as the glyphs are, above which the advance from one glyph origin to the next
 /// is a cell or column gap rather than spacing inside a word.
 const CELL_GAP_FONT_SIZE_RATIO: f32 = 2.0;
+
+/// How far after a glyph origin, in ems, other ink must start to stand beside that glyph and not
+/// on it. An accent or a second draw for a bold look starts under 0.1 em after the glyph it
+/// covers; a point drawn late starts a quarter em or more after the digit before it.
+const BESIDE_GLYPH_EM: f32 = 0.2;
+/// How far, in ems, other ink may reach past the next glyph origin and still fill the gap.
+const GAP_FIT_EM: f32 = 0.05;
+/// The most two baselines differ, in points, to be the same baseline. Strings that fill each
+/// other's gaps are set on one baseline by number, so only rounding separates them. ~keep
+const SAME_BASELINE_PT: f32 = 0.1;
 
 /// Split each span at its cell gaps. `stretched` holds how much wider than high a span's glyphs are drawn. Glyphs
 /// that are drawn narrower keep the plain limit.
@@ -49,7 +65,7 @@ struct Glyphs {
     last_visible: Option<usize>,
 }
 
-fn split_span_at_glyph_gaps(mut span: TextSpan, word_spaced: bool, stretch: f32) -> Vec<TextSpan> {
+fn split_span_at_glyph_gaps(span: TextSpan, word_spaced: bool, stretch: f32) -> Vec<TextSpan> {
     let Some((chars, positions, positions_from_offsets)) = measure_glyphs(&span) else {
         return vec![span];
     };
@@ -58,6 +74,18 @@ fn split_span_at_glyph_gaps(mut span: TextSpan, word_spaced: bool, stretch: f32)
     if segments.len() < 2 {
         return vec![span];
     }
+    cut_into_pieces(span, chars, positions, positions_from_offsets, segments, threshold)
+}
+
+/// One span for each of the `segments`, the first and last glyph of a piece.
+fn cut_into_pieces(
+    mut span: TextSpan,
+    chars: Vec<(usize, char)>,
+    positions: Vec<f32>,
+    positions_from_offsets: bool,
+    segments: Vec<(usize, usize)>,
+    threshold: f32,
+) -> Vec<TextSpan> {
     let median_width = glyph_width_median(&span, &chars, &positions, threshold);
     let ink_end = span.ink_x_range().map(|(_, end)| end);
     let last_visible = last_visible_char(&chars);
@@ -84,6 +112,222 @@ fn split_span_at_glyph_gaps(mut span: TextSpan, word_spaced: bool, stretch: f32)
             piece
         })
         .collect()
+}
+
+/// Where a span that is cut leaves a gap for other ink.
+struct Gap {
+    /// The first glyph after the gap.
+    next: usize,
+    /// The width from the origin of the glyph before the gap to the ink that fills it.
+    room: f32,
+}
+
+/// The left edge, right edge and baseline of a span that draws visible text across the page.
+struct Ink {
+    left: f32,
+    right: f32,
+    baseline: f32,
+    /// The order the ink was drawn in.
+    sequence: usize,
+    /// The first visible character, which says whether the ink is a decimal point or a number.
+    first: char,
+}
+
+/// Whether one of two neighbours is a decimal point and the other a digit.
+fn point_meets_digit(a: char, b: char) -> bool {
+    (a == '.' && b.is_ascii_digit()) || (a.is_ascii_digit() && b == '.')
+}
+
+/// Cut each span between two glyphs when the spacing that `Tc` added there holds a number beside a
+/// decimal point of the span, or a point beside a digit of the span. Then drop each inferred space
+/// that a point fills.
+///
+/// Runs before the spans are sorted and joined, so that each piece sorts to its own place. Ink
+/// inside a glyph's own advance is drawn over that glyph, so it cuts nothing. A space inferred from
+/// a positioning step leaves room for a glyph, not for a word break, when a string starts on it. A
+/// span with right-to-left letters is never cut, because its pieces would move as wholes when the
+/// line is put in reading order. ~keep
+pub(super) fn split_spans_around_ink(
+    spans: Vec<TextSpan>,
+    added_spacing: &AHashMap<usize, f32>,
+    ocr_layer: &mut AHashSet<SpanKey>,
+) -> Vec<TextSpan> {
+    let inks = inks_of(&spans);
+    let mut pieces = Vec::with_capacity(spans.len());
+    for span in spans {
+        let Some(&spacing) = added_spacing.get(&span.sequence) else {
+            pieces.push(span);
+            continue;
+        };
+        let measured =
+            measure_glyphs(&span).filter(|(chars, ..)| !chars.iter().any(|&(_, ch)| is_rtl_text(u32::from(ch))));
+        let Some((chars, positions, positions_from_offsets)) = measured else {
+            pieces.push(span);
+            continue;
+        };
+        let gaps = gaps_around_ink(&span, &chars, &positions, spacing, &inks);
+        if gaps.is_empty() {
+            pieces.push(span);
+            continue;
+        }
+        let was_ocr_layer = ocr_layer.contains(&SpanKey::of(&span));
+        let first_of_new = pieces.len();
+        pieces.extend(cut_at_gaps(span, chars, positions, positions_from_offsets, &gaps));
+        if was_ocr_layer {
+            ocr_layer.extend(pieces[first_of_new..].iter().map(SpanKey::of));
+        }
+    }
+    drop_filled_spaces(&mut pieces);
+    pieces
+}
+
+/// The ink of the spans that draw visible text across the page, ordered by baseline.
+fn inks_of(spans: &[TextSpan]) -> Vec<Ink> {
+    let mut inks: Vec<Ink> = spans
+        .iter()
+        .filter(|span| span.wmode == 0 && span.rotation_degrees == 0.0 && !span.mirrored)
+        .filter_map(|span| {
+            Some(Ink {
+                left: span.bbox.x,
+                right: span.bbox.x + span.bbox.width,
+                baseline: span.bbox.y,
+                sequence: span.sequence,
+                first: span.text.chars().find(|ch| !ch.is_whitespace())?,
+            })
+        })
+        .collect();
+    inks.sort_by(|a, b| a.baseline.total_cmp(&b.baseline));
+    inks
+}
+
+/// The ink on the baseline of `y`, in no order from left to right.
+fn line_of(inks: &[Ink], y: f32) -> &[Ink] {
+    let from = inks.partition_point(|ink| ink.baseline <= y - SAME_BASELINE_PT);
+    let to = inks.partition_point(|ink| ink.baseline < y + SAME_BASELINE_PT);
+    inks.get(from..to).unwrap_or_default()
+}
+
+/// Drop each inferred space that a point of its baseline fills later: ink drawn after the space,
+/// that starts where the space does and ends before the next ink starts. Longer ink, such as a line
+/// of underscores under two words, runs through the gap and does not fill it. A pen that steps back
+/// over ink already drawn leaves its space too, and so does a line with right-to-left letters, whose
+/// spaces the reading order needs. ~keep
+fn drop_filled_spaces(spans: &mut Vec<TextSpan>) {
+    if !spans.iter().any(|span| span.offset_semantic) {
+        return;
+    }
+    let inks = inks_of(spans);
+    let right_to_left: Vec<f32> = spans
+        .iter()
+        .filter(|span| span.text.chars().any(|ch| is_rtl_text(u32::from(ch))))
+        .map(|span| span.bbox.y)
+        .collect();
+    spans.retain(|space| {
+        if !(space.offset_semantic && space.text.chars().all(char::is_whitespace)) {
+            return true;
+        }
+        if right_to_left
+            .iter()
+            .any(|y| (y - space.bbox.y).abs() < SAME_BASELINE_PT)
+        {
+            return true;
+        }
+        let fit = space.font_size * GAP_FIT_EM;
+        let line = line_of(&inks, space.bbox.y);
+        let next_start = line
+            .iter()
+            .map(|ink| ink.left)
+            .filter(|&left| left > space.bbox.x + fit)
+            .fold(f32::INFINITY, f32::min);
+        let filled = line.iter().any(|ink| {
+            ink.first == '.'
+                && (ink.left - space.bbox.x).abs() <= fit
+                && ink.sequence > space.sequence
+                && ink.right - fit <= next_start
+        });
+        !filled
+    });
+}
+
+/// The gaps of a span, each between two visible glyphs, where a point or a number of its baseline
+/// stands in the `spacing` added before the second. The span's own box never fits between two of its glyphs,
+/// so it needs no exclusion.
+fn gaps_around_ink(
+    span: &TextSpan,
+    chars: &[(usize, char)],
+    positions: &[f32],
+    spacing: f32,
+    inks: &[Ink],
+) -> Vec<Gap> {
+    let mut gaps = Vec::new();
+    let mut visible = (0..chars.len()).filter(|&index| !chars[index].1.is_whitespace());
+    let Some(mut previous) = visible.next() else {
+        return gaps;
+    };
+    let fit = span.font_size * GAP_FIT_EM;
+    let line = line_of(inks, span.bbox.y);
+    for next in visible {
+        let (origin, end) = (positions[previous], positions[next]);
+        let beside = (origin + span.font_size * BESIDE_GLYPH_EM).max(end - spacing - fit);
+        let filling = line
+            .iter()
+            .filter(|ink| ink.left >= beside && ink.right <= end + fit)
+            .filter(|ink| point_meets_digit(chars[previous].1, ink.first))
+            .min_by(|a, b| a.left.total_cmp(&b.left));
+        if let Some(ink) = filling {
+            gaps.push(Gap {
+                next,
+                room: ink.left - origin,
+            });
+        }
+        previous = next;
+    }
+    gaps
+}
+
+/// The pieces of a span cut at `gaps`. The glyph before a gap ends at the ink that fills it or at
+/// its own width, whichever comes first, so that the join still sees a drawn word gap.
+fn cut_at_gaps(
+    span: TextSpan,
+    chars: Vec<(usize, char)>,
+    positions: Vec<f32>,
+    positions_from_offsets: bool,
+    gaps: &[Gap],
+) -> Vec<TextSpan> {
+    // Only steps under the narrowest gap measure a glyph. ~keep
+    let narrowest = gaps
+        .iter()
+        .map(|gap| positions[gap.next] - positions[gap.next - 1])
+        .fold(span.font_size * CELL_GAP_FONT_SIZE_RATIO, f32::min);
+    let glyph_width = glyph_width_median(&span, &chars, &positions, narrowest * 0.99);
+    let mut segments = Vec::with_capacity(gaps.len() + 1);
+    let mut start = 0;
+    for end in gaps.iter().map(|gap| gap.next).chain([chars.len()]) {
+        let visible = |index: &usize| !chars[*index].1.is_whitespace();
+        if let Some(first) = (start..end).find(visible)
+            && let Some(last) = (start..end).rev().find(visible)
+        {
+            segments.push((first, last));
+        }
+        start = end;
+    }
+    let starts_at_a_boundary = span.split_boundary_before;
+    let threshold = span.font_size * CELL_GAP_FONT_SIZE_RATIO;
+    let mut pieces = cut_into_pieces(span, chars, positions, positions_from_offsets, segments, threshold);
+    for (index, piece) in pieces.iter_mut().enumerate() {
+        // A cut around other ink is no word boundary: the join reads the drawn gap. ~keep
+        piece.split_boundary_before = index == 0 && starts_at_a_boundary;
+    }
+    for (gap, piece) in gaps.iter().zip(&mut pieces) {
+        if let Some(last) = piece.char_widths.last_mut() {
+            let width = gap.room.min(glyph_width);
+            piece.bbox.width += width - *last;
+            *last = width;
+            let right = piece.bbox.x + piece.bbox.width;
+            piece.set_ink_x_range(piece.ink_x_range().map(|(left, _)| (left, right)));
+        }
+    }
+    pieces
 }
 
 type MeasuredGlyphs = (Vec<(usize, char)>, Vec<f32>, bool);
@@ -382,5 +626,185 @@ mod tests {
         assert_eq!(pieces[0].bbox.x, 0.0);
         assert_eq!(pieces[1].bbox.x, 50.0);
         assert!(pieces.iter().all(|piece| piece.char_x_offsets.is_empty()));
+    }
+
+    /// A string of two points, `tracked` so that "0044" and "018" fit between its glyphs.
+    fn points(text: &str) -> TextSpan {
+        let mut span = span_with_glyphs(text, vec![37.0, 2.5], vec![0.0, 37.0]);
+        span.bbox.width = 39.5;
+        span.set_ink_x_range(Some((0.0, 39.5)));
+        span
+    }
+
+    fn filler(x: f32, width: f32) -> TextSpan {
+        let mut span = span_with_glyphs("1", vec![width], vec![x]);
+        span.bbox = Rect::new(x, 0.0, width, 10.0);
+        span.char_x_offsets = Vec::new();
+        span.sequence = 1;
+        span
+    }
+
+    fn point(x: f32) -> TextSpan {
+        let mut span = filler(x, 2.5);
+        span.text = ".".to_string();
+        span
+    }
+
+    fn inferred_space(x: f32) -> TextSpan {
+        let mut span = filler(x, 0.25);
+        span.text = " ".to_string();
+        span.offset_semantic = true;
+        span.sequence = 0;
+        span
+    }
+
+    fn texts(spans: &[TextSpan]) -> Vec<&str> {
+        spans.iter().map(|span| span.text.as_str()).collect()
+    }
+
+    fn cut_around_spaced(spans: Vec<TextSpan>, spacing: f32) -> Vec<TextSpan> {
+        split_spans_around_ink(spans, &AHashMap::from_iter([(0, spacing)]), &mut AHashSet::new())
+    }
+
+    fn cut_around(spans: Vec<TextSpan>) -> Vec<TextSpan> {
+        cut_around_spaced(spans, 40.0)
+    }
+
+    #[test]
+    fn cut_around_ink_leaves_ink_inside_a_glyphs_own_advance() {
+        let spans = cut_around_spaced(vec![points(".."), filler(2.5, 20.0)], 1.0);
+        assert_eq!(texts(&spans), ["..", "1"]);
+    }
+
+    #[test]
+    fn cut_around_ink_adds_no_word_boundary_and_ends_the_glyph_at_that_ink() {
+        let spans = cut_around(vec![points(".."), filler(2.5, 20.0)]);
+        assert_eq!(texts(&spans), [".", ".", "1"]);
+        assert!(!spans[1].split_boundary_before);
+        assert!((spans[0].bbox.width - 2.5).abs() < 0.01, "{}", spans[0].bbox.width);
+    }
+
+    #[test]
+    fn cut_around_ink_leaves_ink_that_starts_on_the_glyph() {
+        let spans = cut_around(vec![points(".."), filler(1.0, 20.0)]);
+        assert_eq!(texts(&spans), ["..", "1"]);
+    }
+
+    #[test]
+    fn cut_around_ink_leaves_another_baseline() {
+        let mut other = filler(2.5, 20.0);
+        other.bbox.y = 0.5;
+        assert_eq!(texts(&cut_around(vec![points(".."), other])), ["..", "1"]);
+    }
+
+    #[test]
+    fn cut_around_ink_leaves_right_to_left_letters() {
+        let spans = cut_around(vec![points(".\u{5d0}"), filler(2.5, 20.0)]);
+        assert_eq!(spans.len(), 2);
+    }
+
+    #[test]
+    fn cut_around_ink_drops_only_the_inferred_space_a_point_lands_on() {
+        let mut drawn_space = inferred_space(20.0);
+        drawn_space.offset_semantic = false;
+        let spans = cut_around(vec![
+            points(".."),
+            filler(2.5, 20.0),
+            point(20.0),
+            inferred_space(20.0),
+            drawn_space,
+            inferred_space(60.0),
+        ]);
+        assert_eq!(texts(&spans), [".", ".", "1", ".", " ", " "]);
+    }
+
+    #[test]
+    fn cut_around_ink_keeps_the_inferred_space_a_letter_or_digit_lands_on() {
+        assert_eq!(
+            texts(&cut_around(vec![inferred_space(2.5), filler(2.5, 20.0)])),
+            [" ", "1"]
+        );
+    }
+
+    #[test]
+    fn cut_around_ink_keeps_the_inferred_space_before_a_point() {
+        assert_eq!(texts(&cut_around(vec![inferred_space(2.5), point(10.0)])), [" ", "."]);
+    }
+
+    #[test]
+    fn cut_around_ink_keeps_the_inferred_space_a_point_does_not_start_at() {
+        assert_eq!(texts(&cut_around(vec![inferred_space(2.5), point(-10.0)])), [" ", "."]);
+        // A point of no width cannot be the next ink that starts inside itself. ~keep
+        let mut thin = point(10.0);
+        thin.bbox.width = 0.0;
+        assert_eq!(texts(&cut_around(vec![inferred_space(2.5), thin])), [" ", "."]);
+    }
+
+    #[test]
+    fn cut_around_ink_keeps_the_inferred_space_a_dot_leader_runs_through() {
+        let mut leader = point(2.5);
+        leader.bbox.width = 30.0;
+        let spans = cut_around(vec![inferred_space(2.5), leader, filler(10.0, 5.0)]);
+        assert_eq!(texts(&spans), [" ", ".", "1"]);
+    }
+
+    #[test]
+    fn cut_around_ink_takes_no_blank_span_for_the_next_ink() {
+        let mut blank = filler(3.5, 5.0);
+        blank.text = " ".to_string();
+        let spans = cut_around(vec![inferred_space(2.5), point(2.5), blank]);
+        assert_eq!(texts(&spans), [".", " "]);
+    }
+
+    #[test]
+    fn cut_around_ink_leaves_a_number_that_reaches_past_the_gap() {
+        assert_eq!(texts(&cut_around(vec![points(".."), filler(2.5, 60.0)])), ["..", "1"]);
+    }
+
+    #[test]
+    fn cut_around_ink_leaves_ink_that_is_no_number_beside_a_point() {
+        let mut letter = filler(2.5, 20.0);
+        letter.text = "x".to_string();
+        assert_eq!(texts(&cut_around(vec![points(".."), letter])), ["..", "x"]);
+    }
+
+    #[test]
+    fn cut_around_ink_keeps_a_space_drawn_after_the_ink_on_it() {
+        let mut space = inferred_space(2.5);
+        space.sequence = 2;
+        assert_eq!(texts(&cut_around(vec![point(2.5), space])), [".", " "]);
+    }
+
+    #[test]
+    fn cut_around_ink_keeps_the_inferred_space_of_a_right_to_left_line() {
+        let mut letters = filler(60.0, 5.0);
+        letters.text = "\u{5d0}".to_string();
+        assert_eq!(
+            texts(&cut_around(vec![inferred_space(2.5), point(2.5), letters])),
+            [" ", ".", "\u{5d0}"]
+        );
+    }
+
+    #[test]
+    fn cut_around_ink_ignores_ink_that_does_not_run_across_the_page() {
+        let turn: [fn(&mut TextSpan); 3] = [
+            |ink| ink.wmode = 1,
+            |ink| ink.rotation_degrees = 90.0,
+            |ink| ink.mirrored = true,
+        ];
+        for turn in turn {
+            let mut ink = filler(2.5, 20.0);
+            turn(&mut ink);
+            assert_eq!(texts(&cut_around(vec![points(".."), ink])), ["..", "1"]);
+        }
+    }
+
+    #[test]
+    fn cut_around_ink_keeps_ocr_layer_marks_on_every_piece() {
+        let span = points("..");
+        let mut marks = AHashSet::from_iter([SpanKey::of(&span)]);
+        let spacing = AHashMap::from_iter([(0, 40.0)]);
+        let spans = split_spans_around_ink(vec![span, filler(2.5, 20.0)], &spacing, &mut marks);
+        assert!(marks.contains(&SpanKey::of(&spans[1])));
     }
 }
