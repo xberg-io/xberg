@@ -22,7 +22,7 @@ use crate::Result;
 #[cfg(feature = "office")]
 use crate::core::config::ExtractionConfig;
 #[cfg(feature = "office")]
-use crate::extraction::typst_math::convert_typst_math_to_latex;
+use crate::extraction::typst_math::{convert_typst_math_to_latex, parse_escape};
 #[cfg(feature = "office")]
 use crate::extractors::security::SecurityBudget;
 #[cfg(feature = "office")]
@@ -825,7 +825,7 @@ impl TypstExtractor {
 
             match c {
                 // `\#`, `\*` and the like are the character itself; `\u{1F600}` names one ~keep
-                '\\' if let Some((escaped, consumed)) = Self::parse_escape(&raw[byte_pos..]) => {
+                '\\' if let Some((escaped, consumed)) = parse_escape(&raw[byte_pos..]) => {
                     text.push(escaped);
                     byte_pos += consumed;
                 }
@@ -869,23 +869,6 @@ impl TypstExtractor {
         }
 
         (text, annotations)
-    }
-
-    /// The character a Typst escape at the start of `s` stands for, and its length in bytes:
-    /// `\` and an ASCII punctuation character, or `\u{...}` with a hexadecimal code point.
-    fn parse_escape(s: &str) -> Option<(char, usize)> {
-        let rest = s.strip_prefix('\\')?;
-        if let Some(hex) = rest.strip_prefix("u{") {
-            // The hex digits, then the closing brace right after them ~keep
-            let digits = hex.bytes().take_while(u8::is_ascii_hexdigit).count();
-            if hex.as_bytes().get(digits) != Some(&b'}') {
-                return None;
-            }
-            let escaped = char::from_u32(u32::from_str_radix(&hex[..digits], 16).ok()?)?;
-            return Some((escaped, 1 + "u{".len() + digits + 1));
-        }
-        let escaped = rest.chars().next().filter(char::is_ascii_punctuation)?;
-        Some((escaped, 2))
     }
 
     /// Find the byte index of a closing ASCII marker character starting from byte position `start`.

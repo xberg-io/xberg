@@ -186,7 +186,9 @@ fn render_non_list_element(
         | ElementKind::DefinitionTerm
         | ElementKind::DefinitionDescription
         | ElementKind::OcrText { .. } => {
-            push_text_element(out, elem.layer, loc, &payload(&elem.text));
+            if !elem.is_thematic_break() {
+                push_text_element(out, elem.layer, loc, &payload(&elem.text));
+            }
         }
         ElementKind::ListItem { .. } | ElementKind::ListStart { .. } | ElementKind::ListEnd => {}
     }

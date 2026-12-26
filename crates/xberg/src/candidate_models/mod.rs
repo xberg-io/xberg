@@ -173,7 +173,7 @@ impl CandidateFile {
 
 #[cfg(model_download)]
 fn verify_sha256(path: &Path, expected: &str, label: &str) -> Result<(), String> {
-    crate::model_download::verify_sha256(path, expected, label).map_err(String::from)
+    crate::models::download::verify_sha256(path, expected, label).map_err(String::from)
 }
 
 /// Default-feature unit tests compile this module through `any(test, model_download)` while the

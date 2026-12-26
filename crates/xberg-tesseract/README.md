@@ -343,6 +343,10 @@ fn load_test_image(filename: &str) -> Result<(Vec<u8>, u32, u32), Box<dyn Error>
 }
 ```
 
+### Native Errors
+
+When recognition or a result read fails with a native exception, the engine discards its results and its image: call `set_image` again before the next read.
+
 ### Process Exit
 
 When the process calls C `exit()`, the crate frees the idle engines that never ran `Drop`. A new engine counts as in use, and the exit cleanup skips it. If you never mark an engine idle, tesseract reports the leaked dictionaries on stderr at exit. The process does not crash.

@@ -21,16 +21,16 @@ use std::path::PathBuf;
 #[cfg(paddle_ocr)]
 use crate::error::XbergError;
 #[cfg(paddle_ocr)]
-use crate::model_download;
+use crate::models::download;
 #[cfg(paddle_ocr)]
 use crate::models::{ModelFamily, ModelManifestEntry};
 
 /// HuggingFace repository containing PaddleOCR ONNX models.
 #[cfg(paddle_ocr)]
-const HF_REPO_ID: &str = model_download::PADDLE_MODELS_REPO_ID;
+const HF_REPO_ID: &str = download::PADDLE_MODELS_REPO_ID;
 /// Immutable Hub revision containing the checksummed PaddleOCR model set.
 #[cfg(paddle_ocr)]
-pub(crate) const HF_REPO_REVISION: &str = model_download::PADDLE_MODELS_REVISION;
+pub(crate) const HF_REPO_REVISION: &str = download::PADDLE_MODELS_REVISION;
 
 /// Shared model definition (detection and classification).
 #[cfg(paddle_ocr)]
@@ -544,7 +544,7 @@ impl ModelManager {
 
     /// Resolve and validate a file in the standard Hugging Face cache.
     fn hf_download(&self, remote_filename: &str, sha256: &str) -> Result<PathBuf, XbergError> {
-        model_download::hf_resolve_file(
+        download::hf_resolve_file(
             HF_REPO_ID,
             remote_filename,
             Some(HF_REPO_REVISION),
@@ -557,7 +557,7 @@ impl ModelManager {
     /// Verify SHA256 checksum of a downloaded file.
     #[cfg(test)]
     fn verify_checksum(path: &Path, expected: &str, label: &str) -> Result<(), XbergError> {
-        model_download::verify_sha256(path, expected, label).map_err(|e| XbergError::Validation {
+        download::verify_sha256(path, expected, label).map_err(|e| XbergError::Validation {
             message: e.to_string(),
             source: None,
         })
@@ -749,15 +749,15 @@ impl ModelManager {
     #[cfg(paddle_ocr)]
     fn cached_artifact_ok(&self, remote_filename: &str, sha256: &str) -> bool {
         self.cached_artifact_path(remote_filename)
-            .is_some_and(|path| model_download::verify_sha256(&path, sha256, remote_filename).is_ok())
+            .is_some_and(|path| download::verify_sha256(&path, sha256, remote_filename).is_ok())
     }
 
     /// The local path of a pinned artifact's cache entry, without checking its contents. Never
     /// downloads.
     #[cfg(paddle_ocr)]
     fn cached_artifact_path(&self, remote_filename: &str) -> Option<PathBuf> {
-        let api = model_download::hf_client(Some(&self.cache_dir)).ok()?;
-        model_download::hf_cached_revision_with_client(&api, HF_REPO_ID, remote_filename, Some(HF_REPO_REVISION))
+        let api = download::hf_client(Some(&self.cache_dir)).ok()?;
+        download::hf_cached_revision_with_client(&api, HF_REPO_ID, remote_filename, Some(HF_REPO_REVISION))
             .ok()
             .flatten()
             .filter(|path| path.is_file())

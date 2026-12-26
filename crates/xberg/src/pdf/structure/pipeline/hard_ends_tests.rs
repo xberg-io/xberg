@@ -179,8 +179,8 @@ fn hard_end_ignores_a_leading_word_measured_for_other_text() {
 
 #[test]
 fn hard_end_leaves_a_lowercase_comma_list_joined() {
-    // A comma is not an end mark: a list of entries that end in commas is not told from prose that wraps
-    // after a comma. This is a known limit of the rule.
+    // A comma is not an end mark: comma entries that share a paragraph with a wider line are not told from
+    // prose that wraps after a comma. This is a known limit of the rule.
     let mut page = vec![paragraph(vec![
         edge_line(),
         text_line("apples,", 35.0, Some((30.0, 5.0))),
@@ -236,8 +236,8 @@ fn hard_end_does_not_count_a_line_broken_inside_a_word_as_a_list_entry() {
 
 #[test]
 fn hard_end_leaves_a_capitalised_list_with_no_end_marks_joined() {
-    // By layout and capitals this list equals a name that wraps over two lines. This is a known limit of
-    // the rule.
+    // By layout and capitals these lines equal a name that wraps under a line of prose. This is a known limit
+    // of the rule.
     let mut page = vec![paragraph(vec![
         edge_line(),
         text_line("Alpha and Bravo", 75.0, Some((30.0, 5.0))),
@@ -709,4 +709,177 @@ fn hard_end_marks_reach_the_paragraphs_the_pipeline_builds_from_segments() {
         texts,
         [&format!("{opening} Alpha one.")[..], "Bravo two.", "Charlie three."]
     );
+}
+
+/// The one-column list of short lines from the list-comma and list-none pages: each entry with its width and
+/// the advance of its first word as 11 point Helvetica sets them. Only the first and the sixth line held the
+/// next word.
+const SHORT_ENTRIES: [(&str, f32, f32); 8] = [
+    ("washer and bolt", 77.6, 36.1),
+    ("nut and split pin", 77.0, 15.3),
+    ("bracket for the hinge", 100.3, 36.1),
+    ("spare lamp glass", 83.1, 27.5),
+    ("cotter and dowel", 80.7, 27.0),
+    ("brass ferrule", 61.1, 26.9),
+    ("rubber grommet", 78.2, 31.8),
+    ("hasp and staple", 77.0, 23.2),
+];
+
+/// One paragraph of the lines `(text, width, first word advance)`, set alone, 14 points apart.
+fn lone_paragraph(entries: &[(&str, f32, f32)]) -> Vec<PdfParagraph> {
+    let lines = entries.iter().enumerate().map(|(index, &(text, width, word))| {
+        let mut entry = segment(text, 0.0, width, Some((word, 3.0)));
+        entry.baseline_y = 740.0 - 14.0 * index as f32;
+        line(vec![entry])
+    });
+    vec![paragraph(lines.collect())]
+}
+
+fn short_entries(mark: &str) -> Vec<(String, f32, f32)> {
+    SHORT_ENTRIES
+        .iter()
+        .map(|&(text, width, word)| (format!("{text}{mark}"), width, word))
+        .collect()
+}
+
+fn borrowed(entries: &[(String, f32, f32)]) -> Vec<(&str, f32, f32)> {
+    entries
+        .iter()
+        .map(|(text, width, word)| (text.as_str(), *width, *word))
+        .collect()
+}
+
+#[test]
+fn hard_end_splits_a_short_list_that_ends_in_commas_or_in_no_mark() {
+    for mark in ["", ","] {
+        let mut page = lone_paragraph(&borrowed(&short_entries(mark)));
+        mark_hard_ends(&mut page);
+        assert_eq!(
+            marks(&page),
+            [true, true, true, true, true, true, true, false],
+            "{mark:?}"
+        );
+    }
+}
+
+#[test]
+fn hard_end_splits_a_comma_list_whose_last_entry_ends_in_a_stop() {
+    let mut entries = short_entries(",");
+    entries[7].0 = "hasp and staple.".to_string();
+    let mut page = lone_paragraph(&borrowed(&entries));
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [true, true, true, true, true, true, true, false]);
+}
+
+#[test]
+fn hard_end_leaves_a_short_wrapped_paragraph_joined() {
+    // Each first word is wider than the room on the line above it, as where the measure broke the lines.
+    let mut page = lone_paragraph(&[
+        ("the crew checked every", 100.0, 20.0),
+        ("valve on the lower deck", 104.0, 30.0),
+        ("before the morning tide", 101.0, 32.0),
+        ("turned and then they", 92.0, 25.0),
+        ("reported to the master", 98.0, 45.0),
+        ("at noon", 40.0, 12.0),
+    ]);
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false; 6]);
+}
+
+#[test]
+fn hard_end_leaves_an_address_in_running_text_joined() {
+    let mut page = lone_paragraph(&[
+        ("send the signed form to", 100.0, 20.0),
+        ("Acme Supply, 12 Harbour", 104.0, 30.0),
+        ("Road, Westport, before", 101.0, 32.0),
+        ("the end of the month and", 103.0, 25.0),
+        ("keep a copy", 55.0, 20.0),
+    ]);
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false; 5]);
+}
+
+#[test]
+fn hard_end_leaves_lines_broken_at_a_hyphen_joined() {
+    let mut entries = short_entries("");
+    entries[2].0 = "bracket for the hin-".to_string();
+    let mut page = lone_paragraph(&borrowed(&entries));
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false; 8]);
+
+    let mut page = lone_paragraph(&borrowed(&short_entries("")));
+    page[0].lines[2].end = LineEnd::InsideWord;
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false; 8]);
+}
+
+#[test]
+fn hard_end_leaves_lines_that_mix_commas_and_no_mark_joined() {
+    let mut entries = short_entries("");
+    entries[3].0 = "spare lamp glass,".to_string();
+    let mut page = lone_paragraph(&borrowed(&entries));
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false; 8]);
+}
+
+#[test]
+fn hard_end_needs_five_lines_and_two_held_words_for_a_list_without_end_marks() {
+    let mut four = lone_paragraph(&borrowed(&short_entries(""))[..4]);
+    mark_hard_ends(&mut four);
+    assert_eq!(marks(&four), [false; 4]);
+
+    let mut entries = short_entries("");
+    entries[6].2 = 60.0;
+    let mut one_held = lone_paragraph(&borrowed(&entries));
+    mark_hard_ends(&mut one_held);
+    assert_eq!(marks(&one_held), [false; 8]);
+}
+
+#[test]
+fn hard_end_leaves_a_list_of_longer_lines_without_end_marks_joined() {
+    let mut entries = short_entries("");
+    entries[2].1 = 121.0;
+    let mut page = lone_paragraph(&borrowed(&entries));
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false; 8]);
+}
+
+/// Moves the lines from `first` on to a second column that starts at the top of the page.
+fn move_to_second_column(page: &mut [PdfParagraph], first: usize) {
+    for (row, line) in page[0].lines[first..].iter_mut().enumerate() {
+        let segment = &mut line.segments[0];
+        let word = segment.leading_word_advance();
+        segment.x = 300.0;
+        segment.baseline_y = 740.0 - 14.0 * row as f32;
+        // The measured word counts only at the place it was measured at.
+        segment.set_leading_word(word);
+    }
+}
+
+#[test]
+fn hard_end_keeps_entries_apart_when_a_list_goes_on_in_a_second_column() {
+    for mark in ["", ",", ";"] {
+        let mut entries = short_entries(mark);
+        // The widest line of the second column is 80.7, so "rubber" must be short enough for the line above it.
+        entries[6].2 = 15.0;
+        let mut page = lone_paragraph(&borrowed(&entries));
+        move_to_second_column(&mut page, 4);
+        mark_hard_ends(&mut page);
+        assert_eq!(
+            marks(&page),
+            [true, true, true, true, true, true, true, false],
+            "{mark:?}"
+        );
+    }
+}
+
+#[test]
+fn hard_end_counts_a_list_across_two_columns_when_neither_half_is_long_enough() {
+    let mut page = lone_list(&[80.0, 103.0, 70.0, 75.0], ";");
+    for (index, line) in page[0].lines.iter_mut().enumerate() {
+        line.segments[0].baseline_y = 740.0 - 14.0 * index as f32;
+    }
+    move_to_second_column(&mut page, 2);
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [true, true, true, false]);
 }

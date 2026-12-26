@@ -214,6 +214,7 @@ run = [
 description = "Check feature aggregates match `full` and binding features and exclusions match alef.toml rules"
 run = [
   "python3 scripts/ci/check-feature-parity.py crates/xberg/Cargo.toml",
+  "python3 -m unittest scripts/ci/test_check_feature_parity.py",
   "python3 -m unittest scripts/ci/bindings_surface_test.py",
   "python3 scripts/ci/bindings_surface.py alef.toml",
 ]

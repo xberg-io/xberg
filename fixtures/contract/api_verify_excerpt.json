@@ -1,0 +1,27 @@
+{
+	"id": "api_verify_excerpt",
+	"category": "contract",
+	"description": "verify_excerpt finds an excerpt whose spacing differs from the source",
+	"docs": {
+		"topic": "contract",
+		"title": "Check that an excerpt is in its source",
+		"description": "verify_excerpt finds an excerpt whose spacing differs from the source",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"contract",
+		"api",
+		"citation"
+	],
+	"call": "verify_excerpt",
+	"input": {
+		"excerpt": "irregular spacing",
+		"source_text": "Text with  irregular   spacing."
+	},
+	"assertions": [
+		{
+			"type": "equals",
+			"value": true
+		}
+	]
+}

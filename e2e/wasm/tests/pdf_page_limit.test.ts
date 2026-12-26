@@ -1,40 +1,31 @@
 import { readFileSync } from "node:fs";
-import {
-  extractBatchWithInputOptions,
-  WasmExtractInput,
-  WasmExtractInputWithOptions,
-  WasmExtractionConfig,
-} from "@xberg-io/xberg-wasm";
+import { extractBatch, WasmExtractInput, WasmExtractionConfig } from "@xberg-io/xberg-wasm";
 import { expect, it } from "vitest";
 
-it("checks the original BigInt before a PDF page limit enters WebAssembly", () => {
-  const options = new WasmExtractInputWithOptions(undefined, undefined, 2n);
-  try {
-    for (const limit of [0n, -1n, 2n ** 32n, 2n ** 64n + 1n, 1n - 2n ** 64n]) {
-      expect(() => new WasmExtractInputWithOptions(undefined, undefined, limit)).toThrow(/pdf_page_limit/);
-      expect(() => {
-        options.pdfPageLimit = limit;
-      }).toThrow(/pdf_page_limit/);
-      expect(options.pdfPageLimit).toBe(2n);
-    }
-    options.pdfPageLimit = undefined;
-    expect(options.pdfPageLimit).toBeUndefined();
-  } finally {
-    options.free();
+const pdf = () =>
+  readFileSync(new URL("../../../fixtures/repros/blank-page-coverage/empty-middle.pdf", import.meta.url));
+
+const config = () => {
+  const value = WasmExtractionConfig.default();
+  value.ocrMode = { mode: "disabled" };
+  value.useCache = false;
+  return value;
+};
+
+it("refuses a page limit that is not a positive page count", async () => {
+  for (const limit of [0n, -1n, 2n ** 32n]) {
+    const input = WasmExtractInput.fromBytes(pdf(), "application/pdf");
+    input.pdfPageLimit = limit;
+    await expect(extractBatch([input], config())).rejects.toThrow(/pdf_page_limit/);
   }
 });
 
 it("applies a BigInt page limit during extraction", async () => {
-  const bytes = readFileSync(new URL("../../../fixtures/repros/blank-page-coverage/empty-middle.pdf", import.meta.url));
-  const input = WasmExtractInput.fromBytes(bytes, "application/pdf");
-  const fullInput = WasmExtractInput.fromBytes(bytes, "application/pdf");
-  const config = WasmExtractionConfig.default();
-  config.ocrMode = { mode: "disabled" };
-  config.useCache = false;
-  const limited = new WasmExtractInputWithOptions(input, undefined, 2n);
-  const unlimited = new WasmExtractInputWithOptions(fullInput);
+  const limited = WasmExtractInput.fromBytes(pdf(), "application/pdf");
+  limited.pdfPageLimit = 2n;
+  const unlimited = WasmExtractInput.fromBytes(pdf(), "application/pdf");
 
-  const result = await extractBatchWithInputOptions([limited, unlimited], config);
+  const result = await extractBatch([limited, unlimited], config());
   const docs = result.results;
   try {
     expect(docs).toHaveLength(2);

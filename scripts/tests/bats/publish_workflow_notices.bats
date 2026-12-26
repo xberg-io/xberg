@@ -15,7 +15,7 @@ setup() {
 	for platform in linux-x64-musl linux-x64-gnu; do
 		printf '{"files":["binding.node"]}\n' >"crates/xberg-node/npm/$platform/package.json"
 	done
-	for notice in tesseract-5.5.5/LICENSE tesseract-5.5.5/AUTHORS leptonica-1.87.0/leptonica-license.txt; do
+	for notice in tesseract-5.5.6/LICENSE tesseract-5.5.6/AUTHORS leptonica-1.87.0/leptonica-license.txt; do
 		mkdir -p "build-output/licenses/xberg-system-ocr/$(dirname "$notice")"
 		printf OCR >"build-output/licenses/xberg-system-ocr/$notice"
 	done
@@ -525,7 +525,7 @@ def elf(machine):
     struct.pack_into("<Q", header, 32, 64)
     struct.pack_into("<3H", header, 52, 64, 56, 2)
     # The release guard needs a dynamic segment; a lone DT_NULL lists no NEEDED library. ~keep
-    load = struct.pack("<II6Q", 1, 5, 0, 0, 0, 192, 192, 8)
+    load = struct.pack("<II6Q", 1, 5, 0, 0, 0, 192, 192, 16384)
     dynamic = struct.pack("<II6Q", 2, 6, 176, 176, 0, 16, 16, 8)
     return bytes(header) + load + dynamic + bytes(16)
 

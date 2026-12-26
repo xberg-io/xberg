@@ -58,6 +58,7 @@ mod stream_length;
 mod table_mcid_ownership;
 mod tables;
 mod text_assembly;
+mod text_walk;
 mod tracked_spacing;
 mod tracked_spacing_carry;
 mod vertical_cjk_selection;

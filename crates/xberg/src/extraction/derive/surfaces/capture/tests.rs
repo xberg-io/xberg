@@ -268,7 +268,7 @@ fn plain_output_does_not_capture_markdown_surface_context() {
 #[tokio::test]
 async fn pre_rendered_text_cannot_claim_generated_markdown_from_metadata() {
     let mut doc = crate::types::internal::InternalDocument::new("test");
-    doc.pre_rendered_content = Some("<sup>literal</sup>".into());
+    doc.supplied_content = Some("<sup>literal</sup>".into());
     doc.metadata.output_format = Some("markdown".into());
     let mut result = crate::extraction::derive::derive_with_surfaces(doc, false, OutputFormat::Markdown, true);
     assert!(result.context.is_none());
@@ -328,7 +328,7 @@ async fn metadata_and_container_only_placeholders_preserve_the_no_body_literal_p
     let mut results = Vec::new();
     for mut doc in [empty, metadata, containers] {
         assert_eq!(crate::rendering::render_plain(&doc), "");
-        doc.pre_rendered_content = Some("<sup>literal</sup>".into());
+        doc.supplied_content = Some("<sup>literal</sup>".into());
         doc.metadata.output_format = Some("markdown".into());
         let result = crate::extraction::derive::derive_with_surfaces(doc, false, OutputFormat::Markdown, true);
         assert_eq!(result.content, "<sup>literal</sup>");

@@ -5,7 +5,9 @@
 //! A child module's `impl` is the same inherent impl and sees the parent's private
 //! items unchanged. ~keep
 
+use super::operators::{Walked, walk_operator};
 use super::*;
+use crate::content::walk::ContentWalk;
 
 impl<'doc> TextExtractor<'doc> {
     /// Extract text from a content stream.
@@ -282,11 +284,11 @@ impl<'doc> TextExtractor<'doc> {
         !self.excluded_inks.is_empty() || !self.excluded_layers.is_empty()
     }
 
-    /// Feed a content stream's operators to `execute_operator`.
+    /// Feed a content stream's operators through one content walk.
     ///
     /// The single parser dispatch for every extraction mode (chars, spans,
     /// Form XObject recursion). The modes must differ only in how
-    /// `execute_operator` handles the show-text operators, never in which
+    /// `read_operator` handles the show-text operators, never in which
     /// operators reach it: char and span mode once used different parsers
     /// (`parse_content_stream_text_only` vs `parse_and_execute_text_only`),
     /// which reconstruct the graphics state around a text region by different
@@ -307,10 +309,11 @@ impl<'doc> TextExtractor<'doc> {
                 })
             };
             let max_operators = self.max_operators();
+            let mut walk = ContentWalk::new(Walked(self));
             parse_and_execute_text_only_with_fonts(content_stream, max_operators, &mut gs_selects_font, |op| {
                 executed += 1;
                 check_interrupt_at(interrupt, executed)?;
-                self.execute_operator(op)
+                walk_operator(&mut walk, op, None)
             })
         } else {
             // Ink filtering needs the color operators (cs, rg, g, k) and layer
@@ -318,10 +321,11 @@ impl<'doc> TextExtractor<'doc> {
             // either — its >256KB prescan route parses only text regions — so
             // use the full parser. ~keep
             let operators = parse_operators(content_stream, self.max_operators(), interrupt)?;
+            let mut walk = ContentWalk::new(Walked(self));
             for op in operators {
                 executed += 1;
                 check_interrupt_at(interrupt, executed)?;
-                self.execute_operator(op)?;
+                walk_operator(&mut walk, op, None)?;
             }
             Ok(())
         }

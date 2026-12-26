@@ -310,6 +310,8 @@ impl PendingInlineImages {
                 alt: image.alt.clone(),
                 url: url.clone(),
                 picture: image.picture.map(|(_, index)| index),
+                title: None,
+                link: None,
             });
         }
         if images.is_empty() {

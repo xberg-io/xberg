@@ -38,6 +38,7 @@ impl PageRenderer {
             type3_glyphs_left: MAX_TYPE3_GLYPHS_PER_PAGE,
             type3_limit_reported: false,
             form_depth: 0,
+            saved_clips: SavedClipBudget::new(crate::limits::DEFAULT_MAX_BYTES),
             form_entry: None,
             #[cfg(test)]
             type3_clip_shares: Vec::new(),

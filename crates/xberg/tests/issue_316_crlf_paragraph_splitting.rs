@@ -13,7 +13,7 @@
 //!   out of an HTTP JSON body and third-party plugin backends return arbitrary strings.
 //! * `extractors/djot_format/conversion.rs` — a public API over `ExtractedDocument`,
 //!   whose `content` carries no LF-only guarantee (`render_plain` copies element text
-//!   verbatim and the `pre_rendered_content` path bypasses rendering entirely).
+//!   verbatim and a plugin result's content bypasses rendering entirely).
 //!
 //! Each test asserts the exact paragraph count *and* the exact paragraph contents,
 //! so a regression that merely produces "more than one" paragraph still fails.
@@ -132,8 +132,8 @@ One.\nStill one.\n\nTwo.\n\nThree.";
 
 /// `extraction_result_to_djot` is a public API taking a caller-supplied
 /// `ExtractedDocument`. Nothing in the pipeline guarantees `content` is LF-only:
-/// `render_plain` copies each element's text verbatim, and extractors that set
-/// `pre_rendered_content` bypass rendering altogether.
+/// `render_plain` copies each element's text verbatim, and the content of a plugin result
+/// bypasses rendering altogether.
 mod djot_conversion {
     use xberg::extractors::djot_format::extraction_result_to_djot;
     use xberg::types::ExtractedDocument;

@@ -28,6 +28,7 @@ pub mod qr;
 pub mod ranking;
 pub mod redaction;
 pub mod region;
+pub mod render_settings;
 pub mod revisions;
 pub(crate) mod serde_helpers;
 #[cfg(feature = "chunking")]

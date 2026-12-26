@@ -98,17 +98,13 @@ async fn literal_caret_heading_cannot_borrow_the_superscript_proof() {
     let baseline = public_extract(input, "text/html", false).await;
     assert_eq!(headings(&baseline)[0].text, "Jane ^Doe^");
 
-    let error = extract(
-        ExtractInput::from_bytes(input.to_vec(), "text/html", None),
-        &config(true),
-    )
-    .await
-    .expect_err("unproved styled header must fail closed");
-    assert!(
-        error
-            .to_string()
-            .contains("Cannot prove complete generated Markdown redaction coverage")
-    );
+    // The carets are written escaped, so the heading reads as they stand and not as a
+    // superscript: it does not spell the term, in Markdown as in plain text.
+    let result = public_extract(input, "text/html", true).await;
+    assert_eq!(result.content.trim_end(), r"## Jane \^Doe\^");
+    assert_eq!(headings(&result)[0].text, "Jane ^Doe^");
+    let report = result.redaction_report.as_ref().expect("redaction ran");
+    assert_eq!(report.total_redacted, 0);
 }
 
 fn assert_plain_fallback(doc: &ExtractedDocument) {

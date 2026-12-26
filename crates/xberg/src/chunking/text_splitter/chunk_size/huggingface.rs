@@ -46,7 +46,7 @@ mod tests {
     use super::*;
 
     fn tokenizer(repo: &str, revision: &str) -> Tokenizer {
-        let path = crate::model_download::hf_resolve_file(repo, "tokenizer.json", Some(revision), None, None)
+        let path = crate::models::download::hf_resolve_file(repo, "tokenizer.json", Some(revision), None, None)
             .unwrap_or_else(|error| panic!("Could not resolve tokenizer '{repo}@{revision}': {error}"));
         Tokenizer::from_file(&path)
             .unwrap_or_else(|error| panic!("Could not load tokenizer '{}': {error}", path.display()))

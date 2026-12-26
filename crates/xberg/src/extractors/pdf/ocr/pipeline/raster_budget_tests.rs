@@ -172,6 +172,7 @@ async fn read_mixed(
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -181,7 +182,7 @@ async fn read_mixed(
         &bytes::Bytes::copy_from_slice(pdf),
         config,
         AllPagesFailedPolicy::PreserveNative,
-        MixedLayoutInputs::Prepared(Some(prepared)),
+        MixedLayoutInputs::Prepared(Some(prepared), None),
     )
     .await
     .unwrap()

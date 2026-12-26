@@ -264,7 +264,7 @@ const _: Option<Arc<Mask>> = None;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smallvec::{SmallVec, smallvec};
+    use smallvec::SmallVec;
 
     use super::super::intent::{PaintKind, PaintSide};
     use super::super::resolved::{
@@ -296,7 +296,7 @@ mod tests {
             overprint: OverprintPlan {
                 enabled: false,
                 mode: 0,
-                participating: smallvec![
+                participating: SmallVec::from([
                     ParticipatingChannel {
                         ink: InkName::new("Cyan"),
                         value: c,
@@ -313,7 +313,7 @@ mod tests {
                         ink: InkName::new("Black"),
                         value: k,
                     },
-                ],
+                ]),
                 selector: InkSelector::Listed,
                 all_tint: 0.0,
                 spot_source: None,
@@ -410,16 +410,16 @@ mod tests {
             },
             side: PaintSide::Fill,
             color: ResolvedColor::PerChannel {
-                channels: Box::new(smallvec![
+                channels: Box::new(SmallVec::from([
                     (InkName::new("PANTONE 185 C"), 0.75),
                     (InkName::new("Dieline"), 0.1),
-                ]),
+                ])),
                 a: 1.0,
             },
             overprint: OverprintPlan {
                 enabled: false,
                 mode: 0,
-                participating: smallvec![
+                participating: SmallVec::from([
                     ParticipatingChannel {
                         ink: InkName::new("PANTONE 185 C"),
                         value: 0.75,
@@ -428,7 +428,7 @@ mod tests {
                         ink: InkName::new("Dieline"),
                         value: 0.1,
                     },
-                ],
+                ]),
                 selector: InkSelector::Listed,
                 all_tint: 0.0,
                 spot_source: None,
@@ -547,10 +547,10 @@ mod tests {
             overprint: OverprintPlan {
                 enabled: false,
                 mode: 0,
-                participating: smallvec![ParticipatingChannel {
+                participating: SmallVec::from([ParticipatingChannel {
                     ink: InkName::new("Cyan"),
                     value: 1.0,
-                }],
+                }]),
                 selector: InkSelector::Listed,
                 all_tint: 0.0,
                 spot_source: None,

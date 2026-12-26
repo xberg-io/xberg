@@ -27,7 +27,7 @@ dir="\$(cd "\$(dirname "\$0")" && pwd -P)"
 mode="$mode"
 if [ -e "\$dir/libonnxruntime.so" ] || [ "\$mode" = ignores-library ]; then
 	if [ "\$mode" = broken ]; then echo "session failed" >&2; exit 3; fi
-	echo "DEBUG xberg::ort_discovery: Loaded ONNX Runtime path=\$dir/libonnxruntime.so" >&2
+	echo "DEBUG xberg::inference::discovery: Loaded ONNX Runtime path=\$dir/libonnxruntime.so" >&2
 	echo '{"embeddings": [[0.1, 0.2]], "model": "fast", "dimensions": 2, "count": 1}'
 	exit 0
 fi

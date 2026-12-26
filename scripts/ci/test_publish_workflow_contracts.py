@@ -2780,10 +2780,10 @@ def test_tract_parity_step_requires_the_saved_graph_bit_identity_test_by_name() 
     workflow = (WORKFLOW.parent / "ci-rust.yaml").read_text()
     step = workflow.split("- name: Run tract/ORT parity tests", 1)[1].split("\n      - ", 1)[0]
     test = "saved_layout_graphs_reproduce_online_outputs_bit_for_bit"
-    source = Path(__file__).parents[2] / "crates/xberg/src/inference/ort_optimized/tests.rs"
+    source = Path(__file__).parents[2] / "crates/xberg/src/inference/ort/optimized/tests.rs"
     assert f"fn {test}()" in source.read_text(), "the required test must exist under this name"
-    assert "inference::ort_optimized" in step, "the step must select the saved-graph tests"
-    required = f"grep -qxF 'test inference::ort_optimized::tests::{test} ... ok'"
+    assert "inference::ort::optimized" in step, "the step must select the saved-graph tests"
+    required = f"grep -qxF 'test inference::ort::optimized::tests::{test} ... ok'"
     assert required in step, "a passing count alone cannot show the bit-identity test ran"
 
 

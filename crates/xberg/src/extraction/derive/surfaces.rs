@@ -56,22 +56,6 @@ pub(crate) trait DerivationObserver {
 
 impl DerivationObserver for () {}
 
-#[cfg(feature = "redaction")]
-pub(crate) fn has_structured_html_djot_prerender(doc: &crate::types::internal::InternalDocument) -> bool {
-    use crate::types::internal::ElementKind;
-
-    // The built-in HTML converter wraps its opaque Djot in a single verbatim paragraph
-    // when it cannot map a real body. Keep that output unverified. ~keep
-    doc.metadata.output_format.as_deref() == Some("djot")
-        && doc.pre_rendered_content.as_deref().is_some_and(|raw| {
-            crate::rendering::has_djot_plain_body(doc)
-                && !matches!(
-                    doc.elements.as_slice(),
-                    [element] if element.kind == ElementKind::Paragraph && element.text == raw
-                )
-        })
-}
-
 pub(super) fn derive_markdown(
     doc: &crate::types::internal::InternalDocument,
     observer: &mut impl DerivationObserver,
@@ -103,8 +87,8 @@ pub(super) fn derive_djot(
     plain_from_ir: bool,
     page_of_element: Option<&[Option<u32>]>,
 ) -> (Option<String>, Option<crate::rendering::PageSegments>) {
-    if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("djot") {
-        let Some(rendered) = doc.pre_rendered_content.take() else {
+    if doc.supplied_content.is_some() && doc.metadata.output_format.as_deref() == Some("djot") {
+        let Some(rendered) = doc.supplied_content.take() else {
             return (None, None);
         };
         observer.formatted_markup(VerifiedMarkup::Djot, &rendered, false);
@@ -213,6 +197,15 @@ pub(crate) trait RedactionSurfaces: Send + Sync {
     }
     fn formatted_plain_annotation_separator(&self) -> Option<usize> {
         None
+    }
+    /// The subscript, superscript and underline marks of the caller's own that the Markdown writer
+    /// puts around text, which a reading of the Markdown does not know.
+    fn formatted_symbols(&self) -> &[String] {
+        &[]
+    }
+    /// The inline tags of the source that the Markdown writer writes as they stand, sorted.
+    fn formatted_kept_tags(&self) -> &[String] {
+        &[]
     }
     fn formatted_literal_backup(&self) -> Option<&str> {
         None

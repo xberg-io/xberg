@@ -4,7 +4,7 @@ requires = ["hatchling"]
 
 [project]
 name = "xberg-cli"
-version = "2.0.0"
+version = "2.0.0rc1"
 description = "CLI proxy for xberg — runs the native xberg binary, bundled or downloaded from its GitHub release."
 readme = "README.md"
 license = { text = "MIT" }

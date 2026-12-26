@@ -188,8 +188,8 @@ where
                 source: None,
             })?,
         error = wait_for_control(&options, started) => return Err(error),
-        () = tokio::time::sleep(crate::model_cache::MODEL_WAIT_TIMEOUT) => {
-            return Err(crate::model_cache::wait_timeout_error(crate::model_cache::MODEL_WAIT_TIMEOUT));
+        () = tokio::time::sleep(crate::models::cache::MODEL_WAIT_TIMEOUT) => {
+            return Err(crate::models::cache::wait_timeout_error(crate::models::cache::MODEL_WAIT_TIMEOUT));
         },
     };
     check_control(&options, started)?;

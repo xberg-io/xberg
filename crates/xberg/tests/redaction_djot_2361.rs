@@ -395,7 +395,7 @@ async fn should_reject_an_opaque_djot_prerender_from_a_public_document() {
         0,
     ));
     doc.metadata.output_format = Some("djot".into());
-    doc.pre_rendered_content = Some("Jane *Doe* end\n".into());
+    doc.supplied_content = Some("Jane *Doe* end\n".into());
 
     let baseline = run_pipeline(doc.clone(), &config(OutputFormat::Djot, false, false))
         .await

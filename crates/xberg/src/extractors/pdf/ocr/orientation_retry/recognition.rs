@@ -123,7 +123,7 @@ fn plain_internal_document(document: &InternalDocument, tables_allowed: bool) ->
         && document.children.as_ref().is_none_or(Vec::is_empty)
         && document.annotations.as_ref().is_none_or(Vec::is_empty)
         && document.revisions.as_ref().is_none_or(Vec::is_empty)
-        && document.pre_rendered_content.is_none()
+        && document.supplied_content.is_none()
         && document.elements.iter().all(plain_internal_element)
 }
 

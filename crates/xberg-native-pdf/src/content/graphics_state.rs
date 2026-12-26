@@ -322,10 +322,10 @@ pub struct GraphicsState {
     /// Empty means "no explicit fill colour set yet" (the implicit PDF
     /// default is DeviceGray black, which the dispatcher records by setting
     /// `fill_color_rgb = (0,0,0)`).
-    pub fill_color_components: smallvec::SmallVec<[f32; 8]>,
+    pub fill_color_components: smallvec::SmallVec<f32, 8>,
     /// Raw stroke-colour components from the most recent `SC`/`SCN`/`G`/`RG`/`K`
     /// operator. See [`Self::fill_color_components`] for rationale.
-    pub stroke_color_components: smallvec::SmallVec<[f32; 8]>,
+    pub stroke_color_components: smallvec::SmallVec<f32, 8>,
 
     /// Line width
     pub line_width: f32,

@@ -32,7 +32,7 @@
 //! promise. Types owned by other crates are not covered, whether re-exported here or carried in an
 //! error variant.
 //!
-//! - `models`: every public item
+//! - `models`: `manifest`, `warm`, `WarmTarget`, `ModelFamily` and `ModelManifestEntry`
 //! - `structured`: every public item (rasterize, chunk, schema, finalize, citations, prompts)
 //! - `cache`: `cache_version_tag`
 //! - `configure_runtime`
@@ -70,7 +70,7 @@
 //! - `service::cache_admin`: `warm`, `WarmOptions`, `WarmReport`, `WarmedModel`, `WarmStatus`,
 //!   `WarmError`, `PaddleOcrDir`, `FormulaWarm`, `LayoutWarm`, `LayoutSet`, `WHISPER_MODELS`
 //! - `service::remote`: `is_remote_uri`
-//! - `ort_discovery`: `parse_execution_provider_override`
+//! - `inference::discovery`: `parse_execution_provider_override`
 //! - `plugins`: `PluginSet`
 //! - `plugins::registry`: `get_ocr_backend_registry`, `OcrBackendRegistry`
 //! - `llm`: `structured::complete_with_json_schema`, `vlm_ocr::VlmOcrBackend`
@@ -148,15 +148,6 @@ pub mod error;
 pub mod extraction;
 pub mod extractors;
 mod fork_safety;
-#[cfg(any(
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
-    all(
-        feature = "layout-detection",
-        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
-    )
-))]
-pub mod model_cache;
 pub mod plugins;
 pub mod rendering;
 mod retrieval;
@@ -226,38 +217,6 @@ pub mod embeddings;
 #[cfg(any(feature = "reranker-presets", feature = "reranker"))]
 pub mod reranking;
 
-/// Shared ONNX Runtime model-loading helpers (download, tokenizer, session).
-#[cfg(feature = "onnx-runtime")]
-pub(crate) mod onnx;
-
-/// Shared session pools and ORT initializer sharing, for every pooled ORT engine.
-#[cfg(any(feature = "onnx-runtime", feature = "transcription"))]
-#[cfg_attr(
-    not(any(onnx_retrieval, feature = "transcription")),
-    allow(dead_code, reason = "other ORT engines use only a part of it")
-)]
-pub(crate) mod ort_pool;
-
-#[cfg(all(
-    ort_session_providers,
-    any(
-        feature = "layout-detection",
-        feature = "transcription",
-        all(inference_ort, any(layout_detection, auto_rotate))
-    )
-))]
-pub(crate) mod ort_session;
-
-// ~keep Feature-independent: the options are a plain DTO with no ORT dependency, and a
-// binding gate on a cfg its own crate cannot observe (the `paddle_ocr` build-script cfg)
-// would drop the type from builds that still need it. A build with no ORT-backed feature
-// exposes them without having a session to apply them to.
-mod ort_options;
-
-pub use ort_options::{
-    OrtSessionOptions, ort_session_options, ort_sessions_per_model, set_ort_session_options, set_ort_sessions_per_model,
-};
-
 /// Sparse (SPLADE) learned embeddings for hybrid dense+sparse retrieval.
 #[cfg(any(feature = "sparse-embedding-presets", feature = "sparse-embeddings"))]
 pub mod sparse_embeddings;
@@ -265,24 +224,6 @@ pub mod sparse_embeddings;
 /// ColBERT late-interaction (multi-vector) embeddings for MaxSim retrieval.
 #[cfg(any(feature = "late-interaction-presets", feature = "late-interaction"))]
 pub mod late_interaction;
-
-/// Process-wide caches of loaded model engines.
-#[cfg(any(
-    feature = "embeddings",
-    feature = "static-embeddings",
-    feature = "reranker",
-    feature = "sparse-embeddings",
-    feature = "late-interaction",
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    feature = "candle-glm-ocr",
-    feature = "candle-deepseek-ocr",
-    feature = "chunking-tokenizers",
-    feature = "transcription",
-    feature = "ner-onnx",
-    feature = "ner-candle-backend"
-))]
-mod engine_cache;
 
 /// The time limit of a retrieval call.
 #[cfg(any(
@@ -354,32 +295,13 @@ pub(crate) mod ocr_language;
 
 pub mod doctor;
 
-#[cfg(any(
-    paddle_ocr,
-    feature = "sceptre-ocr-ort",
-    feature = "embeddings",
-    feature = "reranker",
-    feature = "onnx-runtime",
-    feature = "layout-detection",
-    feature = "auto-rotate",
-    feature = "transcription",
-    feature = "ner-onnx"
-))]
-pub mod ort_discovery;
+/// ONNX Runtime and tract inference: engine discovery, session options, shared pools and the
+/// engine-neutral seam.
+pub mod inference;
 
-#[cfg(all(not(target_arch = "wasm32"), any(test, model_download)))]
-pub(crate) mod model_download;
-
-#[cfg(all(unix, not(target_arch = "wasm32"), any(test, model_download)))]
-pub mod model_store;
-
-/// Engine-neutral inference seam (issue #1275): backend/session traits over ONNX
-/// Runtime on native builds and the pure-Rust `tract` engine on no-ORT targets
-/// (Android x86_64; WASM once embedded-weight loading lands). `auto_rotate` covers
-/// both the ORT `auto-rotate` and the tract `auto-rotate-tract` variants; `layout_detection`
-/// covers both the ORT `layout-detection` and the tract `layout-tract` variants.
-#[cfg(any(layout_detection, auto_rotate))]
-pub(crate) mod inference;
+pub use inference::options::{
+    OrtSessionOptions, ort_session_options, ort_sessions_per_model, set_ort_session_options, set_ort_sessions_per_model,
+};
 
 pub mod paddle_ocr;
 
