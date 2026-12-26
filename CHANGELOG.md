@@ -553,6 +553,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### OCR and layout
 
+- **ocr:** the bundled Tesseract is 5.5.6, up from 5.5.5: upstream's fixes for crashes, memory errors and unbounded run times on crafted images and models, faster LSTM kernels on ARM64 and x86_64, and changes to layout analysis that can alter the text read from some pages. Source builds revert two of those layout changes (upstream `846d5542` and `e0734441`), which misread a shaded table, dropped a Japanese page and split dot-leader tables, and add the unmerged upstream fix tesseract-ocr/tesseract#4829 for lines of normal text lost on pages with very large letters; Homebrew and distribution packages of Tesseract are not patched. Native builds now compile Tesseract with C++ exceptions and report a throw during initialisation, image setup, recognition or a result read as an OCR error; WebAssembly stays without exceptions and traps (#5102).
 - **ocr:** hOCR parsing reads each word in linear time and keeps at most 1,000,000 words per hOCR document.
 - **ocr:** Captured page rasters (`ImageKind::PageRaster`) are encoded at the default PNG compression with adaptive filtering again, in parallel, via the new `OcrRaster::encoded_png_for_output`/`encoded_png_for_output_async`; the fast, unfiltered PNG stays a transient form for backends (#3815). The selected-page route keeps its original turn charge, and a raw RGB page is admitted against `maximum_pixels` and `security_limits` before its working copy is made. Migration: none.
 - **ocr:** PaddleOCR's `det_limit_side_len` now defaults to `4096` (builder values are clamped to `64..=4096` as a memory bound), so a page up to 4096 px on its long side is detected at native resolution instead of being shrunk to 1024 px (#4259).
@@ -1051,6 +1052,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### OCR and layout
 
+- **ocr:** on a scan that lies on its side, a word that stands upright inside or at the edge of a table is kept: it prints directly after the table (#5162).
 - **ocr:** a scanned page with two tables that lies on its side no longer loses its tables to the noise of a second read (#5114). The unbinarized second read adds words to the page, and no turned read could account for them. The check of the turned read now compares it with the page as the first read left it. When the turned read is accepted, a word that it has not read at its place, such as a number that stands upright beside the turned cells, is printed on a line of its own. A page whose turned read is refused keeps the words of its second read (#4679).
 - **ocr:** in Markdown output, a narrow right-hand column of a very tall scan is recovered again. The noise of the second read counted as text and blocked it.
 - **ocr:** the second read of an image with little text keeps the image settings the caller chose, such as `invert_colors` and `skip_upscale`, and a `target_dpi` up to the default. It replaced them all with the defaults.
