@@ -22,7 +22,9 @@ impl PdfDocument {
     /// declared table or sheet. The columns come from the document's own read of that row's
     /// page, so they do not depend on which caller asks first.
     pub(super) fn place_by_position(&self, table: &mut Table, longest: &LongestRow) {
-        if longest.cells <= table.col_count {
+        // A spanned table already has its columns from the tags, and its cells are not one per
+        // column. ~keep
+        if table.has_spans() || longest.cells <= table.col_count {
             return;
         }
         let columns = longest.columns.get_or_init(|| {

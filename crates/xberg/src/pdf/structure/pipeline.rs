@@ -33,7 +33,7 @@ use super::constants::{
     FULL_LINE_FRACTION, MAX_HEADING_WORD_COUNT, MIN_BLOCKS_FOR_FONT_HEADING, MIN_HEADING_FONT_GAP,
     MIN_HEADING_FONT_RATIO,
 };
-use super::lines::{crosses_visual_line_break, is_cjk_char, segments_need_space};
+use super::lines::{crosses_visual_line_break, is_cjk_char, is_kerned_pair, segments_need_space};
 use super::paragraphs::{
     accent_letter_over_formula_start, merge_continuation_paragraphs, merge_continuation_paragraphs_keeping_apart,
     source_bullet_glyphs, split_embedded_list_items_with_sources,
@@ -1743,6 +1743,14 @@ fn detached_list_marker(paragraph: &PdfParagraph) -> Option<SegmentData> {
     geometry_is_usable.then(|| segment.clone())
 }
 
+pub(super) fn paragraph_has_letters(paragraph: &PdfParagraph) -> bool {
+    paragraph
+        .lines
+        .iter()
+        .flat_map(|line| line.segments.iter())
+        .any(|segment| segment.text.chars().any(char::is_alphabetic))
+}
+
 /// Whether `paragraph` is the body line the detached `marker` belongs to.
 ///
 /// Also reused by the OCR layout route's own reattachment pass
@@ -1790,6 +1798,10 @@ pub(super) fn accepts_detached_list_marker(
         .flat_map(|segment| segment.text.split_whitespace())
         .count();
     if body_words < DETACHED_MARKER_MIN_BODY_WORDS {
+        return false;
+    }
+    // OCR reads the table number `54.529` as `54.` and `529`. As a list item it would take another number. ~keep
+    if matches!(frame, DetachedMarkerFrame::OcrOnPage(_)) && !paragraph_has_letters(paragraph) {
         return false;
     }
 
@@ -3254,6 +3266,7 @@ fn blocks_to_paragraphs_with_column_breaks(
             };
             let font_change = (line.font_size - reference_size).abs() > 1.5
                 && !is_row_script
+                && !returns_to_line_after_marks(&current_lines, line)
                 && !is_inline_style_transition(
                     current_is_single_visual_line,
                     prev,
@@ -3610,6 +3623,28 @@ fn is_inline_style_transition(
     next_start >= previous_start
         && advance_gap >= -(font_size * INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR)
         && advance_gap <= font_size * max_forward_gap_font_factor
+}
+
+/// Whether `next` carries on the line of a run that only smaller marks separate it from. A stacked
+/// exponent can end on a mark raised past the reach of any single run, and the text after it is
+/// still on its own line.
+fn returns_to_line_after_marks(current_lines: &[&SegmentData], next: &SegmentData) -> bool {
+    let marks = current_lines
+        .iter()
+        .rev()
+        .take(SCRIPT_RUN_BASE_LOOKBACK)
+        .position(|run| next.font_size - run.font_size <= 1.5);
+    let Some(marks @ 1..) = marks else {
+        return false;
+    };
+    let base = current_lines[current_lines.len() - 1 - marks];
+    let gap = next.upright_advance_extent().0 - base.upright_advance_extent().1;
+    base.has_same_frame(next)
+        && base.assigned_role == next.assigned_role
+        && (base.font_size - next.font_size).abs() <= 1.5
+        && (next.upright_baseline() - base.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
+        && gap >= 0.0
+        && gap <= next.font_size * INLINE_FONT_SIZE_MAX_FORWARD_GAP_FONT_FACTOR
 }
 
 /// Whether `next` starts where `previous` ends on its baseline, continuing the word `previous`
@@ -7719,29 +7754,14 @@ pub(super) fn running_margin_key(
     if text.is_empty() || has_deferred_layout_class(paragraph, hints) {
         return None;
     }
-    Some((running_margin_key_text(&text), header))
-}
-
-/// Comparison key for a margin line, blind to the folio.
-///
-/// A running header or footer repeats its words on every page and changes only the
-/// page number it carries, so `ACME REPORT - PAGE 3` and `ACME REPORT - PAGE 4` are one
-/// running line. Two running lines that differ in their words still differ in the key.
-fn running_margin_key_text(text: &str) -> String {
-    let mut key = String::with_capacity(text.len());
-    let mut in_digits = false;
-    for ch in text.chars() {
-        if ch.is_ascii_digit() {
-            if !in_digits {
-                key.push('#');
-                in_digits = true;
-            }
-        } else {
-            in_digits = false;
-            key.push(ch);
-        }
-    }
-    key
+    // A section label is its number, and `is_section_title_of_page` decides which labels are
+    // running lines, so every number in it is masked. ~keep
+    let key = if is_letterless_section_label(&text) {
+        super::margin_figures::mask_all_numbers(&text)
+    } else {
+        super::margin_figures::margin_line(&text, false).key
+    };
+    Some((key, header))
 }
 
 fn has_deferred_layout_class(paragraph: &PdfParagraph, hints: Option<&[LayoutHint]>) -> bool {
@@ -7931,6 +7951,44 @@ fn running_page_carrier_keys(
     carriers
 }
 
+/// Adds the figures each margin line of a page hides from its key, under that key.
+fn record_running_margin_figures(
+    page_index: usize,
+    page: &[PdfParagraph],
+    frame: PageBandFrame,
+    hints: Option<&[LayoutHint]>,
+    figures: &mut RunningMarginFigures,
+) {
+    let mut record = |paragraph: &PdfParagraph| {
+        if let Some(key) = running_margin_key(paragraph, frame, hints) {
+            let text = paragraph_text_whitespace_collapsed(paragraph);
+            if is_letterless_section_label(&text) {
+                return;
+            }
+            let hidden = super::margin_figures::margin_line(&text, false).figures;
+            if !hidden.is_empty() {
+                figures
+                    .entry(key)
+                    .or_default()
+                    .entry(page_index)
+                    .or_default()
+                    .extend(hidden);
+            }
+        }
+    };
+    for paragraph in page {
+        if paragraph.lines.len() <= 1 {
+            record(paragraph);
+        } else if reaches_margin_band(paragraph, frame) {
+            for line in [paragraph.lines.first(), paragraph.lines.last()].into_iter().flatten() {
+                record(&edge_line_paragraph(paragraph, line));
+            }
+        }
+    }
+}
+
+type RunningMarginFigures = ahash::AHashMap<(String, bool), std::collections::BTreeMap<usize, Vec<u128>>>;
+
 /// A letterless section label (`§ 2.1`) with a heading level in the top margin band.
 fn is_head_section_label(paragraph: &PdfParagraph, frame: PageBandFrame) -> bool {
     paragraph.heading_level.is_some()
@@ -8010,6 +8068,7 @@ fn classify_running_margin_regions(
     let mut text_page_occurrences = ahash::AHashMap::<(String, bool), usize>::new();
     let mut body_pages = 0usize;
     let mut text_pages = 0usize;
+    let mut figures = RunningMarginFigures::new();
     for (page_index, page) in pages.iter().enumerate() {
         let frame = frames
             .get(page_index)
@@ -8020,6 +8079,7 @@ fn classify_running_margin_regions(
         // count toward the share of text pages on every page with text. A sparse page that holds
         // text without the line lowers that share and can stop the classification.
         let (keys, has_body_text) = running_page_keys(page, frame, hints);
+        record_running_margin_figures(page_index, page, frame, hints, &mut figures);
         if page.iter().any(|paragraph| paragraph_alphanum_len(paragraph) > 0) {
             text_pages += 1;
             for key in running_page_carrier_keys(page, frame, hints, &keys) {
@@ -8056,6 +8116,9 @@ fn classify_running_margin_regions(
             .filter_map(|(index, paragraph)| {
                 let key = running_margin_key(paragraph, frame, hints)?;
                 let on_every_page = occurrences.get(&key).copied() == Some(body_pages)
+                    && figures
+                        .get(&key)
+                        .is_none_or(super::margin_figures::figures_follow_pages)
                     && text_page_occurrences.get(&key).copied().unwrap_or(0) * RUNNING_MARGIN_SHARE_DENOMINATOR
                         >= text_pages * RUNNING_MARGIN_SHARE_NUMERATOR;
                 let is_title = on_every_page
@@ -8485,6 +8548,45 @@ pub(crate) fn should_preserve_lexical_hyphen(
     matches_static_compound || hyphen_witnesses.contains(&(left.to_ascii_lowercase(), right.to_ascii_lowercase()))
 }
 
+/// Widest space, in ems, between two runs of one column. Two columns that share a line stand
+/// farther apart.
+const MAX_RUN_GAP_IN_COLUMN_EM: f32 = 0.75;
+
+/// Smallest distance between two lines of one column, in line heights.
+const MIN_LINE_STEP_IN_HEIGHTS: f32 = 0.8;
+
+/// Whether the word that ends `previous` cannot go on at the start of `next`, because `next` lies in another
+/// column, wholly beside `previous`.
+///
+/// To the right, `next` holds the rest of the word only at the head of its column, above `previous`. To the
+/// left, `previous` can be the tail of its line, after a run of another style, and `next` the first run of
+/// the line below, which ends before that tail starts. Less than a line lower, it is in another column. ~keep
+pub(super) fn line_end_is_in_another_column(previous: &PdfLine, next: &PdfLine) -> bool {
+    fn runs(line: &PdfLine) -> Vec<&SegmentData> {
+        line.segments
+            .iter()
+            .filter(|segment| !segment.text.trim().is_empty() && segment.is_unrotated() && segment.width > 0.0)
+            .collect()
+    }
+    let (previous, next) = (runs(previous), runs(next));
+    let (Some(last), Some(first)) = (previous.first(), next.first()) else {
+        return false;
+    };
+    let line_height = previous.iter().map(|segment| segment.font_size).fold(0.0, f32::max);
+    let drop = last.upright_baseline() - first.upright_baseline();
+    let extent = |runs: &[&SegmentData]| {
+        runs.iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), run| {
+                (left.min(run.x), right.max(run.x + run.width))
+            })
+    };
+    let (previous, next) = (extent(&previous), extent(&next));
+    if next.0 - previous.1 > MAX_RUN_GAP_IN_COLUMN_EM * first.font_size {
+        return drop >= -line_height;
+    }
+    next.1 <= previous.0 && drop < MIN_LINE_STEP_IN_HEIGHTS * line_height
+}
+
 /// Rejoin words that a hyphen split across a visual line boundary inside a paragraph.
 ///
 /// `full_line_threshold` is the positional gate of the heuristic path: a line whose
@@ -8503,6 +8605,7 @@ fn dehyphenate_line_breaks(
         };
         if full_line_threshold.is_some_and(|threshold| trailing.x + trailing.width < threshold)
             || !crosses_visual_line_break(trailing, leading)
+            || line_end_is_in_another_column(&para.lines[i], &para.lines[i + 1])
         {
             continue;
         }

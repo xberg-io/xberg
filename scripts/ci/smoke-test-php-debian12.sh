@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Loads the archived Linux PHP extension on Debian 12 and runs a real extraction.
 set -euo pipefail
 
 artifact="${1:?usage: smoke-test-php-debian12.sh <php-archive.tgz> <php-version>}"
@@ -10,8 +11,20 @@ php_version="${2:?usage: smoke-test-php-debian12.sh <php-archive.tgz> <php-versi
 }
 artifact="$(cd "$(dirname "$artifact")" && pwd)/$(basename "$artifact")"
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+probe="$script_dir/smoke_test_php_extension.php"
+fixture="$script_dir/fixtures/musl-python-smoke.pdf"
+for required in "$probe" "$fixture"; do
+  [ -f "$required" ] || {
+    echo "smoke-test-php-debian12: required file missing: $required" >&2
+    exit 1
+  }
+done
+
 docker run --rm --cap-add SYS_PTRACE \
   --volume "$artifact:/tmp/xberg.tgz:ro" \
+  --volume "$probe:/tmp/smoke.php:ro" \
+  --volume "$fixture:/tmp/fixture.pdf:ro" \
   "php:${php_version}-cli-bookworm" \
   sh -euc '
     mkdir /tmp/xberg-extension
@@ -46,4 +59,5 @@ docker run --rm --cap-add SYS_PTRACE \
         --args php -n -d "extension=$extension" --ri xberg >&2 || true
       exit "$status"
     }
+    php -n -d "extension=$extension" /tmp/smoke.php /tmp/fixture.pdf "XBERG MUSL SMOKE 490"
   '

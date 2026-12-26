@@ -474,7 +474,13 @@ fn parse_struct_elem(
         page: struct_elem.page.or(scope.page),
     };
 
-    // Skip /A (attributes) during text extraction — not needed for reading order.
+    // Of /A (attributes), only the spans of a table cell are read: the rest is not needed here.
+    if matches!(struct_elem.struct_type, StructType::TH | StructType::TD)
+        && let Some(attributes) = dict.get("A")
+    {
+        read_cell_spans(document, attributes, &mut struct_elem);
+    }
+
     // Skip /Alt (alternate description) — not needed for text extraction. ~keep
 
     // Get /ActualText (replacement text) - optional, per PDF spec Section 14.9.4
@@ -543,6 +549,37 @@ fn parse_struct_elem(
     }
 
     Ok(Some(struct_elem))
+}
+
+/// The most entries of an `/A` array that are read. An element needs one attribute object for each
+/// owner, and one array may be shared by many cells.
+const MAX_ATTRIBUTE_ENTRIES: usize = 64;
+
+/// Keeps the `/ColSpan` and `/RowSpan` of a table cell (ISO 32000-1:2008 §14.8.5.7). `/A` is one
+/// attribute object or an array of them, in which revision numbers may stand between the objects.
+/// An attribute object that does not load declares nothing, and the rest of the tree is kept.
+fn read_cell_spans(document: &PdfDocument, attributes: &Object, cell: &mut StructElem) {
+    let Ok(attributes) = resolve_object(document, attributes) else {
+        return;
+    };
+    let objects = match attributes.as_array() {
+        Some(array) => array.as_slice(),
+        None => std::slice::from_ref(&*attributes),
+    };
+    for object in objects.iter().take(MAX_ATTRIBUTE_ENTRIES) {
+        let Ok(object) = resolve_object(document, object) else {
+            continue;
+        };
+        let Some(dict) = object.as_dict() else { continue };
+        if dict.get("O").and_then(Object::as_name) != Some("Table") {
+            continue;
+        }
+        for name in ["ColSpan", "RowSpan"] {
+            if let Some(Ok(value)) = dict.get(name).map(|value| resolve_object(document, value)) {
+                cell.attributes.insert(name.to_string(), (*value).clone());
+            }
+        }
+    }
 }
 
 /// Parse the /K entry (children) of a structure element.

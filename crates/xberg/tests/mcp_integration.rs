@@ -762,7 +762,8 @@ fn test_mcp_request_response_roundtrip() {
     let response_config = serde_json::to_value(&config).expect("Failed to serialize");
 
     assert_eq!(original_config.get("use_cache"), response_config.get("use_cache"));
-    assert_eq!(original_config.get("force_ocr"), response_config.get("force_ocr"));
+    assert_eq!(response_config.get("force_ocr"), None);
+    assert_eq!(response_config.get("ocr_mode"), Some(&json!({"mode": "force"})));
     assert_eq!(
         original_config.get("output_format"),
         response_config.get("output_format")

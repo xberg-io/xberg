@@ -12,7 +12,7 @@ The asymptotic distribution of *W*<sub>*j*</sub> is the compound Poisson distrib
 
 ⎧
 
-⎪λ(*e*<sup>*t*</sup> −1)⎪⎫ *E* exp{*tW* ˜ <sub>*j*</sub> } → exp ⎨ (5) ⎬
+⎪λ(*e*<sup>*t*</sup> −1)⎪ ⎫ *E* exp{*tW* ˜ <sub>*j*</sub> } → exp ⎨ (5) ⎬
 
 ⎪ 2 − *e*<sup>*t*</sup> ⎪ ⎩ ⎭
 

@@ -161,6 +161,12 @@ impl BlockAccumulator {
         );
     }
 
+    /// An image inside a heading, table cell or list item is part of that text: its alt joins it,
+    /// and flushing would take the text before it out of its block.
+    fn image_is_inline(&self) -> bool {
+        self.in_heading.is_some() || self.in_table || self.in_list_item
+    }
+
     fn push_block(&mut self, block_type: MdBlockType, content: String) {
         self.blocks.push(MdBlock {
             block_type,
@@ -205,12 +211,11 @@ impl BlockAccumulator {
                     self.push_block(MdBlockType::ListItem, content.trim().to_string());
                 }
             }
-            Event::Start(Tag::Image { dest_url, .. }) => {
+            Event::Start(Tag::Image { .. }) if !self.image_is_inline() => {
                 self.flush_paragraph();
                 self.current_text.push_str("![");
-                let _ = dest_url;
             }
-            Event::End(TagEnd::Image) if self.current_text.starts_with("![") => {
+            Event::End(TagEnd::Image) if !self.image_is_inline() && self.current_text.starts_with("![") => {
                 self.current_text.push(']');
                 let content = std::mem::take(&mut self.current_text);
                 self.push_block(MdBlockType::Image, content);
@@ -582,6 +587,27 @@ mod tests {
                 blocks.iter().any(|block| block.block_type == expected),
                 "expected {expected} in {blocks:?}"
             );
+        }
+    }
+
+    #[test]
+    fn an_inline_image_leaves_its_heading_cell_or_item_whole() {
+        let cases = [
+            ("# Title ![logo](a.png)", MdBlockType::Heading1, "Title logo"),
+            ("- Item ![icon](a.png)", MdBlockType::ListItem, "Item icon"),
+            (
+                "| A | B |\n|---|---|\n| foo ![x](a.png) | bar |",
+                MdBlockType::Table,
+                "A | B |\n| foo x | bar |",
+            ),
+        ];
+        for (markdown, block_type, content) in cases {
+            let blocks = parse_markdown_blocks(markdown);
+            let found: Vec<_> = blocks
+                .iter()
+                .map(|block| (block.block_type, block.content.as_str()))
+                .collect();
+            assert_eq!(found, [(block_type, content)], "{markdown}");
         }
     }
 

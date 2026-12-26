@@ -21,9 +21,10 @@ const PARTIAL: &[u8] = include_bytes!("fixtures/ocr_photo_title_2312/partial.png
 const NUMERIC: &[u8] = include_bytes!("fixtures/ocr_photo_title_2312/numeric.png");
 
 /// The configuration under which every title-placement assertion below reads the full, unpruned
-/// OCR body around the title.
+/// OCR body around the title, as plain text. The Markdown reads set their format explicitly.
 fn png_config() -> ExtractionConfig {
     let mut config = pruned_config();
+    config.output_format = OutputFormat::Plain;
     config.ocr.as_mut().unwrap().quality_thresholds = Some(OcrQualityThresholds {
         prune_symbol_noise_lines: false,
         ..OcrQualityThresholds::default()

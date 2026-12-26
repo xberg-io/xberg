@@ -849,7 +849,7 @@ fn post_process_table_inner(
     } else {
         Vec::new()
     };
-    let has_header = !header_rows.is_empty();
+    let has_header = !header_rows.is_empty() || first_row_heads_the_values_below(&table);
     let mut data_rows = table[data_start..].to_vec();
 
     if header_rows.len() > MAX_MERGED_HEADER_ROWS {
@@ -1424,6 +1424,16 @@ fn post_process_table_inner(
             );
             return None;
         }
+        if is_short_paragraph(&processed) {
+            tracing::debug!(
+                target: "xberg::table_reconstruct",
+                reason = "short_paragraph",
+                rows = processed.len(),
+                cols = processed[0].len(),
+                "post_process_table_inner: rejected table"
+            );
+            return None;
+        }
         if let Some(row) = processed
             .windows(2)
             .position(|pair| line_returns_to_row_start(&pair[0], &pair[1]))
@@ -1535,10 +1545,19 @@ fn post_process_table_inner(
     let numeric_columns: Vec<bool> = (0..processed[0].len())
         .map(|col| column_is_numeric_for_normalization(&processed, col))
         .collect();
+    let sign_columns: Vec<bool> = (0..processed[0].len())
+        .map(|col| next_column_holds_only_signed_numbers(&processed, col))
+        .collect();
 
     for row in processed.iter_mut().skip(1) {
-        for (col, cell) in row.iter_mut().enumerate() {
-            if numeric_columns.get(col).copied().unwrap_or(false) {
+        for col in 0..row.len() {
+            let signs_next = sign_columns.get(col).copied().unwrap_or(false)
+                && is_lone_dash_cell(row[col].trim())
+                && row.get(col + 1).is_some_and(|next| !next.trim().is_empty());
+            let cell = &mut row[col];
+            if signs_next {
+                *cell = "-".to_string();
+            } else if numeric_columns.get(col).copied().unwrap_or(false) {
                 normalize_data_cell(cell);
             } else {
                 let trimmed = cell.trim().to_string();
@@ -1599,6 +1618,7 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
         return 1;
     }
     let first_numeric_row = earliest_data_row_before(table, first_numeric_row);
+    let first_numeric_row = before_misread_code_rows(table, first_numeric_row);
     if !layout_guided
         && first_numeric_row > 0
         && table.get(first_numeric_row).is_some_and(|row| {
@@ -1661,6 +1681,42 @@ fn earliest_data_row_before(table: &[Vec<String>], first_numeric_row: usize) -> 
                 .count()
                 >= required
         })
+        .unwrap_or(first_numeric_row)
+}
+
+/// Rows that must open with one code shape before a row above them counts as a misread one.
+const CODE_ROW_MIN_REPEATS: usize = 3;
+
+/// The shape of a code of ASCII capitals and digits, such as `99H` for `01H`, with each `O` taken
+/// as the zero it can be misread from. `None` without a capital that is no `O`, or without a digit.
+fn code_shape(cell: &str) -> Option<String> {
+    let shape: String = cell
+        .trim()
+        .chars()
+        .map(|c| if c.is_ascii_digit() || c == 'O' { '9' } else { c })
+        .collect();
+    let is_code = shape.chars().all(|c| c == '9' || c.is_ascii_uppercase())
+        && shape.contains('9')
+        && shape.contains(|c: char| c.is_ascii_uppercase());
+    is_code.then_some(shape)
+}
+
+/// OCR reads the code `00H` as `OOH`. Such a row holds no digit, so the digit count takes it as
+/// the last line of the header. It is data when its first cell has the shape of the codes that
+/// open the rows below. ~keep
+fn before_misread_code_rows(table: &[Vec<String>], first_numeric_row: usize) -> usize {
+    let shape = |row: usize| table.get(row)?.first().and_then(|cell| code_shape(cell));
+    let Some(code) = shape(first_numeric_row) else {
+        return first_numeric_row;
+    };
+    let repeats = |row: usize| shape(row).as_ref() == Some(&code);
+    if !(first_numeric_row..first_numeric_row + CODE_ROW_MIN_REPEATS).all(repeats) {
+        return first_numeric_row;
+    }
+    (0..first_numeric_row)
+        .rev()
+        .take_while(|&row| repeats(row))
+        .last()
         .unwrap_or(first_numeric_row)
 }
 
@@ -1790,6 +1846,18 @@ fn row_reads_as_year_header(row: &[String]) -> bool {
             cell.strip_prefix("Year ")
                 .is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
         })
+}
+
+/// Whether the first row holds column labels over values. Period labels that carry digits
+/// (`Metric | FY 2021 | FY 2022`) count as numeric cells, so such a row looks like data. ~keep
+pub(crate) fn first_row_heads_the_values_below(table: &[Vec<String>]) -> bool {
+    let [first, second, ..] = table else {
+        return false;
+    };
+    let (Some((corner, labels)), Some((_, values))) = (first.split_first(), second.split_first()) else {
+        return false;
+    };
+    !corner.chars().any(|character| character.is_ascii_digit()) && row_reads_as_structural_period_header(labels, values)
 }
 
 /// A neutral period-header row is identified by its relationship to the first amount row, not by
@@ -3283,6 +3351,46 @@ fn line_returns_to_row_start(above: &[String], below: &[String]) -> bool {
         && below[first].trim().starts_with(char::is_lowercase)
 }
 
+/// Fewest words of each full line of a paragraph that was cut into cells.
+const MIN_PARAGRAPH_LINE_WORDS: usize = 8;
+
+/// Whether the grid is one paragraph whose lines were cut at wide word spaces.
+///
+/// `row_continuation_flow` needs more rows than a paragraph of three lines has. Here every line but the
+/// last is long, each line runs on into the next, and the last line is the end of a sentence that stands
+/// alone at the left. A digit anywhere, or a last row with a second cell, keeps the grid. ~keep
+fn is_short_paragraph(grid: &[Vec<String>]) -> bool {
+    let Some((last, lines)) = grid.split_last() else {
+        return false;
+    };
+    let text = |row: &[String]| {
+        row.iter()
+            .map(|cell| cell.trim())
+            .filter(|cell| !cell.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let runs_on = |pair: &[Vec<String>]| {
+        let (above, below) = (text(&pair[0]), text(&pair[1]));
+        if above.ends_with(['.', '?', '!']) {
+            below.starts_with(char::is_uppercase)
+        } else {
+            below.starts_with(char::is_lowercase)
+        }
+    };
+    let ends_the_paragraph = last.split_first().is_some_and(|(first, rest)| {
+        let first = first.trim();
+        first.starts_with(char::is_lowercase) && first.ends_with('.') && rest.iter().all(|cell| cell.trim().is_empty())
+    });
+    lines.len() >= 2
+        && ends_the_paragraph
+        && grid.windows(2).all(runs_on)
+        && lines
+            .iter()
+            .all(|row| text(row).split_whitespace().count() >= MIN_PARAGRAPH_LINE_WORDS)
+        && !grid.iter().flatten().any(|cell| cell.contains(char::is_numeric))
+}
+
 /// Recurring numeric tracks are positive table evidence strong enough to
 /// distinguish wrapped row labels from prose flowing across inferred cells. ~keep
 fn has_recurring_numeric_tracks(grid: &[Vec<String>]) -> bool {
@@ -3994,6 +4102,26 @@ fn column_is_numeric_for_normalization(table: &[Vec<String>], col: usize) -> boo
 /// [`column_is_numeric_for_normalization`].
 fn is_lone_dash_cell(text: &str) -> bool {
     matches!(text, "-" | "\u{2014}" | "\u{2013}" | "\u{2212}")
+}
+
+/// Whether the column after `col` holds numbers only in data rows where `col` holds no value
+/// of its own, and at least one of those rows holds a lone dash. Such a dash is the minus sign of
+/// the number beside it, printed in a column of its own, and not a nil value: a column of amounts
+/// is also filled in rows where the one before it holds a number. A row with an empty cell before
+/// its number does not decide, so one dash that OCR missed does not erase the others.
+fn next_column_holds_only_signed_numbers(table: &[Vec<String>], col: usize) -> bool {
+    let mut signed = false;
+    for row in table.iter().skip(1) {
+        let Some(next) = row.get(col + 1).map(|cell| cell.trim()).filter(|cell| !cell.is_empty()) else {
+            continue;
+        };
+        let sign = row[col].trim();
+        if !next.starts_with(|c: char| c.is_ascii_digit()) || !(sign.is_empty() || is_lone_dash_cell(sign)) {
+            return false;
+        }
+        signed |= !sign.is_empty();
+    }
+    signed
 }
 
 /// Whether `text` — already run through [`normalize_dash_glyphs_and_spacing`] — is a bare
@@ -4729,6 +4857,31 @@ mod tests {
     }
 
     #[test]
+    fn a_code_misread_without_digits_opens_the_data() {
+        let table = |codes: [&str; 4]| -> Vec<Vec<String>> {
+            [
+                ["", "", "Table 3-12.", "Encoding of Descriptors"],
+                ["Value", "Type", "", "Description"],
+                [codes[0], "General", "", "Null descriptor"],
+                [codes[1], "TLB: 4", "", "KByte pages, 4-way"],
+                [codes[2], "TLB: 4", "", "MByte pages, fully associative"],
+                [codes[3], "TLB: 4", "", "KByte pages, 64 entries"],
+            ]
+            .iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+            .collect()
+        };
+
+        for layout_guided in [false, true] {
+            let start = |codes| find_data_start(&table(codes), layout_guided);
+            assert_eq!(start(["OOH", "01H", "02H", "03H"]), 2);
+            assert_eq!(start(["Code", "01H", "02H", "03H"]), 3, "a label stays in the header");
+            assert_eq!(start(["ISO", "100", "200", "400"]), 3, "plain numbers are no codes");
+            assert_eq!(start(["OOH", "01H", "02K", "03H"]), 3, "the shape must repeat");
+        }
+    }
+
+    #[test]
     fn complete_label_row_is_the_whole_header_above_section_rows() {
         let table: Vec<Vec<String>> = [
             ["Security", "Shares", "Value"],
@@ -5181,6 +5334,58 @@ mod tests {
             "",
         ]);
         assert!(line_returns_to_row_start(&broken, &returned));
+    }
+
+    #[test]
+    fn a_paragraph_of_three_lines_cut_into_cells_is_not_a_table() {
+        let paragraphs = [
+            vec![
+                row(&[
+                    "Beyond the courtyard,",
+                    "a narrow pathway",
+                    "led toward the lighthouse. During",
+                ]),
+                row(&[
+                    "at midday,",
+                    "the keeper inspected a brass compass and",
+                    "repaired a cracked",
+                ]),
+                row(&["window before supper.", "", ""]),
+            ],
+            vec![
+                row(&["Across the quiet harbor, fishing boats arrived", "with silver baskets."]),
+                row(&[
+                    "Neighbors delivered warm bread to the dock and counted",
+                    "lamps while the",
+                ]),
+                row(&["evening tide rose gently.", ""]),
+            ],
+        ];
+        for paragraph in paragraphs {
+            assert!(is_short_paragraph(&paragraph), "{paragraph:?}");
+            assert_eq!(post_process_table(paragraph, false, false), None);
+        }
+    }
+
+    #[test]
+    fn a_small_table_of_words_is_not_a_paragraph() {
+        let table = |last: [&str; 2], value: &str| {
+            vec![
+                row(&["Name of the option in the file", "What the option does there"]),
+                row(&["maximum number of open network", value]),
+                row(&last),
+            ]
+        };
+        let value = "how many clients may wait";
+        assert!(is_short_paragraph(&table(["connections.", ""], value)));
+        assert!(!is_short_paragraph(&table(["connections.", "in the queue"], value)));
+        assert!(!is_short_paragraph(&table(["connections", ""], value)));
+        assert!(!is_short_paragraph(&table(["Connections.", ""], value)));
+        assert!(!is_short_paragraph(&table(
+            ["connections.", ""],
+            "up to 100 clients may wait"
+        )));
+        assert!(!is_short_paragraph(&table(["connections.", ""], "limit")));
     }
 
     #[test]
@@ -7334,6 +7539,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_minus_sign_in_a_column_of_its_own_is_kept() {
+        let row = |cells: [&str; 5]| cells.map(str::to_string).to_vec();
+        let table = vec![
+            row(["Item", "Amount", "Level", "Mark", ""]),
+            row(["Harbour", "2.29", "2.16", "\u{2212}", "2.45"]),
+            row(["Meadow", "3.42", "8.29", "9.58", ""]),
+            row(["Quarry", "5.55", "5.42", "-", "8.71"]),
+            row(["Orchard", "6.68", "2.55", "6.84", ""]),
+            row(["Lighthouse", "8.81", "8.68", "-", ""]),
+            row(["Windmill", "1.04", "4.10", "", "5.97"]),
+        ];
+        let processed = post_process_table(table, false, false).expect("amount table must be accepted");
+        assert_eq!(processed[1], row(["Harbour", "2.29", "2.16", "-", "2.45"]));
+        assert_eq!(processed[3], row(["Quarry", "5.55", "5.42", "-", "8.71"]));
+        assert_eq!(processed[5], row(["Lighthouse", "8.81", "8.68", "", ""]));
+        assert_eq!(processed[6], row(["Windmill", "1.04", "4.10", "", "5.97"]));
+    }
+
     /// Commas count as thousands separators only in groups of three digits after a first
     /// group of one to three digits (xberg-io/xberg#1914).
     #[test]
@@ -7730,6 +7954,32 @@ mod tests {
             };
             assert_eq!(processed[1], expected);
         }
+    }
+
+    #[test]
+    fn a_first_row_of_labels_with_digits_is_the_header_and_a_data_row_is_not() {
+        let row = |cells: [&str; 4]| cells.map(String::from).to_vec();
+        let body = [
+            row(["Cash", "1,204", "1,263", "1,322"]),
+            row(["Inventory", "1,521", "1,580", "1,639"]),
+        ];
+        for header in [
+            ["Metric", "FY 2021", "FY 2022", "FY 2023"],
+            ["", "Q1", "Q2", "Q3"],
+            ["Metric", "2021", "2022", "2023"],
+        ] {
+            let table = [&[row(header)], &body[..]].concat();
+            assert!(first_row_heads_the_values_below(&table), "{header:?}");
+        }
+        assert!(!first_row_heads_the_values_below(&body));
+        let dated = [
+            row(["2020", "FY 2021", "FY 2022", "FY 2023"]),
+            row(["2021", "1", "2", "3"]),
+        ];
+        assert!(
+            !first_row_heads_the_values_below(&dated),
+            "the first column holds a value"
+        );
     }
 
     #[test]

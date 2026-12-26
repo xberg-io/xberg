@@ -58,15 +58,18 @@ pub(crate) fn launcher_env(is_set: impl Fn(&str) -> bool) -> Vec<(String, String
     }
 }
 /// Xberg's own extraction limit stays this far below the harness `--timeout`, so Xberg reports
-/// its timeout before the harness kills the process (1800 s keeps the historical 1740 s).
+/// its timeout before the harness kills the process (1800 s keeps the historical 1740 s). A run
+/// timeout under twice the margin is passed on whole, so a short run is not cut to a few seconds.
 const EXTRACTION_TIMEOUT_MARGIN_SECS: u64 = 60;
 
 /// `extraction_timeout_secs` passed to Xberg for a run whose per-invocation limit is `run_timeout`.
 pub(crate) fn extraction_timeout_secs(run_timeout: Duration) -> u64 {
-    run_timeout
-        .as_secs()
-        .saturating_sub(EXTRACTION_TIMEOUT_MARGIN_SECS)
-        .max(1)
+    let run_secs = run_timeout.as_secs();
+    if run_secs >= 2 * EXTRACTION_TIMEOUT_MARGIN_SECS {
+        run_secs - EXTRACTION_TIMEOUT_MARGIN_SECS
+    } else {
+        run_secs.max(1)
+    }
 }
 
 fn native_benchmark_config_json(extraction_timeout_secs: u64) -> String {

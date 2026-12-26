@@ -23,7 +23,7 @@ case "$sha256" in *[!0-9a-f]* | '')
 esac
 [ "${#sha256}" -eq 64 ]
 
-curl -fsSL --retry 5 --retry-delay 2 --retry-max-time 300 --retry-all-errors -o deu_latf.traineddata \
+curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o deu_latf.traineddata \
   "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/${revision}/deu_latf.traineddata"
 echo "${sha256}  deu_latf.traineddata" | sha256sum --strict -c -
 chmod 0444 deu_latf.traineddata

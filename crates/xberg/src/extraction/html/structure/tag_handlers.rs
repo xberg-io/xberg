@@ -87,8 +87,8 @@ impl HtmlWalker<'_, '_> {
     }
 
     fn handle_open_a(&mut self, attrs_str: &str) {
-        let href = extract_attr(attrs_str, "href").unwrap_or("").to_string();
-        let title = extract_attr(attrs_str, "title").map(|s| s.to_string());
+        let href = decode_attribute(extract_attr(attrs_str, "href").unwrap_or("")).into_owned();
+        let title = extract_attr(attrs_str, "title").map(|s| decode_attribute(s).into_owned());
         self.push_inline(InlineKind::Link { href, title });
     }
 
@@ -205,7 +205,7 @@ impl HtmlWalker<'_, '_> {
 
     fn handle_open_img(&mut self, attrs_str: &str) {
         let alt = extract_attr(attrs_str, "alt");
-        let src = extract_attr(attrs_str, "src").map(|s| s.to_string());
+        let src = extract_attr(attrs_str, "src").map(|s| decode_attribute(s).into_owned());
         let width = extract_attr(attrs_str, "width").map(|s| s.to_string());
         let height = extract_attr(attrs_str, "height").map(|s| s.to_string());
 
@@ -620,4 +620,41 @@ fn find_head_end(html: &str) -> usize {
 
 fn ends_tag_name(byte: u8) -> bool {
     byte.is_ascii_whitespace() || byte == b'/' || byte == b'>'
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::*;
+    use crate::types::document_structure::{AnnotationKind, NodeContent};
+
+    #[test]
+    fn should_decode_the_addresses_of_links_and_pictures_once() {
+        let html = concat!(
+            r#"<p><a href="https://example.org/q?a=1&amp;b=&amp;amp;&copy=2" title="A &#x26; B">here</a></p>"#,
+            r#"<img src="https://example.org/i.png?w=1&amp;h=2" alt="i">"#
+        );
+        let doc = build_document_structure(html);
+        let links: Vec<&AnnotationKind> = doc
+            .nodes
+            .iter()
+            .flat_map(|node| &node.annotations)
+            .map(|annotation| &annotation.kind)
+            .collect();
+        assert_eq!(
+            links,
+            [&AnnotationKind::Link {
+                url: "https://example.org/q?a=1&b=&amp;&copy=2".to_string(),
+                title: Some("A & B".to_string()),
+            }]
+        );
+        let pictures: Vec<&str> = doc
+            .nodes
+            .iter()
+            .filter_map(|node| match &node.content {
+                NodeContent::Image { src, .. } => src.as_deref(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pictures, ["https://example.org/i.png?w=1&h=2"]);
+    }
 }

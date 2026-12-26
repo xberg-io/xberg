@@ -1087,6 +1087,9 @@ impl<'doc> TextExtractor<'doc> {
             if buffer.word_space > 0.0 {
                 self.word_spaced_spans.insert(self.span_sequence_counter);
             }
+            if let Some(stretch) = buffer.stretch() {
+                self.stretched_spans.insert(self.span_sequence_counter, stretch);
+            }
             let mut span = TextSpan {
                 provenance: None,
                 text,

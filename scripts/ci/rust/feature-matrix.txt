@@ -1,0 +1,34 @@
+# Feature sets of the `xberg` crate that must lint clean with no default features. CI Rust builds one
+# `narrow-feature-legs` leg per line and `mise run rust:check:feature-matrix` runs the same lines locally. ~keep
+#
+# <features> [lib] [ort] [system-deps] [name=<leg>]
+#   features     comma-separated; `-` is the empty set
+#   lib          lint the library alone, so a helper that only other features call fails as dead code
+#   ort          the CI leg provisions ONNX Runtime
+#   system-deps  the CI leg installs the OCR system dependencies and the Tesseract cache
+#   name         the CI leg name, when it is not the features joined with `-`
+pdf
+pdf,ocr-pipeline
+pdf,ocr-pipeline,tokio-runtime name=pdf-ocr-pipeline-tokio
+sceptre-ocr-ort ort
+no-ort-target
+formats-no-heic
+# Lints test targets without Tokio, so a fixture constant gated wider than its callers fails (#2281). ~keep
+email
+xml lib
+hwpx lib
+-
+full ort system-deps
+full-no-candle ort system-deps
+server ort system-deps
+mobile system-deps
+office
+office,ocr system-deps
+ocr,static-embeddings system-deps
+api,tokio-runtime
+tokio-runtime,pdf,layout-detection ort
+classification-onnx ort
+captioning-onnx ort
+formula-recognition,pdf ort
+ocr,auto-rotate-tract system-deps
+layout-tract

@@ -323,6 +323,7 @@ impl ServerConfig {
     ///
     /// Returns `XbergError::Validation` if `XBERG_JOB_TIMEOUT_SECS` cannot be parsed as u64, or
     /// if the resulting configuration fails [`Self::validate`].
+    #[cfg(any(feature = "api", test))]
     pub(crate) fn apply_cors_and_job_timeout_env_overrides(&mut self) -> Result<()> {
         env::apply_cors_origins_env(&mut self.cors_origins);
         env::apply_job_timeout_secs_env(&mut self.job_timeout_secs)?;

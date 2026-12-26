@@ -1286,13 +1286,16 @@ mod shared_environment_tests {
         let Some(environment) = super::test_ort_environment(name) else {
             return;
         };
-        assert!(super::shared_thread_pool_active());
+        // `sceptre-ocr-ort` supplies the environment, which has no shared pool. ~keep
+        let shared = cfg!(not(feature = "sceptre-ocr-ort"));
+        assert_eq!(super::shared_thread_pool_active(), shared);
         super::SESSION_THREADS_APPLIED.with(|cell| cell.set(None));
         let builder = ort::session::Session::builder(environment).expect("session builder");
         let builder = super::with_session_threads(builder, 4).expect("session threading");
-        assert!(
-            super::SESSION_THREADS_APPLIED.with(|cell| cell.get()).is_none(),
-            "a session under the shared pool must not set per-session threads"
+        assert_eq!(
+            super::SESSION_THREADS_APPLIED.with(|cell| cell.get()),
+            if shared { None } else { Some(4) },
+            "only a session without the shared pool sets per-session threads"
         );
         drop(builder);
     }

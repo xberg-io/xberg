@@ -2228,7 +2228,7 @@ impl PaddleOcrBackend {
         let claiming_tables = tables
             .iter()
             .filter_map(|table| Some((table.bounding_box?, table.cells.as_slice())));
-        drop_document_elements_claimed_by_tables(&mut doc, claiming_tables, false);
+        drop_document_elements_claimed_by_tables(&mut doc, claiming_tables, false, &[]);
         doc
     }
 
@@ -2305,6 +2305,13 @@ impl OcrBackend for PaddleOcrBackend {
                 }
                 Err(e) => {
                     tracing::warn!("Doc orientation detection failed, proceeding without rotation: {e}");
+                    crate::core::diagnostics::push_warning(
+                        &mut processing_warnings,
+                        "paddle-ocr",
+                        crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_WARNING,
+                    );
+                    // The model may load on the next run, so this read is not cached. ~keep
+                    crate::core::extractor::cacheability::block_outer_result_publication();
                     rotation_outcome = Some(RotationOutcome::unrotated(decoded_width, decoded_height));
                 }
             }

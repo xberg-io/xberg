@@ -8,6 +8,8 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![allow(unsafe_code)] // ~keep: fork, alarm, _exit and waitpid have no safe wrapper in this crate
 
+mod helpers;
+
 use xberg::layout::LayoutEngine;
 
 const CHILD_DEADLINE_SECONDS: libc::c_uint = 60;
@@ -81,7 +83,7 @@ fn a_forked_child_drops_an_inherited_ort_session_without_hanging() {
     let engine = match LayoutEngine::from_rtdetr_bytes(&bytes, None) {
         Ok(engine) => engine,
         Err(error) if error.to_string().contains("ONNX Runtime") => {
-            eprintln!("SKIP: ONNX Runtime is not available: {error}");
+            helpers::require_or_skip("XBERG_REQUIRE_ORT", &format!("ONNX Runtime ({error})"));
             return;
         }
         Err(error) => panic!("failed to load the tiny layout model: {error}"),
@@ -126,7 +128,7 @@ fn a_forked_child_drops_an_inherited_orientation_detector_without_hanging() {
     if let Err(error) = detector.detect_image_bytes(&png)
         && error.to_string().contains("ONNX Runtime")
     {
-        eprintln!("SKIP: ONNX Runtime is not available: {error}");
+        helpers::require_or_skip("XBERG_REQUIRE_ORT", &format!("ONNX Runtime ({error})"));
         return;
     }
 

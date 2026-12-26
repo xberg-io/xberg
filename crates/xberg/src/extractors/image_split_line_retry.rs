@@ -192,7 +192,7 @@ fn confident(confidences: &[f64]) -> usize {
 /// Whether both reads turned the image the same way before reading it. A read that detects the
 /// orientation itself (`auto_rotate`) does so again for the single-column read, and its boxes are
 /// only interchangeable with the sparse read's in the same frame.
-fn same_orientation(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool {
+pub(super) fn same_orientation(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool {
     use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
     [OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY]
         .iter()

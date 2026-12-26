@@ -46,13 +46,8 @@ fn test_scanned_pdf_ocr_extracts_text() {
         ..Default::default()
     };
 
-    let result = match extract_uri_document_blocking(fixture("scanned_hello.pdf"), None, &config) {
-        Ok(doc) => doc,
-        Err(e) => {
-            eprintln!("OCR extraction errored (tessdata likely unavailable): {e}");
-            return;
-        }
-    };
+    let result = extract_uri_document_blocking(fixture("scanned_hello.pdf"), None, &config)
+        .expect("OCR extraction of scanned_hello.pdf");
 
     let content = result.content.to_lowercase();
     eprintln!("scanned OCR content: {content:?}");
@@ -111,13 +106,8 @@ fn test_mixed_native_and_scanned_preserves_native_text() {
         ..Default::default()
     };
 
-    let result = match extract_uri_document_blocking(fixture("mixed_native_scanned.pdf"), None, &config) {
-        Ok(doc) => doc,
-        Err(e) => {
-            eprintln!("mixed extraction errored (tessdata likely unavailable): {e}");
-            return;
-        }
-    };
+    let result = extract_uri_document_blocking(fixture("mixed_native_scanned.pdf"), None, &config)
+        .expect("mixed extraction of mixed_native_scanned.pdf");
 
     let content = result.content.to_lowercase();
     eprintln!("mixed content: {content:?}");

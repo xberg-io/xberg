@@ -34,12 +34,27 @@ pub(super) async fn retry(
     config: &OcrConfig,
     cancel: Option<&CancellationToken>,
 ) -> crate::Result<(ExtractedDocument, Option<LineOrder>)> {
+    let config = automatic_read_config(config, &baseline);
     retry_order_read(baseline, backend.name(), cancel, || async {
-        let mut config = config.clone();
-        config.tesseract_config.get_or_insert_default().psm = Some(3);
         raster.read(backend.as_ref(), &config).await
     })
     .await
+}
+
+/// The automatic-segmentation read of `baseline`'s page. A baseline that was turned upright was
+/// read from the same unturned raster, so this read has to turn it too.
+fn automatic_read_config(config: &OcrConfig, baseline: &ExtractedDocument) -> OcrConfig {
+    let mut config = config.clone();
+    config.tesseract_config.get_or_insert_default().psm = Some(3);
+    if correction(baseline) != 0 {
+        config.auto_rotate = Some(true);
+    }
+    config
+}
+
+/// The turn the backend applied to the raster before reading it, which its boxes are still in.
+fn correction(read: &ExtractedDocument) -> u16 {
+    document::resolved_ocr_correction_degrees(&read.metadata).unwrap_or(0)
 }
 
 async fn retry_order_read(
@@ -128,10 +143,7 @@ fn explicitly_cancelled(cancel: Option<&CancellationToken>) -> bool {
 }
 
 fn eligible_frame(baseline: &ExtractedDocument, backend: &str) -> Option<(u32, u32)> {
-    if pipeline::effective_tesseract_psm(&baseline.metadata, backend) != Some(11)
-        || !supported(baseline)
-        || document::resolved_ocr_correction_degrees(&baseline.metadata).is_some_and(|angle| angle != 0)
-    {
+    if pipeline::effective_tesseract_psm(&baseline.metadata, backend) != Some(11) || !supported(baseline) {
         return None;
     }
     let frame = document::processed_ocr_layout_dimensions(&baseline.metadata)?;
@@ -209,7 +221,7 @@ fn adopt(
 pub(super) fn request_admits_retry(config: &crate::core::config::ExtractionConfig, ocr: &OcrConfig) -> bool {
     !config.requests_scanned_pages()
         && config.requested_ocr_pages().is_none()
-        && ocr.auto_rotate.is_none()
+        && ocr.auto_rotate != Some(false)
         && ocr.pipeline.is_none()
         && ocr
             .tesseract_config

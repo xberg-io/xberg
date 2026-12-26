@@ -156,6 +156,15 @@ pub(crate) fn rgb_is_gray(rgb: &[u8]) -> bool {
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+/// Give the three channels of every pixel of packed RGB its luminance, with the weights Leptonica uses.
+pub(crate) fn rgb_to_gray_in_place(rgb: &mut [u8]) {
+    for pixel in rgb.as_chunks_mut::<3>().0 {
+        let [red, green, blue] = pixel.map(u16::from);
+        *pixel = [((3 * red + 5 * green + 2 * blue + 5) / 10) as u8; 3];
+    }
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 /// [`preprocess_pix`] for the non-binarized contrast policy on a gray `rgb` raster, without a 32-bit Pix:
 /// the plane becomes an 8-bit Pix and `rgb` is freed before background normalization and sharpening.
 /// For equal channels the colour path's per-channel normalization and sharpening are the same operation on

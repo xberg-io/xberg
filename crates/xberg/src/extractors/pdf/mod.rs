@@ -26,6 +26,8 @@ mod native_finalize;
 mod native_routing;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod picture_layer;
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+mod read_page_tables;
 #[cfg(all(
     test,
     feature = "pdf",
@@ -4760,6 +4762,14 @@ impl PdfExtractor {
             document_is_structured || config.output_format != crate::core::config::OutputFormat::Plain;
         attach_unrepresented_tables(&mut doc, tables);
         inject_unrepresented_table_elements(&mut doc, allow_table_injection);
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        if routing.reads_every_page
+            && document_origin == PdfDocumentOrigin::Mixed
+            && config.output_format != crate::core::config::OutputFormat::Plain
+            && let Some(read_pages) = routing.results_map.as_ref()
+        {
+            read_page_tables::print_tables_of_read_pages(&mut doc, read_pages);
+        }
 
         if let Some(imgs) = images {
             native_finalize::inject_native_image_elements(
@@ -4801,6 +4811,7 @@ impl PdfExtractor {
 
         native_finalize::attach_prebuilt_pages(
             &mut doc,
+            config,
             final_pages,
             pdf_page_coordinate_frames,
             extraction_method,

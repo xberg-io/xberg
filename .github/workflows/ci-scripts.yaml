@@ -85,7 +85,7 @@ jobs:
       - name: Install cargo-deny and helm for the Bats suite
         uses: xberg-io/actions/setup-mise@v1
         with:
-          install-args: cargo-deny helm
+          install-args: cargo-deny helm uv python
 
       # cargo-deny is a cargo subcommand, so the suite needs its bin directory on PATH: the Bats
       # runner is not a `mise run` task and therefore gets no tool environment of its own. ~keep
@@ -112,6 +112,11 @@ jobs:
       # prove here that it rejects an x265-bearing fixture and accepts a decode-only one. ~keep
       - name: Run the release archive x265 gate contracts
         run: python3 scripts/ci/test_no_gpl_codecs.py -v
+
+      # The gate reads Mach-O files with otool and builds them with clang, so it skips on Linux. ~keep
+      - name: Run the macOS PHP archive gate contracts
+        if: runner.os == 'macOS'
+        run: mise run release:test:php-macos-gate
 
   pester:
     if: github.ref == 'refs/heads/main'
@@ -145,6 +150,19 @@ jobs:
       - name: Run Windows artifact closure contracts
         shell: pwsh
         run: python scripts/ci/test_windows_raw_wrappers.py
+
+      # Each file is its own suite: importing one as fixtures does not collect its tests. ~keep
+      - name: Run Windows artifact closure audit contracts
+        shell: pwsh
+        run: python scripts/ci/test_windows_artifact_closure.py
+
+      - name: Run Windows raw audit boundary contracts
+        shell: pwsh
+        run: python scripts/ci/test_windows_raw_audit_boundaries.py
+
+      - name: Run Windows raw member name contracts
+        shell: pwsh
+        run: python scripts/ci/test_windows_raw_member_names.py
 
   format:
     if: github.ref == 'refs/heads/main'

@@ -7,7 +7,7 @@ use crate::types::{BatchCapability, BatchEntryPoint, ErrorKind, OcrStatus, Outpu
 use std::time::Duration;
 
 use super::super::SubprocessAdapter;
-use super::super::support::bytes_per_second;
+use super::super::support::{bytes_per_second, validate_batch_item};
 use super::support::{test_batch_capability, test_xberg_batch_capability};
 
 #[test]
@@ -550,10 +550,10 @@ async fn mixed_batch_process_failure_applies_global_error_only_to_implicit_failu
     assert_eq!(
         results[1].error_message.as_deref(),
         Some(
-            "Benchmark error: Batch subprocess failed with exit status: 1\nstderr: global process error\nstdout: {\"results\":[{\"content\":\"ok\"},{\"error\":\"\"},{\"error\":\"explicit item error\"}],\"total_ms\":10,\"per_file_ms\":[5,null,null]}"
+            "Batch subprocess failed with exit status: 1\nstderr: global process error\nstdout: {\"results\":[{\"content\":\"ok\"},{\"error\":\"\"},{\"error\":\"explicit item error\"}],\"total_ms\":10,\"per_file_ms\":[5,null,null]}"
         )
     );
-    assert_eq!(results[1].error_kind, ErrorKind::HarnessError);
+    assert_eq!(results[1].error_kind, ErrorKind::FrameworkError);
     assert!(!results[2].success);
     assert_eq!(results[2].error_message.as_deref(), Some("explicit item error"));
     assert_eq!(results[2].error_kind, ErrorKind::FrameworkError);
@@ -738,4 +738,28 @@ async fn xberg_batch_rejects_mutated_source_index_that_orphans_an_input() {
     .unwrap_err();
 
     assert!(error.to_string().contains("no result or error for input index 1"));
+}
+
+#[test]
+fn liteparse_batch_input_without_output_fails_alone_as_a_framework_error() {
+    let output_dir = tempfile::tempdir().unwrap();
+    std::fs::write(output_dir.path().join("0_first.md"), "first text").unwrap();
+    let inputs = [std::path::Path::new("first.pdf"), std::path::Path::new("second.pdf")];
+
+    let items =
+        SubprocessAdapter::collect_liteparse_batch_results(&inputs, output_dir.path(), OutputFormat::Markdown).unwrap();
+
+    let outcomes: Vec<_> = items.iter().map(validate_batch_item).collect();
+    assert_eq!(
+        outcomes,
+        vec![
+            (true, None, ErrorKind::None),
+            (
+                false,
+                Some("lit batch-parse produced no output for input #1".to_string()),
+                ErrorKind::FrameworkError
+            ),
+        ]
+    );
+    assert_eq!(items[0]["content"], "first text");
 }

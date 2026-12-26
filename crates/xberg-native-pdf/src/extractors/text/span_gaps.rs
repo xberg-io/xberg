@@ -7,22 +7,31 @@
 //! cell. Splitting on the measured glyph advances keeps each cell's own box and text.
 //!
 //! A drawn space widened by word spacing (`Tw`) is not such a gap: it is the producer's own
-//! word separator, so the neighbours cannot fuse and the line stays one span.
+//! word separator, so the neighbours cannot fuse and the line stays one span. A space the pen was
+//! set back to draw separates no word from the text before it: it only carries the pen to the next
+//! column.
 
 use super::*;
 use crate::layout::TextStyles;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-/// Multiple of the font size above which the advance from one glyph origin to the next
+/// Multiple of the font size, widened as the glyphs are, above which the advance from one glyph origin to the next
 /// is a cell or column gap rather than spacing inside a word.
 const CELL_GAP_FONT_SIZE_RATIO: f32 = 2.0;
 
-pub(super) fn split_spans_at_glyph_gaps(spans: Vec<TextSpan>, word_spaced: &HashSet<usize>) -> Vec<TextSpan> {
+/// Split each span at its cell gaps. `stretched` holds how much wider than high a span's glyphs are drawn. Glyphs
+/// that are drawn narrower keep the plain limit.
+pub(super) fn split_spans_at_glyph_gaps(
+    spans: Vec<TextSpan>,
+    word_spaced: &HashSet<usize>,
+    stretched: &HashMap<usize, f32>,
+) -> Vec<TextSpan> {
     spans
         .into_iter()
         .flat_map(|span| {
             let word_spaced = span.word_spacing > 0.0 || word_spaced.contains(&span.sequence);
-            split_span_at_glyph_gaps(span, word_spaced)
+            let stretch = stretched.get(&span.sequence).copied().unwrap_or(1.0);
+            split_span_at_glyph_gaps(span, word_spaced, stretch)
         })
         .collect()
 }
@@ -40,11 +49,11 @@ struct Glyphs {
     last_visible: Option<usize>,
 }
 
-fn split_span_at_glyph_gaps(mut span: TextSpan, word_spaced: bool) -> Vec<TextSpan> {
+fn split_span_at_glyph_gaps(mut span: TextSpan, word_spaced: bool, stretch: f32) -> Vec<TextSpan> {
     let Some((chars, positions, positions_from_offsets)) = measure_glyphs(&span) else {
         return vec![span];
     };
-    let threshold = span.font_size * CELL_GAP_FONT_SIZE_RATIO;
+    let threshold = span.font_size * stretch * CELL_GAP_FONT_SIZE_RATIO;
     let segments = visible_segments(&span, &chars, &positions, threshold, word_spaced);
     if segments.len() < 2 {
         return vec![span];
@@ -111,7 +120,9 @@ fn visible_segments(
     for index in 1..=chars.len() {
         if index == chars.len()
             || (positions[index] - positions[index - 1] > threshold
-                && !(word_spaced && is_drawn_space(span, chars[index - 1])))
+                && !(word_spaced
+                    && is_drawn_space(span, chars[index - 1])
+                    && !pen_set_back_before(positions, index - 1)))
         {
             let visible = |index: &usize| !chars[*index].1.is_whitespace();
             if let Some(first) = (start..index).find(visible)
@@ -123,6 +134,12 @@ fn visible_segments(
         }
     }
     segments
+}
+
+/// Whether the glyph at `index` starts left of the glyph before it, as after a `TJ` offset larger
+/// than that glyph's advance.
+fn pen_set_back_before(positions: &[f32], index: usize) -> bool {
+    index > 0 && positions[index] < positions[index - 1]
 }
 
 /// Whether the character is a space the file itself draws, which word spacing widens. An
@@ -284,11 +301,33 @@ mod tests {
         }
     }
 
+    /// Drawn four times as wide, a letter 6 units wide advances 24, more than twice the font size of 10 (#5158).
+    #[test]
+    fn stretched_text_splits_only_at_gaps_wider_than_its_stretched_letters() {
+        let texts = |stretch: Option<f32>, gap: f32| -> Vec<String> {
+            let span = span_with_glyphs("4821", vec![24.0, gap, 24.0, 24.0], Vec::new());
+            let stretched = stretch.map(|stretch| (span.sequence, stretch)).into_iter().collect();
+            let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new(), &stretched);
+            pieces.into_iter().map(|piece| piece.text).collect()
+        };
+        assert_eq!(texts(Some(4.0), 24.0), ["4821"]);
+        assert_eq!(
+            texts(Some(4.0), 81.0),
+            ["48", "21"],
+            "a gap over eight font sizes is a cell gap"
+        );
+        assert_eq!(
+            texts(None, 24.0),
+            ["4", "8", "2", "1"],
+            "other text keeps the plain limit"
+        );
+    }
+
     #[test]
     fn trailing_whitespace_after_a_gap_does_not_abort_the_split() {
         let span = span_with_glyphs("30   ", vec![5.0; 5], vec![0.0, 100.0, 200.0, 205.0, 210.0]);
 
-        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new());
+        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new(), &HashMap::new());
         let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
 
         assert_eq!(texts, vec!["3", "0"]);
@@ -301,7 +340,7 @@ mod tests {
         let mut span = span_with_glyphs("A B", vec![5.0, 55.0, 5.0], Vec::new());
         span.word_spacing = 50.0;
 
-        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new());
+        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new(), &HashMap::new());
 
         assert_eq!(pieces.len(), 1);
         assert_eq!(pieces[0].text, "A B");
@@ -313,17 +352,30 @@ mod tests {
         span.word_spacing = 50.0;
         span.inferred_space_offsets = vec![1];
 
-        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new());
+        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new(), &HashMap::new());
         let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
 
         assert_eq!(texts, vec!["3", "0"]);
     }
 
     #[test]
+    fn a_word_spaced_space_drawn_after_the_pen_is_set_back_splits_the_columns() {
+        let mut span = span_with_glyphs("38 17", vec![5.0, -20.0, 60.0, 5.0, 5.0], Vec::new());
+        span.word_spacing = 9.0;
+
+        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new(), &HashMap::new());
+        let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+
+        assert_eq!(texts, vec!["38", "17"]);
+        assert_eq!(pieces[0].bbox.x, 0.0);
+        assert_eq!(pieces[1].bbox.x, 45.0);
+    }
+
+    #[test]
     fn non_monotonic_offsets_fall_back_to_widths_and_drop_the_offsets() {
         let span = span_with_glyphs("30", vec![50.0, 5.0], vec![5.0, 0.0]);
 
-        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new());
+        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new(), &HashMap::new());
         let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
 
         assert_eq!(texts, vec!["3", "0"]);

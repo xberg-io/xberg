@@ -61,33 +61,9 @@ refute_trace_pattern() {
 	[ "$(grep -Ec -- "$1" "$XBERG_TRACE" || true)" -eq 0 ]
 }
 
-@test "Python wheel CI smoke should install exclusively from local wheels and execute version verification" {
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/python/smoke-test-wheel.sh"
-	xberg_assert_status 0
-	xberg_assert_trace "pip install --no-index --find-links $REPO_ROOT/target/wheels xberg
-python $REPO_ROOT/scripts/python/print_xberg_version.py"
-	xberg_assert_output_contains 'Smoke test passed!'
-}
-
-@test "Python wheel CI smoke should stop when local wheel installation fails" {
-	export PIP_STATUS=13
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/python/smoke-test-wheel.sh"
-	xberg_assert_status 13
-	xberg_assert_trace "pip install --no-index --find-links $REPO_ROOT/target/wheels xberg"
-	[[ "$output" != *'Smoke test passed!'* ]]
-}
-
-@test "Python wheel CI smoke should propagate a failed runtime verification" {
-	export PYTHON_STATUS=14
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/python/smoke-test-wheel.sh"
-	xberg_assert_status 14
-	[ "$(wc -l <"$XBERG_TRACE" | tr -d '[:space:]')" -eq 2 ]
-	[[ "$output" != *'Smoke test passed!'* ]]
-}
-
 @test "language CI scripts should reject a repository without its manifest before invoking tools" {
 	rm "$REPO_ROOT/Cargo.toml"
-	for script in python/smoke-test-wheel.sh ruby/install-ruby-deps.sh ruby/compile-extension.sh rust/run-unit-tests.sh; do
+	for script in ruby/install-ruby-deps.sh ruby/compile-extension.sh rust/run-unit-tests.sh; do
 		run "$BASH" "$REPOSITORY_ROOT/scripts/ci/$script"
 		xberg_assert_status 1
 		xberg_assert_output_contains 'REPO_ROOT validation failed'
@@ -151,59 +127,6 @@ bundle install --jobs 4"
 	[[ "$output" != *'=== Compilation complete ==='* ]]
 }
 
-prepare_node_tools() {
-	xberg_capture_real mktemp
-	xberg_stub mktemp '[ "$*" = -d ] || exit 94' 'exec "$XBERG_REAL_MKTEMP" -d "$XBERG_WORK/tmp/node.XXXXXX"'
-	xberg_stub node 'printf "node %s\n" "$1" >>"$XBERG_TRACE"' '[ "$1" = -e ] || exit 93'
-	xberg_stub pnpm 'printf "pnpm %s ld=%s\n" "$*" "${LD_LIBRARY_PATH:-}" >>"$XBERG_TRACE"' \
-		'case "$*" in "${PNPM_FAILURE_MATCH:-__never__}") exit 19 ;; esac'
-}
-
-@test "Node package smoke should build TypeScript before installing and checking the smoke app" {
-	prepare_node_tools
-	export RUNNER_OS=Linux XBERG_PDFIUM_PREBUILT="$XBERG_WORK/pdfium"
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/smoke-node/run.sh" node.tgz
-	xberg_assert_status 0
-	xberg_assert_trace "node -e
-pnpm install --no-frozen-lockfile ld=$XBERG_WORK/pdfium/lib:
-pnpm build:ts ld=$XBERG_WORK/pdfium/lib:
-pnpm install --no-frozen-lockfile ld=$XBERG_WORK/pdfium/lib:
-pnpm run check ld=$XBERG_WORK/pdfium/lib:"
-	[ "$(find "$TMPDIR" -name xberg-node.tgz -type f | wc -l | tr -d '[:space:]')" -eq 1 ]
-	xberg_assert_file "$(find "$TMPDIR" -name xberg-node.tgz -type f)" 'tarball bytes'
-}
-
-@test "Node package smoke should find an archive directory and reject an empty directory before tools" {
-	prepare_node_tools
-	mkdir archives
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/smoke-node/run.sh" archives
-	xberg_assert_status 1
-	xberg_assert_output_contains 'No .tgz file found in directory'
-	xberg_assert_trace_empty
-	cp node.tgz archives/package.tgz
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/smoke-node/run.sh" "$REPO_ROOT/archives"
-	xberg_assert_status 0
-	[ "$(grep -c '^pnpm ' "$XBERG_TRACE")" -eq 4 ]
-}
-
-@test "Node package smoke should stop after a failed TypeScript build before smoke installation" {
-	prepare_node_tools
-	export PNPM_FAILURE_MATCH=build:ts
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/smoke-node/run.sh" node.tgz
-	xberg_assert_status 19
-	[ "$(grep -c '^pnpm ' "$XBERG_TRACE")" -eq 2 ]
-	[[ "$output" != *'Node package smoke test passed'* ]]
-}
-
-@test "Node package smoke should propagate a failed smoke check instead of reporting success" {
-	prepare_node_tools
-	export PNPM_FAILURE_MATCH='run check'
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/smoke-node/run.sh" node.tgz
-	xberg_assert_status 19
-	[ "$(grep -c '^pnpm ' "$XBERG_TRACE")" -eq 4 ]
-	[[ "$output" != *'Node package smoke test passed'* ]]
-}
-
 @test "Rust unit runner should execute every curated macOS leg and preserve an explicit stack budget" {
 	export TEST_OS=Darwin TEST_ARCH=arm64 RUST_MIN_STACK=33554432
 	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
@@ -246,13 +169,13 @@ pnpm run check ld=$XBERG_WORK/pdfium/lib:"
 	refute_trace_pattern '-p xberg-candle-ocr'
 }
 
-@test "Rust unit runner should reject a failed first leg before cleaning or starting the workspace leg" {
+@test "Rust unit runner should start the workspace leg after a failed first leg and still fail" {
 	export CARGO_FAILURE_MATCH='-p xberg --features'
 	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
 	xberg_assert_status 1
 	xberg_assert_output_contains '=== Test execution failed ==='
-	[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 2 ]
-	refute_trace_pattern '^cargo clean '
+	grep -Fxq 'cargo clean -p xberg' "$XBERG_TRACE"
+	grep -Fq -- '--workspace' "$XBERG_TRACE"
 	[[ "$output" != *'=== Tests complete ==='* ]]
 }
 
@@ -261,8 +184,8 @@ pnpm run check ld=$XBERG_WORK/pdfium/lib:"
 	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
 	xberg_assert_status 1
 	xberg_assert_output_contains "expected 2 collected tests, observed 0"
-	[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 3 ]
-	refute_trace_pattern '^cargo clean '
+	grep -Fq -- '--workspace' "$XBERG_TRACE"
+	[[ "$output" != *'=== Tests complete ==='* ]]
 }
 
 @test "Rust unit runner should reject a Tesseract exit cleanup leg that lists the wrong number of tests" {
@@ -274,7 +197,7 @@ pnpm run check ld=$XBERG_WORK/pdfium/lib:"
 		xberg_assert_output_contains "expected 6 collected tests, observed $listed"
 		grep -Fq -- '-p xberg-tesseract --all-features --test exit_cleanup_leak --test exit_cleanup_race -- --list' "$XBERG_TRACE"
 		refute_trace_pattern 'xberg-tesseract.*--no-fail-fast'
-		[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 14 ]
+		grep -Fq -- '-p xberg-gliner' "$XBERG_TRACE"
 	done
 }
 
@@ -291,16 +214,16 @@ prepare_chunk_metadata() {
 	xberg_assert_status 1
 	xberg_assert_output_contains 'pruned test executables: 0'
 	xberg_assert_output_contains 'no test executables found to prune for: only-case'
-	refute_trace_pattern '^cargo clean '
+	[[ "$output" != *'=== Tests complete ==='* ]]
 }
 
-@test "Rust chunked runner should reject zero collected integration targets before executing tests" {
+@test "Rust chunked runner should reject zero collected integration targets before executing xberg tests" {
 	prepare_chunk_metadata '[]'
 	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
 	xberg_assert_status 1
 	xberg_assert_output_contains 'no integration-test targets found for xberg'
 	grep -Fxq 'cargo metadata --no-deps --format-version 1' "$XBERG_TRACE"
-	refute_trace_pattern '^cargo test '
+	refute_trace_pattern '--lib --benches'
 }
 
 @test "Rust chunked runner should execute both collected targets and prune only their executables" {
@@ -335,6 +258,27 @@ prepare_chunk_metadata() {
 	refute_trace_pattern '^cargo clean '
 	refute_trace_pattern 'english_recovery_tests'
 	xberg_assert_output_contains '=== Tests complete ==='
+}
+
+@test "Rust unit runner should run every later leg after a red one and fail at the end" {
+	export TEST_OS=Darwin TEST_ARCH=arm64
+	for failing in '--lib --benches' '--test only-case' 'english_recovery_tests' '--workspace' '-p xberg-candle-ocr' '-p xberg-gliner'; do
+		: >"$XBERG_TRACE"
+		export CARGO_FAILURE_MATCH=$failing
+		run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
+		xberg_assert_status 1
+		xberg_assert_output_contains '=== Test execution failed ==='
+		for leg in '--test only-case' '--workspace' '-p xberg-tesseract' '-p xberg-candle-ocr' '-p xberg-gliner'; do
+			grep -Fq -- "$leg" "$XBERG_TRACE"
+		done
+	done
+}
+
+@test "Rust sharded runner should fail a red shard that has no workspace phase" {
+	export XBERG_TEST_PHASES=integration CARGO_FAILURE_MATCH='--test only-case'
+	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
+	xberg_assert_status 1
+	refute_trace_pattern '--workspace'
 }
 
 @test "Rust sharded runner should select every target exactly once across shards" {

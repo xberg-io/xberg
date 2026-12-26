@@ -59,7 +59,7 @@ run_fixture() {
 	for remote in testing/phototest.tif testing/phototest.gold.txt LICENSE; do
 		[ "$(grep -Fc "$base/$remote" "$XBERG_TRACE")" -eq 1 ]
 	done
-	[ "$(grep -c '^curl --retry 3 --max-time 120 -fsSL -o ' "$XBERG_TRACE")" -eq 3 ]
+	[ "$(grep -c '^curl --retry 8 --retry-max-time 300 --retry-all-errors --max-time 120 -fsSL -o ' "$XBERG_TRACE")" -eq 3 ]
 
 	[ "$(grep -c '^verified ' "$XBERG_TRACE")" -eq 3 ]
 	[ "$(grep -c '^checksum ' "$XBERG_TRACE")" -eq 2 ]

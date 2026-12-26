@@ -2456,3 +2456,29 @@ fn should_space_one_glyph_words_and_numbers_beside_words() {
         assert_eq!(rewritten_row(&[(text, 10.0, 100.0, width)]), [tex], "{text} as one run");
     }
 }
+
+/// A set difference and a relation drawn with ASCII slots, each before a letter.
+#[test]
+fn should_keep_a_letter_apart_from_a_backslash_or_tilde_command() {
+    for (sign, command) in [("\\", "\\backslash"), ("~", "\\sim")] {
+        let spans = [
+            span("where", "CMR10", 10.0, 40.0, 25.0, 700.0),
+            span("R", "CMMI10", 10.0, 72.0, 7.0, 700.0),
+            span("N", "CMMI7", 7.0, 79.5, 6.0, 703.6),
+            span(sign, "CMSY10", 10.0, 87.0, 5.0, 700.0),
+            span("U", "CMMI10", 10.0, 93.5, 7.0, 700.0),
+            span("is a closed set of the plane.", "CMR10", 10.0, 105.0, 130.0, 700.0),
+        ];
+
+        let rewritten = rewrite_math_spans(&spans).expect("the run is math");
+
+        assert_eq!(
+            texts(&rewritten),
+            [
+                "where",
+                format!("$R^{{N}}{command} U$").as_str(),
+                "is a closed set of the plane."
+            ]
+        );
+    }
+}

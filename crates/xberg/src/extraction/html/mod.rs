@@ -64,3 +64,99 @@ pub use types::{
 pub use types::{ExtractedInlineImage, HtmlExtractionResult};
 
 pub use html_to_markdown_rs::ConversionOptions;
+
+/// Decodes the character references of an attribute value taken from the source, once.
+///
+/// Only a reference closed by `;` is decoded: HTML keeps `&copy=2` in an address as written.
+pub(crate) fn decode_attribute(raw: &str) -> std::borrow::Cow<'_, str> {
+    if !raw.contains('&') {
+        return std::borrow::Cow::Borrowed(raw);
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        match character_reference(rest) {
+            Some((decoded, length)) => {
+                out.push(decoded);
+                rest = &rest[length..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
+
+/// The character that the reference at the start of `text` stands for, and the reference's length.
+fn character_reference(text: &str) -> Option<(char, usize)> {
+    let body = text.strip_prefix('&')?;
+    let end = body.find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))?;
+    if !body[end..].starts_with(';') {
+        return None;
+    }
+    let name = &body[..end];
+    let decoded = match name.strip_prefix('#') {
+        Some(number) => {
+            let value = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16),
+                None => number.parse::<u32>(),
+            };
+            value.ok().filter(|&value| value != 0).and_then(char::from_u32)?
+        }
+        None if name == "nbsp" => '\u{a0}',
+        None => named_entity_char(name)?,
+    };
+    Some((decoded, end + 2))
+}
+
+/// The small set of named HTML entities these decoders recognize.
+fn named_entity_char(name: &str) -> Option<char> {
+    Some(match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => ' ',
+        "copy" => '\u{00A9}',
+        "reg" => '\u{00AE}',
+        "trade" => '\u{2122}',
+        "mdash" => '\u{2014}',
+        "ndash" => '\u{2013}',
+        "laquo" => '\u{00AB}',
+        "raquo" => '\u{00BB}',
+        "hellip" => '\u{2026}',
+        "eacute" => '\u{00E9}',
+        "egrave" => '\u{00E8}',
+        "ecirc" => '\u{00EA}',
+        "euml" => '\u{00EB}',
+        "aacute" => '\u{00E1}',
+        "agrave" => '\u{00E0}',
+        "acirc" => '\u{00E2}',
+        "auml" => '\u{00E4}',
+        "iacute" => '\u{00ED}',
+        "ocirc" => '\u{00F4}',
+        "ouml" => '\u{00F6}',
+        "uuml" => '\u{00FC}',
+        "ntilde" => '\u{00F1}',
+        "ccedil" => '\u{00E7}',
+        "ldquo" => '\u{201C}',
+        "rdquo" => '\u{201D}',
+        "lsquo" => '\u{2018}',
+        "rsquo" => '\u{2019}',
+        "bull" => '\u{2022}',
+        "middot" => '\u{00B7}',
+        "euro" => '\u{20AC}',
+        "pound" => '\u{00A3}',
+        "yen" => '\u{00A5}',
+        "times" => '\u{00D7}',
+        "divide" => '\u{00F7}',
+        "plusmn" => '\u{00B1}',
+        _ => return None,
+    })
+}

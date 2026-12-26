@@ -355,3 +355,120 @@ async fn html_element_cap_charges_a_navigation_document_that_is_not_extracted() 
         "{error:?}"
     );
 }
+
+fn epub_with_body(body: &str) -> Vec<u8> {
+    let chapter = format!(r#"<html xmlns="http://www.w3.org/1999/xhtml">{body}</html>"#);
+    epub_with_members(
+        r#"<item id="c1" href="one.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="c1"/>"#,
+        &[("OEBPS/one.xhtml", chapter.as_str())],
+    )
+}
+
+const INDENTED_BODY: &str = "<body><div>\n      <em>Od und leer das Meer</em>.<a href=\"#note-4\">*</a>\n</div></body>";
+const INDENTED_BODY_HTML: &str = r##"<em>Od und leer das Meer</em>.<a href="#note-4">*</a>"##;
+
+fn uncached(output_format: OutputFormat) -> ExtractionConfig {
+    ExtractionConfig {
+        output_format,
+        use_cache: false,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn should_keep_link_and_emphasis_of_an_indented_chapter_in_html() {
+    let result = crate::core::extractor::extract_bytes(
+        &epub_with_body(INDENTED_BODY),
+        "application/epub+zip",
+        &uncached(OutputFormat::Html),
+    )
+    .await
+    .expect("EPUB extraction must succeed");
+
+    assert!(result.content.contains(INDENTED_BODY_HTML), "{}", result.content);
+}
+
+#[cfg(feature = "email")]
+#[tokio::test]
+async fn should_keep_link_and_emphasis_of_an_attached_epub() {
+    use base64::Engine as _;
+
+    let encoded = base64::engine::general_purpose::STANDARD.encode(epub_with_body(INDENTED_BODY));
+    let message = format!(
+        "Subject: Book\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+         --b\r\nContent-Type: text/plain\r\n\r\nSee the book.\r\n\
+         --b\r\nContent-Type: application/epub+zip\r\nContent-Disposition: attachment; filename=\"book.epub\"\r\n\
+         Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--b--\r\n"
+    );
+
+    for (output_format, expected) in [
+        (OutputFormat::Markdown, "*Od und leer das Meer*.[*](#note-4)"),
+        (OutputFormat::Html, INDENTED_BODY_HTML),
+    ] {
+        let result =
+            crate::core::extractor::extract_bytes(message.as_bytes(), "message/rfc822", &uncached(output_format))
+                .await
+                .expect("message extraction must succeed");
+
+        assert!(result.content.contains(expected), "{}", result.content);
+    }
+}
+
+#[tokio::test]
+async fn should_keep_the_link_of_a_list_item() {
+    let epub = epub_with_body(
+        "<body><ul>\n  <li>\n    See <a href=\"https://example.org/x\">the paper</a>.\n  </li></ul></body>",
+    );
+    let doc = EpubExtractor::new()
+        .extract_content(&epub, "application/epub+zip", &ExtractionConfig::default())
+        .await
+        .unwrap();
+
+    let item = doc
+        .elements
+        .iter()
+        .find(|element| element.text == "See the paper.")
+        .expect("the list item is an element");
+    let [link] = item.annotations.as_slice() else {
+        panic!("{:?}", item.annotations);
+    };
+    assert_eq!(&item.text[link.start as usize..link.end as usize], "the paper");
+    let uris: Vec<_> = doc
+        .uris
+        .iter()
+        .map(|uri| (uri.url.as_str(), uri.label.as_deref()))
+        .collect();
+    assert_eq!(uris, [("https://example.org/x", Some("the paper"))]);
+}
+
+#[tokio::test]
+async fn should_place_emphasis_after_an_accented_letter_in_an_indented_paragraph() {
+    let epub = epub_with_body(
+        "<body>\n    <p>\n      Caf\u{e9}   noir, <em>tr\u{e8}s fort</em>, <a href=\"#n\">\u{e9}t\u{e9}</a>.\n    </p>\n</body>",
+    );
+    let doc = EpubExtractor::new()
+        .extract_content(&epub, "application/epub+zip", &ExtractionConfig::default())
+        .await
+        .expect("EPUB extraction must succeed");
+
+    let paragraph = doc
+        .elements
+        .iter()
+        .find(|element| !element.annotations.is_empty())
+        .expect("an annotated paragraph");
+    assert_eq!(paragraph.text, "Caf\u{e9} noir, tr\u{e8}s fort, \u{e9}t\u{e9}.");
+    let spans: Vec<&str> = paragraph
+        .annotations
+        .iter()
+        .map(|a| &paragraph.text[a.start as usize..a.end as usize])
+        .collect();
+    assert_eq!(spans, ["tr\u{e8}s fort", "\u{e9}t\u{e9}"]);
+
+    let links: Vec<(&str, Option<&str>)> = doc
+        .uris
+        .iter()
+        .map(|uri| (uri.url.as_str(), uri.label.as_deref()))
+        .collect();
+    assert_eq!(links, [("#n", Some("\u{e9}t\u{e9}"))]);
+}

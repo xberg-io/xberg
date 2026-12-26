@@ -47,7 +47,7 @@ Enable Xberg's native chunking to emit one `Document` per chunk, sized for embed
 from langchain_xberg import XbergLoader
 from xberg import ChunkingConfig, ExtractionConfig
 
-config = ExtractionConfig(chunking=ChunkingConfig(max_characters=1000, overlap=200))
+config = ExtractionConfig(chunking=ChunkingConfig(max_size=1000, overlap=200))
 docs = XbergLoader(file_path="report.pdf", config=config).load()  # one Document per chunk
 ```
 
@@ -63,7 +63,7 @@ from xberg import ExtractionConfig, OcrConfig
 config = ExtractionConfig(
     output_format="markdown",
     ocr=OcrConfig(backend="tesseract"),
-    force_ocr=True,
+    ocr_mode="force",
     max_concurrent_extractions=8,
 )
 docs = XbergLoader(file_path="./corpus/", config=config).load()

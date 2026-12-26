@@ -1,4 +1,4 @@
-//! Regression tests for GHSA-gf6x-xfm2-phfc: `extraction_timeout_secs` must bound
+//! Regression tests: `extraction_timeout_secs` must bound
 //! large DOCX, HTML and plain-text extraction on the bytes, file and batch routes.
 
 use std::io::Write;

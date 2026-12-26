@@ -1,0 +1,131 @@
+name: CI Candle Network
+
+# The xberg-candle-ocr inference tests download several gigabytes of model weights, so they are
+# `#[ignore]`d and no other workflow runs them. ~keep
+on:
+  schedule:
+    - cron: "29 3 * * 6"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-candle-network-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+permissions:
+  contents: read
+
+jobs:
+  inference:
+    name: Candle inference (${{ matrix.name }})
+    if: github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # TrOCR and GLM-OCR fetch their own weights. The other tests read a local model directory. ~keep
+          - name: trocr
+            feature: trocr
+            test: trocr_integration
+            passed: 1
+            hf_repo: ""
+            hf_revision: ""
+            model_env: ""
+          - name: glm-ocr
+            feature: glm-ocr
+            test: glm_ocr_integration
+            passed: 1
+            hf_repo: ""
+            hf_revision: ""
+            model_env: ""
+          - name: glm-ocr-paired
+            feature: glm-ocr
+            test: glm_ocr_paired_pipeline
+            passed: 1
+            hf_repo: ""
+            hf_revision: ""
+            model_env: ""
+          # The other legs test the revisions that crates/xberg/src/candle_ocr/model_stager.rs ships. ~keep
+          - name: paddleocr-vl
+            feature: paddleocr-vl
+            test: paddleocr_vl_integration
+            passed: 1
+            hf_repo: xberg-io/paddleocr-vl-1.6
+            hf_revision: 2ce18e126792e5e5e806553ff4fa84f3684c2c34
+            model_env: XBERG_PADDLEOCR_VL_MODEL_PATH
+          - name: paddleocr-vl-15
+            feature: paddleocr-vl
+            test: paddleocr_vl_15_integration
+            passed: 2
+            hf_repo: xberg-io/paddleocr-vl-1.6
+            hf_revision: 2ce18e126792e5e5e806553ff4fa84f3684c2c34
+            model_env: XBERG_PADDLEOCR_VL_MODEL_PATH
+          - name: deepseek-ocr
+            feature: deepseek-ocr
+            test: deepseek_ocr_integration
+            passed: 1
+            hf_repo: deepseek-ai/DeepSeek-OCR
+            hf_revision: 9f30c71f441d010e5429c532364a86705536c53a
+            model_env: XBERG_DEEPSEEK_OCR_MODEL_PATH
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Fetch test_documents fixtures
+        uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: |
+            images/**
+
+      - name: Free disk space
+        uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-candle-network-${{ matrix.name }}
+          use-sccache: "true"
+
+      - name: Download model weights (Hugging Face)
+        if: matrix.hf_repo != ''
+        env:
+          MODEL_ENV: ${{ matrix.model_env }}
+          HF_REPO: ${{ matrix.hf_repo }}
+          HF_REVISION: ${{ matrix.hf_revision }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/hfvenv"
+          "$RUNNER_TEMP/hfvenv/bin/pip" install --quiet --upgrade huggingface_hub
+          "$RUNNER_TEMP/hfvenv/bin/hf" download "$HF_REPO" --revision "$HF_REVISION" --local-dir "$RUNNER_TEMP/model"
+          echo "$MODEL_ENV=$RUNNER_TEMP/model" >>"$GITHUB_ENV"
+        shell: bash
+
+      - name: Run the ignored inference tests
+        env:
+          XBERG_NETWORK_TESTS: "1"
+          FEATURE: ${{ matrix.feature }}
+          TEST_TARGET: ${{ matrix.test }}
+          EXPECTED_PASSED: ${{ matrix.passed }}
+        run: |
+          set -euo pipefail
+          cargo test --locked --release -p xberg-candle-ocr --features "$FEATURE" --test "$TEST_TARGET" \
+            -- --ignored --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/inference.log"
+          # A test that lacks its gate variable prints a skip line and still passes. ~keep
+          if grep -qi 'skipping' "$RUNNER_TEMP/inference.log"; then
+            echo "::error::a test skipped itself instead of running inference" >&2
+            exit 1
+          fi
+          if ! grep -q "^test result: ok\. $EXPECTED_PASSED passed; 0 failed" "$RUNNER_TEMP/inference.log"; then
+            echo "::error::expected $EXPECTED_PASSED passing tests in $TEST_TARGET" >&2
+            exit 1
+          fi
+        shell: bash

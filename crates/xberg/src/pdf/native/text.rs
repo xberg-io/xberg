@@ -3,7 +3,7 @@
 use super::NativeDocument;
 use super::span_geometry::{
     has_same_rotation, is_beside_cjk, is_horizontal_ltr, is_ltr_writing_mode, is_script_of, is_unrotated,
-    script_pair_horizontally_near, upright_advance_extent, upright_cross_extent,
+    script_pair_horizontally_near, upright_advance_extent, upright_cross_extent, upright_origin,
 };
 use crate::core::config::{ExtractionConfig, PageConfig};
 use crate::pdf::error::{PdfError, Result};
@@ -66,6 +66,13 @@ const MAX_PIECE_CHARS: usize = 3;
 /// A page's strings are words when at least one part in this many of its characters stands in tokens
 /// longer than a piece.
 const MIN_LONG_TOKEN_SHARE_DIVISOR: usize = 4;
+
+/// The furthest below the highest piece of its line that a piece can stand, in font sizes. Printed lines
+/// stand at least one size apart.
+const MAX_PIECE_DRIFT_IN_EM: f32 = 0.5;
+
+/// The widest gap or overlap, in font sizes, between two pieces of one word.
+const MAX_WORD_SEAM_IN_EM: f32 = 0.15;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PageMarginFractions {
@@ -620,8 +627,13 @@ fn append_missing_widget_values(text: &mut String, widgets: &[(f64, String)]) {
 ///    are zero, or < half the measured height otherwise) yet the x-coordinate resets
 ///    significantly leftward — indicating a new y-group started mid-reading-order.
 ///
-/// ≥ MIN_DISORDER_COUNT such events means position-based reconstruction is needed.
+/// ≥ MIN_DISORDER_COUNT such events means position-based reconstruction is needed, unless most of the
+/// page is turned: see `is_mostly_turned`.
 fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
+    if is_mostly_turned(spans) {
+        return false;
+    }
+
     let mut disorder_count = 0;
     for window in spans.windows(2) {
         let prev = &window[0];
@@ -657,6 +669,32 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
     false
 }
 
+/// Fewest turned strings that read as the labels of a map; a stamp in the margin is one or two.
+const MIN_TURNED_LABELS: usize = 3;
+/// Most level characters to one turned character on a map. The turned axis titles of the figures in an
+/// article are a far smaller part of its page.
+const MAX_LEVEL_TO_TURNED: usize = 5;
+
+/// Whether more of the page's characters are turned than level. The disorder count reads level
+/// pieces only: it says nothing about the turned strings, and a level text block beside several
+/// turned labels is no evidence for it, so such a page keeps the order it was extracted in (#5117). ~keep
+fn is_mostly_turned(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
+    let (mut level, mut level_pieces, mut turned, mut labels) = (0, 0, 0, 0);
+    for span in spans {
+        let ink = span.text.chars().filter(|c| !c.is_whitespace()).count();
+        if !is_unrotated(span) {
+            turned += ink;
+            labels += usize::from(ink > 0);
+        } else {
+            level += ink;
+            if span.text.chars().count() <= MAX_PIECE_CHARS {
+                level_pieces += ink;
+            }
+        }
+    }
+    turned > level || (labels >= MIN_TURNED_LABELS && turned > level_pieces && turned * MAX_LEVEL_TO_TURNED >= level)
+}
+
 /// Whether the strings of a page are words. A producer that places each glyph or letter group on its
 /// own writes pieces of words, and hardly any token of such a page is longer than a piece; in prose
 /// most letters stand in longer words. The count is by token, because the span assembler joins level
@@ -671,6 +709,112 @@ fn strings_are_words(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
         }
     }
     long * MIN_LONG_TOKEN_SHARE_DIVISOR >= all
+}
+
+/// Puts the pieces of words of one printed line on one baseline, on a page that the plain pass rebuilds
+/// from positions. A producer that places each piece on its own can leave them a few points apart, and
+/// the structured path reads such a step as a new line. A page whose strings are words is left alone:
+/// there the step tells two strings that touch apart. So is a line without a word whose own pieces step: two
+/// rows of a formula or of two columns can stand a few points apart too. The line takes the baseline that holds most of its
+/// characters: a raised run of the same size comes down to it and does not lift the line away from its
+/// scripts. A script moves with its base, because its height above the base makes it a power or an index.
+pub(super) fn level_uneven_pieces(spans: &mut [xberg_native_pdf::layout::TextSpan]) {
+    if !is_fragmented_span_list(spans) || strings_are_words(spans) {
+        return;
+    }
+    let bases = script_bases(spans);
+    let heights: Vec<f32> = spans.iter().map(|span| span.bbox.y).collect();
+    let mut order: Vec<usize> = (0..spans.len())
+        .filter(|&index| spans[index].wmode == 0 && is_unrotated(&spans[index]) && bases[index].is_none())
+        .collect();
+    order.sort_by(|&a, &b| {
+        let by_size = spans[a].font_size.total_cmp(&spans[b].font_size);
+        by_size.then_with(|| spans[b].bbox.y.total_cmp(&spans[a].bbox.y))
+    });
+    let mut start = 0;
+    while let Some(&highest) = order.get(start) {
+        let (size, top) = (spans[highest].font_size, spans[highest].bbox.y);
+        let length = order[start..]
+            .iter()
+            .take_while(|&&index| {
+                spans[index].font_size == size && top - spans[index].bbox.y <= size * MAX_PIECE_DRIFT_IN_EM
+            })
+            .count()
+            .max(1);
+        let line = &order[start..start + length];
+        start += length;
+        if !has_a_stepped_word(spans, line) {
+            continue;
+        }
+        let baseline = commonest_baseline(spans, line);
+        for &index in line {
+            spans[index].bbox.y = baseline;
+        }
+    }
+    // Largest first, so that the script of a script follows a base that has already moved. ~keep
+    let mut scripts: Vec<(usize, usize)> = (0..spans.len())
+        .filter_map(|index| Some((index, bases[index]?)))
+        .collect();
+    scripts.sort_by(|a, b| spans[b.0].font_size.total_cmp(&spans[a.0].font_size));
+    for (index, base) in scripts {
+        spans[index].bbox.y += spans[base].bbox.y - heights[base];
+    }
+}
+
+/// Whether two pieces of `line` that touch inside a word stand at different heights.
+fn has_a_stepped_word(spans: &[xberg_native_pdf::layout::TextSpan], line: &[usize]) -> bool {
+    let mut along: Vec<&TextSpan> = line.iter().map(|&index| &spans[index]).collect();
+    along.sort_by(|a, b| a.bbox.x.total_cmp(&b.bbox.x));
+    along.windows(2).any(|pair| {
+        let gap = pair[1].bbox.x - pair[0].bbox.right();
+        pair[0].bbox.y != pair[1].bbox.y
+            && gap.abs() <= pair[1].font_size * MAX_WORD_SEAM_IN_EM
+            && pair[0].text.ends_with(char::is_alphabetic)
+            && pair[1].text.starts_with(char::is_alphabetic)
+    })
+}
+
+/// For each level string that is set as a script beside a larger one on its line, that larger string: the
+/// one nearest to it along the line.
+fn script_bases(spans: &[xberg_native_pdf::layout::TextSpan]) -> Vec<Option<usize>> {
+    let mut by_height: Vec<usize> = (0..spans.len())
+        .filter(|&index| spans[index].wmode == 0 && is_unrotated(&spans[index]))
+        .collect();
+    by_height.sort_by(|&a, &b| spans[a].bbox.y.total_cmp(&spans[b].bbox.y));
+    let mut nearest: Vec<Option<(f32, usize)>> = vec![None; spans.len()];
+    for &position in &by_height {
+        let base = &spans[position];
+        let first = by_height.partition_point(|&index| spans[index].bbox.y <= base.bbox.y - base.font_size);
+        for &index in by_height[first..]
+            .iter()
+            .take_while(|&&index| spans[index].bbox.y < base.bbox.y + base.font_size)
+        {
+            let script = &spans[index];
+            if !is_script_of(base, script) || !script_pair_horizontally_near(base, script) {
+                continue;
+            }
+            let after = (script.bbox.x - base.bbox.right()).abs();
+            let before = (base.bbox.x - script.bbox.right()).abs();
+            let distance = after.min(before);
+            if nearest[index].is_none_or(|(least, _)| distance < least) {
+                nearest[index] = Some((distance, position));
+            }
+        }
+    }
+    nearest.into_iter().map(|base| base.map(|(_, base)| base)).collect()
+}
+
+/// The baseline that holds most characters of `line`, whose runs are ordered from the highest down; the
+/// highest of those that hold equally many.
+fn commonest_baseline(spans: &[xberg_native_pdf::layout::TextSpan], line: &[usize]) -> f32 {
+    let mut best = (0, spans[line[0]].bbox.y);
+    for runs in line.chunk_by(|&a, &b| spans[a].bbox.y == spans[b].bbox.y) {
+        let characters: usize = runs.iter().map(|&index| spans[index].text.chars().count()).sum();
+        if characters > best.0 {
+            best = (characters, spans[runs[0]].bbox.y);
+        }
+    }
+    best.1
 }
 
 /// A glyph-fragmented page's text, rebuilt from span positions with its line-wrap hyphens
@@ -699,14 +843,15 @@ fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpa
 }
 
 /// The rebuild with the kind of the page given: `between_words` puts a space at each seam that no
-/// exception holds; without it every seam is judged by its gap.
+/// exception holds; without it every seam is judged by its gap. Page x and y are not the reading
+/// order of a turned string, so those follow the level lines: see `append_turned_lines`.
 fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bool) -> String {
     if spans.is_empty() {
         return String::new();
     }
 
     let notes = numeric_notes(spans);
-    let mut sorted: Vec<&xberg_native_pdf::layout::TextSpan> = spans.iter().collect();
+    let (mut sorted, turned): (Vec<&TextSpan>, Vec<&TextSpan>) = spans.iter().partition(|span| is_unrotated(span));
     xberg_native_pdf::layout::column_tail::sort_by_exact_y_reading_order(
         &mut sorted,
         |span| span.reading_order_y(),
@@ -761,7 +906,44 @@ fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bo
             previous = Some(*span);
         }
     }
+    append_turned_lines(&mut result, turned, between_words);
     result
+}
+
+/// Writes the turned strings of a rebuilt page. Strings share a line only when they have one
+/// rotation and one baseline in their own frame, and stand within one font size of each other
+/// along it, so two labels that are apart never run together.
+fn append_turned_lines(result: &mut String, mut turned: Vec<&TextSpan>, between_words: bool) {
+    turned.sort_by(|a, b| {
+        let by_rotation = a.rotation_degrees.total_cmp(&b.rotation_degrees);
+        by_rotation.then_with(|| upright_origin(b).1.total_cmp(&upright_origin(a).1))
+    });
+    let same_baseline = |a: &&TextSpan, b: &&TextSpan| {
+        has_same_rotation(a, b) && (upright_origin(a).1 - upright_origin(b).1).abs() <= COALESCE_THRESHOLD
+    };
+    for line in turned.chunk_by_mut(same_baseline) {
+        line.sort_by(|a, b| upright_origin(a).0.total_cmp(&upright_origin(b).0));
+        let mut previous: Option<&TextSpan> = None;
+        for &span in line.iter() {
+            let font_size = previous.map_or(span.font_size, |prev| prev.font_size.max(span.font_size));
+            let neighbour = previous
+                .map(|prev| (prev, upright_advance_extent(span).0 - upright_advance_extent(prev).1))
+                .filter(|(_, gap)| gap.abs() <= font_size);
+            if let Some((prev, gap)) = neighbour {
+                let seam = Seam {
+                    gap,
+                    line_space_threshold: font_size * 0.5,
+                    script_boundary: false,
+                    between_words,
+                };
+                push_rebuild_seam(result, prev, span, &seam);
+            } else if !result.is_empty() {
+                result.push('\n');
+            }
+            result.push_str(&span.text);
+            previous = Some(span);
+        }
+    }
 }
 
 /// What one seam of the fragmented rebuild needs beside its two spans.
@@ -3363,7 +3545,12 @@ fn is_table_number(text: &str) -> bool {
         })
 }
 
-/// True when the split at `split_x` runs between a numeric table's value cells: at least
+/// Most lines with a word, as a share of the lines down to a table's last row, on a page that starts
+/// with its table: the title and the column heads.
+const MAX_PROSE_LINES_IN_TABLE: f32 = 0.1;
+
+/// The index of the last line of a numeric table whose value cells the split at `split_x` runs
+/// between, or `None` when it does not run between such cells: at least
 /// [`MIN_NUMERIC_TABLE_ROWS_AT_SPLIT`] lines have a number just right of it and a number or a
 /// short label just left of it, and they are at least three in five of the lines with ink on
 /// both sides of it.
@@ -3373,15 +3560,19 @@ fn is_table_number(text: &str) -> bool {
 /// and the tables were read as a block of three columns followed by the fourth. A prose column
 /// beside the gutter is never a number, so a two-column page keeps its split even when a table
 /// sits in one of its columns. The XY-cut refuses the same cut (`cuts_numeric_table_rows` in
-/// xberg-native-pdf's reading order). ~keep
-fn split_separates_numeric_table_cells(
+/// xberg-native-pdf's reading order).
+///
+/// A lone bullet is no cell. The text layer of a scan reads a decimal point as one, so the value after
+/// it stands behind that mark (#5009). ~keep
+fn numeric_table_cut_by_split(
     spans: &[xberg_native_pdf::layout::TextSpan],
     lines: &[SpanLine],
     split_x: f32,
-) -> bool {
+) -> Option<usize> {
     let mut paired = 0usize;
     let mut numeric = 0usize;
-    for line in lines {
+    let mut last_row = None;
+    for (line_index, line) in lines.iter().enumerate() {
         let mut left: Option<&TextSpan> = None;
         let mut right: Option<&TextSpan> = None;
         let mut crossed = false;
@@ -3391,6 +3582,10 @@ fn split_separates_numeric_table_cells(
             .filter(|span| span_has_ink(span))
         {
             let painted = span.page_bbox();
+            let is_misread_point = span.text.trim().chars().all(|character| character == '\u{2022}');
+            if is_misread_point && (painted.right() <= split_x || painted.left() >= split_x) {
+                continue;
+            }
             if painted.right() <= split_x {
                 if left.is_none_or(|nearest| painted.right() > nearest.page_bbox().right()) {
                     left = Some(span);
@@ -3409,11 +3604,12 @@ fn split_separates_numeric_table_cells(
         paired += 1;
         let left_is_cell =
             is_table_number(&left.text) || left.page_bbox().width < MAX_TABLE_LABEL_CELL_EM * left.font_size;
-        if left_is_cell && is_table_number(&right.text) {
+        if left_is_cell && is_table_number(right.text.trim_start_matches('\u{2022}')) {
             numeric += 1;
+            last_row = Some(line_index);
         }
     }
-    numeric >= MIN_NUMERIC_TABLE_ROWS_AT_SPLIT && numeric * 5 >= paired * 3
+    last_row.filter(|_| numeric >= MIN_NUMERIC_TABLE_ROWS_AT_SPLIT && numeric * 5 >= paired * 3)
 }
 
 /// Left-edge x positions that at least `MIN_DENSE_COLUMN_SPLIT_LINES` distinct
@@ -3739,6 +3935,109 @@ fn place_separate_rotated_spans(
     leading.into_iter().chain(order).chain(trailing).collect()
 }
 
+/// Fewest letters in a row that make a word of prose. A misread table cell holds one or two.
+const MIN_PROSE_WORD_LETTERS: usize = 3;
+
+/// Whether `line` holds a word of prose rather than the cells of a table row.
+fn line_holds_a_word(spans: &[TextSpan], line: &SpanLine) -> bool {
+    line.iter().any(|&index| {
+        spans[index]
+            .text
+            .split(|character: char| !character.is_alphabetic())
+            .any(|word| word.chars().count() >= MIN_PROSE_WORD_LETTERS)
+    })
+}
+
+/// Farthest a heading's centre stands from the centre of the text below it, as a share of the width.
+const MAX_HEADING_OFFSET_FRACTION: f32 = 0.05;
+/// Nearest a centred heading starts to the left edge of that text, as a share of the width. A line of
+/// two columns starts at the edge of the left one, or in the right one.
+const MIN_HEADING_INDENT_FRACTION: f32 = 0.2;
+
+/// Whether `line` is a heading centred on the text between `left` and `right`. The gaps between its
+/// words prove nothing: a scan's text layer can draw a word narrower than it is printed. ~keep
+fn line_is_centred_heading(spans: &[TextSpan], line: &[usize], left: f32, right: f32) -> bool {
+    let inked = || {
+        line.iter()
+            .map(|&index| &spans[index])
+            .filter(|span| span_has_ink(span))
+    };
+    let start = inked()
+        .map(|span| span.page_bbox().left())
+        .fold(f32::INFINITY, f32::min);
+    let end = inked()
+        .map(|span| span.page_bbox().right())
+        .fold(f32::NEG_INFINITY, f32::max);
+    let width = right - left;
+    start - left > MIN_HEADING_INDENT_FRACTION * width
+        && ((start + end) - (left + right)).abs() * 0.5 <= MAX_HEADING_OFFSET_FRACTION * width
+}
+
+/// The end of the printed row that starts at `lines[start]`. A scan's text layer can draw the words of
+/// one row a point apart, which makes two lines of it. ~keep
+fn printed_row_end(spans: &[TextSpan], lines: &[SpanLine], start: usize) -> usize {
+    let extent = |line: &SpanLine| {
+        line.iter()
+            .map(|&index| spans[index].page_bbox())
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(bottom, top), painted| {
+                (bottom.min(painted.y), top.max(painted.y + painted.height))
+            })
+    };
+    let (bottom, top) = extent(&lines[start]);
+    let same_row = |line: &&SpanLine| {
+        let (next_bottom, next_top) = extent(line);
+        let shared = top.min(next_top) - bottom.max(next_bottom);
+        shared > 0.5 * (top - bottom).min(next_top - next_bottom)
+    };
+    start + 1 + lines[start + 1..].iter().take_while(same_row).count()
+}
+
+/// The order of a page whose text below a numeric table stands in two columns: the page as it is down
+/// to the table's last row and the heading below it, then the columns with the gutter of the
+/// remaining lines alone. `None` when those lines have no columns to reorder. ~keep
+fn order_columns_below_table(spans: &[TextSpan], lines_below: &[SpanLine], page_width: f32) -> Option<Vec<usize>> {
+    let mut first_prose = 0;
+    loop {
+        if first_prose == lines_below.len() {
+            return None;
+        }
+        let end = printed_row_end(spans, lines_below, first_prose);
+        if lines_below[first_prose..end]
+            .iter()
+            .any(|line| line_holds_a_word(spans, line))
+        {
+            break;
+        }
+        first_prose = end;
+    }
+    let lines = &lines_below[first_prose..];
+    let boxes = || lines.iter().flatten().map(|&index| spans[index].page_bbox());
+    let left = boxes().map(|painted| painted.left()).fold(f32::INFINITY, f32::min);
+    let right = boxes().map(|painted| painted.right()).fold(f32::NEG_INFINITY, f32::max);
+    let mut heading: Vec<usize> = Vec::new();
+    let mut headings = 0;
+    while headings < lines.len() {
+        let end = printed_row_end(spans, lines, headings);
+        let mut row: Vec<usize> = lines[headings..end].iter().flatten().copied().collect();
+        if !line_is_centred_heading(spans, &row, left, right) {
+            break;
+        }
+        row.sort_by(|&a, &b| spans[a].page_bbox().left().total_cmp(&spans[b].page_bbox().left()));
+        heading.extend(row);
+        headings = end;
+    }
+    let mut below: Vec<usize> = lines[headings..].iter().flatten().copied().collect();
+    below.sort_unstable();
+    let columns: Vec<TextSpan> = below.iter().map(|&index| spans[index].clone()).collect();
+    let columns = dense_two_column_order(&columns, page_width)?;
+    let mut order: Vec<usize> = (0..spans.len())
+        .filter(|index| below.binary_search(index).is_err() && !heading.contains(index))
+        .collect();
+    order.extend(heading);
+    order.extend(columns.into_iter().map(|position| below[position]));
+    Some(order)
+}
+
 fn dense_two_column_order(spans: &[xberg_native_pdf::layout::TextSpan], page_width: f32) -> Option<Vec<usize>> {
     let content_left = spans
         .iter()
@@ -3757,13 +4056,18 @@ fn dense_two_column_order(spans: &[xberg_native_pdf::layout::TextSpan], page_wid
     let detected_split_x = detect_split_x(spans, &lines, page_width)?;
     let split_x = snap_split_left_of_hanging_labels(spans, &lines, page_width, detected_split_x);
     let split_x = redirect_split_out_of_content(spans, &lines, page_width, split_x);
-    if split_separates_numeric_table_cells(spans, &lines, split_x) {
+    if let Some(last_row) = numeric_table_cut_by_split(spans, &lines, split_x) {
         tracing::debug!(
             target: "xberg::pdf::column_split",
             split_x,
             "dense two-column split refused between a numeric table's value cells"
         );
-        return None;
+        // A page with prose beside or above its table is left to the other ordering rules. ~keep
+        let (above, below) = lines.split_at(last_row + 1);
+        let prose = above.iter().filter(|line| line_holds_a_word(spans, line)).count();
+        return (prose as f32 <= MAX_PROSE_LINES_IN_TABLE * above.len() as f32)
+            .then(|| order_columns_below_table(spans, below, page_width))
+            .flatten();
     }
 
     let separate = rotated_spans_off_columns(spans, split_x);
@@ -4436,6 +4740,8 @@ mod tests {
     use super::*;
     use xberg_native_pdf::geometry::Rect;
     use xberg_native_pdf::layout::TextSpan;
+
+    mod column_gutter_tests;
 
     #[test]
     fn scan_grade_uses_the_requested_threshold_even_when_force_ocr_shadows_it() {
@@ -5305,6 +5611,158 @@ mod tests {
             .to_string()
     }
 
+    /// Level letters far apart on one line count as disorder, but the rebuild cannot order the turned
+    /// labels of a map page that hold most of its characters (#5117).
+    #[test]
+    fn fragmentation_detection_leaves_a_mostly_turned_page_alone() {
+        let mut spans = Vec::new();
+        for y in [700.0, 600.0, 500.0] {
+            spans.push(span_with_width("O", 602.0, y + 1.0, 4.0, 5.5, 5.5));
+            spans.push(span_with_width("I60", 375.0, y, 18.0, 12.0, 12.0));
+        }
+        let label = |text: &str| {
+            let mut span = span_with_width(text, 279.0, 548.0, 20.0, 12.0, 12.0);
+            span.rotation_degrees = 61.0;
+            span
+        };
+        assert!(is_fragmented_span_list(&spans));
+
+        spans.extend(["C28", "U32", "U46", "I28"].map(label));
+        assert!(
+            is_fragmented_span_list(&spans),
+            "as many turned characters as level ones"
+        );
+
+        spans.push(label("A"));
+        assert!(!is_fragmented_span_list(&spans));
+
+        let notice = "The map shows the main roads of the county and the route numbers.";
+        spans.push(span_with_width(notice, 60.0, 100.0, 300.0, 10.0, 10.0));
+        assert!(
+            !is_fragmented_span_list(&spans),
+            "a level text block is not made of pieces"
+        );
+    }
+
+    /// arXiv 2403.01333 page 5: the turned axis titles of three figures beside two columns of prose.
+    #[test]
+    fn fragmentation_detection_ignores_the_axis_titles_of_figures() {
+        let mut spans = Vec::new();
+        for y in [700.0, 600.0, 500.0] {
+            spans.push(span_with_width("O", 602.0, y + 1.0, 4.0, 5.5, 5.5));
+            spans.push(span_with_width("I60", 375.0, y, 18.0, 12.0, 12.0));
+            let mut title = span_with_width("Cutoff (rad/s)", 310.0, y, 60.0, 8.0, 8.0);
+            title.rotation_degrees = 90.0;
+            spans.push(title);
+        }
+        for line in 0..8 {
+            let prose = "A line of the page that the span assembler joined into one string.";
+            spans.push(span_with_width(
+                prose,
+                60.0,
+                400.0 - line as f32 * 12.0,
+                300.0,
+                10.0,
+                10.0,
+            ));
+        }
+        assert!(is_fragmented_span_list(&spans));
+    }
+
+    /// One turned stamp in the margin does not make a page of level pieces and prose a map.
+    #[test]
+    fn fragmentation_detection_ignores_a_single_turned_stamp() {
+        let mut spans = Vec::new();
+        for y in [700.0, 600.0, 500.0] {
+            spans.push(span_with_width("O", 602.0, y + 1.0, 4.0, 5.5, 5.5));
+            spans.push(span_with_width("I60", 375.0, y, 18.0, 12.0, 12.0));
+        }
+        let prose = "A line of the page that the span assembler joined into one string.";
+        spans.push(span_with_width(prose, 60.0, 100.0, 300.0, 10.0, 10.0));
+        let mut stamp = span_with_width("arXiv:2301.00001v1 [cs.CL]", 20.0, 300.0, 200.0, 20.0, 20.0);
+        stamp.rotation_degrees = 90.0;
+        spans.push(stamp);
+        assert!(is_fragmented_span_list(&spans));
+    }
+
+    #[test]
+    fn fragmented_rebuild_keeps_turned_labels_out_of_the_level_lines() {
+        let turned = |text: &str, x: f32, y: f32| {
+            let mut span = span_with_width(text, x, y, 10.0, 10.0, 10.0);
+            span.rotation_degrees = 90.0;
+            span
+        };
+        let spans = vec![
+            turned("6", 300.0, 500.0),
+            span_with_width("Main", 100.0, 500.0, 40.0, 10.0, 10.0),
+            turned("U25", 300.0, 600.0),
+            span_with_width("text", 345.0, 500.0, 40.0, 10.0, 10.0),
+            turned("U4", 300.0, 490.0),
+            turned("C28", 320.0, 500.0),
+        ];
+        assert_eq!(rebuild_text_from_fragmented_spans(&spans), "Main text\nU46\nU25\nC28");
+    }
+
+    #[test]
+    fn only_a_line_with_a_stepped_word_is_levelled_and_scripts_follow_their_base() {
+        let piece = |text: &str, x: f32, y: f32, size: f32| span_with_width(text, x, y, size * 0.6, size, size);
+        let levelled = |last: &str| {
+            let mut spans: Vec<_> = (0..40)
+                .map(|index| piece("ab", 900.0 - index as f32 * 12.0, 600.0, 10.0))
+                .collect();
+            let first = spans.len();
+            spans.extend([
+                piece("z", 40.0, 500.0, 10.0),
+                piece("2", 46.0, 503.6, 7.0),
+                piece("c", 200.0, 497.5, 10.0),
+                piece(last, 206.0, 498.5, 10.0),
+                piece("a", 220.0, 497.5, 10.0),
+                piece("2", 226.0, 501.1, 7.0),
+            ]);
+            assert!(is_fragmented_span_list(&spans));
+            level_uneven_pieces(&mut spans);
+            spans[first..].iter().map(|span| span.bbox.y).collect::<Vec<f32>>()
+        };
+        assert_eq!(levelled("+"), [500.0, 503.6, 497.5, 498.5, 497.5, 501.1]);
+        assert_eq!(levelled("d"), [497.5, 501.1, 497.5, 497.5, 497.5, 501.1]);
+    }
+
+    #[test]
+    fn uneven_pieces_of_one_line_take_one_baseline() {
+        let piece = |text: &str, x: f32, y: f32| span_with_width(text, x, y, 10.0, 9.0, 9.0);
+        let mut spans = vec![
+            piece("th", 80.0, 501.0),
+            piece("po", 40.0, 501.8),
+            piece("Cl", 0.0, 500.0),
+            piece("os", 10.0, 499.4),
+            span_with_width("2", 90.0, 498.0, 4.0, 6.0, 6.0),
+            piece("se", 10.0, 485.0),
+            piece("to", 0.0, 484.0),
+        ];
+        level_uneven_pieces(&mut spans);
+        let baselines: Vec<f32> = spans.iter().map(|span| (span.bbox.y * 10.0).round() / 10.0).collect();
+        assert_eq!(baselines, [501.8, 501.8, 501.8, 501.8, 498.8, 485.0, 485.0]);
+    }
+
+    #[test]
+    fn a_raised_piece_comes_down_to_the_line_and_its_scripts() {
+        let piece = |text: &str, x: f32, y: f32| span_with_width(text, x, y, 10.0, 9.0, 9.0);
+        // Out of x order, so that the list reads as fragmented and is levelled at all. ~keep
+        let mut spans = vec![
+            piece("th", 20.0, 500.0),
+            piece("Cl", 0.0, 500.0),
+            piece("po", 40.0, 500.0),
+            piece("os", 10.0, 500.0),
+            piece("n", 50.0, 504.0),
+            span_with_width("2", 100.0, 498.0, 4.0, 6.0, 6.0),
+            piece("se", 40.0, 485.0),
+            piece("to", 0.0, 485.0),
+        ];
+        level_uneven_pieces(&mut spans);
+        let baselines: Vec<f32> = spans.iter().map(|span| span.bbox.y).collect();
+        assert_eq!(baselines, [500.0, 500.0, 500.0, 500.0, 500.0, 498.0, 485.0, 485.0]);
+    }
+
     #[test]
     fn fragmented_rebuild_joins_touching_pieces_of_a_word() {
         let spans = vec![
@@ -6117,7 +6575,8 @@ mod tests {
         let mut spans = dense_two_column_spans();
         let band: Vec<usize> = (0..spans.len()).collect();
         for (index, span) in spans.iter_mut().enumerate() {
-            span.text = format!("שורה בטור של המסמך הזה {index}");
+            // Each column must average over 20 letters a line to classify as prose. ~keep
+            span.text = format!("שורה בטור הראשון של המסמך הזה {index}");
         }
         for row in 0..60 {
             let text = format!("a full width line of a page written left to right in English {row}");
@@ -7186,7 +7645,7 @@ mod tests {
         let order = spans_sorted_top_to_bottom(&spans);
         let lines = group_into_lines(&spans, &order);
 
-        assert!(split_separates_numeric_table_cells(&spans, &lines, 357.8));
+        assert_eq!(numeric_table_cut_by_split(&spans, &lines, 357.8), Some(9));
     }
 
     #[test]
@@ -7208,7 +7667,57 @@ mod tests {
         let order = spans_sorted_top_to_bottom(&spans);
         let lines = group_into_lines(&spans, &order);
 
-        assert!(!split_separates_numeric_table_cells(&spans, &lines, 290.0));
+        assert!(numeric_table_cut_by_split(&spans, &lines, 290.0).is_none());
+    }
+
+    /// NACA Report 1135 page 40: a wide table whose decimal points the scan reads as bullets, above a
+    /// list in two columns.
+    #[test]
+    fn columns_below_a_wide_table_are_ordered_by_their_own_gutter() {
+        let mut spans = Vec::new();
+        for row in 0..20 {
+            let y = 700.0 - row as f32 * 10.0;
+            for (column, x) in [(0, 60.0), (1, 200.0)] {
+                spans.push(span_with_width(&format!("{row}{column}.5"), x, y, 100.0, 8.0, 8.0));
+            }
+            spans.push(span_with_width("\u{2022}", 380.0, y, 2.0, 8.0, 8.0));
+            spans.push(span_with_width(&format!("{}", 1000 + row), 384.0, y, 150.0, 8.0, 8.0));
+        }
+        for (cell, x) in [("5. 9", 200.0), ("_._", 270.0), ("l167", 384.0)] {
+            spans.push(span_with_width(cell, x, 500.0, 20.0, 8.0, 8.0));
+        }
+        // The text layer draws the end of the heading first, one point higher.
+        spans.push(span_with_width("I", 372.0, 491.0, 4.0, 8.0, 8.0));
+        for (word, x) in [("NOTED", 232.0), ("FOR", 282.0), ("TABLES", 332.0)] {
+            spans.push(span_with_width(word, x, 490.0, 16.0, 8.0, 8.0));
+        }
+        for row in 0..8 {
+            let y = 475.0 - row as f32 * 10.0;
+            let left = format!("left column definition {row} reads on in prose");
+            let right = format!("right column definition {row} reads on in prose");
+            spans.push(span_with_width(&left, 60.0, y, 236.0, 8.0, 8.0));
+            spans.push(span_with_width(&right, 316.0, y, 236.0, 8.0, 8.0));
+        }
+        let table: Vec<String> = spans[..83].iter().map(|span| span.text.clone()).collect();
+
+        let mut with_prose = spans.clone();
+        for cell in with_prose
+            .iter_mut()
+            .filter(|span| span.bbox.y > 505.0 && span.bbox.x == 200.0)
+        {
+            cell.text = "prose beside it".to_owned();
+        }
+        assert!(
+            !reorder_dense_two_column_page(&mut with_prose, 612.0),
+            "a page that does not start with its table"
+        );
+
+        assert!(reorder_dense_two_column_page(&mut spans, 612.0));
+        let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+        assert_eq!(texts[..83], table.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(texts[83..87], ["NOTED", "FOR", "TABLES", "I"]);
+        assert!(texts[87..95].iter().all(|text| text.starts_with("left")), "{texts:?}");
+        assert!(texts[95..].iter().all(|text| text.starts_with("right")), "{texts:?}");
     }
 
     #[test]
@@ -10611,736 +11120,6 @@ mod tests {
             boundaries.is_some(),
             "an `ocr` block alone is still sufficient; Some(false) on the sibling settings \
              does not take anything away"
-        );
-    }
-
-    /// GH#1800: a two-cell-per-row sparse table sits in the left column (cell 0 at x
-    /// 40..65, cell 1 at x 105..130 -- columns 2-4 of the reporter's 5-column table are
-    /// never filled in this reproducer, which is what "sparse" means here), beside an
-    /// ordinary prose column starting at x 148. The table's own cell gap (65..105, 40pt)
-    /// is wider than the true column gutter (130..148, 18pt) -- 2.2x, the same order as
-    /// the reporter's measured 53-vs-21 and 37-vs-24 pages. `detect_split_x` is presumed
-    /// to have landed inside the table's second cell (a bimodal median artifact); PATH 1
-    /// must not redirect it to the table's own cell gap just because that gap is wider. ~keep
-    #[test]
-    fn redirect_prefers_the_true_gutter_over_a_wider_sparse_table_cell_gap_gh1800() {
-        let mut spans = Vec::new();
-        for row in 0..8 {
-            let y = 500.0 - row as f32 * 8.0;
-            spans.push(span_with_width(&format!("{row}"), 40.0, y, 25.0, 8.0, 8.0));
-            spans.push(span_with_width(&format!("{row}00"), 105.0, y, 25.0, 8.0, 8.0));
-        }
-        for row in 0..8 {
-            let y = 650.0 - row as f32 * 12.0;
-            spans.push(span_with_width(
-                "some prose text filling out this line of the right column",
-                148.0,
-                y,
-                250.0,
-                12.0,
-                12.0,
-            ));
-        }
-        let lines = corridor_fixture_lines(&spans);
-        let furniture_width = CORRIDOR_PAGE_WIDTH * FULL_WIDTH_FURNITURE_FRACTION;
-        let min_gutter = (CORRIDOR_PAGE_WIDTH * MIN_DENSE_COLUMN_GUTTER_FRACTION).max(MIN_DENSE_COLUMN_GUTTER_PTS);
-        let corridors = page_whitespace_corridors(&spans, &lines, furniture_width, min_gutter);
-        assert_eq!(
-            corridors,
-            vec![(65.0, 105.0), (130.0, 148.0)],
-            "both the false table gap and the true gutter must be present as raw candidates"
-        );
-
-        let split_x = 115.0; // inside the table's second cell, as a bimodal median would land
-        let redirected = redirect_split_out_of_content(&spans, &lines, CORRIDOR_PAGE_WIDTH, split_x);
-        assert!(
-            (redirected - 139.0).abs() < 1.0,
-            "expected the 18pt true gutter (mid 139), got {redirected} -- \
-             the 40pt table cell gap (mid 85) must not win merely for being wider"
-        );
-    }
-
-    const LANDSCAPE_PAGE_WIDTH: f32 = 1368.0;
-
-    /// A 1368pt landscape page: two 13pt prose columns at x 29.9 and 319.3 (gutter
-    /// 292.5..319.3, under this page's `min_gutter`), a 55pt title set across the gutter,
-    /// a lone header label at x 651 (optionally written as six spans), optionally a page
-    /// number at x 1331, and small labels under the left column. The only whitespace
-    /// corridors run beside the header label.
-    fn landscape_title_over_gutter_spans(with_page_number: bool, label_in_six_spans: bool) -> Vec<TextSpan> {
-        let top = 792.0;
-        let mut spans = vec![
-            span_with_width("4", 21.6, top - 768.5, 13.6, 20.0, 20.0),
-            span_with_width("Carpenters", 651.0, top - 43.7, 78.0, 13.0, 13.0),
-            span_with_width("25", 1331.4, top - 48.7, 16.2, 13.0, 13.0),
-            span_with_width("Silver Morning", 29.9, top - 311.8, 381.4, 55.0, 55.0),
-            span_with_width("Storytelling", 29.6, top - 619.8, 123.1, 14.0, 14.0),
-            span_with_width("Painter", 139.2, top - 648.9, 45.4, 11.0, 11.0),
-            span_with_width("Window", 126.4, top - 678.6, 44.7, 11.0, 11.0),
-        ];
-        if !with_page_number {
-            spans.retain(|span| span.text != "25");
-        }
-        if label_in_six_spans {
-            spans.retain(|span| span.text != "Carpenters");
-            for (i, piece) in ["Ca", "rp", "en", "te", "r", "s"].into_iter().enumerate() {
-                spans.push(span_with_width(
-                    piece,
-                    651.0 + i as f32 * 13.0,
-                    top - 43.7,
-                    13.0,
-                    13.0,
-                    13.0,
-                ));
-            }
-        }
-        let left_widths = [
-            262.6, 250.4, 251.6, 219.8, 228.1, 251.5, 233.9, 229.4, 251.1, 243.9, 240.1, 135.4,
-        ];
-        let left_text = [
-            "Loud ocean warm mountain the city film and",
-            "careful, weather quiet season an picture",
-            "road festival in dark table hand kitchen",
-            "rain on wild. Beautiful at a mountain",
-            "storytelling calm blue for market gold",
-            "sculpture to orchard note station crew. Year",
-            "lantern morning of festival page harbor,",
-            "shoreline beautiful painter loud warm",
-            "mountain sculpture. Bright a copper was",
-            "storytelling city film road dark are river",
-            "by a storytelling hand careful light",
-            "shoreline it beautiful.",
-        ];
-        for (row, (text, width)) in left_text.into_iter().zip(left_widths).enumerate() {
-            let y = top - (355.3 + row as f32 * 17.0);
-            spans.push(span_with_width(text, 29.9, y, width, 13.0, 13.0));
-        }
-        let right_rows = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13];
-        let right_widths = [
-            247.7, 281.8, 258.8, 246.5, 252.2, 274.5, 233.0, 106.5, 275.7, 248.8, 239.8, 218.6, 106.8,
-        ];
-        let right_text = [
-            "Brand weather remarkable can rhythm say",
-            "festival mountain, new industrial storytelling",
-            "rain we wild go studio cabin calm blue north",
-            "old picture. Up festival Bread Canvas so",
-            "One Sculpture gold be, Kitchen carpenters",
-            "garden mountain do shoreline as two remarkable",
-            "orchard festival note industrial red",
-            "mountain crew sun.",
-            "Carpenters sea station year metal page loud",
-            "warm city film grain lantern morning painter",
-            "a festival map or chalk careful, paper",
-            "mountain weather, key store fog no a",
-            "storytelling ocean.",
-        ];
-        for ((row, text), width) in right_rows.into_iter().zip(right_text).zip(right_widths) {
-            let y = top - (355.3 + row as f32 * 17.0);
-            spans.push(span_with_width(text, 319.3, y, width, 13.0, 13.0));
-        }
-        spans
-    }
-
-    /// The title crossing the gutter sends the split to the corridor search. The corridor
-    /// between the right column and the header label reads as a column boundary page-wide,
-    /// but only one row sits right of it. The split must stay in the gutter and the columns
-    /// must come out left then right. Without the page number that corridor is also the
-    /// widest one in reach. Writing the label as six spans must not turn it into a column.
-    #[test]
-    fn split_crossed_by_a_title_is_not_redirected_beside_a_lone_header_label() {
-        for with_page_number in [true, false] {
-            for label_in_six_spans in [false, true] {
-                assert_title_page_keeps_its_gutter(landscape_title_over_gutter_spans(
-                    with_page_number,
-                    label_in_six_spans,
-                ));
-            }
-        }
-    }
-
-    /// A single-column page whose split landed inside the body: every body line crosses it,
-    /// so the widened search runs, and the only corridor is the margin beside the running
-    /// header. That move stands even though the margin side holds one row, because leaving
-    /// the split inside the body reorders the page against a split that is not a gutter.
-    #[test]
-    fn split_inside_a_single_column_still_moves_to_the_margin_beside_a_running_header() {
-        let page_width = 666.0;
-        let mut spans = vec![
-            span_with_width("78", 70.6, 840.0, 10.0, 9.0, 9.0),
-            span_with_width("UE 8. Circulation - Métabolismes", 86.0, 840.0, 188.5, 9.0, 9.0),
-        ];
-        for row in 0..14 {
-            let y = 800.0 - row as f32 * 14.0;
-            spans.push(span_with_width(
-                "Traitement nécessaire pour prévenir la fonte musculaire et la lithiase",
-                148.6,
-                y,
-                360.0,
-                10.0,
-                10.0,
-            ));
-        }
-        let lines = corridor_fixture_lines(&spans);
-        let furniture_width = page_width * FULL_WIDTH_FURNITURE_FRACTION;
-        let split_x = 230.0;
-        assert!(lines_crossing(&spans, &lines, furniture_width, split_x) >= MIN_DENSE_COLUMN_SPLIT_LINES);
-        let redirected = redirect_split_out_of_content(&spans, &lines, page_width, split_x);
-        assert!(
-            redirected < 148.6,
-            "the split must leave the body for the margin, got {redirected}"
-        );
-    }
-
-    fn assert_title_page_keeps_its_gutter(mut spans: Vec<TextSpan>) {
-        let lines = corridor_fixture_lines(&spans);
-        let detected = detect_split_x(&spans, &lines, LANDSCAPE_PAGE_WIDTH).expect("a split is detected");
-        assert!(
-            (292.5..319.3).contains(&detected),
-            "the fixture must put the split in the gutter, got {detected}"
-        );
-        let redirected = redirect_split_out_of_content(&spans, &lines, LANDSCAPE_PAGE_WIDTH, detected);
-        assert_eq!(redirected, detected, "a corridor beside a lone label is not a gutter");
-
-        assert!(reorder_dense_two_column_page(&mut spans, LANDSCAPE_PAGE_WIDTH));
-        let order: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
-        let position = |text: &str| order.iter().position(|&candidate| candidate == text).unwrap();
-        assert!(
-            position("shoreline it beautiful.") < position("Brand weather remarkable can rhythm say"),
-            "the left column must be read whole before the right one: {order:?}"
-        );
-    }
-
-    const GH2102_PAGE_WIDTH: f32 = 595.28;
-    const GH2102_NOTE_RIGHT_EDGE: f32 = 125.3;
-    const GH2102_MAIN_X: f32 = 138.3;
-    const GH2102_TABLE_COLUMNS: [(f32, f32); 5] =
-        [(155.8, 27.8), (219.5, 8.0), (294.4, 8.0), (357.9, 4.0), (413.6, 72.0)];
-
-    fn gh2102_note(index: usize, x_right: f32, top: f32) -> TextSpan {
-        let width = 60.0 + ((index * 7) % 20) as f32;
-        span_with_width(
-            &format!("margin note line {index}"),
-            x_right - width,
-            top - index as f32 * 9.6,
-            width,
-            8.0,
-            8.0,
-        )
-    }
-
-    /// GH#2102 geometry, taken from the reporter's page: 8pt notes right-aligned to x=125.3
-    /// on 9.6pt leading, a 10pt main column from x=138.3 on 13pt leading (a 13pt gutter), and
-    /// a margin label on the same baseline as the main heading. No note line shares a
-    /// baseline with a main line, so no line carries spans from both columns. The spans are
-    /// returned in the full-page-width Y-then-X order `ColumnAware` produced for it. ~keep
-    fn gh2102_margin_note_page(note_count: usize, with_table: bool) -> Vec<TextSpan> {
-        let mut spans = vec![
-            span_with_width("margin label", 82.4, 741.6, 42.9, 8.0, 8.0),
-            span_with_width("main", GH2102_MAIN_X, 741.6, 68.3, 11.0, 11.0),
-            span_with_width("heading", 206.6, 741.6, 20.8, 11.0, 11.0),
-            span_with_width("text", 227.4, 741.6, 106.9, 11.0, 11.0),
-        ];
-        spans.extend((0..note_count).map(|index| gh2102_note(index, GH2102_NOTE_RIGHT_EDGE, 732.0)));
-        for row in 0..8 {
-            let y = 714.9 - row as f32 * 13.0;
-            spans.push(span_with_width(
-                &format!("main body {row} a"),
-                GH2102_MAIN_X,
-                y,
-                200.0,
-                10.0,
-                10.0,
-            ));
-            spans.push(span_with_width(
-                &format!("main body {row} b"),
-                338.3,
-                y,
-                175.0,
-                10.0,
-                10.0,
-            ));
-        }
-        if with_table {
-            for row in 0..6 {
-                let y = 560.0 - row as f32 * 21.0;
-                for (column, &(x, width)) in GH2102_TABLE_COLUMNS.iter().enumerate() {
-                    spans.push(span_with_width(&format!("t{row}c{column}"), x, y, width, 8.0, 8.0));
-                }
-            }
-        }
-        spans.sort_by(|a, b| {
-            b.bbox
-                .y
-                .total_cmp(&a.bbox.y)
-                .then_with(|| a.bbox.x.total_cmp(&b.bbox.x))
-        });
-        spans
-    }
-
-    fn gh2102_expected_column_major(note_count: usize, with_table: bool) -> Vec<String> {
-        let mut expected = vec!["margin label".to_string()];
-        expected.extend((0..note_count).map(|index| format!("margin note line {index}")));
-        expected.extend(["main", "heading", "text"].map(String::from));
-        for row in 0..8 {
-            expected.push(format!("main body {row} a"));
-            expected.push(format!("main body {row} b"));
-        }
-        if with_table {
-            for row in 0..6 {
-                expected.extend((0..GH2102_TABLE_COLUMNS.len()).map(|column| format!("t{row}c{column}")));
-            }
-        }
-        expected
-    }
-
-    fn gh2102_corridor_count(spans: &[TextSpan], lines: &[SpanLine]) -> usize {
-        let min_gutter = (GH2102_PAGE_WIDTH * MIN_DENSE_COLUMN_GUTTER_FRACTION).max(MIN_DENSE_COLUMN_GUTTER_PTS);
-        let furniture_width = GH2102_PAGE_WIDTH * FULL_WIDTH_FURNITURE_FRACTION;
-        page_whitespace_corridors(spans, lines, furniture_width, min_gutter).len()
-    }
-
-    #[test]
-    fn margin_notes_on_their_own_leading_reorder_before_the_main_column_gh2102() {
-        let mut spans = gh2102_margin_note_page(12, false);
-
-        assert!(reorder_dense_two_column_page(&mut spans, GH2102_PAGE_WIDTH));
-
-        let expected = gh2102_expected_column_major(12, false);
-        assert_eq!(
-            spans.iter().map(|span| span.text.as_str()).collect::<Vec<_>>(),
-            expected.iter().map(String::as_str).collect::<Vec<_>>(),
-            "the margin label and its notes must be read whole before the main heading"
-        );
-    }
-
-    #[test]
-    fn margin_notes_beside_a_table_reorder_before_the_main_column_gh2102() {
-        let mut spans = gh2102_margin_note_page(12, true);
-
-        assert!(reorder_dense_two_column_page(&mut spans, GH2102_PAGE_WIDTH));
-
-        let expected = gh2102_expected_column_major(12, true);
-        assert_eq!(
-            spans.iter().map(|span| span.text.as_str()).collect::<Vec<_>>(),
-            expected.iter().map(String::as_str).collect::<Vec<_>>(),
-            "the table's own grid must not be what decides whether the notes are separated"
-        );
-    }
-
-    #[test]
-    fn a_few_notes_beside_the_main_text_are_not_a_gutter_gh2102() {
-        let spans = gh2102_margin_note_page(MIN_DENSE_COLUMN_SPANS_PER_SIDE - 2, false);
-        let order = spans_sorted_top_to_bottom(&spans);
-        let lines = group_into_lines(&spans, &order);
-        assert_eq!(
-            gh2102_corridor_count(&spans, &lines),
-            1,
-            "the fixture must still present the corridor, or this test would pass for the wrong reason"
-        );
-
-        assert_eq!(detect_split_x(&spans, &lines, GH2102_PAGE_WIDTH), None);
-    }
-
-    #[test]
-    fn two_whitespace_corridors_are_not_one_gutter_gh2102() {
-        let mut spans = gh2102_margin_note_page(12, false);
-        spans.retain(|span| !span.text.starts_with("main body"));
-        for row in 0..8 {
-            let y = 714.9 - row as f32 * 13.0;
-            spans.push(span_with_width(
-                &format!("main body {row} a"),
-                GH2102_MAIN_X,
-                y,
-                160.0,
-                10.0,
-                10.0,
-            ));
-            spans.push(span_with_width(
-                &format!("main body {row} b"),
-                298.3,
-                y,
-                172.0,
-                10.0,
-                10.0,
-            ));
-        }
-        spans.extend((0..12).map(|index| gh2102_note(index, 565.0, 731.0)));
-        spans.sort_by(|a, b| {
-            b.bbox
-                .y
-                .total_cmp(&a.bbox.y)
-                .then_with(|| a.bbox.x.total_cmp(&b.bbox.x))
-        });
-        let order = spans_sorted_top_to_bottom(&spans);
-        let lines = group_into_lines(&spans, &order);
-        assert_eq!(
-            gh2102_corridor_count(&spans, &lines),
-            2,
-            "the fixture must present two corridors, or this test would pass for the wrong reason"
-        );
-
-        assert_eq!(detect_split_x(&spans, &lines, GH2102_PAGE_WIDTH), None);
-    }
-
-    const GH2109_NOTE_COUNT: usize = 12;
-    const GH2109_BODY_ROWS: usize = 10;
-    const GH2109_BODY_WIDTH: f32 = 375.0;
-    const GH2109_NOTE_WIDTH: f32 = 70.0;
-    const GH2109_GUTTER: f32 = 13.0;
-
-    /// GH#2109 geometry, taken from the reporter's page: a justified 10pt main column of one
-    /// 375pt span per line (wider than `FULL_WIDTH_FURNITURE_FRACTION` of the page) at `body_x`,
-    /// and 8pt notes at `note_x` on their own leading. No note line shares a baseline with a
-    /// body line. Spans are in the Y-then-X order `ColumnAware` produced. ~keep
-    fn gh2109_justified_body_with_notes(body_x: f32, note_x: f32) -> Vec<TextSpan> {
-        let mut spans: Vec<TextSpan> = (0..GH2109_BODY_ROWS)
-            .map(|row| {
-                span_with_width(
-                    &gh2109_body_text(row),
-                    body_x,
-                    741.9 - row as f32 * 13.0,
-                    GH2109_BODY_WIDTH,
-                    10.0,
-                    10.0,
-                )
-            })
-            .collect();
-        spans.extend((0..GH2109_NOTE_COUNT).map(|index| {
-            span_with_width(
-                &format!("note line {index}"),
-                note_x,
-                741.6 - index as f32 * 9.6,
-                GH2109_NOTE_WIDTH,
-                8.0,
-                8.0,
-            )
-        }));
-        spans.sort_by(|a, b| {
-            b.bbox
-                .y
-                .total_cmp(&a.bbox.y)
-                .then_with(|| a.bbox.x.total_cmp(&b.bbox.x))
-        });
-        spans
-    }
-
-    fn gh2109_body_text(row: usize) -> String {
-        format!("body line {row} {}", "justified running text ".repeat(3))
-    }
-
-    fn gh2109_expected(notes_first: bool) -> Vec<String> {
-        let body = (0..GH2109_BODY_ROWS).map(gh2109_body_text);
-        let notes = (0..GH2109_NOTE_COUNT).map(|index| format!("note line {index}"));
-        if notes_first {
-            notes.chain(body).collect()
-        } else {
-            body.chain(notes).collect()
-        }
-    }
-
-    fn assert_reordered(mut spans: Vec<TextSpan>, notes_first: bool) {
-        assert!(reorder_dense_two_column_page(&mut spans, GH2102_PAGE_WIDTH));
-        let expected = gh2109_expected(notes_first);
-        assert_eq!(
-            spans.iter().map(|span| span.text.as_str()).collect::<Vec<_>>(),
-            expected.iter().map(String::as_str).collect::<Vec<_>>(),
-        );
-    }
-
-    #[test]
-    fn right_margin_notes_are_read_after_a_justified_main_column_gh2109() {
-        let spans = gh2109_justified_body_with_notes(82.0, 82.0 + GH2109_BODY_WIDTH + GH2109_GUTTER);
-        assert_reordered(spans, false);
-    }
-
-    #[test]
-    fn left_margin_notes_are_read_before_a_justified_main_column_gh2109() {
-        let spans = gh2109_justified_body_with_notes(82.0 + GH2109_NOTE_WIDTH + GH2109_GUTTER, 82.0);
-        assert_reordered(spans, true);
-    }
-    /// #4928: a sideways line standing in the gutter between two columns is not a row of
-    /// either column. Its painted box places it before columns that start above it and after
-    /// columns that end below it, and neither column is cut around its lower end.
-    #[test]
-    fn dense_two_column_page_holds_a_sideways_gutter_line_out_of_both_columns() {
-        let rows = |column: &str, x: f32| -> Vec<TextSpan> {
-            (0..10)
-                .map(|row| {
-                    span_with_width(
-                        &format!("{column} column body line number {row} here"),
-                        x,
-                        700.0 - 12.0 * row as f32,
-                        190.0,
-                        9.0,
-                        9.0,
-                    )
-                })
-                .collect()
-        };
-        for (y, rotation) in [(732.0, -90.0), (630.0, 90.0)] {
-            let mut spans = rows("left", 72.0);
-            spans.extend(rows("right", 290.0));
-            let mut line = span_with_width("ARCHIVE COPY 0007", 270.0, y, 80.0, 8.0, 8.0);
-            line.rotation_degrees = rotation;
-            spans.push(line);
-            let expected_columns: Vec<String> = rows("left", 0.0)
-                .into_iter()
-                .map(|span| span.text)
-                .chain(rows("right", 0.0).into_iter().map(|span| span.text))
-                .collect();
-
-            assert!(reorder_dense_two_column_page(&mut spans, 612.0));
-            let texts: Vec<String> = spans.iter().map(|span| span.text.clone()).collect();
-            let line_positions: Vec<usize> = texts
-                .iter()
-                .enumerate()
-                .filter(|(_, text)| text.as_str() == "ARCHIVE COPY 0007")
-                .map(|(index, _)| index)
-                .collect();
-            assert_eq!(line_positions.len(), 1, "line must print once: {texts:?}");
-            assert!(
-                line_positions[0] == 0 || line_positions[0] == texts.len() - 1,
-                "{rotation} degree line must print before or after both columns, got {line_positions:?}: {texts:?}"
-            );
-            let columns: Vec<String> = texts.into_iter().filter(|text| text != "ARCHIVE COPY 0007").collect();
-            assert_eq!(
-                columns, expected_columns,
-                "{rotation} degree line split a column: {columns:?}"
-            );
-        }
-    }
-
-    /// #4927: a rotated label inside a column keeps the reading position of its run baseline,
-    /// not the lower edge of its painted page-space box.
-    #[test]
-    fn dense_two_column_page_orders_a_rotated_label_by_its_run_baseline() {
-        let mut spans = Vec::new();
-        for row in 0..10 {
-            let y = 700.0 - 12.0 * row as f32;
-            spans.push(span_with_width(
-                &format!("left column body line number {row} here"),
-                72.0,
-                y,
-                190.0,
-                9.0,
-                9.0,
-            ));
-            spans.push(span_with_width(
-                &format!("right column body line number {row} here"),
-                290.0,
-                y,
-                190.0,
-                9.0,
-                9.0,
-            ));
-        }
-        let mut label = span_with_width("sideways figure label", 300.0, 670.0, 80.0, 8.0, 8.0);
-        label.rotation_degrees = -90.0;
-        spans.push(label);
-
-        assert!(reorder_dense_two_column_page(&mut spans, 612.0));
-        let right_rows: Vec<&str> = spans
-            .iter()
-            .map(|span| span.text.as_str())
-            .filter(|text| text.starts_with("right column"))
-            .collect();
-        let label_position = spans
-            .iter()
-            .position(|span| span.text == "sideways figure label")
-            .expect("rotated label kept");
-        let row_676 = spans
-            .iter()
-            .position(|span| span.text == "right column body line number 2 here")
-            .expect("right row at y 676");
-        let row_664 = spans
-            .iter()
-            .position(|span| span.text == "right column body line number 3 here")
-            .expect("right row at y 664");
-        assert_eq!(right_rows.len(), 10);
-        assert!(
-            row_676 < label_position && label_position < row_664,
-            "rotated label must sit at its run baseline y=670 between right rows 676 and 664: {row_676}, {label_position}, {row_664}"
-        );
-    }
-
-    /// #4928: full-width titles and footers are bands, not column extents. They must not close
-    /// the gutter around a sideways line standing inside it.
-    #[test]
-    fn dense_two_column_page_holds_a_gutter_line_out_under_full_width_bands() {
-        let mut spans = vec![span_with_width(
-            "FULL WIDTH TITLE ACROSS BOTH COLUMNS",
-            100.0,
-            760.0,
-            400.0,
-            14.0,
-            14.0,
-        )];
-        for row in 0..10 {
-            let y = 700.0 - 12.0 * row as f32;
-            spans.push(span_with_width(
-                &format!("left column body line number {row} here"),
-                50.0,
-                y,
-                150.0,
-                9.0,
-                9.0,
-            ));
-            spans.push(span_with_width(
-                &format!("right column body line number {row} here"),
-                300.0,
-                y,
-                150.0,
-                9.0,
-                9.0,
-            ));
-        }
-        spans.push(span_with_width(
-            "FULL WIDTH FOOTER ACROSS BOTH COLUMNS",
-            120.0,
-            560.0,
-            420.0,
-            10.0,
-            10.0,
-        ));
-        let mut line = span_with_width("ARCHIVE COPY 0007", 230.0, 732.0, 80.0, 8.0, 8.0);
-        line.rotation_degrees = -90.0;
-        spans.push(line);
-
-        assert!(reorder_dense_two_column_page(&mut spans, 612.0));
-        let expected: Vec<String> = ["ARCHIVE COPY 0007", "FULL WIDTH TITLE ACROSS BOTH COLUMNS"]
-            .into_iter()
-            .map(str::to_string)
-            .chain((0..10).map(|row| format!("left column body line number {row} here")))
-            .chain((0..10).map(|row| format!("right column body line number {row} here")))
-            .chain(["FULL WIDTH FOOTER ACROSS BOTH COLUMNS".to_string()])
-            .collect();
-        let actual: Vec<String> = spans.iter().map(|span| span.text.clone()).collect();
-        assert_eq!(
-            actual, expected,
-            "sideways gutter line must print outside both columns and their full-width bands"
-        );
-    }
-
-    /// A sideways label inside one column whose flattened advance crosses the gutter keeps its
-    /// place in that column: band boundaries and split voting read its painted page-space box.
-    #[test]
-    fn dense_two_column_page_keeps_a_sideways_label_inside_its_column_near_the_gutter() {
-        for (x, rotation) in [(200.0_f32, -90.0_f32), (208.0_f32, 90.0_f32)] {
-            let mut spans = Vec::new();
-            for row in 0..10 {
-                let y = 700.0 - 12.0 * row as f32;
-                spans.push(span_with_width(
-                    &format!("left column body line number {row} here"),
-                    72.0,
-                    y,
-                    160.0,
-                    9.0,
-                    9.0,
-                ));
-                spans.push(span_with_width(
-                    &format!("right column body line number {row} here"),
-                    300.0,
-                    y,
-                    190.0,
-                    9.0,
-                    9.0,
-                ));
-            }
-            let mut label = span_with_width("sideways figure label", x, 688.0, 80.0, 8.0, 8.0);
-            label.rotation_degrees = rotation;
-            spans.push(label);
-
-            assert!(
-                reorder_dense_two_column_page(&mut spans, 612.0),
-                "{rotation} degree label page still reorders"
-            );
-            let expected: Vec<String> = [
-                "left column body line number 0 here".to_string(),
-                "left column body line number 1 here".to_string(),
-                "sideways figure label".to_string(),
-            ]
-            .into_iter()
-            .chain((2..10).map(|row| format!("left column body line number {row} here")))
-            .chain((0..10).map(|row| format!("right column body line number {row} here")))
-            .collect();
-            let actual: Vec<String> = spans.iter().map(|span| span.text.clone()).collect();
-            assert_eq!(
-                actual, expected,
-                "{rotation} degree label split its column instead of staying between rows at its run baseline"
-            );
-        }
-    }
-
-    /// Full-width rows are the gutter evidence when rotated labels are present, including
-    /// sideways (+/-90 degree) runs, so narrow label rows cannot vote a spurious split.
-    #[test]
-    fn detect_split_x_prefers_full_width_rows_with_a_sideways_label() {
-        for rotation in [-90.0_f32, 90.0_f32] {
-            let mut spans = Vec::new();
-            for row in 0..6 {
-                let y = 700.0 - 12.0 * row as f32;
-                spans.push(span_with_width(
-                    &format!("left column body row {row}"),
-                    72.0,
-                    y,
-                    160.0,
-                    10.0,
-                    10.0,
-                ));
-                spans.push(span_with_width(
-                    &format!("right column body row {row}"),
-                    268.0,
-                    y,
-                    170.0,
-                    10.0,
-                    10.0,
-                ));
-            }
-            for row in 0..6 {
-                let y = 600.0 - 12.0 * row as f32;
-                spans.push(span_with_width("label a", 72.0, y, 48.0, 9.0, 9.0));
-                spans.push(span_with_width("label b", 150.0, y, 70.0, 9.0, 9.0));
-            }
-            let mut sideways = span_with_width("sideways label", 250.0, 500.0, 80.0, 8.0, 8.0);
-            sideways.rotation_degrees = rotation;
-            spans.push(sideways);
-            let order = spans_sorted_top_to_bottom(&spans);
-            let lines = group_into_lines(&spans, &order);
-
-            let split = detect_split_x(&spans, &lines, 612.0).expect("full-width rows vote a gutter");
-            assert!(
-                (split - 250.0).abs() < 0.01,
-                "{rotation} degree label let narrow rows move the split to {split}"
-            );
-        }
-    }
-
-    /// The gutter midpoint for held-out sideways runs measures every upright span from its
-    /// reading-order start, so a vertical-writing span's lower stored edge cannot invert the
-    /// leading/trailing placement.
-    #[test]
-    fn place_separate_rotated_spans_measures_midpoint_from_vertical_span_starts() {
-        let spans = vec![
-            span_with_width("left row 0", 50.0, 700.0, 100.0, 10.0, 10.0),
-            span_with_width("right row 0", 300.0, 700.0, 100.0, 10.0, 10.0),
-            span_with_width("left row 1", 50.0, 600.0, 100.0, 10.0, 10.0),
-            span_with_width("right row 1", 300.0, 600.0, 100.0, 10.0, 10.0),
-            TextSpan {
-                text: "vertical column".to_string(),
-                wmode: 1,
-                ..span_with_width("vertical column", 50.0, 50.0, 100.0, 550.0, 10.0)
-            },
-            {
-                let mut line = span_with_width("GUTTER NOTE", 240.0, 524.0, 40.0, 8.0, 8.0);
-                line.rotation_degrees = -90.0;
-                line
-            },
-        ];
-
-        assert_eq!(
-            place_separate_rotated_spans(&spans, vec![0, 1, 2, 3, 4], vec![5], 250.0),
-            vec![0, 1, 2, 3, 4, 5],
-            "gutter run below the midpoint measured from reading-order starts reads after the columns"
         );
     }
 }

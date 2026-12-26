@@ -565,7 +565,12 @@ const MIN_TABLE_COVERAGE_AREA_RATIO: f32 = 0.5;
 /// Table cells are read from spans that compose a spacing accent drawn over a letter, while
 /// body text keeps it apart (`École` against `´Ecole`, `Fröhlich` against `Fro¨hlich`), so
 /// both are compared with their accents removed (#3979). ~keep
+///
+/// A grid can hold every letter and digit of a line and still lack a sign that changes what a
+/// value says, so those signs are tokens too. They are read before the accents are removed,
+/// which drops `~`. ~keep
 fn table_coverage_tokens(text: &str) -> Vec<String> {
+    let signs = value_sign_tokens(text);
     let text = &*xberg_native_pdf::text::without_accents(text);
     let mut tokens = Vec::new();
     let mut start = 0;
@@ -591,7 +596,62 @@ fn table_coverage_tokens(text: &str) -> Vec<String> {
     if start < text.len() {
         tokens.push(text[start..].to_lowercase());
     }
+    tokens.extend(signs);
     tokens
+}
+
+/// The signs of `text` that change what a value says. A dash counts only as a minus sign that
+/// opens a number: a dash apart from a number also marks a nil value, which a grid empties.
+/// A `~` after a letter is an accent.
+///
+/// A recognizer reads one printed minus as `-` in one place and `~` in another, so both written
+/// against a number yield one token, "this number has a minus". Every other sign, and a sign apart
+/// from a number, is its own token. A ruled line or a leader can touch the minus in one of the two
+/// texts only (`|-29,037` against `| -29,037`), so such a mark opens a number as a space does. ~keep
+fn value_sign_tokens(text: &str) -> Vec<String> {
+    let is_leader_or_rule = |c: char| matches!(c, '|' | '=' | '~' | '_' | '.' | '\u{b7}' | '\u{2026}');
+    let is_currency = |c: char| matches!(c, '$' | '\u{a3}' | '\u{a5}' | '\u{20ac}');
+    let mut signs = Vec::new();
+    let mut before: Option<char> = None;
+    for (index, character) in text.char_indices() {
+        let following = &text[index + character.len_utf8()..];
+        let sign = match character {
+            '-' | '\u{2212}' | '\u{2013}' | '\u{2014}' => (before
+                .is_none_or(|c| c.is_whitespace() || c == '(' || is_currency(c) || is_leader_or_rule(c))
+                && following.starts_with(|next: char| next.is_ascii_digit() || is_currency(next)))
+            .then_some('-'),
+            '~' => (!before.is_some_and(char::is_alphabetic)).then_some('~'),
+            '+' | '<' | '>' | '\u{b1}' | '\u{2264}' | '\u{2265}' => Some(character),
+            _ => None,
+        };
+        signs.extend(sign.map(|sign| {
+            leading_number(following.trim_start_matches(is_currency))
+                .filter(|_| matches!(sign, '-' | '~'))
+                .map_or_else(|| sign.to_string(), |number| format!("-{number}"))
+        }));
+        before = Some(character);
+    }
+    signs
+}
+
+/// The number `text` opens with, cut where [`table_coverage_tokens`] cuts one: digits with their
+/// thousands groups and decimals.
+fn leading_number(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let mut end = 0;
+    while let Some(&byte) = bytes.get(end) {
+        let joins_digits = end > 0
+            && match byte {
+                b'.' => bytes.get(end + 1).is_some_and(u8::is_ascii_digit),
+                b',' => is_three_digit_group(&bytes[end + 1..]),
+                _ => false,
+            };
+        if !byte.is_ascii_digit() && !joins_digits {
+            break;
+        }
+        end += 1;
+    }
+    (end > 0).then(|| &text[..end])
 }
 
 /// Whether `following` opens with exactly three digits: the group after a thousands separator. ~keep
@@ -2801,6 +2861,23 @@ fn annotated_segments_need_space(
     }
 }
 
+/// Whether two runs are the raised and the lowered mark of one base (`x²ᵢ`), which overlap as
+/// stacked words do but print without a space. Two numbers keep theirs: joined, the numerator and
+/// denominator of a small fraction would read as one number.
+fn are_stacked_marks(
+    previous: (Option<SegmentScript>, &crate::pdf::hierarchy::SegmentData, &str),
+    next: (Option<SegmentScript>, &crate::pdf::hierarchy::SegmentData, &str),
+) -> bool {
+    let (Some(previous_script), Some(next_script)) = (previous.0, next.0) else {
+        return false;
+    };
+    let both_numbers =
+        previous.2.ends_with(|c: char| c.is_ascii_digit()) && next.2.starts_with(|c: char| c.is_ascii_digit());
+    previous_script.kind != next_script.kind
+        && !both_numbers
+        && super::lines::is_stacked_pair(previous.1, next.1, next.2)
+}
+
 #[derive(Clone, PartialEq)]
 pub(super) struct SegmentScript {
     kind: AnnotationKind,
@@ -3268,15 +3345,21 @@ fn extract_annotated_line(
             let prev_last = prev_seg.text.split_whitespace().next_back().unwrap_or("");
             let next_first = next_seg.text.split_whitespace().next().unwrap_or("");
 
-            if annotated_segments_need_space(
-                prev_seg,
-                prev_last,
-                next_seg,
-                next_first,
-                native_scripts,
-                prev_seg_idx == 0,
-                SegmentRelation::SameLine,
-            ) {
+            let marks_of_one_base = are_stacked_marks(
+                (script_at(prev_seg_idx), prev_seg, prev_last),
+                (script_at(run_start), next_seg, next_first),
+            );
+            if !marks_of_one_base
+                && annotated_segments_need_space(
+                    prev_seg,
+                    prev_last,
+                    next_seg,
+                    next_first,
+                    native_scripts,
+                    prev_seg_idx == 0,
+                    SegmentRelation::SameLine,
+                )
+            {
                 text.push(' ');
             }
         }
@@ -3516,7 +3599,12 @@ fn walk_paragraph(
         let next_seg = &current_line.segments[*next_seg_idx];
 
         let mut separator = "";
-        match classify_line_break_hyphen(previous_word, next_word, previous_seg, next_seg, hyphen_witnesses) {
+        let join = if super::pipeline::line_end_is_in_another_column(previous_line, current_line) {
+            WrapHyphen::NotApplicable
+        } else {
+            classify_line_break_hyphen(previous_word, next_word, previous_seg, next_seg, hyphen_witnesses)
+        };
+        match join {
             WrapHyphen::Weld => {
                 text.pop();
                 clamp_annotations_to(&mut annotations, text.len());
@@ -3711,13 +3799,18 @@ fn join_line_texts_plain(
         let previous_segment = &lines[previous_idx].segments[previous_word.1];
         let next_segment = &lines[line_idx].segments[next_word.1];
 
-        match classify_line_break_hyphen(
-            &previous_word.0,
-            &next_word.0,
-            previous_segment,
-            next_segment,
-            hyphen_witnesses,
-        ) {
+        let join = if super::pipeline::line_end_is_in_another_column(&lines[previous_idx], &lines[line_idx]) {
+            WrapHyphen::NotApplicable
+        } else {
+            classify_line_break_hyphen(
+                &previous_word.0,
+                &next_word.0,
+                previous_segment,
+                next_segment,
+                hyphen_witnesses,
+            )
+        };
+        match join {
             WrapHyphen::Weld => {
                 result.pop();
             }
@@ -4546,6 +4639,45 @@ mod tests {
     }
 
     #[test]
+    fn raised_and_lowered_marks_of_one_base_touch() {
+        let run = |text: &str, x: f32, width: f32, font_size: f32, baseline_y: f32| SegmentData {
+            text: text.to_string(),
+            x,
+            y: baseline_y,
+            width,
+            height: font_size,
+            font_size,
+            baseline_y,
+            ..plain_segment("")
+        };
+        let line = |raised: &str, lowered: &str| {
+            let base = run("x", 100.0, 6.0, 10.0, 700.0);
+            let upper = run(raised, 106.0, 4.0, 7.0, 703.4);
+            let lower = run(lowered, 106.0, 2.8, 7.0, 698.5);
+            let segments = [&base, &upper, &lower];
+            let scripts: Vec<_> = (0..segments.len())
+                .map(|index| segment_script(&segments, index))
+                .collect();
+            let extracted = extract_annotated_line(&segments, &scripts, &[], 0, None);
+            let marks: Vec<_> = extracted
+                .annotations
+                .into_iter()
+                .map(|annotation| (annotation.start, annotation.end, annotation.kind))
+                .collect();
+            (extracted.text, marks)
+        };
+
+        assert_eq!(
+            line("2", "i"),
+            (
+                "x2i".to_string(),
+                vec![(1, 2, AnnotationKind::Superscript), (2, 3, AnnotationKind::Subscript)]
+            )
+        );
+        assert_eq!(line("1", "2").0, "x1 2");
+    }
+
+    #[test]
     fn annotated_full_word_over_a_larger_label_gets_a_space() {
         let label = SegmentData {
             text: "6502".to_string(),
@@ -4571,6 +4703,33 @@ mod tests {
             annotated_segments_need_space(&label, "6502", &word, "SALLY", &[], false, SegmentRelation::SameLine),
             "a full word over a larger label is not a script run and keeps its space"
         );
+    }
+
+    #[test]
+    fn annotated_word_over_a_run_of_its_own_size_is_a_label_only_past_one_glyph_or_off_the_baseline() {
+        let run = |text: &str, x: f32, width: f32, baseline_y: f32| SegmentData {
+            text: text.to_string(),
+            x,
+            y: baseline_y,
+            width,
+            height: 12.0,
+            font_size: 12.0,
+            baseline_y,
+            ..plain_segment("")
+        };
+        let joined = |first: &str, width: f32, second: &str, x: f32, baseline: f32| {
+            let prev = run(first, 100.0, width, 700.0);
+            let next = run(second, x, 40.0, baseline);
+            !annotated_segments_need_space(&prev, first, &next, second, &[], false, SegmentRelation::SameLine)
+        };
+        assert!(joined("Fro", 21.36, "\u{a8}hlich", 118.36, 700.0));
+        assert!(joined("\u{a7}", 6.67, "Department", 104.67, 700.0));
+        assert!(!joined("6502", 30.0, "SALLY", 105.0, 700.0));
+        assert!(!joined("6502", 30.0, "SALLY", 127.0, 697.0));
+        assert!(joined("S\u{b4}", 10.0, "anchez", 107.0, 700.0));
+        assert!(joined("\u{2c6}", 4.0, "Etre", 101.0, 700.0));
+        assert!(joined("https\u{200b}", 30.0, "publication", 127.0, 700.0));
+        assert!(!joined("Martinez", 40.0, "Sales", 137.0, 700.0));
     }
 
     #[test]
@@ -7319,6 +7478,79 @@ mod tests {
         );
     }
 
+    /// A Course in Machine Learning, page 83: a line of the side column follows the hyphen.
+    #[test]
+    fn a_hyphen_does_not_join_a_line_of_the_other_column() {
+        let single =
+            |text: &str, x: f32, baseline: f32| column_line(vec![column_segment(text, x, 200.0, baseline)], baseline);
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("these problems is as (undi-", 50.0, 660.0),
+            single("time. Cast the following", 280.0, 660.2),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("unditime")), "{words:?}");
+        // The lines of the two columns can stand a few points apart.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("the cleft are summa-", 50.0, 660.0),
+            single("they are technical", 280.0, 656.0),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("summathey")), "{words:?}");
+        // arXiv 2311.15453, page 4: the caption to the left is five points lower.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("that these profiles are associ-", 315.0, 400.1),
+            single("step restoration. Orange line", 54.0, 395.1),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("associstep")), "{words:?}");
+        // At the head of the column to the right the word goes on.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("the cleft are summa-", 50.0, 100.0),
+            single("rized to one pulse", 280.0, 700.0),
+        ])]);
+        assert!(words.contains(&"summarized".to_owned()), "{words:?}");
+    }
+
+    /// A Course in Machine Learning, page 117: a bold letter before the tail makes the tail a run of its own.
+    #[test]
+    fn a_hyphen_joins_the_line_below_a_tail_that_follows_a_run_of_another_style() {
+        let words = paragraph_words(vec![paragraph_from_lines([
+            column_line(vec![column_segment("cor-", 356.1, 16.9, 500.0)], 500.0),
+            column_line(
+                vec![column_segment(
+                    "responding to the first layer weights and a vector of weights",
+                    72.0,
+                    267.1,
+                    486.1,
+                )],
+                486.1,
+            ),
+        ])]);
+        assert_eq!(words.first().map(String::as_str), Some("corresponding"), "{words:?}");
+    }
+
+    /// IRS Publication 590-B, page 29: the line starts with a run of its own before this tail.
+    #[test]
+    fn a_hyphen_joins_a_short_last_line_left_of_the_tail_it_follows() {
+        let words = paragraph_words(vec![paragraph_from_lines([
+            column_line(
+                vec![column_segment("the following distribu-", 96.0, 200.0, 660.0)],
+                660.0,
+            ),
+            column_line(vec![column_segment("tions:", 42.0, 24.0, 648.5)], 648.5),
+        ])]);
+        assert_eq!(words.last().map(String::as_str), Some("distributions:"), "{words:?}");
+
+        // A wide space in justified text, with a short last line, is no gutter.
+        let first = column_line(
+            vec![
+                column_segment("the words of this line stand", 50.0, 180.0, 660.0),
+                column_segment("apart, undi-", 242.0, 60.0, 660.0),
+            ],
+            660.0,
+        );
+        let last = column_line(vec![column_segment("rected.", 50.0, 40.0, 646.0)], 646.0);
+        let words = paragraph_words(vec![paragraph_from_lines([first, last])]);
+        assert_eq!(words.last().map(String::as_str), Some("undirected."), "{words:?}");
+    }
+
     #[test]
     fn a_hyphen_does_not_cross_a_sub_ten_point_gutter_without_a_page_corridor() {
         let left_above = column_segment(
@@ -8441,6 +8673,65 @@ mod tests {
         let document = assemble_single_page_document(vec![paragraph()], tables, None);
         assert_eq!(page_element_labels(&document), ["<table>"]);
         assert_eq!(table.page_number, 3, "the caller's table keeps its number");
+    }
+
+    #[test]
+    fn should_keep_a_paragraph_whose_value_signs_the_table_lacks() {
+        for (paragraph_text, cells, suppressed) in [
+            ("> 2.45 8.71", &["2.45", "8.71"][..], false),
+            ("+2.45 8.71", &["2.45", "8.71"][..], false),
+            ("~ 2.45 8.71", &["2.45", "8.71"][..], false),
+            ("\u{2212}2.45 8.71", &["2.45", "8.71"][..], false),
+            ("> 2.45 8.71", &[">", "2.45", "8.71"][..], true),
+            ("\u{2212}2.45 8.71", &["-2.45", "8.71"][..], true),
+            ("- 2.45 8.71", &["2.45", "8.71"][..], true),
+            (">2.45 8.71", &["<2.45", "8.71"][..], false),
+            ("+2.45 8.71", &["-2.45", "8.71"][..], false),
+            ("-2.45 8.71", &["<2.45", "8.71"][..], false),
+        ] {
+            let table = cells_table(&[cells]);
+            let paragraph = make_paragraph_in_box(paragraph_text, 760.0, 40.0, 560.0);
+            let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+            let labels = page_element_labels(&document);
+            assert_eq!(labels.contains(&paragraph_text), !suppressed, "{labels:?}");
+            assert!(labels.contains(&"<table>"), "{labels:?}");
+        }
+    }
+
+    /// A recognizer reads one printed minus as `~` in the page text and `-` in the cell. The number
+    /// is signed in both, so the row is not printed again. A number the table holds unsigned keeps
+    /// the text.
+    #[test]
+    fn should_suppress_a_paragraph_that_misreads_the_sign_of_a_number_the_table_signs() {
+        for (paragraph_text, cells, suppressed) in [
+            (
+                "Offsetting receipts ~40,467",
+                &["Offsetting receipts", "-40,467"][..],
+                true,
+            ),
+            (
+                "Offsetting receipts -$40,467",
+                &["Offsetting receipts", "~40,467"][..],
+                true,
+            ),
+            (
+                "Offsetting receipts ~40,467",
+                &["Offsetting receipts", "40,467"][..],
+                false,
+            ),
+            ("~40,467 -12,000", &["-40,467", "12,000"][..], false),
+            ("-27,259 | -29,037", &["-27,259 |-29,037"][..], true),
+            ("1,568 = -2,438", &["1,568 =-2,438"][..], true),
+            ("-27,259 | -29,037", &["-27,259 |29,037"][..], false),
+            ("3 -4", &["3-4"][..], false),
+        ] {
+            let table = cells_table(&[cells]);
+            let paragraph = make_paragraph_in_box(paragraph_text, 760.0, 40.0, 560.0);
+            let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+            let labels = page_element_labels(&document);
+            assert_eq!(labels.contains(&paragraph_text), !suppressed, "{labels:?}");
+            assert!(labels.contains(&"<table>"), "{labels:?}");
+        }
     }
 
     fn cells_table(rows: &[&[&str]]) -> crate::types::Table {

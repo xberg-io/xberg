@@ -101,6 +101,9 @@ impl FrameworkAdapter for SubprocessAdapter {
     fn resource_measurement_scope(&self) -> ResourceMeasurementScope {
         ResourceMeasurementScope::IsolatedProcess
     }
+    fn effective_timeout(&self, run_timeout: Duration) -> Duration {
+        SubprocessAdapter::effective_timeout(self, run_timeout)
+    }
     fn supports_format(&self, file_type: &str) -> bool {
         let file_type_lower = file_type.to_lowercase();
         self.supported_formats

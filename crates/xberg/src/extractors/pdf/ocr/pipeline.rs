@@ -951,7 +951,7 @@ pub(crate) struct MixedOcrRun {
     pub(crate) formula_layout_inputs: Option<MixedFormulaLayout>,
     /// The layout inputs a hidden-layer probe resolved for its own read, so the selected-page
     /// read that keeps its structured page reuses them instead of running layout again.
-    #[cfg(feature = "layout-detection")]
+    #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) layout_inputs: Option<PreparedLayoutInputs>,
 }
 
@@ -1000,11 +1000,7 @@ pub(crate) type PreparedLayoutInputs = (Vec<image::DynamicImage>, Vec<crate::lay
 /// Prepares layout inputs for the pages a selected-page read or hidden-layer probe will OCR.
 /// Other pages keep an empty placeholder raster and detection so page indices stay aligned
 /// without cloning the full document's rasters and detections.
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf",
-    feature = "layout-detection"
-))]
+#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn prepare_layout_inputs_for_pages(
     images: &[std::sync::Arc<image::RgbImage>],
     detections: &[crate::layout::DetectionResult],
@@ -1616,23 +1612,19 @@ struct MixedOcrRouting {
 /// `ocr_page_paragraphs` still carries raster-pixel geometry for every page recognition
 /// read from a raster (`ocr_raster_by_page`), while `page_heights` and the horizontal
 /// normalizer that `strip_repeating_text_from_pages` derives from the boxes are in points.
-/// Each such page is scaled into points before the strip and back afterwards, so the
-/// caller's rebuild keeps the frame it already expects.
+/// Each such page, a page read sideways included, is scaled into points before the strip
+/// and back afterwards, so the caller's rebuild keeps the frame it already expects.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 fn strip_fallback_furniture_in_page_points(
     pages: &mut [Vec<crate::pdf::structure::types::PdfParagraph>],
     page_numbers: &[u32],
     raster_by_page: &ahash::AHashMap<u32, (u32, u32)>,
-    reads_sideways: impl Fn(u32) -> bool,
     page_size_pt: impl Fn(u32) -> (f32, f32),
     page_heights: &[f32],
     filter: &crate::core::config::ContentFilterConfig,
 ) {
     let mut scales: Vec<(u32, (f32, f32))> = Vec::new();
     for &page_number in page_numbers {
-        if reads_sideways(page_number) {
-            continue;
-        }
         let Some(&(width_px, height_px)) = raster_by_page.get(&page_number) else {
             continue;
         };
@@ -2299,17 +2291,12 @@ fn resolve_mixed_ocr_routing(
 ) -> crate::Result<MixedOcrRouting> {
     let mut ocr_config_resolved = super::resolve_ocr_config(config).into_owned();
     if probing_hidden_layer {
-        // The probe keeps the hidden layer's structure for structured output, so its read
-        // carries headings and tables the renderer can keep. Plain output only needs the
-        // flat transcript. ~keep
-        let structured = config.output_format != crate::core::config::OutputFormat::Plain;
-        let mut tesseract = crate::types::TesseractConfig {
-            enable_table_detection: structured,
+        // The read carries headings and tables: structured output keeps them, and Plain writes a table as
+        // rows. Without the tables a page of numbers prints one word to a line. ~keep
+        let tesseract = crate::types::TesseractConfig {
+            enable_table_detection: true,
             ..Default::default()
         };
-        if !mixed_route_layout_active && !structured {
-            tesseract.output_format = "text".to_owned();
-        }
         ocr_config_resolved.tesseract_config = Some(tesseract);
     }
     if ocr_config_resolved.acceleration.is_none() {
@@ -4304,10 +4291,9 @@ impl MixedOcrContext<'_> {
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        let tall_source_candidate = !self.mixed_route_layout_active
-            && crate::plugins::registry::get_ocr_backend_registry()
-                .read()
-                .is_builtin_tesseract(backend);
+        let tall_source_candidate = crate::plugins::registry::get_ocr_backend_registry()
+            .read()
+            .is_builtin_tesseract(backend);
         #[cfg(all(
             feature = "ocr",
             feature = "pdf",
@@ -4316,7 +4302,15 @@ impl MixedOcrContext<'_> {
         ))]
         let tall_source_unsupported = tall_source_candidate
             .then(|| {
-                super::tall_source::unsupported_reason_for(self.config, &self.ocr_config_resolved, backend.as_ref())
+                self.mixed_route_layout_active
+                    .then_some(super::tall_source::LAYOUT_IN_USE)
+                    .or_else(|| {
+                        super::tall_source::unsupported_reason_for(
+                            self.config,
+                            &self.ocr_config_resolved,
+                            backend.as_ref(),
+                        )
+                    })
             })
             .flatten();
         #[cfg(all(
@@ -4668,7 +4662,7 @@ impl MixedOcrContext<'_> {
         }
     }
 
-    /// Apply the Latin-row, minority-Khmer and English-recovery passes to one direct read.
+    /// Apply the Latin-row, text-layer and minority-Khmer recovery passes to one direct read.
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     fn recover_language_evidence(
         &mut self,
@@ -4699,42 +4693,64 @@ impl MixedOcrContext<'_> {
                 &self.ocr_output_thresholds,
             );
         }
-        if correction_degrees == 0
-            && !self.config.requests_scanned_pages()
+        if correction_degrees != 0
+            || self.alternative_raster_pages.contains(&page_number)
+            || !super::document::native_preservation_is_automatic(self.config, page_number)
+            || super::document::resolved_ocr_correction_degrees(&extraction_result.metadata)
+                .is_some_and(|angle| angle != 0)
+            || !is_tesseract
+        {
+            return;
+        }
+        let limits = super::native_word_coverage::InkProofLimits {
+            thresholds: &self.ocr_output_thresholds,
+            max_working_bytes: super::hidden_layer::preview_byte_limit(self.config),
+            cancelled: &|| {
+                self.config
+                    .cancel_token
+                    .as_ref()
+                    .is_some_and(|token| token.is_cancelled())
+            },
+        };
+        // Planned on the read as OCR returned it, before the layer's words are taken. ~keep
+        let khmer = if !self.config.requests_scanned_pages()
             && self
                 .config
                 .pdf_options
                 .as_ref()
                 .is_none_or(|pdf| !pdf.has_nonzero_raw_margins())
             && !self.khmer_supplements.contains_key(&page_number)
-            && !self.alternative_raster_pages.contains(&page_number)
-            && super::document::native_preservation_is_automatic(self.config, page_number)
-            && super::document::resolved_ocr_correction_degrees(&extraction_result.metadata)
-                .is_none_or(|angle| angle == 0)
-            && is_tesseract
             && super::layer_token_recovery::is_english_read(extraction_result)
         {
-            let limits = super::native_word_coverage::InkProofLimits {
-                thresholds: &self.ocr_output_thresholds,
-                max_working_bytes: super::hidden_layer::preview_byte_limit(self.config),
-                cancelled: &|| {
-                    self.config
-                        .cancel_token
-                        .as_ref()
-                        .is_some_and(|token| token.is_cancelled())
-                },
-            };
-            if let Some((additions, leading)) =
-                super::layer_token_recovery::plan_minority_khmer(&self.render_doc, page_idx, extraction_result, &limits)
-                && let Some(rows) = super::layer_token_recovery::apply_minority_khmer(
-                    extraction_result,
-                    &additions,
-                    leading,
-                    limits.cancelled,
-                )
-            {
-                self.leading_khmer_rows.insert(page_number, rows);
-            }
+            super::layer_token_recovery::plan_minority_khmer(&self.render_doc, page_idx, extraction_result, &limits)
+        } else {
+            None
+        };
+        // A hidden-layer probe compares the layer with what OCR alone reads. ~keep
+        if !self.probing_hidden_layer
+            && !self.native_words_covered_pages.contains(&page_number)
+            && !self.native_ink_owned_pages.contains(&page_number)
+        {
+            super::layer_token_recovery::recover_page(
+                &self.render_doc,
+                page_idx,
+                extraction_result,
+                self.page_layers
+                    .as_ref()
+                    .and_then(|layers| layers.get(&page_number))
+                    .map(String::as_str),
+                super::native_word_coverage::InkProofLimits { ..limits },
+            );
+        }
+        if let Some((additions, leading)) = khmer
+            && let Some(rows) = super::layer_token_recovery::apply_minority_khmer(
+                extraction_result,
+                &additions,
+                leading,
+                limits.cancelled,
+            )
+        {
+            self.leading_khmer_rows.insert(page_number, rows);
         }
     }
 
@@ -5131,8 +5147,6 @@ impl MixedOcrContext<'_> {
         });
         retain_ocr_formulas_for_accepted_pages(&mut self.accumulated_formulas, &accepted_replacements);
 
-        self.restructure_pages()?;
-
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let (type0_loss_pages, lost_glyph_ink_pages) = self.detect_type0_and_lost_glyph_pages(
             &accepted_replacements,
@@ -5140,9 +5154,21 @@ impl MixedOcrContext<'_> {
             native_preservation_enabled,
             ink_proof_layout_free,
         );
+        let proven_pages = self.pages_proven_before_reshape(
+            &accepted_replacements,
+            &complete_native_pages,
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            &clean_native_ink_pages,
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            &type0_loss_pages,
+        );
+
+        self.restructure_pages()?;
+
         self.reject_native_yielding_pages(
             &mut accepted_replacements,
             complete_native_pages,
+            &proven_pages,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             &clean_native_ink_pages,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -5750,27 +5776,66 @@ impl MixedOcrContext<'_> {
         let page_heights_for_heuristic = (0..self.page_count)
             .map(|page_index| page_dimensions_pt(&self.render_doc, page_index).1)
             .collect::<Vec<_>>();
-        // Raster-read pages hold pixel boxes against these point heights, so the furniture pass
-        // runs in page points; the heuristic's output keeps the raster frame the rebuild expects
-        // (#3898).
-        let mut split_pages = heuristically_restructured_ocr_pages_with_furniture_strip(
-            &pages_for_heuristic,
-            &tables_for_heuristic,
-            self.config,
-            |pages, filter| {
+        // A page read sideways is compared where its text is upright, so its raster and page box are
+        // swapped with it.
+        let mut sideways_pages: Vec<Option<super::half_turn::QuarterTurn>> = vec![None; self.page_count];
+        let mut upright_rasters = self.ocr_raster_by_page.clone();
+        let mut upright_heights = page_heights_for_heuristic.clone();
+        for (&page_number, page) in &self.structured_ocr_pages {
+            let index = page_number.saturating_sub(1) as usize;
+            let turn = self.ocr_raster_by_page.get(&page_number).and_then(|&raster| {
+                super::half_turn::QuarterTurn::new(detached_mixed_frame::sideways_correction(&page.metadata)?, raster)
+            });
+            let Some(turn) = turn else {
+                continue;
+            };
+            if let (Some(slot), Some(height)) = (sideways_pages.get_mut(index), upright_heights.get_mut(index)) {
+                *slot = Some(turn);
+                *height = page_dimensions_pt(&self.render_doc, index).0;
+                if let Some((width, height)) = upright_rasters.get_mut(&page_number) {
+                    std::mem::swap(width, height);
+                }
+            }
+        }
+        let upright_page_size = |page_number: u32| {
+            let index = page_number.saturating_sub(1) as usize;
+            let (width, height) = page_dimensions_pt(&self.render_doc, index);
+            if sideways_pages.get(index).is_some_and(Option::is_some) {
+                (height, width)
+            } else {
+                (width, height)
+            }
+        };
+        // `turns` are the pages the caller has not turned upright itself. ~keep
+        let strip_upright = |pages: &mut [Vec<crate::pdf::structure::types::PdfParagraph>],
+                             turns: &[Option<super::half_turn::QuarterTurn>],
+                             filter: &crate::core::config::ContentFilterConfig| {
+            super::half_turn::with_quarter_turns_upright(pages, turns, &upright_heights, |pages, _| {
                 strip_fallback_furniture_in_page_points(
                     pages,
                     &ocr_page_numbers,
-                    &self.ocr_raster_by_page,
-                    |page_number| {
-                        self.structured_ocr_pages
-                            .get(&page_number)
-                            .is_some_and(|existing| detached_mixed_frame::read_sideways(&existing.metadata))
-                    },
-                    |page_number| page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize),
-                    &page_heights_for_heuristic,
+                    &upright_rasters,
+                    upright_page_size,
+                    &upright_heights,
                     filter,
                 );
+            });
+        };
+        // Raster-read pages hold pixel boxes against these point heights, so the furniture pass
+        // runs in page points; the heuristic's output keeps the raster frame the rebuild expects
+        // (#3898).
+        let mut split_pages = super::half_turn::restructured_sideways_upright(
+            &pages_for_heuristic,
+            &sideways_pages,
+            &tables_for_heuristic,
+            &page_heights_for_heuristic,
+            |pages, _, turns| {
+                heuristically_restructured_ocr_pages_with_furniture_strip(
+                    pages,
+                    &tables_for_heuristic,
+                    self.config,
+                    |pages, filter| strip_upright(pages, turns, filter),
+                )
             },
         )
         .map(|combined_doc| split_document_global_ocr_structure_by_page(combined_doc, &ocr_page_numbers))
@@ -5797,19 +5862,7 @@ impl MixedOcrContext<'_> {
                     slot.extend_from_slice(paragraphs);
                 }
             }
-            strip_fallback_furniture_in_page_points(
-                &mut fallback_pages,
-                &ocr_page_numbers,
-                &self.ocr_raster_by_page,
-                |page_number| {
-                    self.structured_ocr_pages
-                        .get(&page_number)
-                        .is_some_and(|existing| detached_mixed_frame::read_sideways(&existing.metadata))
-                },
-                |page_number| page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize),
-                &page_heights_for_heuristic,
-                &filter,
-            );
+            strip_upright(&mut fallback_pages, &sideways_pages, &filter);
             stripped_fallback_pages = Some(fallback_pages);
         }
         for page_number in &ocr_page_numbers {
@@ -5851,8 +5904,7 @@ impl MixedOcrContext<'_> {
                     }
                     // The heuristic's elements keep the raster frame; publish them in page points, as the
                     // rebuild below does. Tables were restored in points above. (#4347) ~keep
-                    if !detached_mixed_frame::read_sideways(&existing.metadata)
-                        && let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(page_number)
+                    if let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(page_number)
                         && width_px > 0
                         && height_px > 0
                     {
@@ -5906,18 +5958,22 @@ impl MixedOcrContext<'_> {
                     // ~keep This rebuild publishes paragraph boxes in page points. Convert
                     // after the list passes, which measure marker geometry in raster pixels.
                     // The raster map only contains pages whose paragraphs still need scaling.
-                    // Keep the sideways reading-order exception for heading/table placement.
-                    if !detached_mixed_frame::read_sideways(&existing.metadata)
-                        && let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(page_number)
-                        && width_px > 0
-                        && height_px > 0
-                    {
-                        let (width_pt, height_pt) =
-                            page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize);
-                        detached_mixed_frame::scale_paragraph_geometry(
-                            &mut paragraphs,
-                            (width_pt / width_px as f32, height_pt / height_px as f32),
-                        );
+                    // A page read sideways is assembled in the raster frame and only its finished boxes are
+                    // scaled: in points its heading would sort after its tables. They are scaled before the column
+                    // pass, which compares boxes in points. A turned read builds no column lanes (its column order is
+                    // applied to the read itself), so that pass does not reorder such a page.
+                    let sideways = detached_mixed_frame::read_sideways(&existing.metadata);
+                    let to_points = self
+                        .ocr_raster_by_page
+                        .get(page_number)
+                        .filter(|&&(width_px, height_px)| width_px > 0 && height_px > 0)
+                        .map(|&(width_px, height_px)| {
+                            let (width_pt, height_pt) =
+                                page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize);
+                            (width_pt / width_px as f32, height_pt / height_px as f32)
+                        });
+                    if !sideways && let Some(scale) = to_points {
+                        detached_mixed_frame::scale_paragraph_geometry(&mut paragraphs, scale);
                     }
                     let mut new_page_doc = crate::pdf::structure::assemble_single_page_document(
                         paragraphs,
@@ -5927,6 +5983,11 @@ impl MixedOcrContext<'_> {
                     // The rebuild numbered its page and tables 1; they belong to this page. ~keep
                     super::document::normalize_mixed_ocr_document_page(&mut new_page_doc, *page_number);
                     carry_page_ocr_payload_forward(existing, &mut new_page_doc);
+                    if sideways && let Some((scale_x, scale_y)) = to_points {
+                        super::document::scale_assembled_ocr_bboxes(&mut new_page_doc, |_| {
+                            Some((f64::from(scale_x), f64::from(scale_y)))
+                        });
+                    }
                     #[cfg(all(
                         feature = "ocr",
                         feature = "layout-detection",
@@ -6006,6 +6067,7 @@ impl MixedOcrContext<'_> {
                         ink_owned: self.native_ink_owned_pages.contains(&page),
                         words_covered: self.native_words_covered_pages.contains(&page),
                         placed_words: self.native_placed_words_pages.get(&page).unwrap_or(&no_placed_words),
+                        noisy_read: self.low_confidence_pages.contains(&page),
                     },
                 )
             {
@@ -6028,6 +6090,47 @@ impl MixedOcrContext<'_> {
         (type0_loss_pages, lost_glyph_ink_pages)
     }
 
+    /// The `complete_native_pages` members whose structure can yield before the document-global pass
+    /// cuts their read again, judged against the text that would replace the native page.
+    fn pages_proven_before_reshape(
+        &self,
+        accepted_replacements: &ahash::AHashMap<u32, String>,
+        complete_native_pages: &std::collections::HashSet<u32>,
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))] clean_native_ink_pages: &std::collections::HashSet<
+            u32,
+        >,
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))] type0_loss_pages: &ahash::AHashSet<u32>,
+    ) -> std::collections::HashSet<u32> {
+        let mut proven_pages = std::collections::HashSet::new();
+        for page in complete_native_pages {
+            let Some((doc, text)) = self.structured_ocr_pages.get(page).zip(accepted_replacements.get(page)) else {
+                continue;
+            };
+            let text = text.as_str();
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            let text = self.number_primary_texts.get(page).map_or(text, String::as_str);
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            let proven = super::native_word_coverage::final_ocr_structure_can_yield_to_native(
+                *page,
+                doc,
+                text,
+                super::native_word_coverage::FinalOcrStructureYieldSets {
+                    native_words_covered_pages: &self.native_words_covered_pages,
+                    native_ink_owned_pages: &self.native_ink_owned_pages,
+                    native_coverage_layers: self.native_coverage_layers.as_ref(),
+                    clean_native_ink_pages,
+                    type0_loss_pages,
+                },
+            );
+            #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+            let proven = super::document::plain_ocr_page_can_yield_to_native(doc, text);
+            if proven {
+                proven_pages.insert(*page);
+            }
+        }
+        proven_pages
+    }
+
     /// Reject only certified automatic replacements, preserving the original native page objects.
     /// Recheck the final OCR structure because the document-global pass can add rich payload. ~keep
     #[allow(clippy::too_many_arguments)]
@@ -6035,6 +6138,7 @@ impl MixedOcrContext<'_> {
         &mut self,
         accepted_replacements: &mut ahash::AHashMap<u32, String>,
         complete_native_pages: std::collections::HashSet<u32>,
+        proven_pages: &std::collections::HashSet<u32>,
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))] clean_native_ink_pages: &std::collections::HashSet<
             u32,
         >,
@@ -6051,10 +6155,11 @@ impl MixedOcrContext<'_> {
                     let text = text.as_str();
                     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                     let text = self.number_primary_texts.get(&page).map_or(text, String::as_str);
-                    super::native_word_coverage::final_ocr_structure_can_yield_to_native(
+                    super::native_word_coverage::reshaped_ocr_page_can_yield_to_native(
                         page,
                         doc,
                         text,
+                        proven_pages.contains(&page),
                         super::native_word_coverage::FinalOcrStructureYieldSets {
                             native_words_covered_pages: &self.native_words_covered_pages,
                             native_ink_owned_pages: &self.native_ink_owned_pages,
@@ -6069,7 +6174,10 @@ impl MixedOcrContext<'_> {
                 .structured_ocr_pages
                 .get(&page)
                 .zip(self.ocr_results.get(&page))
-                .is_some_and(|(doc, text)| super::document::plain_ocr_page_can_yield_to_native(doc, text.as_str()));
+                .is_some_and(|(doc, text)| {
+                    (proven_pages.contains(&page) && super::document::ocr_page_has_only_plain_payload(doc))
+                        || super::document::plain_ocr_page_can_yield_to_native(doc, text.as_str())
+                });
             let has_formula = self
                 .accumulated_formulas
                 .iter()
@@ -6271,7 +6379,7 @@ impl MixedOcrContext<'_> {
                 acceleration_override: self.resolved_layout_acceleration.take(),
             })
         };
-        #[cfg(feature = "layout-detection")]
+        #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
         let layout_inputs = if self.pages.hidden_layer_backend.is_some() {
             self.resolved_layout_inputs.take()
         } else {
@@ -6296,7 +6404,7 @@ impl MixedOcrContext<'_> {
             ),
             #[cfg(feature = "formula-recognition")]
             formula_layout_inputs,
-            #[cfg(feature = "layout-detection")]
+            #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
             layout_inputs,
         }
     }
@@ -6320,7 +6428,7 @@ impl MixedOcrRun {
             ),
             #[cfg(feature = "formula-recognition")]
             formula_layout_inputs: None,
-            #[cfg(feature = "layout-detection")]
+            #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
             layout_inputs: None,
         }
     }
@@ -10267,7 +10375,6 @@ pub(super) fn ocr_config_with_page_rotation_hint(
     let segmentation_retry = apply_whole_image_psm
         && crate::extractors::image::is_implicit_horizontal_tesseract(config)
         && config.pipeline.is_none()
-        && config.auto_rotate != Some(true)
         && config
             .tesseract_config
             .as_ref()
@@ -10484,6 +10591,10 @@ pub(super) fn undo_upright_raster_correction(
     let dimensions =
         super::document::processed_ocr_layout_dimensions(&result.metadata).unwrap_or((upright_width, upright_height));
     undo_result_rotation(result, correction_degrees as u16, dimensions);
+    result.metadata.additional.insert(
+        crate::ocr_metadata_keys::OCR_PAGE_CORRECTION_METADATA_KEY.into(),
+        correction_degrees.into(),
+    );
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -11014,6 +11125,10 @@ fn layout_orientation_retry_uses_each_siblings_frame() {
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "pipeline/mixed_fallback_furniture_tests.rs"]
 mod mixed_fallback_furniture_tests;
+
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[path = "pipeline/sideways_box_tests.rs"]
+mod sideways_box_tests;
 
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod matched_layer_evidence_tests {

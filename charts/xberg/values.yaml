@@ -1,12 +1,10 @@
-# -- Number of replicas.
-# WARNING: When cache.enabled=true and cache.accessModes=[ReadWriteOnce], only one
-# replica can mount the PVC at a time. Keep replicaCount: 1 with RWO storage, or
-# switch to ReadWriteMany storage before increasing replicas. With RWO + multiple
-# replicas the deployment strategy must be Recreate (not RollingUpdate).
+# -- Number of replicas. More than one needs cache.accessModes to include ReadWriteMany, or
+# cache.enabled=false; the chart refuses to render otherwise (the same holds for autoscaling).
 replicaCount: 1
 
 # -- Deployment strategy. When cache is enabled with ReadWriteOnce storage,
-# set to Recreate to avoid Multi-Attach errors during rolling updates.
+# set to Recreate to avoid Multi-Attach errors during rolling updates. Autoscaling
+# requires RollingUpdate.
 strategy:
   type: Recreate
 
@@ -45,9 +43,10 @@ podAnnotations: {}
 # -- Pod-level security context
 podSecurityContext:
   runAsNonRoot: true
-  runAsUser: 1000
-  runAsGroup: 1000
-  fsGroup: 1000
+  # The UID/GID every xberg image is built with. The init container's chown follows these values.
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
   # OnRootMismatch skips the recursive chown on later pod starts; the default (Always) adds group write
   # bits that make the saved ORT graph cache under XBERG_CACHE_DIR be refused and rebuilt each restart.
   fsGroupChangePolicy: OnRootMismatch
@@ -124,8 +123,24 @@ affinity: {}
 extraEnv: []
 #  - name: XBERG_CORS_ORIGINS
 #    value: "https://app.example.com"
-#  - name: XBERG_MAX_UPLOAD_SIZE_MB
-#    value: "500"
+#  - name: XBERG_MAX_REQUEST_BODY_BYTES
+#    value: "524288000"
+
+# -- ConfigMap and Secret references loaded as environment variables. A non-empty list satisfies
+# the chart's authentication check, so one of them must provide XBERG_API_TOKEN or
+# XBERG_ALLOW_UNAUTHENTICATED; the server exits at startup otherwise.
+envFrom: []
+#  - secretRef:
+#      name: xberg-env
+
+# -- Extra arguments appended to `xberg serve`
+extraArgs: []
+
+# -- Extra pod volumes
+extraVolumes: []
+
+# -- Extra volume mounts on the server container
+extraVolumeMounts: []
 
 # -- Xberg-specific configuration
 xberg:
@@ -138,9 +153,10 @@ xberg:
   # -- Default OCR language
   ocrLanguage: "eng"
   # -- Secret holding the API bearer token (XBERG_API_TOKEN). The pod binds 0.0.0.0, so the
-  # server refuses to start unless a token is provided or allowUnauthenticated is true.
+  # server refuses to start unless a token is provided or allowUnauthenticated is true, and the
+  # chart refuses to render without one of the two.
   apiTokenSecret:
-    # -- Name of an existing Secret; leave empty to run without a token
+    # -- Name of an existing Secret; leave empty only with allowUnauthenticated or a token from extraEnv or envFrom
     name: ""
     # -- Key in the Secret that holds the token
     key: "token"
@@ -149,6 +165,18 @@ xberg:
   # -- Model families to build before the pod reports ready (XBERG_WARM), comma-separated:
   # "layout", "embeddings". Empty skips warming. The readiness probe (/ready) returns 503 until done.
   warm: ""
+  # -- Config file contents in TOML. Rendered into a ConfigMap, mounted at /etc/xberg and passed to
+  # `xberg serve --config`. XBERG_* variables override it. Only extraction settings are accepted;
+  # set server settings through XBERG_* variables in extraEnv. The OCR language and Tesseract model
+  # set in the file have no effect: use ocrLanguage below and ocr.tesseractModelSet.
+  config: ""
+  # -- Alternative to config: an existing ConfigMap holding the file. Changing its contents does not
+  # restart the pods.
+  existingConfigMap:
+    # -- Name of the ConfigMap; empty leaves it unused
+    name: ""
+    # -- Key holding the file; must end in .toml, .yaml, .yml or .json
+    key: "xberg.toml"
 
 ocr:
   # -- Tesseract model set (XBERG_OCR_TESSDATA_MODEL): "fast" (tessdata_fast) or "best"
@@ -173,7 +201,8 @@ cache:
   # -- Access modes for the cache PVC
   accessModes:
     - ReadWriteOnce
-  # -- Run an init container to chown the cache directory to UID 1000.
+  # -- Run an init container to chown the cache directory to podSecurityContext.runAsUser and
+  # runAsGroup.
   # Most block-backed storage classes (EBS, GKE PD, Azure Disk) handle
   # ownership automatically via the pod's fsGroup, so you can set this
   # to false there. Set to true for NFS or other storage that does not

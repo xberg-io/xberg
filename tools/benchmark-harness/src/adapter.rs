@@ -409,6 +409,12 @@ pub trait FrameworkAdapter: Send + Sync {
         Ok(())
     }
 
+    /// The deadline one invocation actually gets when the run allows `run_timeout`. Recorded in
+    /// provenance so that an adapter with a tighter cap cannot enter a comparison unnoticed.
+    fn effective_timeout(&self, run_timeout: Duration) -> Duration {
+        run_timeout
+    }
+
     /// Warm up the framework by performing a test extraction
     ///
     /// This is called once before benchmarking to get the framework into a warm state.

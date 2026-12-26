@@ -1438,6 +1438,39 @@ fn should_keep_the_left_piece_when_the_right_run_goes_on_to_further_words() {
     assert_eq!(kept, vec!["ei Y".to_string()]);
 }
 
+/// Xerox AltaLink user guide, page 239: a row starts a new run at each kerned pair. The grid holds the
+/// whole words, so no run of the row is printed again; the same letters away from the table stay (#4623).
+#[test]
+fn should_suppress_a_row_that_starts_a_new_run_at_each_kerned_pair() {
+    let coverage = vec![TableCoverage::from_rows(
+        crate::types::BoundingBox {
+            x0: 72.5,
+            y0: 537.5,
+            x1: 540.5,
+            y1: 632.5,
+        },
+        [
+            vec!["3. To set the command for your", "10"],
+            vec!["Fax Overview", "300"],
+        ],
+    )];
+    let segments = vec![
+        column_seg("T", 90.0, 6.7, 600.0),
+        column_seg("o set the command f", 95.6, 100.0, 600.0),
+        column_seg("or your", 195.3, 35.0, 600.0),
+        column_seg("F", 90.0, 6.7, 545.0),
+        column_seg("ax Overview", 96.0, 60.0, 545.0),
+        column_seg("T", 90.0, 6.7, 500.0),
+    ];
+
+    let kept: Vec<String> = filter_segments_by_table_bboxes(segments, &coverage)
+        .into_iter()
+        .map(|seg| seg.text)
+        .collect();
+
+    assert_eq!(kept, vec!["T".to_string()]);
+}
+
 /// An identifier `10.11` printed as `10.1` and `1`: touching digits are no kerning pair, so the
 /// identifier's runs stay as they were printed.
 #[test]

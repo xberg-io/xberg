@@ -26,8 +26,9 @@ use self::continuation::continuation_join;
 use super::document_structure::{ContentLayer, TextAnnotation};
 use super::extraction::BoundingBox;
 use super::internal::{
-    ADMONITION_BODY_ATTRIBUTE, ElementKind, InternalDocument, InternalElement, InternalElementId,
-    MARKDOWN_PLAIN_TEXT_ATTRIBUTE, RECORD_GROUP_LABEL, Relationship, RelationshipKind, RelationshipTarget,
+    ADMONITION_BLOCKS_ATTRIBUTE, ADMONITION_BODY_ATTRIBUTE, ADMONITION_DEPTH_ATTRIBUTE, ElementKind, InternalDocument,
+    InternalElement, InternalElementId, MARKDOWN_PLAIN_TEXT_ATTRIBUTE, RECORD_GROUP_LABEL, Relationship,
+    RelationshipKind, RelationshipTarget,
 };
 use super::metadata::Metadata;
 use super::ocr_elements::{OcrBoundingGeometry, OcrConfidence, OcrElementLevel, OcrRotation};
@@ -481,7 +482,18 @@ impl InternalDocumentBuilder {
 
     /// Push a citation / bibliographic reference element.
     pub fn push_citation(&mut self, text: &str, key: &str, page: Option<u32>) -> u32 {
-        self.push_simple(ElementKind::Citation, text, page, None, Vec::new(), None, Some(key))
+        self.push_citation_with_annotations(text, Vec::new(), key, page)
+    }
+
+    /// [`Self::push_citation`] with formatting annotations on `text`.
+    pub(crate) fn push_citation_with_annotations(
+        &mut self,
+        text: &str,
+        annotations: Vec<TextAnnotation>,
+        key: &str,
+        page: Option<u32>,
+    ) -> u32 {
+        self.push_simple(ElementKind::Citation, text, page, None, annotations, None, Some(key))
     }
 
     /// Push a `QuoteStart` marker and increment depth.
@@ -710,6 +722,31 @@ impl InternalDocumentBuilder {
     pub fn set_owned_text(&mut self, index: u32, text: String) {
         if let Some(elem) = self.doc.elements.get_mut(index as usize) {
             elem.text = text;
+        }
+    }
+
+    /// Make every element pushed after the admonition at `index` its body. The admonition keeps
+    /// no text of its own, so the label is not written a second time as a body.
+    pub fn close_admonition_blocks(&mut self, index: u32) {
+        let Some((admonition, body)) = self
+            .doc
+            .elements
+            .get_mut(index as usize..)
+            .and_then(<[InternalElement]>::split_first_mut)
+        else {
+            return;
+        };
+        admonition.text.clear();
+        admonition
+            .attributes
+            .get_or_insert_with(AHashMap::new)
+            .insert(ADMONITION_BLOCKS_ATTRIBUTE.to_string(), String::new());
+        for element in body {
+            let depth = element.admonition_depth() + 1;
+            element
+                .attributes
+                .get_or_insert_with(AHashMap::new)
+                .insert(ADMONITION_DEPTH_ATTRIBUTE.to_string(), depth.to_string());
         }
     }
 

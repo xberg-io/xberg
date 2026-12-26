@@ -64,7 +64,8 @@ permissions:
 
 concurrency:
   group: ci-focused-pr-${{ github.ref }}-${{ inputs.python_callback_smoke && 'python' || 'regressions' }}
-  cancel-in-progress: true
+  # A push never cancels a running one; only a manual dispatch does. ~keep
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 env:
   CARGO_INCREMENTAL: "0"

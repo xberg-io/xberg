@@ -6,7 +6,8 @@
 	"metadata": {
 		"description": "HTML test document: complex_table",
 		"source": "pandoc-generated",
-		"size_category": "small"
+		"size_category": "small",
+		"role": "eval"
 	},
 	"ground_truth": {
 		"markdown_file": "../../../../test_documents/ground_truth/html/complex_table.md",

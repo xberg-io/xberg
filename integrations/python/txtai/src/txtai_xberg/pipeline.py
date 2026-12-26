@@ -101,9 +101,9 @@ class XbergPipeline:
 
                     config = ExtractionConfig(
                         output_format="markdown",
-                        ocr=OcrConfig(language="eng"),
+                        ocr=OcrConfig(language=["eng"]),
                         ocr_mode="force",
-                        chunking=ChunkingConfig(max_characters=1000, overlap=200),
+                        chunking=ChunkingConfig(max_size=1000, overlap=200),
                         max_concurrent_extractions=8,
                     )
                     pipeline = XbergPipeline(config=config)

@@ -1,8 +1,8 @@
-//! Aggregation module for benchmark results (v2.14.0 output schema).
+//! Aggregation module for benchmark results (v2.15.0 output schema).
 //!
 //! Groups [`BenchmarkResult`] records by framework-and-mode, output format, file type, and
 //! OCR usage (yes/no), then computes percentile-based statistics for each
-//! group. The output schema (`schema_version: "2.14.0"`) surfaces TF1 and SF1 separately
+//! group. The output schema (`schema_version: "2.15.0"`) surfaces TF1 and SF1 separately
 //! with per-fixture rows preserved and split rankings by output format, plus a cohort-wide
 //! [`FailureSummary`] rolling up framework-fault vs infrastructure failures (v2.9.0+), plus
 //! paired layout-vs-baseline ([`LayoutImpact`]) and xberg-vs-competitor ([`HeadToHead`])

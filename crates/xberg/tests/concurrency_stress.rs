@@ -522,7 +522,7 @@ async fn test_concurrent_registry_reads() {
 /// Note: This is a performance benchmark that can be flaky based on system load,
 /// CPU availability, and other factors. Marked as #[ignore] to run only on demand.
 #[tokio::test]
-#[ignore]
+#[ignore = "timing benchmark that depends on host load and core count"]
 async fn test_extraction_throughput_scales() {
     let config = ExtractionConfig::default();
     let test_data = b"Throughput test content";

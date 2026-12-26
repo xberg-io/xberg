@@ -1967,7 +1967,8 @@ impl OcrConfig {
     }
 }
 
-/// Validate each non-blank entry of a configured language list as an ISO 639 code.
+/// Validate each non-blank entry of a configured language list as an ISO 639 code, or as several
+/// of them joined with `+` (`eng+deu`), the form `--ocr-language` passes through as one entry.
 ///
 /// Blank entries are skipped rather than rejected: [`OcrConfig::effective_languages`] already
 /// filters them out and falls back to the default language, so an empty string is not itself a
@@ -1978,7 +1979,9 @@ fn validate_languages(languages: &[String]) -> Result<(), XbergError> {
         .map(|language| language.trim())
         .filter(|l| !l.is_empty())
     {
-        crate::core::config_validation::validate_language_code(language)?;
+        for code in language.split('+') {
+            crate::core::config_validation::validate_language_code(code.trim())?;
+        }
     }
     Ok(())
 }
@@ -2119,17 +2122,7 @@ pub(crate) const DEFAULT_OCR_LANGUAGE: &str = "eng";
     all(feature = "liter-llm", not(target_arch = "wasm32"))
 ))]
 fn effective_languages_for(language: &[String]) -> Vec<String> {
-    let languages: Vec<_> = language
-        .iter()
-        .map(|language| language.trim())
-        .filter(|language| !language.is_empty())
-        .map(str::to_string)
-        .collect();
-    if languages.is_empty() {
-        vec![DEFAULT_OCR_LANGUAGE.to_string()]
-    } else {
-        languages
-    }
+    split_tesseract_names(language)
 }
 
 #[cfg(any(
@@ -2971,6 +2964,21 @@ model_tier = "server"
             ..Default::default()
         };
         assert_eq!(mixed.effective_languages(), vec!["eng".to_string(), "deu".to_string()]);
+
+        let joined = OcrConfig {
+            language: vec!["eng+kor".to_string(), "deu".to_string()],
+            ..Default::default()
+        };
+        assert!(joined.validate().is_ok());
+        assert_eq!(joined.effective_languages(), ["eng", "kor", "deu"]);
+
+        for invalid in ["eng+invalid", "eng+"] {
+            let config = OcrConfig {
+                language: vec![invalid.to_string()],
+                ..Default::default()
+            };
+            assert!(config.validate().is_err(), "{invalid}");
+        }
     }
 
     #[cfg(all(feature = "ocr", feature = "pdf"))]

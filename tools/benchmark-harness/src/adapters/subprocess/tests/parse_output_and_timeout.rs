@@ -192,3 +192,17 @@ fn test_parse_output_python_side_timeout() {
     assert!(matches!(err, Error::Timeout(_)), "Expected Timeout, got: {:?}", err);
     assert!(err.to_string().contains("timed out"));
 }
+
+#[test]
+fn parse_output_rejects_negative_and_unrepresentable_extraction_times() {
+    let adapter = SubprocessAdapter::new("test", "echo", vec![], vec![], vec!["pdf".to_string()]);
+    for output in [
+        r#"{"content": "text", "_extraction_time_ms": -1.0}"#,
+        r#"{"content": "text", "_extraction_time_ms": 1e300}"#,
+    ] {
+        let error = adapter
+            .parse_output(output)
+            .expect_err("out-of-range time must be rejected");
+        assert!(matches!(error, Error::Benchmark(_)), "{output}: {error:?}");
+    }
+}

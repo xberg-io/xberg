@@ -1316,6 +1316,7 @@ fn extract_final_spans_from_page_with_primes(
             *witnesses = captured;
         }
     }
+    super::text::level_uneven_pieces(&mut page_text_data.spans);
     let used_structure_order = apply_rtl_structure_order(doc, page_index, &mut page_text_data.spans);
     if !used_structure_order {
         let (page_width, page_height) = (page_text_data.page_width, page_text_data.page_height);

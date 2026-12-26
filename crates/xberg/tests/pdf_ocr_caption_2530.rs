@@ -50,6 +50,8 @@ fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
     std::fs::write(models.path().join("eng.traineddata"), english).unwrap();
     let config = ExtractionConfig {
         use_cache: false,
+        // The prefix digest and the six caption lines are the Plain rendering, not the Markdown default. ~keep
+        output_format: xberg::OutputFormat::Plain,
         include_document_structure: true,
         ocr: Some(OcrConfig {
             tessdata_path: Some(models.path().to_path_buf()),

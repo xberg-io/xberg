@@ -2154,6 +2154,12 @@ impl TjBuffer {
         }
     }
 
+    /// The scale of the glyphs along the baseline over their scale across it, where it is above 1.
+    fn stretch(&self) -> Option<f32> {
+        let stretch = self.user_across.0.hypot(self.user_across.1) / self.effective_font_size.abs();
+        (stretch.is_finite() && stretch > 1.0).then_some(stretch)
+    }
+
     /// User-space scale along the active writing axis: the x axis for horizontal text, the y axis for
     /// vertical writing. ~keep
     fn advance_scale(&self) -> f32 {
@@ -2756,6 +2762,9 @@ pub struct TextExtractor<'doc> {
     /// Sequence numbers of the `Tj` spans drawn under a positive word spacing. Their `word_spacing`
     /// field stays zero, which reading order relies on. ~keep
     word_spaced_spans: std::collections::HashSet<usize>,
+    /// How much wider than high the glyphs of a span are drawn, by sequence number, where `Tz` or the
+    /// text rendering matrix stretches them. The font size does not show it. ~keep
+    stretched_spans: std::collections::HashMap<usize, f32>,
     /// The seam the last operator left, if it was a `TJ` array or a `Td` right after one.
     pen_seam: Option<PenSeam>,
     /// The spans that start where the previous `TJ` array left the pen. The merge reads their gap

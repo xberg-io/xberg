@@ -15,6 +15,9 @@ const BLOCK_MAX_LINE_PITCH_FONT_SIZES: f32 = 2.0;
 /// How far two lines of one panel may start apart horizontally, in points, to read as one column. ~keep
 const PANEL_LEFT_EDGE_TOLERANCE_PT: f32 = 2.0;
 
+/// Two runs whose baselines are closer than this, in ems of the smaller one, stand on one printed row.
+const PANEL_SAME_ROW_MAX_RISE_EM: f32 = 0.5;
+
 /// Fewest lines that make a stack a column rather than a single stray line. ~keep
 const PANEL_MIN_LINES: usize = 2;
 
@@ -92,12 +95,17 @@ pub(super) fn carries_on_across_corridor(
 ///
 /// A transition from a stack on the left to a stack at `line`'s left edge on the right is a column
 /// break whatever the gutter width. Its edge is the rightmost ink of the left stack, the same edge
-/// the page corridor gives a denser page. ~keep
+/// the page corridor gives a denser page. A `line` on the printed row of `prev`, such as the sign after
+/// a wide fraction, is no such transition: the row is read on. ~keep
 pub(super) fn panel_corridor_left(lines: &[SegmentData], prev: &SegmentData, line: &SegmentData) -> Option<f32> {
     let (_, prev_right) = prev.upright_advance_extent();
     let (line_left, _) = line.upright_advance_extent();
     let min_gutter = super::PARAGRAPH_COLUMN_GUTTER_MIN_PTS;
     if !prev_right.is_finite() || !line_left.is_finite() || line_left - prev_right < min_gutter {
+        return None;
+    }
+    let rise = (line.upright_baseline() - prev.upright_baseline()).abs();
+    if rise < prev.font_size.min(line.font_size) * PANEL_SAME_ROW_MAX_RISE_EM {
         return None;
     }
     let starts_at_line = |segment: &&SegmentData| {

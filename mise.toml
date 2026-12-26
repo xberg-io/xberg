@@ -153,6 +153,18 @@ run = [
   "uv run --no-project --with PyYAML==6.0.3 python scripts/ci/test_php_release_contracts.py",
   "python3 scripts/ci/test_ios_compiler_runtime.py",
   "python3 -m unittest scripts/ci/rust/test_order_file.py",
+  "python3 -m unittest scripts/ci/rust/test_feature_matrix.py",
+  "python3 -m unittest scripts/ci/rust/test_feature_test_legs.py",
+  "uv run --no-project --with PyYAML==6.0.3 python -m unittest scripts/ci/rust/test_candle_model_pins.py",
+  "uv run --frozen --only-dev python -m pytest -q scripts/test_sync_integration_versions.py",
+  "node cli-proxy/npm/test.mjs",
+  "uv run --no-project --with pytest --with hatchling python -m pytest -q cli-proxy/pypi/tests",
+  "uv run --frozen --only-dev python -m pytest -q scripts/release/test_wait_npm_packages.py scripts/release/test_package_cli_npm_libc.py",
+  "uv run --frozen --only-dev python -m pytest -q scripts/ci/verify-3152/test_replay.py",
+  "python3 scripts/ci/ruby/test_vendor_xberg_core.py",
+  "ruby scripts/ci/test_ruby_native_gem.rb",
+  "uv run --frozen --only-dev python -m pytest -q tools/ocr-measure",
+  "uv run --no-project --with PyYAML==6.0.3 python scripts/ci/test_every_test_file_is_run.py",
 ]
 
 [tasks."notices:generate"]

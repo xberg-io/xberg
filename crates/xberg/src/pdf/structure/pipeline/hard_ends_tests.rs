@@ -192,6 +192,48 @@ fn hard_end_leaves_a_lowercase_comma_list_joined() {
     assert_eq!(marks(&page), [false, false, false, false, false]);
 }
 
+/// A list set alone, one entry for each width, each ending in `mark`. Only the first line held the next
+/// word, and with no room to spare: the edge is 103, and "Entry1" needs 23 of the 23 left.
+fn lone_list(widths: &[f32], mark: &str) -> Vec<PdfParagraph> {
+    let lines = widths.iter().enumerate().map(|(index, &width)| {
+        let leading = if index == 1 { (18.0, 5.0) } else { (40.0, 5.0) };
+        text_line(&format!("Entry{index}{mark}"), width, Some(leading))
+    });
+    vec![paragraph(lines.collect())]
+}
+
+#[test]
+fn hard_end_splits_a_short_list_set_alone_after_each_end_mark() {
+    for mark in [";", "."] {
+        let mut page = lone_list(&[80.0, 103.0, 70.0, 75.0], mark);
+        mark_hard_ends(&mut page);
+        assert_eq!(marks(&page), [true, true, true, false], "{mark:?}");
+    }
+}
+
+#[test]
+fn hard_end_leaves_a_run_that_is_not_a_list_joined() {
+    for (widths, mark, why) in [
+        (&[80.0, 103.0, 70.0][..], ";", "three lines"),
+        (&[80.0, 103.0, 70.0, 75.0][..], ",", "commas"),
+        (&[80.0, 103.0, 70.0, 75.0][..], "", "no end mark"),
+        (&[103.0, 103.0, 103.0, 103.0][..], ";", "no line held the next word"),
+        (&[280.0, 303.0, 270.0, 275.0][..], ";", "long lines"),
+    ] {
+        let mut page = lone_list(widths, mark);
+        mark_hard_ends(&mut page);
+        assert_eq!(marks(&page), vec![false; widths.len()], "{why}");
+    }
+}
+
+#[test]
+fn hard_end_does_not_count_a_line_broken_inside_a_word_as_a_list_entry() {
+    let mut page = lone_list(&[80.0, 103.0, 70.0, 75.0], ";");
+    page[0].lines[3].end = LineEnd::InsideWord;
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [false, false, false, false]);
+}
+
 #[test]
 fn hard_end_leaves_a_capitalised_list_with_no_end_marks_joined() {
     // By layout and capitals this list equals a name that wraps over two lines. This is a known limit of
@@ -288,6 +330,44 @@ fn hard_end_ignores_a_mark_inside_the_next_word() {
     let mut page = three_lines("Alpha.", text_line("e.g.x Bravo", 55.0, Some((25.0, 5.0))));
     mark_hard_ends(&mut page);
     assert_eq!(marks(&page), [false, true, false]);
+}
+
+/// A row of three runs, 40 units wide at the given left edges.
+fn grid_row(lefts: [f32; 3]) -> PdfLine {
+    line(lefts.map(|left| segment("cell", left, 40.0, None)).to_vec())
+}
+
+#[test]
+fn rows_of_a_grid_end_hard_without_an_end_mark() {
+    let rows = || grid_row([0.0, 100.0, 200.0]);
+    let mut page = vec![paragraph(vec![rows(), rows(), rows()])];
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [true, true, false]);
+}
+
+#[test]
+fn lines_whose_runs_do_not_form_one_grid_keep_their_join() {
+    for second in [
+        grid_row([0.0, 120.0, 200.0]),
+        grid_row([0.0, 55.0, 110.0]),
+        line(vec![
+            segment("cell", 0.0, 40.0, None),
+            segment("cell", 100.0, 40.0, None),
+        ]),
+    ] {
+        let mut page = vec![paragraph(vec![grid_row([0.0, 100.0, 200.0]), second])];
+        mark_hard_ends(&mut page);
+        assert_eq!(marks(&page), [false, false]);
+    }
+}
+
+#[test]
+fn a_grid_row_printed_up_to_a_hyphen_inside_a_word_keeps_its_join() {
+    let mut first = grid_row([0.0, 100.0, 200.0]);
+    first.end = LineEnd::InsideWord;
+    let mut page = vec![paragraph(vec![first, grid_row([0.0, 100.0, 200.0])])];
+    mark_hard_ends(&mut page);
+    assert_eq!(page[0].lines[0].end, LineEnd::InsideWord);
 }
 
 // Clause tests. Each test has an input that only one clause decides: removing that clause turns it red.

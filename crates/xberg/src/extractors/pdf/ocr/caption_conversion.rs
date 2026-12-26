@@ -24,6 +24,9 @@ pub(super) fn eligible(config: &ExtractionConfig) -> bool {
         return false;
     }
     !config.use_cache
+        // The rewrite turns a detected grid into prose and moves no word in or out. It is verified
+        // for Plain output only, where the rendered bytes stay the same; in a structured format it
+        // would replace a table block, which is not verified. ~keep
         && config.output_format == OutputFormat::Plain
         && config.redaction.is_none()
         && !crate::image::dpi::images_block_is_set(config.images.as_ref())
@@ -31,7 +34,6 @@ pub(super) fn eligible(config: &ExtractionConfig) -> bool {
             ocr.tesseract_config.is_none()
                 && ocr.element_config.is_none()
                 && !ocr.numeric_repair
-                && ocr.auto_rotate != Some(true)
                 && ocr.effective_tesseract_language() == ["eng"]
         })
 }
@@ -312,6 +314,22 @@ mod tests {
         });
         document.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(9));
         (document, caption, format!("Before\n\n{grid}\n\nAfter"))
+    }
+
+    #[test]
+    fn a_rotation_request_keeps_the_caption_rewrite() {
+        for auto_rotate in [None, Some(false), Some(true)] {
+            let config = ExtractionConfig {
+                use_cache: false,
+                output_format: OutputFormat::Plain,
+                ocr: Some(OcrConfig {
+                    auto_rotate,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            assert!(eligible(&config), "{auto_rotate:?}");
+        }
     }
 
     #[test]

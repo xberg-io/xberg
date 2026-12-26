@@ -40,13 +40,14 @@ def test_php_source_resolves_symbolic_refs_before_the_matrix() -> None:
     workflow = WORKFLOW.read_text()
     prepare = job_block(workflow, "prepare")
     php = job_block(workflow, "php-extension")
-    assert "checkout_ref: ${{ steps.meta.outputs.checkout_ref }}" in prepare
+    assert "checkout_ref: ${{ steps.release-source.outputs.commit }}" in prepare
     assert "php_checkout_sha: ${{ steps.php-source.outputs.sha }}" in prepare
     assert "ref: ${{ needs.prepare.outputs.php_checkout_sha }}" in php
     assert "ref: ${{ needs.prepare.outputs.checkout_ref }}" not in php
 
-    step = prepare.split("      - name: Resolve PHP source commit", 1)[1].split("\n      #", 1)[0]
-    assert "PHP_CHECKOUT_REF: ${{ steps.meta.outputs.checkout_ref }}" in step
+    step = prepare.split("      - name: Resolve PHP source commit", 1)[1]
+    step = step.split("\n      - ", 1)[0].split("\n      #", 1)[0]
+    assert "PHP_CHECKOUT_REF: ${{ steps.release-source.outputs.commit }}" in step
     script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
     root = WORKFLOW.parents[2]
     with tempfile.TemporaryDirectory() as directory:
@@ -335,17 +336,8 @@ def test_php_stage_script_fails_when_the_runtime_is_missing() -> None:
 
 
 if __name__ == "__main__":
-    test_php_linux_artifacts_are_floor_built_and_verified()
-    test_php_release_requires_every_supported_php_version_on_every_platform()
-    test_php_linux_abi_gate_accepts_debian_12_compatible_symbols()
-    test_php_linux_abi_gate_rejects_both_symbol_floor_regressions()
-    test_php_linux_abi_gate_rejects_unversioned_undefined_cxx_symbols()
-    test_php_linux_abi_gate_reports_no_unresolved_cxx_symbols_when_clean()
-    test_php_linux_abi_gate_rejects_a_different_packaged_binary()
-    test_php_linux_abi_gate_requires_dynamic_onnxruntime_shipped_beside_the_extension()
-    test_php_linux_abi_gate_rejects_extensions_unmapped_before_atexit()
-    test_php_linux_abi_gate_reads_gnu_objdump_numeric_nodelete_flags()
-    test_php_smoke_gate_preserves_load_and_teardown_failure_status()
-    test_php_stage_script_adds_the_needed_onnxruntime_beside_the_extension()
-    test_php_stage_script_refuses_a_statically_linked_extension()
-    test_php_stage_script_fails_when_the_runtime_is_missing()
+    tests = [test for name, test in list(globals().items()) if name.startswith("test_") and callable(test)]
+    assert len(tests) == 17, f"expected 17 PHP release contract tests, found {len(tests)}"
+    for test in tests:
+        test()
+    print(f"{len(tests)} PHP release contract tests passed")
