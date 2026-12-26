@@ -331,7 +331,8 @@
 /// Invalidate cached PDFs whose characters after a `TJ` offset in vertical writing were placed with the horizontal scaling applied. ~keep
 /// Invalidate cached JATS, DocBook and FictionBook tables that lost their self-closed empty cells. ~keep
 /// Invalidate cached PDFs that dropped a repeated line because a table elsewhere on the page held its words (#5101). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 228;
+/// Invalidate cached PDFs that lost a sign of a picture, such as `<` or `$`, which the text layer lacks (#4897). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 229;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

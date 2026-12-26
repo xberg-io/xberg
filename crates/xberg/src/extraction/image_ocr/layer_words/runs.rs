@@ -1,0 +1,299 @@
+//! Which words of a read are the words of the text layer, decided by runs of words.
+//!
+//! A layer can lie off its print by most of a row, so the box of one word does not tell its copy from
+//! the equal word of the next row. The words beside it do: the words of a printed row all lie off by
+//! the same distance. ~keep
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use super::{Extent, LayerWord, is_word};
+
+/// The words of a run. Two equal words in one order can be chance.
+const MIN_RUN: usize = 3;
+
+/// How many copies of a word, the nearest ones, a run can go through.
+const NEAREST_COPIES: usize = 8;
+
+/// How many words back in the read a run looks for its last word. Misread words lie between them.
+const REACH: usize = 64;
+
+/// How much the distance from word to copy can change between two words of a run: a share of the way
+/// between them, because a read can be wider than its layer, and a share of the height of a word.
+const DRIFT: f64 = 0.15;
+const SLACK: f64 = 0.35;
+
+/// How much more it can change along the row, in letters.
+const SLACK_IN_LETTERS: f64 = 0.7;
+
+/// A word of a read.
+pub(super) struct ReadWord<'a> {
+    pub(super) key: &'a str,
+    /// The box of the word in the raster of the picture as it is stored, whose sides are 1 long.
+    pub(super) place: Extent,
+    /// The line of the text that holds the word, when the text has the word.
+    pub(super) line: Option<usize>,
+}
+
+/// A word of the read with one of its copies.
+type Pair<'a> = (&'a ReadWord<'a>, &'a LayerWord);
+
+/// The best run that ends in a word of the read and one of its copies.
+struct Step {
+    word: usize,
+    copy: usize,
+    /// The words of the run that overlap their copies, then all its words.
+    size: (usize, usize),
+    before: Option<usize>,
+}
+
+/// For each word of `read`, the position of its copy in `layer`. No two words have the same copy.
+///
+/// The words of a run have copies in one row or in rows beside it, all moved by the same distance. The
+/// longest run takes its copies first. A word that is in no run takes a copy
+/// at its own place, and beside a run only one that moved like the run. ~keep
+pub(super) fn copies_of(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Vec<Option<usize>> {
+    let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, copy) in layer.iter().enumerate() {
+        by_key.entry(&copy.key).or_default().push(index);
+    }
+    let with_key = |word: &ReadWord<'_>| by_key.get(word.key).map_or(&[][..], Vec::as_slice);
+
+    let mut copies = vec![None; read.len()];
+    let mut is_taken = vec![false; layer.len()];
+    let steps = steps(read, layer, |word| nearest(word, with_key(word), layer));
+    let mut ends: Vec<usize> = (0..steps.len()).collect();
+    ends.sort_by(|left, right| steps[*right].size.cmp(&steps[*left].size));
+    for end in ends {
+        let run: Vec<&Step> = run_to(end, &steps)
+            .take_while(|step| copies[step.word].is_none() && !is_taken[step.copy])
+            .collect();
+        if run.len() >= MIN_RUN {
+            for step in run {
+                copies[step.word] = Some(step.copy);
+                is_taken[step.copy] = true;
+            }
+        }
+    }
+
+    let in_run = copies.clone();
+    for (index, word) in read.iter().enumerate().filter(|(index, _)| in_run[*index].is_none()) {
+        let moved_like_the_run_beside_it = |copy: usize| {
+            let pair = (word, layer[copy]);
+            let beside = [
+                index.checked_sub(2),
+                index.checked_sub(1),
+                Some(index + 1),
+                Some(index + 2),
+            ];
+            let mut in_row = beside
+                .into_iter()
+                .flatten()
+                .filter_map(|other| {
+                    let copy = (*in_run.get(other)?)?;
+                    Some((other, (&read[other], layer[copy])))
+                })
+                .filter(|(_, other)| share_a_row(other.1, pair.1))
+                .peekable();
+            let is_alone = in_row.peek().is_none();
+            is_alone
+                || in_row.any(|(at, other)| {
+                    if at < index {
+                        follows_in_row(other, pair)
+                    } else {
+                        follows_in_row(pair, other)
+                    }
+                })
+        };
+        let own = with_key(word)
+            .iter()
+            .copied()
+            .find(|copy| !is_taken[*copy] && lies_at(layer[*copy], &word.place) && moved_like_the_run_beside_it(*copy));
+        if let Some(copy) = own {
+            copies[index] = own;
+            is_taken[copy] = true;
+        }
+    }
+    copies
+}
+
+/// The same for a read whose engine gives one box for a whole line. All words of the line have that box,
+/// so it does not tell where one of them stands. A word takes any copy in the box. A sign belongs to the
+/// value beside it, so the words beside its copy must be the words beside it in the read. ~keep
+pub(super) fn copies_in_line_boxes(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Vec<Option<usize>> {
+    let has_the_same_neighbors = |index: usize, copy: usize| {
+        [-1, 1].into_iter().all(|side| {
+            let word = index.checked_add_signed(side).and_then(|other| read.get(other));
+            let Some(word) = word.filter(|word| word.place == read[index].place) else {
+                return true;
+            };
+            let beside = copy.checked_add_signed(side).and_then(|other| layer.get(other));
+            beside.is_some_and(|beside| {
+                beside.key == word.key && layer[copy].on_page.checked_add_signed(side) == Some(beside.on_page)
+            })
+        })
+    };
+    let mut is_taken = vec![false; layer.len()];
+    let copies = read.iter().enumerate().map(|(index, word)| {
+        let own = (0..layer.len()).find(|copy| {
+            !is_taken[*copy]
+                && layer[*copy].key == word.key
+                && lies_at(layer[*copy], &word.place)
+                && (is_word(word.key) || has_the_same_neighbors(index, *copy))
+        });
+        if let Some(copy) = own {
+            is_taken[copy] = true;
+        }
+        own
+    });
+    copies.collect()
+}
+
+/// The steps of the run that ends in `steps[end]`, from its last word to its first.
+fn run_to(end: usize, steps: &[Step]) -> impl Iterator<Item = &Step> {
+    std::iter::successors(Some(&steps[end]), |step| step.before.map(|index| &steps[index]))
+}
+
+/// The best run that ends in each word of `read` and each of its copies, which `copies_of_word` gives.
+/// A run goes through each copy once: the box of a copy can be so wide that it overlaps the same word
+/// of the read more than once. ~keep
+fn steps(
+    read: &[ReadWord<'_>],
+    layer: &[&LayerWord],
+    copies_of_word: impl Fn(&ReadWord<'_>) -> Vec<usize>,
+) -> Vec<Step> {
+    let mut steps: Vec<Step> = Vec::new();
+    let mut of_word: Vec<Range<usize>> = Vec::with_capacity(read.len());
+    for (index, word) in read.iter().enumerate() {
+        let first = steps.len();
+        for copy in copies_of_word(word) {
+            let pair = (word, layer[copy]);
+            let own = usize::from(overlaps(&layer[copy].place, &word.place));
+            let mut best = Step {
+                word: index,
+                copy,
+                size: (own, 1),
+                before: None,
+            };
+            for other in (index.saturating_sub(REACH)..index).rev() {
+                let follows = match (read[other].line, word.line) {
+                    (Some(line), Some(own)) if line == own => follows_in_row,
+                    (Some(line), Some(own)) if line + 1 == own => follows_in_next_row,
+                    _ => continue,
+                };
+                for before in of_word[other].clone() {
+                    let step = &steps[before];
+                    let size = (step.size.0 + own, step.size.1 + 1);
+                    if step.size.0 > 0
+                        && size > best.size
+                        && follows((&read[other], layer[step.copy]), pair)
+                        && run_to(before, &steps).all(|step| step.copy != copy)
+                    {
+                        best.size = size;
+                        best.before = Some(before);
+                    }
+                }
+            }
+            steps.push(best);
+        }
+        of_word.push(first..steps.len());
+    }
+    steps
+}
+
+/// The nearest of `copies`, the copies of `word`, that overlap it. The box of a sign is too small for
+/// that, so any copy of a sign can count. ~keep
+fn nearest(word: &ReadWord<'_>, copies: &[usize], layer: &[&LayerWord]) -> Vec<usize> {
+    let distance = |copy: &usize| {
+        let [across, down] = [0, 1].map(|axis| middle(&layer[*copy].place, axis) - middle(&word.place, axis));
+        across * across + down * down
+    };
+    let can_count = |copy: &usize| !is_word(word.key) || overlaps(&layer[*copy].place, &word.place);
+    let mut near: Vec<usize> = copies.iter().copied().filter(can_count).collect();
+    near.sort_by(|left, right| distance(left).total_cmp(&distance(right)));
+    near.truncate(NEAREST_COPIES);
+    near
+}
+
+/// Whether the copies of `first` and `second` stand in one row, moved along it by the same distance. A
+/// read box can take in the mark behind its word, so one equal edge is enough.
+///
+/// The words of a slanted line all have the box of the line, which does not tell where one of them
+/// stands, so two copies with one box are in one row. ~keep
+fn follows_in_row(first: Pair<'_>, second: Pair<'_>) -> bool {
+    let way = distance(&first.1.place, &second.1.place, first.1.along);
+    first.1.place == second.1.place
+        || share_a_row(first.1, second.1)
+            && change_along(first, second) <= DRIFT * way.abs() + SLACK_IN_LETTERS * letter(first.1)
+}
+
+/// Whether the copy of `second`, a word of the next line of the read, moved by the same distance as the
+/// copy of `first`, along the row and across it.
+fn follows_in_next_row(first: Pair<'_>, second: Pair<'_>) -> bool {
+    let along = first.1.along;
+    let across = 1 - along;
+    let down = distance(&first.1.place, &second.1.place, across);
+    let way = distance(&first.1.place, &second.1.place, along);
+    change(first, second, |place| middle(place, across)) <= DRIFT * down.abs() + SLACK * height(first.1)
+        && change_along(first, second) <= DRIFT * way.abs() + SLACK_IN_LETTERS * letter(first.1)
+}
+
+/// How much the distance from word to copy changes from `first` to `second`, measured at `point`.
+fn change(first: Pair<'_>, second: Pair<'_>, point: impl Fn(&Extent) -> f64) -> f64 {
+    let moved = |(word, copy): Pair<'_>| point(&word.place) - point(&copy.place);
+    (moved(second) - moved(first)).abs()
+}
+
+/// The same along the row, at the start, the middle or the end of the words, where it is least.
+fn change_along(first: Pair<'_>, second: Pair<'_>) -> f64 {
+    let along = first.1.along;
+    change(first, second, |place| middle(place, along))
+        .min(change(first, second, |place| place[along]))
+        .min(change(first, second, |place| place[along + 2]))
+}
+
+fn share_a_row(one: &LayerWord, other: &LayerWord) -> bool {
+    let across = 1 - one.along;
+    holds_middle(&one.place, &other.place, across) || holds_middle(&other.place, &one.place, across)
+}
+
+/// Whether `copy` is a word read at `read`, by the two boxes alone.
+///
+/// The engine can give a sign a box that reaches over the next row, so boxes that only touch are no
+/// evidence. The copy must hold the middle of the read across its row. A box that spans two rows has
+/// its middle in neither of them, so its word stays. Along the row, the middle of either box may lie
+/// in the other, because an engine can report one box for a whole line. The layer gives the direction
+/// of the row: an engine can read a raster whose rows run down and report no turn. ~keep
+fn lies_at(copy: &LayerWord, read: &Extent) -> bool {
+    let (layer, along) = (&copy.place, copy.along);
+    holds_middle(layer, read, 1 - along) && (holds_middle(layer, read, along) || holds_middle(read, layer, along))
+}
+
+fn holds_middle(one: &Extent, other: &Extent, axis: usize) -> bool {
+    (one[axis]..=one[axis + 2]).contains(&middle(other, axis))
+}
+
+fn overlaps(one: &Extent, other: &Extent) -> bool {
+    [0, 1]
+        .into_iter()
+        .all(|axis| one[axis] < other[axis + 2] && other[axis] < one[axis + 2])
+}
+
+fn middle(place: &Extent, axis: usize) -> f64 {
+    (place[axis] + place[axis + 2]) / 2.0
+}
+
+fn distance(from: &Extent, to: &Extent, axis: usize) -> f64 {
+    middle(to, axis) - middle(from, axis)
+}
+
+/// The height of a word across its row.
+fn height(copy: &LayerWord) -> f64 {
+    let across = 1 - copy.along;
+    copy.place[across + 2] - copy.place[across]
+}
+
+/// The mean width of a letter of a word. The raster is not square, so the height does not give it.
+fn letter(copy: &LayerWord) -> f64 {
+    (copy.place[copy.along + 2] - copy.place[copy.along]) / copy.key.chars().count().max(1) as f64
+}

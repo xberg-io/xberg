@@ -25,6 +25,7 @@ const PAGE_HEIGHT: i64 = 842;
 const LINE_LEFT: i64 = 72;
 const CHAR_WIDTH: i64 = 6;
 const CAPITAL_HEIGHT: i64 = 9;
+const WIDE_GAP: &str = "                    ";
 /// What the stub reads from a render of a whole page.
 const PAGE_RENDER_WORDS: &str = "Signed pages arrive by courier every single Thursday morning";
 
@@ -50,38 +51,70 @@ struct Picture {
     read: Vec<Line>,
     /// Whether the stub reports the box of each word.
     boxed: bool,
+    /// Whether the stub reports one box for each line instead.
+    by_line: bool,
+    /// Whether the file stores the picture with a quarter turn, so its rows run down the raster.
+    sideways: bool,
 }
 
 impl Picture {
-    /// The box of each word of the read, in the pixels of the picture.
+    /// The box of each word or line of the read, in the pixels of the picture as it is stored.
     fn word_boxes(&self) -> Vec<OcrElement> {
         let [left, bottom, width, height] = self.place;
         let mut words = Vec::new();
         for (baseline, text) in &self.read {
             let mut start = 0;
-            for token in text.split(' ') {
+            let parts: Vec<&str> = if self.by_line {
+                vec![*text]
+            } else {
+                text.split(' ').collect()
+            };
+            for token in parts {
                 let from = LINE_LEFT + start * CHAR_WIDTH;
                 let length = token.len() as i64;
                 start += length + 1;
                 if token.is_empty() {
                     continue;
                 }
-                let across = |x: i64| ((x - left) * self.pixels.0 / width) as u32;
-                let down = |y: i64| ((bottom + height - y) * self.pixels.1 / height) as u32;
-                let (x, y) = (across(from), down(baseline + CAPITAL_HEIGHT));
+                let to = from + length * CHAR_WIDTH;
+                let across = |x: i64, side: i64| ((x - left) * side / width) as u32;
+                let down = |y: i64, side: i64| ((bottom + height - y) * side / height) as u32;
+                let capital = baseline + CAPITAL_HEIGHT;
+                let (wide, high) = self.pixels;
+                let (x, y, right, end) = if self.sideways {
+                    // The top of the picture is the right side of its raster.
+                    let from_right = |y: i64| wide as u32 - down(y, wide);
+                    (
+                        from_right(*baseline),
+                        across(from, high),
+                        from_right(capital),
+                        across(to, high),
+                    )
+                } else {
+                    (
+                        across(from, wide),
+                        down(capital, high),
+                        across(to, wide),
+                        down(*baseline, high),
+                    )
+                };
                 words.push(OcrElement {
                     text: token.to_string(),
                     geometry: OcrBoundingGeometry::Rectangle {
                         left: x,
                         top: y,
-                        width: across(from + length * CHAR_WIDTH) - x,
-                        height: (down(*baseline) - y).max(1),
+                        width: (right - x).max(1),
+                        height: (end - y).max(1),
                     },
                     confidence: OcrConfidence {
                         detection: None,
                         recognition: 0.95,
                     },
-                    level: OcrElementLevel::Word,
+                    level: if self.by_line {
+                        OcrElementLevel::Line
+                    } else {
+                        OcrElementLevel::Word
+                    },
                     page_number: 1,
                     ..Default::default()
                 });
@@ -98,6 +131,8 @@ fn upper_part(bottom: i64, read: Vec<Line>) -> Picture {
         place: [0, bottom, PAGE_WIDTH, PAGE_HEIGHT - bottom],
         read,
         boxed: true,
+        by_line: false,
+        sideways: false,
     }
 }
 
@@ -108,6 +143,8 @@ fn lower_part(top: i64, read: Vec<Line>) -> Picture {
         place: [0, 0, PAGE_WIDTH, top],
         read,
         boxed: true,
+        by_line: false,
+        sideways: false,
     }
 }
 
@@ -119,6 +156,9 @@ fn text_of(lines: &[Line]) -> String {
 struct Page {
     /// The `/Rotate` of the page. The content is turned against it, so the page reads the same.
     rotate: i64,
+    /// Whether the page leaves out its `/Rotate`, so the turned content stands on the displayed page.
+    /// Each part of a line between wide gaps is then a string of its own.
+    standing: bool,
     /// The lower left corner of the media box.
     origin: (i64, i64),
     lines: Vec<Line>,
@@ -161,16 +201,26 @@ fn pdf(pages: &[Page]) -> Vec<u8> {
             ));
             names.set(format!("Im{index}"), image);
             let [x, y, w, h] = picture.place;
-            content.push_str(&format!("q {w} 0 0 {h} {x} {y} cm /Im{index} Do Q\n"));
+            let matrix = if picture.sideways {
+                format!("0 {h} -{w} 0 {} {y}", x + w)
+            } else {
+                format!("{w} 0 0 {h} {x} {y}")
+            };
+            content.push_str(&format!("q {matrix} cm /Im{index} Do Q\n"));
         }
         for (y, text) in &page.lines {
-            content.push_str(&format!("BT /F1 12 Tf {LINE_LEFT} {y} Td ({text}) Tj ET\n"));
+            let mut start = 0;
+            for part in text.split(if page.standing { WIDE_GAP } else { "\n" }) {
+                let x = LINE_LEFT + start * CHAR_WIDTH;
+                content.push_str(&format!("BT /F1 12 Tf {x} {y} Td ({part}) Tj ET\n"));
+                start += (part.len() + WIDE_GAP.len()) as i64;
+            }
         }
         let content = document.add_object(Stream::new(dictionary! {}, content.into_bytes()));
         let page = document.add_object(dictionary! {
             "Type" => "Page", "Parent" => tree, "Contents" => content,
             "MediaBox" => vec![left.into(), bottom.into(), (left + width).into(), (bottom + height).into()],
-            "Rotate" => page.rotate,
+            "Rotate" => if page.standing { 0 } else { page.rotate },
             "Resources" => dictionary! { "Font" => dictionary! { "F1" => font }, "XObject" => names },
         });
         kids.push(page.into());
@@ -318,6 +368,101 @@ fn a_picture_that_holds_only_layer_words_adds_nothing_in_any_text_format() {
     }
 }
 
+/// The layer lacks the sign of the second row. The sign of the first row does not stand for it.
+#[test]
+fn a_row_whose_sign_the_layer_lacks_keeps_its_sign_in_every_text_format() {
+    let above: Line = (760, "Willow Bridge drains + 22.1 tons");
+    let read: Line = (700, "Granite Bridge drains + 21.0 tons");
+    let in_layer: Line = (700, "Granite Bridge drains   21.0 tons");
+    for boxed in [true, false] {
+        let mut picture = upper_part(600, vec![above, read]);
+        picture.boxed = boxed;
+        let pages = [Page {
+            lines: [&[above, in_layer][..], &LOWER[..]].concat(),
+            pictures: vec![picture],
+            ..Default::default()
+        }];
+        for (backend, format) in [
+            ("over-layer-sign-plain", OutputFormat::Plain),
+            ("over-layer-sign-markdown", OutputFormat::Markdown),
+            ("over-layer-sign-djot", OutputFormat::Djot),
+            ("over-layer-sign-html", OutputFormat::Html),
+        ] {
+            let document = extract_as(backend, &pages, format);
+            assert_printed(&document, "+ 21.0", 1);
+            assert_printed(&document, "+ 22.1", 1);
+            assert_printed(&document, "Willow Bridge", 1);
+        }
+    }
+}
+
+/// The rows of the stored picture run down, and the engine reads them without reporting a turn. A
+/// box of a whole line has its middle in one word of the layer only, so the row must be the row of
+/// the page.
+#[test]
+fn a_picture_stored_sideways_adds_only_its_new_words() {
+    let read: Line = (640, "Gate code 4711 for deliveries");
+    for (rotate, by_line, sideways, backend) in [
+        (0, false, false, "over-layer-stored-0-word-upright"),
+        (0, true, false, "over-layer-stored-0-line-upright"),
+        (0, false, true, "over-layer-stored-0-word-sideways"),
+        (0, true, true, "over-layer-stored-0-line-sideways"),
+        (90, true, true, "over-layer-stored-90-line-sideways"),
+        (180, true, true, "over-layer-stored-180-line-sideways"),
+        (270, true, true, "over-layer-stored-270-line-sideways"),
+    ] {
+        let mut picture = upper_part(600, [&UPPER[..], &[read]].concat());
+        (picture.by_line, picture.sideways) = (by_line, sideways);
+        let pages = [Page {
+            rotate,
+            lines: [&UPPER[..], &LOWER[..]].concat(),
+            pictures: vec![picture],
+            ..Default::default()
+        }];
+        let document = extract(backend, &pages);
+        let lines = || UPPER.iter().chain(&LOWER).chain([&read]).map(|(_, line)| *line);
+        for line in lines() {
+            let printed = document.content.matches(line).count();
+            assert_eq!(printed, 1, "{backend}: {line:?} in {:?}", document.content);
+        }
+        // A second copy that lost one of its words is no whole line, so the words are counted too.
+        let mut printed: Vec<&str> = document.content.split_whitespace().collect();
+        let mut expected: Vec<&str> = lines().flat_map(str::split_whitespace).collect();
+        printed.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(printed, expected, "{backend}: the words of {:?}", document.content);
+    }
+}
+
+/// The text runs up the displayed page, so its rows run along the other axis than the rows of the
+/// page. The middle of the box of the line lies in the gap between the two parts of the layer.
+#[test]
+fn a_picture_of_text_that_runs_up_the_page_adds_only_its_new_words() {
+    let read: [Line; 2] = [
+        (700, "Invoices                    Harbor fees"),
+        (640, "Gate code 4711 for deliveries"),
+    ];
+    for (sideways, backend) in [
+        (false, "over-layer-standing-turned"),
+        (true, "over-layer-standing-level"),
+    ] {
+        let mut picture = upper_part(600, read.to_vec());
+        (picture.by_line, picture.sideways) = (true, sideways);
+        let pages = [Page {
+            rotate: 90,
+            standing: true,
+            lines: [&read[..1], &LOWER[..]].concat(),
+            pictures: vec![picture],
+            ..Default::default()
+        }];
+        let document = extract(backend, &pages);
+        for text in ["Invoices", "Harbor fees", read[1].1] {
+            let printed = document.content.matches(text).count();
+            assert_eq!(printed, 1, "{backend}: {text:?} in {:?}", document.content);
+        }
+    }
+}
+
 #[test]
 fn a_picture_adds_only_the_words_that_the_layer_lacks_under_it() {
     let read = [&UPPER[..], &[(640, "Gate code 4711 for deliveries")]].concat();
@@ -437,6 +582,7 @@ fn a_rotated_page_compares_each_picture_with_the_words_under_it() {
             backend,
             &[Page {
                 rotate,
+                standing: false,
                 origin,
                 lines: UPPER.to_vec(),
                 pictures: vec![upper_part(600, UPPER.to_vec()), lower_part(300, UPPER[..1].to_vec())],
@@ -512,6 +658,8 @@ fn a_layer_page_beside_an_ocr_page_prints_its_lines_once() {
                     place: [50, 300, 480, 400],
                     read: vec![(500, PAGE_RENDER_WORDS)],
                     boxed: true,
+                    by_line: false,
+                    sideways: false,
                 }],
                 ..Default::default()
             },

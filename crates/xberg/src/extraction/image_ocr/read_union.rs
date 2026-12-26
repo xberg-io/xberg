@@ -273,7 +273,7 @@ fn is_taken(there: &[(&str, HeldWord)], key: &str, word: &OcrElement) -> bool {
 }
 
 /// Whether one of `places` overlaps `extent`. That place is then used up.
-pub(super) fn takes_place<P: std::borrow::Borrow<Extent>>(places: Option<&mut Vec<P>>, extent: &Extent) -> bool {
+fn takes_place<P: std::borrow::Borrow<Extent>>(places: Option<&mut Vec<P>>, extent: &Extent) -> bool {
     let Some(places) = places else { return false };
     let found = places.iter().position(|held| overlaps(held.borrow(), extent));
     found.map(|index| places.swap_remove(index)).is_some()
