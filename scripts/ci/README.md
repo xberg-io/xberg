@@ -299,16 +299,18 @@ gives a later run these files. It takes a complete reading as it is and goes on 
 nights with the same changed scans finish them.
 
 - The nightly workflow keeps them in the artifacts `corpus-readings-0` and `corpus-readings-1` for 90 days, also after a
-  red run. The next run on main takes the newest one of each shard.
+  red run. The next run on main takes the newest one of each shard. If one cannot be downloaded, the run warns and
+  reads those scans again.
 - A reading serves only a file with the same SHA-256 and the same rules number (`SCAN_RULES`). A damaged file is no
   reading. The run then reads the scan again.
 - A reading names its Tesseract version and its language (`--ocr-language`, default `eng`). A complete reading serves
   whatever made it. One that stops in the middle starts again when either differs.
 - A page that fails or times out twice has no text and is not tried again. `failed` in the file counts the tries, and
-  `pages` is 0 for a PDF that poppler cannot open.
+  `pages` is 0 for a PDF that poppler cannot open. The two tries to count its pages stand under `0`.
 - With `--scan-limit 0` the run reads no scan itself and uses the stored readings alone.
 
-`corpus-baseline.py readings --root <corpus> --out <folder>` reads every scan that has no other reading. A second call
+`corpus-baseline.py readings --root <corpus> --out <folder>` reads every scan that has no other reading.
+It takes a PDF or an image for a scan by its extension (`SCAN_EXT`), because it runs no extraction. A second call
 goes on where the first stopped. It reads a scan again when the file, the rules, the version or the language changed.
 
 #### Numbers

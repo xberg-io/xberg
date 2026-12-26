@@ -818,8 +818,9 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         fake = (
             "#!/bin/sh\n"
             'case "$1" in\n'
-            '  run) mkdir -p "$7"; echo "$3" > "$7/$5.json"; echo "$3" > "$7/both.json" ;;\n'
-            '  api) test -z "$FAKE_API_FAILS" || exit 1\n'
+            '  run) mkdir -p "$7"; echo "$3" > "$7/$5.json"; echo "$3" > "$7/both.json"\n'
+            '    test "$5" != "$FAKE_DOWNLOAD_FAILS" || exit 1 ;;\n'
+            '  api) case "$*" in *"${FAKE_LIST_FAILS:-no list}"*) exit 1 ;; esac\n'
             '    case "$*" in *corpus-readings-0*) cat 0.json ;; *corpus-readings-1*) cat 1.json ;; *) exit 9 ;; esac ;;\n'
             "esac\n"
         )
@@ -831,6 +832,7 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
                 files[f"{part}.json"] = json.dumps([{"artifacts": named}])
             done, root = self.run_script(text, files, env)
             self.addCleanup(shutil.rmtree, root)
+            assert (b"::warning::" in done.stdout) == bool(env), done.stdout
             return done.returncode, {f.name: f.read_text().strip() for f in sorted((root / "readings").glob("*"))}
 
         old, late = artifact(7, "2026-12-09T03:20:00Z"), artifact(8, "2026-12-10T10:00:00Z")
@@ -847,7 +849,10 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             artifact(9, "2026-12-11T10:00:00Z", repository=None, head_repository=None),
         ):
             assert readings([other], [other, old]) == (0, {"both.json": "7", names[1]: "7"})
-        assert readings([old], [old], FAKE_API_FAILS="1")[0] != 0
+        # the readings are optional: the run goes on without those that cannot be had, and takes no half folder
+        for fault in ("FAKE_LIST_FAILS", "FAKE_DOWNLOAD_FAILS"):
+            kept = {"both.json": "7", names[1]: "7"}
+            assert readings([late], [old], **{fault: "corpus-readings-0"}) == (0, kept)
 
     def test_a_red_run_keeps_the_readings_that_the_next_run_starts_from(self) -> None:
         steps = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())["jobs"]["check"]["steps"]

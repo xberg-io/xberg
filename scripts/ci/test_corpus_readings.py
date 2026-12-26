@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -280,6 +281,9 @@ class StoredTests(Scans):
             "no object": "[]",
             "no pages": json.dumps({k: v for k, v in good.items() if k != "pages"}),
             "not text": b"\xff\xfe\x00",
+            "a page that is no text": json.dumps({**good, "texts": {"1": None}}),
+            "tries that are no number": json.dumps({**good, "texts": {}, "failed": {"1": "2"}}),
+            "pages below zero": json.dumps({**good, "pages": -1}),
         }
         for name, body in cases.items():
             with self.subTest(case=name):
@@ -360,6 +364,39 @@ class ReadingsCommandTests(Scans):
         self.put("c/one.png", "another image")
         self.make(self.out, "--ocr-language", "eng+deu", env={"FAKE_TESSERACT_VERSION": "5.9.9"})
         assert self.read_pages() == ["one.png"]
+
+    def test_should_read_each_kind_of_image_that_a_run_takes_for_a_scan(self) -> None:
+        names = [f"d/x.{ext}" for ext in ("heic", "heif", "avif", "mj2", "jp2", "pnm")]
+        for rel in names:
+            self.put(rel, "image")
+        subprocess.run(["git", "-C", str(self.root), "add", *names], check=True)
+        assert "READINGS 6 scans, 6 read now" in self.make(self.out, "--only", self.only(*names))
+
+    def test_should_know_each_image_extension_of_the_extractor(self) -> None:
+        table = (Path(__file__).parents[2] / "crates/xberg/src/core/mime.rs").read_text(encoding="utf-8")
+        entries = re.findall(r'extensions: &\[([^\]]*)\],\s*mime_type: "image/([^"]+)"', table)
+        known = {ext for held, mime in entries if mime != "svg+xml" for ext in re.findall(r'"(\w+)"', held)}
+        assert len(known) > 20
+        assert known - CORPUS.SCAN_EXT == set()
+
+    def test_should_count_the_pages_of_a_pdf_twice_before_it_gives_up(self) -> None:
+        pdf = self.root / "c/two.pdf"
+        pdf.write_bytes(GRADING.minimal_pdf("a", "b"))
+        for good, want in ((True, (2, {})), (False, (0, {"0": 2}))):
+            with self.subTest(good=good):
+                readings = CORPUS.Readings(self.root, self.out, self.out, limit=0.0001)
+                tries = [0, CORPUS.page_count(pdf) if good else 0, 0, 0]
+                (self.out / "c/two.pdf.json").unlink(missing_ok=True)
+                with mock.patch.object(CORPUS, "page_count", side_effect=tries) as count:
+                    with mock.patch.object(CORPUS, "read_page", return_value=""):
+                        first = readings.text("c/two.pdf")
+                        assert first == (None, "the time for scans ended before its first page")
+                        readings.limit = None
+                        second = readings.text("c/two.pdf")
+                        assert readings.text("c/two.pdf") == second
+                kept = json.loads((self.out / "c/two.pdf.json").read_text())
+                assert (count.call_count, (kept["pages"], kept["failed"])) == (2, want)
+                assert second.missing == ("" if good else "poppler finds no page in the PDF")
 
     def test_should_keep_why_a_scan_has_no_text(self) -> None:
         self.put("c/one.png.fail", "")

@@ -259,7 +259,12 @@ SCAN_RULES = 1
 # A page that fails this many times has no text. Else one page that always times out uses up the limit of every run. ~keep
 PAGE_TRIES = 2
 OCR_LANGUAGE = "eng"
-SCAN_EXT = frozenset("pdf png jpg jpeg jpe tif tiff bmp gif webp jp2 jpx jpm j2k j2c jb2 jbig2 pnm pbm pgm ppm".split())
+# `readings` runs before any extraction, so it knows a scan by its extension: each one that `run` can take for a scan,
+# also those that Tesseract cannot open. The reading then says so. ~keep
+SCAN_EXT = frozenset(
+    "pdf png jpg jpeg jpe tif tiff bmp gif webp jp2 jpg2 jpx jpm j2k j2c jpc mj2 "
+    "jb2 jbig2 pnm pbm pgm ppm heic heics heif heifs hif avif avcs".split()
+)
 # The extra copies in a document, as a share of its text, above which it prints its text twice. Between two builds of the
 # public corpus the true repeats are above 0.34, and every other document is under 0.25. ~keep
 REPEAT_LIMIT = 0.3
@@ -588,7 +593,8 @@ def page_settled(reading: Record, page: int) -> bool:
 
 
 def is_whole(reading: Record) -> bool:
-    return all(page_settled(reading, page) for page in range(1, reading["pages"] + 1))
+    """Whether no page is left to read. The tries to count the pages of a PDF stand under the page 0."""
+    return all(page_settled(reading, page) for page in range(min(1, reading["pages"]), reading["pages"] + 1))
 
 
 def stored_reading(file: Path, scan: Path) -> Record | None:
@@ -600,7 +606,10 @@ def stored_reading(file: Path, scan: Path) -> Record | None:
     kinds = {"pages": int, "texts": dict, "failed": dict, "version": str, "language": str}
     if not isinstance(reading, dict) or any(not isinstance(reading.get(k), kind) for k, kind in kinds.items()):
         return None
-    if (reading.get("schema"), reading.get("rules")) != (READING_SCHEMA, SCAN_RULES):
+    if (reading.get("schema"), reading.get("rules")) != (READING_SCHEMA, SCAN_RULES) or reading["pages"] < 0:
+        return None
+    values = ((reading["texts"], str), (reading["failed"], int))
+    if any(not isinstance(value, kind) for held, kind in values for value in held.values()):
         return None
     return reading if reading.get("sha256") == file_digest(scan) else None
 
@@ -659,6 +668,8 @@ class Readings:
         if reading is None:
             return ScanReading(None, "the time for scans ended before its first page")
         numbers = range(1, reading["pages"] + 1)
+        if not is_whole(reading) and not reading["pages"]:
+            return ScanReading(None, "the time for scans ended before its first page")
         if not is_whole(reading):
             page = next(page for page in numbers if not page_settled(reading, page))
             return ScanReading(None, f"the time for scans ended before page {page} of {reading['pages']}")
@@ -679,11 +690,21 @@ class Readings:
                 "source": TESSERACT,
                 "version": tesseract_version(),
                 "language": self.language,
-                "pages": page_count(path),
+                "pages": 0,
                 "texts": {},
                 "failed": {},
             }
             self.save(rel, reading)
+        while not reading["pages"] and not page_settled(reading, 0):
+            reading["pages"] = page_count(path)
+            if reading["pages"]:
+                reading["failed"].pop("0", None)
+                break
+            reading["failed"]["0"] = reading["failed"].get("0", 0) + 1
+            self.save(rel, reading)
+            self.spent = before + time.monotonic() - begun
+            if self.limit is not None and self.spent >= self.limit:
+                return reading
         for page in range(1, reading["pages"] + 1):
             while not page_settled(reading, page):
                 text = read_page(path, page, self.language)

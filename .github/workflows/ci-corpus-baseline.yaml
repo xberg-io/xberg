@@ -194,17 +194,21 @@ jobs:
 
       # What Tesseract read on the scans in the runs before, so that a run goes on where the one before stopped. Each
       # shard keeps its own artifact, also after a red run, and a document can change its shard. So the step takes the
-      # newest live one of each shard from main of this repository, and the newer one wins. None is no error: the run
-      # then reads the scans itself. ~keep
+      # newest live one of each shard from main of this repository, and the newer one wins. None is no error, and
+      # neither is one that cannot be listed or downloaded: the run then reads the scans itself. ~keep
       - name: Download the readings of the scans
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           mkdir -p readings
+          touch readings.txt
           for part in 0 1; do
-            pages="$(gh api --paginate --slurp \
-              "repos/$GH_REPO/actions/artifacts?name=corpus-readings-$part&per_page=100")"
+            if ! pages="$(gh api --paginate --slurp \
+              "repos/$GH_REPO/actions/artifacts?name=corpus-readings-$part&per_page=100")"; then
+              echo "::warning::The artifacts corpus-readings-$part cannot be listed. The run reads those scans again."
+              continue
+            fi
             jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
               and .head_repository_id != null and .head_repository_id == .repository_id))]
               | sort_by(.created_at) | reverse | .[0] | select(.)
@@ -212,8 +216,11 @@ jobs:
           done
           sort -o readings.txt readings.txt
           while read -r _ run_id name; do
-            gh run download "$run_id" --name "$name" --dir "parts/$name" </dev/null
-            cp -R "parts/$name/." readings/
+            if gh run download "$run_id" --name "$name" --dir "parts/$name" </dev/null; then
+              cp -R "parts/$name/." readings/
+            else
+              echo "::warning::$name of run $run_id cannot be downloaded. The run reads those scans again."
+            fi
           done < readings.txt
 
       # Every run reads each document twice (the script default), so a run tells a stable word from a noisy one. The
