@@ -3238,6 +3238,52 @@ fn an_unsure_second_number_that_lost_a_digit_is_not_added() {
     );
 }
 
+/// Where the first read is surer, a second number without the first digits is a cut copy (#4963).
+#[test]
+fn a_less_sure_second_number_without_the_first_digits_is_not_added() {
+    let read = |number: &str, confidence: f64| {
+        let mut read = document(&[(
+            &format!("Total Revenues {number}"),
+            [100, 100, 560, 118],
+            &[
+                ("Total", [100, 100, 150, 118]),
+                ("Revenues", [160, 100, 260, 118]),
+                (number, [440, 100, 560, 118]),
+            ],
+        )]);
+        for word in read.ocr_elements.as_mut().unwrap() {
+            if word.text == number {
+                word.confidence.recognition = confidence;
+            }
+        }
+        read
+    };
+    let merged = |first: (&str, f64), second: (&str, f64)| {
+        let mut merged = read(first.0, first.1);
+        merge(&mut merged, &read(second.0, second.1));
+        printed_lines(&merged).join("|")
+    };
+    assert_eq!(
+        merged(("90,772,900", 0.91), ("772,900", 0.9)),
+        "Total Revenues 90,772,900"
+    );
+    assert_eq!(
+        merged(("90,772,900", 0.9), ("772,900", 0.91)),
+        "Total Revenues 90,772,900 772,900",
+        "the second read is surer"
+    );
+    assert_eq!(
+        merged(("90,772,900", 0.91), ("90,772", 0.9)),
+        "Total Revenues 90,772,900 90,772",
+        "a number without the last digits was often the right one"
+    );
+    assert_eq!(
+        merged(("90,772,900", 0.91), ("0,712,900", 0.9)),
+        "Total Revenues 90,772,900 0,712,900",
+        "another digit is another number"
+    );
+}
+
 /// The cells of Mach 3.31 and 3.32 of a tilted table. The second read holds `55.` of the upper row in the line
 /// of the lower one, where the first read has `53.` in the upper row.
 #[test]

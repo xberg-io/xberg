@@ -3870,6 +3870,42 @@ fn mixed_ocr_tables_replace_only_the_pages_ocr_produced_a_table_for() {
     assert_eq!(test_table_label(&tables[2]), "native-page-3");
 }
 
+/// A read can find one of the two tables of a page, or the lower third of one.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn an_ocr_table_replaces_only_the_native_tables_that_it_covers() {
+    let table = |label: &str, y0: f64, y1: f64| crate::types::Table {
+        cells: vec![vec![label.to_string()]],
+        page_number: 1,
+        bounding_box: Some(crate::types::BoundingBox {
+            x0: 50.0,
+            y0,
+            x1: 550.0,
+            y1,
+        }),
+        ..Default::default()
+    };
+    let merged = |ocr: &[crate::types::Table]| {
+        let mut tables = vec![table("upper", 400.0, 700.0), table("lower", 50.0, 350.0)];
+        let mut ocr_page = InternalDocument::new("pdf");
+        ocr_page.tables.extend(ocr.iter().cloned());
+        merge_mixed_ocr_tables(&mut tables, &ahash::AHashMap::from([(1, ocr_page)]));
+        tables.iter().map(test_table_label).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(merged(&[table("ocr", 395.0, 690.0)]), "lower ocr");
+    assert_eq!(
+        merged(&[table("ocr", 50.0, 150.0)]),
+        "upper lower ocr",
+        "a third of a table"
+    );
+    assert_eq!(merged(&[table("specks", 760.0, 780.0)]), "upper lower specks");
+    assert_eq!(
+        merged(&[table("a", 50.0, 150.0), table("b", 160.0, 260.0)]),
+        "upper a b",
+        "two parts of one table"
+    );
+}
+
 /// A page that goes to OCR but whose OCR pass finds no table must keep its native table,
 /// the same rule `replace_tables_with_ocr_output` applies when OCR finds nothing anywhere.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

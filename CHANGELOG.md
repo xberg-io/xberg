@@ -543,13 +543,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ocr:** `tesseract_config.preprocessing.deskew` now levels the raster PaddleOCR and Sceptre read as it does for Tesseract; an explicit `backend_options.deskew` wins, and the raster is deskewed once when both ask for it. A `2.685.95` amount whose decimal comma was read as a dot is repaired to `2.685,95` unconditionally, since that dot shape is invalid in every locale (#4259).
 - **ocr:** a PDF whose whole-document OCR read returns no text on every page keeps its native text instead of returning empty content, so the #3697 regression page reads `beta alpha` on the OCR and layout route as on the native route (#4487).
 - **ocr:** a colour page that has to be enlarged for OCR and does not fit the memory limit in colour is enlarged in gray. The small print of a large scanned page was garbled with the default limit (#5151).
-- **ocr:** when the two reads of a scanned page read different numbers at one place, both are printed side by side, the first read first, because a wrong digit does not show in the confidence. An unsure second reading that only lost a digit of a number the first read is sure of is left out (#4963).
+- **ocr:** when the two reads of a scanned page read different numbers at one place, both are printed side by side, the first read first, because a wrong digit does not show in the confidence. A second reading that only lost digits is left out when it is unsure and the first read is sure, or when it lost the first digits and the first read is surer (#4963).
 - **ocr:** a paragraph of three or more lines with wide word spaces is no longer returned as a table (#4816).
 - **ocr:** a slightly tilted scan no longer prints words and table cells twice (#5153).
 - **pdf:** Markdown keeps the figures at the foot of a page when their labels repeat on each page (#5157).
 - **pdf:** the turned axis titles of a chart, and axis ticks that share a value with a table, are kept (#5156).
 - **pdf:** text that a PDF stretches sideways is no longer cut into single letters (#5158).
-- **pdf:** a table of numbers above a list in two columns keeps each number beside its row label (#5156).
+- **pdf:** a table of numbers above a list in two columns keeps each number beside its row label, and a turned word beside a table no longer removes the same word from the table (#5156).
+- **pdf:** a short line set apart above a paragraph, such as a name or a date, stays on its own instead of joining the paragraph (#5160).
+- **pdf:** two numbers that stand close together on a slightly skewed row are no longer printed as one number (#5009).
+- **ocr:** a table that OCR reads on a page replaces only the native tables whose place it covers by half or more; the other tables of the page are kept (#5159).
 - **pdf:** a run of four or more short lines that each end in an end mark keeps each line on its own (#4609).
 - **ocr:** a build without PaddleOCR repairs misread and missing words of a PDF page from the page's text layer when Tesseract reads pages one by one, as a build with PaddleOCR already did: identifiers such as `B0X92Q` keep their spelling and the page number prints (#5145).
 - **ocr:** with `source_region_recovery`, Markdown, HTML, Djot and DocTags output also takes the recovered words of a line, not only those of a heading (#5107).

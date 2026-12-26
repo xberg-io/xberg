@@ -34,7 +34,7 @@ BraTS-T2 BraTS-T1 ATLAS 0.7 7 0.6 - 0.5 4 0.4 - 0.3 4 0.2 5 0.1 - 100 75 50 25
 
 When using single-step restorations we found that AP peaks at different t values for different anomalies and modal- **Fig. 2**. AP profiles as a function of t. Blue line shows single-
 
-ities (Fig. 2). We hypothesize that these profiles are associstep restoration. Orange line shows the cumulative AS as de-
+ities (Fig. 2). We hypothesize that these profiles are associ- step restoration. Orange line shows the cumulative AS as de-
 
 ated with how the anomalies manifest in each image modality, fined in Section 2 up-to t stage (step size = 25). Single seed.
 

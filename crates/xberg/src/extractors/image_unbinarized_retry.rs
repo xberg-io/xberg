@@ -1062,8 +1062,9 @@ fn numbers_disagree(known: &Word, candidate: &Word) -> bool {
 /// Whether the candidate is the start or the end of a number that `known` prints whole.
 ///
 /// Read on its own, its box is as much narrower as it has fewer characters. A shorter number that fills the
-/// place of the longer one is another reading of it, unless it is an unsure reading of a number that the
-/// first read is sure of: that one lost a digit.
+/// place of the longer one is another reading of it, unless it lost digits. That is so for an unsure reading
+/// of a number that the first read is sure of, and for the end of a number that the first read is surer of:
+/// the start is where a second read loses digits, and no right number of 960 pages was such an end (#4963).
 fn is_piece_of_number(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
     let (whole, piece) = (word_chars(known) as f64, word_chars(candidate) as f64);
     numbers_disagree(known, candidate)
@@ -1071,8 +1072,8 @@ fn is_piece_of_number(known: &Word, candidate: &Word, mapped: &BoxBounds) -> boo
         && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE
         && (mapped.width() * whole <= known.bounds.width() * (piece + 0.5)
             || piece < whole
-                && known.confidence >= MIN_REPLACEMENT_CONFIDENCE
-                && candidate.confidence < MAX_REPLACED_CONFIDENCE)
+                && (known.confidence >= MIN_REPLACEMENT_CONFIDENCE && candidate.confidence < MAX_REPLACED_CONFIDENCE
+                    || known.key.ends_with(&candidate.key) && known.confidence > candidate.confidence))
 }
 
 /// Whether `known` already occupies the place `candidate` maps to, whatever either reads there.

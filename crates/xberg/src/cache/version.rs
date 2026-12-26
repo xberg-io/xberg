@@ -332,9 +332,7 @@
 /// Invalidate cached JATS, DocBook and FictionBook tables that lost their self-closed empty cells. ~keep
 /// Invalidate cached PDFs that dropped a repeated line because a table elsewhere on the page held its words (#5101). ~keep
 /// Invalidate cached emails whose inlined attachments were escaped twice, OPML results without outline notes, PDF chunks with a wrong or missing page number, skewed PDF rows with split words, powers on a split decimal base, PDF hierarchies that were turned off, and element-based plain PDF results without headings (#961), or whose words OCR misread were not repaired from the text layer in builds without PaddleOCR (#5145), or whose turned labels mixed into level lines (#5117), or that kept misread source words in structured formats (#5107), or that printed the junk hidden text layer of a scanned page (#4816), or that garbled the small print of a large scanned page (#5151), or OCR pages that printed table rows twice, HTML and EPUB results with misplaced or undecoded links, or RST results without link addresses. ~keep
-/// Invalidate cached presentations whose slides were read in the order of their file numbers (#5049). ~keep
-/// Invalidate cached spreadsheets whose times were cut to the second instead of rounded (#4962). ~keep
-/// Invalidate cached LaTeX documents whose table rows ended at the end of a source line (#5100). ~keep
+/// Invalidate cached presentations whose slides were read in the order of their file numbers (#5049), spreadsheets whose times were cut to the second instead of rounded (#4962), LaTeX documents whose table rows ended at the end of a source line (#5100), and PDFs whose short lines joined the next paragraph (#5160) or whose tables a table of the OCR read beside them removed (#5159). ~keep
 pub(crate) const CACHE_SCHEMA_VERSION: u32 = 230;
 
 /// Number of hex characters in the cache version tag.
@@ -576,6 +574,7 @@ mod tests {
         (183, "4031fd9ba18d2e7266bfbd1473cbb3c2b521447f82dd2567c0fce348dd04a688"),
         (223, "ea32a79efa6c1c5b1c16963e09929fe7102cd9aee07f762c5020d84aa5a2f30a"),
         (229, "249a5ad036d49350651a1cdf4b71bba3ea23e474a096ef844bcfe4ed9952bdde"),
+        (230, "306f3b8fa57e6052493ed542c4c4696b986dfc133612c7250e7347dd47ba627c"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

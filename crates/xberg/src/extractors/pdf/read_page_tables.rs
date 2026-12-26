@@ -1,5 +1,6 @@
 //! The native tables of a document whose every page the quality gate sent to OCR.
 
+use super::mixed_tables::is_read_again;
 use super::{InternalDocument, element_token_multiset, table_is_represented};
 use crate::types::internal::{ElementKind, InternalElement, RelationshipTarget};
 
@@ -7,25 +8,28 @@ use crate::types::internal::{ElementKind, InternalElement, RelationshipTarget};
 ///
 /// Page acceptance reads such a document page by page, and the merge of a read page drops its native
 /// elements, tables included. The whole-document read keeps the native tables where OCR found none, so
-/// both routes must. A page keeps the tables of its read, and a table that the read's text already holds
-/// prints once. ~keep
+/// both routes must. Where a table of the read covers a native one, only the read's table prints, and a table
+/// that the read's text already holds prints once. ~keep
 pub(super) fn print_tables_of_read_pages(doc: &mut InternalDocument, read_pages: &ahash::AHashMap<u32, String>) {
     let mut printed = vec![false; doc.tables.len()];
-    let mut pages_with_tables = ahash::AHashSet::new();
     for element in &doc.elements {
-        if let ElementKind::Table { table_index } = element.kind {
-            if let Some(printed) = printed.get_mut(table_index as usize) {
-                *printed = true;
-            }
-            pages_with_tables.extend(element.page);
+        if let ElementKind::Table { table_index } = element.kind
+            && let Some(printed) = printed.get_mut(table_index as usize)
+        {
+            *printed = true;
         }
     }
+    let read: Vec<&crate::types::Table> = printed
+        .iter()
+        .zip(&doc.tables)
+        .filter_map(|(printed, table)| printed.then_some(table))
+        .collect();
     let mut represented = element_token_multiset(doc);
     let lost: Vec<(u32, u32)> = (0..doc.tables.len())
         .filter(|&index| !printed[index])
         .map(|index| (index as u32, doc.tables[index].page_number))
         .filter(|(_, page)| read_pages.get(page).is_some_and(|text| !text.trim().is_empty()))
-        .filter(|(_, page)| !pages_with_tables.contains(page))
+        .filter(|(index, _)| !is_read_again(&doc.tables[*index as usize], read.iter().copied()))
         .filter(|(index, _)| !table_is_represented(&doc.tables[*index as usize], &mut represented))
         .collect();
     for (table_index, page) in lost {
@@ -120,6 +124,32 @@ mod tests {
         print_tables_of_read_pages(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["one", "two", "table 1 on 1"]);
+    }
+
+    /// Specks at the edge of a scan read as a table, over a native table that they do not cover.
+    #[test]
+    fn a_native_table_prints_beside_a_read_table_at_another_place() {
+        let placed = |y0: f64, y1: f64, words: &str| Table {
+            bounding_box: Some(crate::types::BoundingBox {
+                x0: 50.0,
+                y0,
+                x1: 550.0,
+                y1,
+            }),
+            ..table(1, words)
+        };
+        let print = |read: Table| {
+            let mut doc = two_read_pages();
+            doc.tables = vec![placed(100.0, 700.0, "3.06 2489"), read];
+            doc.push_element(InternalElement::text(ElementKind::Table { table_index: 1 }, "", 0).with_page(1));
+            print_tables_of_read_pages(&mut doc, &reads(&[1]));
+            printed(&doc)
+        };
+        assert_eq!(
+            print(placed(770.0, 790.0, "oe rat")),
+            ["one", "two", "table 1 on 1", "table 0 on 1"]
+        );
+        assert_eq!(print(placed(110.0, 700.0, "3,06 2489")), ["one", "two", "table 1 on 1"]);
     }
 
     #[test]

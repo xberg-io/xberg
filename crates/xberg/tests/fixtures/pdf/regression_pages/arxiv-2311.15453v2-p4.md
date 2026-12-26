@@ -30,7 +30,7 @@ step
 
 When using single-step restorations we found that AP peaks at different t values for different anomalies and modal- **Fig. 2**. AP profiles as a function of t. Blue line shows single-
 
-ities (Fig. 2). We hypothesize that these profiles are associstep restoration. Orange line shows the cumulative AS as de-
+ities (Fig. 2). We hypothesize that these profiles are associ- step restoration. Orange line shows the cumulative AS as de-
 
 ated with how the anomalies manifest in each image modality, fined in Section 2 up-to t stage (step size = 25). Single seed.
 

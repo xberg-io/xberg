@@ -4,7 +4,7 @@ THE BUDGET FOR FISCAL YEAR 2012, HISTORICAL TABLES
 
 **Table 2.5—COMPOSITION OF " OTHER RECEIPTS" : 1940–2016—Continued**
 
-(in millions of dollars) Memorandum: Trust Fund Miscellaneous Receipts Amounts Included in "Other Customs Legislative
+(in millions of dollars)
 
 | Fiscal Year | Total “Other | Estate and |  |  |  |  |  |  |  |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -37,6 +37,8 @@ THE BUDGET FOR FISCAL YEAR 2012, HISTORICAL TABLES
 | 2014 estimate .................................................................. | 152,129 | 24,957 | 35,728 | 91,444 | 38,211 | 53,233 | .......... | 1,840 | 1,067 |
 | 2015 estimate .................................................................. | 171,971 | 27,649 | 37,759 | 106,563 | 37,388 | 69,175 | .......... | 1,947 | 1,047 |
 | 2016 estimate .................................................................. | 183,626 | 30,005 | 39,437 | 114,184 | 41,023 | 73,161 | .......... | 2,016 | 1,025 |
+
+Memorandum: Trust Fund Miscellaneous Receipts Amounts Included in "Other Customs Legislative
 
 1Deposits of earnings by the Federal Reserve System.
 

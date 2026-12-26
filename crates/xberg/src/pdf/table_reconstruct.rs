@@ -3354,11 +3354,49 @@ fn line_returns_to_row_start(above: &[String], below: &[String]) -> bool {
 /// Fewest words of each full line of a paragraph that was cut into cells.
 const MIN_PARAGRAPH_LINE_WORDS: usize = 8;
 
+/// Fewest columns of a paragraph whose last line was cut into cells too.
+const MIN_CUT_PARAGRAPH_COLUMNS: usize = 4;
+
+/// Whether every cell of the grid runs on into the next one, from the first word to the full stop.
+///
+/// Each row fills its cells from the left, and a cell opens with a capital only after the end of a
+/// sentence. The cells of a table have labels, blanks between them, or a full stop in more than one cell of
+/// the last row. ~keep
+fn is_cut_at_word_spaces(grid: &[Vec<String>]) -> bool {
+    let is_full = |cell: &&String| !cell.trim().is_empty();
+    let is_filled_from_the_left =
+        |row: &Vec<String>| row.iter().take_while(is_full).count() == row.iter().filter(is_full).count();
+    let ends_a_sentence = |cell: &str| cell.ends_with(['.', '?', '!']);
+    let cells: Vec<&str> = grid
+        .iter()
+        .flatten()
+        .map(|cell| cell.trim())
+        .filter(|cell| !cell.is_empty())
+        .collect();
+    let last_row = grid.last().map_or(0, |row| row.iter().filter(is_full).count());
+    grid.first().is_some_and(|row| row.len() >= MIN_CUT_PARAGRAPH_COLUMNS)
+        && grid.iter().all(is_filled_from_the_left)
+        && cells.windows(2).all(|pair| {
+            if ends_a_sentence(pair[0]) {
+                pair[1].starts_with(char::is_uppercase)
+            } else {
+                pair[1].starts_with(char::is_lowercase)
+            }
+        })
+        && cells[cells.len() - last_row..]
+            .iter()
+            .filter(|cell| ends_a_sentence(cell))
+            .count()
+            == 1
+        && cells.last().is_some_and(|cell| cell.ends_with('.'))
+}
+
 /// Whether the grid is one paragraph whose lines were cut at wide word spaces.
 ///
 /// `row_continuation_flow` needs more rows than a paragraph of three lines has. Here every line but the
 /// last is long, each line runs on into the next, and the last line is the end of a sentence that stands
-/// alone at the left. A digit anywhere, or a last row with a second cell, keeps the grid. ~keep
+/// alone at the left. A last line in more than one cell counts only where [`is_cut_at_word_spaces`]. A
+/// digit anywhere keeps the grid. ~keep
 fn is_short_paragraph(grid: &[Vec<String>]) -> bool {
     let Some((last, lines)) = grid.split_last() else {
         return false;
@@ -3383,7 +3421,7 @@ fn is_short_paragraph(grid: &[Vec<String>]) -> bool {
         first.starts_with(char::is_lowercase) && first.ends_with('.') && rest.iter().all(|cell| cell.trim().is_empty())
     });
     lines.len() >= 2
-        && ends_the_paragraph
+        && (ends_the_paragraph || is_cut_at_word_spaces(grid))
         && grid.windows(2).all(runs_on)
         && lines
             .iter()
@@ -5360,6 +5398,25 @@ mod tests {
                 ]),
                 row(&["evening tide rose gently.", ""]),
             ],
+            vec![
+                row(&[
+                    "The coastal",
+                    "archive",
+                    "opened",
+                    "its wooden shutters before sunrise. Volunteers",
+                    "",
+                    "",
+                ]),
+                row(&[
+                    "carried",
+                    "maps into the",
+                    "reading",
+                    "room",
+                    "and carefully recorded",
+                    "each original",
+                ]),
+                row(&["label", "beside the central", "register.", "", "", ""]),
+            ],
         ];
         for paragraph in paragraphs {
             assert!(is_short_paragraph(&paragraph), "{paragraph:?}");
@@ -5386,6 +5443,27 @@ mod tests {
             "up to 100 clients may wait"
         )));
         assert!(!is_short_paragraph(&table(["connections.", ""], "limit")));
+    }
+
+    #[test]
+    fn a_table_of_wrapped_cells_is_not_a_paragraph_cut_at_word_spaces() {
+        let table = |first: [&str; 4], last: [&str; 4]| {
+            vec![
+                row(&first),
+                row(&["name of the", "folder that holds", "the maps", "of the coast"]),
+                row(&last),
+            ]
+        };
+        let first = ["the option and", "what it does", "in the", "reading room"];
+        let last = ["harbor", "and the", "river.", ""];
+        assert!(is_short_paragraph(&table(first, last)));
+        // A label in the first row, a blank before a cell, and two cells that each end a sentence.
+        assert!(!is_short_paragraph(&table(
+            ["the option and", "What it does", "in the", "reading room"],
+            last
+        )));
+        assert!(!is_short_paragraph(&table(first, ["harbor", "", "river.", ""])));
+        assert!(!is_short_paragraph(&table(first, ["harbor.", "And the", "river.", ""])));
     }
 
     #[test]
