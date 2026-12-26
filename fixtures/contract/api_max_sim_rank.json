@@ -1,0 +1,61 @@
+{
+	"id": "api_max_sim_rank",
+	"category": "contract",
+	"description": "max_sim_rank returns one match for each document",
+	"docs": {
+		"topic": "contract",
+		"title": "Rank documents with MaxSim",
+		"description": "max_sim_rank returns one match for each document",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"contract",
+		"api",
+		"late-interaction"
+	],
+	"skip": {
+		"languages": [
+			"wasm"
+		],
+		"reason": "max_sim is excluded from browser bindings"
+	},
+	"call": "max_sim_rank",
+	"input": {
+		"query": {
+			"num_tokens": 2,
+			"dim": 2,
+			"data": [
+				1.0,
+				0.0,
+				0.0,
+				1.0
+			]
+		},
+		"docs": [
+			{
+				"num_tokens": 1,
+				"dim": 2,
+				"data": [
+					0.5,
+					0.0
+				]
+			},
+			{
+				"num_tokens": 2,
+				"dim": 2,
+				"data": [
+					1.0,
+					0.0,
+					0.0,
+					0.5
+				]
+			}
+		]
+	},
+	"assertions": [
+		{
+			"type": "count_equals",
+			"value": 2
+		}
+	]
+}

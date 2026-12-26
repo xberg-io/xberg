@@ -1,0 +1,51 @@
+{
+	"id": "api_append_polygon_annotation",
+	"category": "contract",
+	"description": "append_polygon_annotation returns the PDF with an annotation appended to it",
+	"docs": {
+		"topic": "contract",
+		"title": "Add a polygon annotation to a PDF",
+		"description": "append_polygon_annotation returns the PDF with an annotation appended to it",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"contract",
+		"api",
+		"pdf",
+		"annotation"
+	],
+	"skip": {
+		"languages": [
+			"swift"
+		],
+		"reason": "The Swift binding has no function that appends an annotation"
+	},
+	"call": "append_polygon_annotation",
+	"input": {
+		"pdf_bytes": "pdf/sample_contract.pdf",
+		"page_index": 0,
+		"annotation": {
+			"vertices": [
+				{
+					"x": 10.0,
+					"y": 10.0
+				},
+				{
+					"x": 100.0,
+					"y": 10.0
+				},
+				{
+					"x": 100.0,
+					"y": 100.0
+				}
+			],
+			"contents": "area"
+		}
+	},
+	"assertions": [
+		{
+			"type": "min_length",
+			"value": 49648
+		}
+	]
+}

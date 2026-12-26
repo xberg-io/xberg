@@ -1,0 +1,51 @@
+{
+	"id": "api_max_sim_score",
+	"category": "contract",
+	"description": "max_sim_score sums the best dot product of each query token",
+	"docs": {
+		"topic": "contract",
+		"title": "Score a document with MaxSim",
+		"description": "max_sim_score sums the best dot product of each query token",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"contract",
+		"api",
+		"late-interaction"
+	],
+	"skip": {
+		"languages": [
+			"wasm"
+		],
+		"reason": "max_sim is excluded from browser bindings"
+	},
+	"call": "max_sim_score",
+	"input": {
+		"query": {
+			"num_tokens": 2,
+			"dim": 2,
+			"data": [
+				1.0,
+				0.0,
+				0.0,
+				1.0
+			]
+		},
+		"doc": {
+			"num_tokens": 2,
+			"dim": 2,
+			"data": [
+				1.0,
+				0.0,
+				0.0,
+				0.5
+			]
+		}
+	},
+	"assertions": [
+		{
+			"type": "equals",
+			"value": 1.5
+		}
+	]
+}

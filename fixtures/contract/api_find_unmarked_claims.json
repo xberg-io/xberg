@@ -1,0 +1,30 @@
+{
+	"id": "api_find_unmarked_claims",
+	"category": "contract",
+	"description": "find_unmarked_claims returns the sentence that has no footnote",
+	"docs": {
+		"topic": "contract",
+		"title": "Find claims without a citation",
+		"description": "find_unmarked_claims returns the sentence that has no footnote",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"contract",
+		"api",
+		"citation"
+	],
+	"call": "find_unmarked_claims",
+	"input": {
+		"markdown": "Rivers flow downhill.\nSnow is white.[^1]\n\n[^1]: Weather notes\n"
+	},
+	"assertions": [
+		{
+			"type": "count_equals",
+			"value": 1
+		},
+		{
+			"type": "contains",
+			"value": "Rivers flow downhill."
+		}
+	]
+}
