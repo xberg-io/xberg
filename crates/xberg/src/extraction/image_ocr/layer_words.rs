@@ -1157,6 +1157,47 @@ mod tests {
         }
     }
 
+    /// Every word of a turned line of the layer has the box of the whole line, so one copy can overlap
+    /// more than one word of the read.
+    #[test]
+    fn a_wide_copy_of_the_layer_stands_for_one_word_of_a_run() {
+        let new = |text: &str, line: &str| {
+            let (mut layer, printed) = layer(&[line]);
+            layer.under_picture[0].place[2] = 0.41;
+            new_text(text, &boxes(text), &layer, &printed)
+        };
+        let cases = [
+            ("5 5", "5", "5"),
+            ("5 5 5", "5", "5 5"),
+            ("5 7 5", "5 7", "5"),
+            ("5 7 8 5", "5 7 8", "5"),
+            ("5 7 5", "5 7 5", ""),
+            // A line in which a sign stands alone leaves whole or stays whole.
+            ("$ 5 $ 5", "$ 5", "$ 5 $ 5"),
+            ("$ 5 $ 5", "$ 5 $ 5", ""),
+            ("< < 5", "< 5", "< < 5"),
+        ];
+        assert_eq!(
+            cases.map(|(text, line, _)| new(text, line)),
+            cases.map(|(_, _, new)| new)
+        );
+    }
+
+    /// The words of a slanted line all have the box of the line, which can reach over the next line. The
+    /// copies of one line then overlap both prints of it.
+    #[test]
+    fn a_line_that_the_picture_prints_twice_stays_once_when_the_layer_holds_it_once() {
+        let (mut layer, printed) = layer(&["Gate 3 is closed"]);
+        for copy in &mut layer.under_picture {
+            copy.place = [0.01, 0.01, 0.39, 0.39];
+        }
+        let text = "Gate 3 is closed\nGate 3 is closed";
+        assert_eq!(
+            new_text(text, &boxes(text), &layer, &printed).trim(),
+            "Gate 3 is closed"
+        );
+    }
+
     /// A box over two whole rows does not show which row holds its sign, so the line prints twice. A
     /// repeat is better than a value without its sign.
     #[test]
@@ -1729,6 +1770,8 @@ mod tests {
     fn a_line_box_keeps_a_word_that_the_layer_holds_in_another_row_or_only_once() {
         assert_eq!(new_by_line_box("Fresh\nGate", &["Gate open"]), "Fresh\nGate");
         assert_eq!(new_by_line_box("Gate Gate", &["Gate open"]), "Gate");
+        assert_eq!(new_by_line_box("5 7 5", &["5 7"]), "5");
+        assert_eq!(new_by_line_box("5 7 5", &["5 7 5"]), "");
     }
 
     /// All words of the line have one box, so a sign of another value of the row lies in it too.
