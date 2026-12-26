@@ -609,6 +609,7 @@ mod tests {
     /// pieces that print without the number of their line. A paragraph that starts with `running`
     /// is a running line. With `confirmed`, a bare number is page furniture too.
     fn running_text_left_without_its_number(page: Vec<PdfParagraph>, confirmed: bool) -> Vec<String> {
+        use super::super::super::classify::paragraph_plain_text;
         let text = |paragraph: &PdfParagraph| paragraph_plain_text(paragraph).into_owned();
         let mark = |pages: &mut [Vec<PdfParagraph>]| {
             for paragraph in pages.iter_mut().flatten() {
@@ -618,13 +619,14 @@ mod tests {
         let remove = |pages: &mut [Vec<PdfParagraph>]| {
             for page in pages {
                 for paragraph in page.iter_mut() {
-                    paragraph.is_page_furniture |= confirmed && text(paragraph).bytes().all(|byte| byte.is_ascii_digit());
+                    paragraph.is_page_furniture |=
+                        confirmed && text(paragraph).bytes().all(|byte| byte.is_ascii_digit());
                 }
                 super::super::retain_page_furniture_safely(page);
             }
         };
         let mut pages = vec![page];
-        if !split_margin_folios(&mut pages, &frames(), &mark, &remove) {
+        if !split_margin_folios(&mut pages, &frames(), mark, remove) {
             mark(&mut pages);
         }
         remove(&mut pages);
@@ -657,7 +659,11 @@ mod tests {
     #[test]
     fn should_not_part_a_line_because_another_line_of_the_page_was_joined_again() {
         // The long line stays. Joined again, its number takes the furniture over the budget.
-        let page = vec![running_line(20, "1234", 770.0), body(283), running_line(100, "5678", 15.0)];
+        let page = vec![
+            running_line(20, "1234", 770.0),
+            body(283),
+            running_line(100, "5678", 15.0),
+        ];
         assert_eq!(running_text_left_without_its_number(page, false), Vec::<String>::new());
     }
 }
