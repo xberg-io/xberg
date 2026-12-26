@@ -319,7 +319,7 @@ fn should_preserve_consecutive_body_paragraphs_at_distinct_positions() {
         .collect::<Vec<_>>();
     let mut pages = vec![paragraphs];
 
-    deduplicate_paragraphs(&mut pages, &ahash::AHashMap::new());
+    deduplicate_paragraphs(&mut pages);
 
     assert_eq!(
         pages[0].iter().map(paragraph_text_raw).collect::<Vec<_>>(),
@@ -406,7 +406,7 @@ fn should_preserve_protected_consecutive_paragraphs_at_coincident_positions() {
             vec![protected.clone(), body.clone()],
         ] {
             let mut pages = vec![pair];
-            deduplicate_paragraphs(&mut pages, &ahash::AHashMap::new());
+            deduplicate_paragraphs(&mut pages);
             assert_eq!(
                 pages[0].iter().map(paragraph_text_raw).collect::<Vec<_>>(),
                 [text, text]
@@ -432,7 +432,7 @@ fn should_preserve_consecutive_paragraphs_without_valid_geometry() {
         paragraph.lines.clear();
         paragraph.block_bbox = bbox;
         let mut pages = vec![vec![paragraph.clone(), paragraph]];
-        deduplicate_paragraphs(&mut pages, &ahash::AHashMap::new());
+        deduplicate_paragraphs(&mut pages);
         assert_eq!(
             pages[0].iter().map(paragraph_text_raw).collect::<Vec<_>>(),
             [text, text]
@@ -459,7 +459,7 @@ fn should_preserve_consecutive_paragraphs_with_unreliable_segment_geometry() {
         let mut paragraph = para(vec![line(vec![valid, invalid])]);
         paragraph.text = text.to_string();
         let mut pages = vec![vec![paragraph.clone(), paragraph]];
-        deduplicate_paragraphs(&mut pages, &ahash::AHashMap::new());
+        deduplicate_paragraphs(&mut pages);
         assert_eq!(
             pages[0].iter().map(paragraph_text_raw).collect::<Vec<_>>(),
             [text, text]
@@ -474,7 +474,7 @@ fn should_preserve_consecutive_paragraphs_that_differ_in_case() {
         "the same words have different case",
     ];
     let mut pages = vec![texts.iter().map(|text| dedup_paragraph_at(text, 600.0)).collect()];
-    deduplicate_paragraphs(&mut pages, &ahash::AHashMap::new());
+    deduplicate_paragraphs(&mut pages);
     assert_eq!(pages[0].iter().map(paragraph_text_raw).collect::<Vec<_>>(), texts);
 }
 
@@ -484,63 +484,19 @@ fn test_deduplicate_paragraphs_removes_consecutive_duplicates() {
     let p2 = para(vec![line(vec![full_line_seg("Brand loses market share")])]);
     let p3 = para(vec![line(vec![full_line_seg("Different content here")])]);
     let mut pages = vec![vec![p1, p2, p3]];
-    deduplicate_paragraphs(&mut pages, &ahash::AHashMap::new());
+    deduplicate_paragraphs(&mut pages);
     assert_eq!(pages[0].len(), 2, "consecutive duplicate should be removed");
 }
 
 #[test]
-fn test_deduplicate_paragraphs_removes_non_consecutive_body_duplicates_backed_by_a_table() {
-    let p1 = para(vec![line(vec![full_line_seg("Brand loses market share in volume")])]);
-    let p2 = para(vec![line(vec![full_line_seg("Some intervening paragraph")])]);
-    let p3 = para(vec![line(vec![full_line_seg("Brand loses market share in volume")])]);
-    let mut pages = vec![vec![p1, p2, p3]];
-    let tables = table_coverage_with_text(0, "Brand loses market share in volume");
-    deduplicate_paragraphs(&mut pages, &tables);
-    assert_eq!(
-        pages[0].len(),
-        2,
-        "a non-consecutive body duplicate that a detected table also carries should be removed"
-    );
-}
-
-#[test]
-fn should_keep_a_copy_outside_the_table_when_the_first_copy_lies_in_its_box() {
-    // The copy in the table's box is the one assembly drops: it must not stand for the others.
-    let text = "billion tuples / second";
-    let at = |bbox: (f32, f32, f32, f32)| {
-        let mut paragraph = para(vec![line(vec![full_line_seg(text)])]);
-        paragraph.block_bbox = Some(bbox);
-        paragraph
-    };
-    let mut pages = vec![vec![
-        at((0.1, 0.1, 0.9, 0.9)),
-        at((50.0, 50.0, 90.0, 60.0)),
-        at((50.0, 80.0, 90.0, 90.0)),
-    ]];
-    deduplicate_paragraphs(&mut pages, &table_coverage_with_text(0, text));
-
-    let boxes: Vec<_> = pages[0].iter().map(|paragraph| paragraph.block_bbox).collect();
-    assert_eq!(
-        boxes,
-        [Some((0.1, 0.1, 0.9, 0.9)), Some((50.0, 50.0, 90.0, 60.0))],
-        "one copy outside the box is kept for the one in it"
-    );
-}
-
-#[test]
 fn test_deduplicate_paragraphs_preserves_non_consecutive_body_duplicates_without_a_table() {
-    // GH#1623: the same-page pass must never remove a repeated body
-    // paragraph unless a detected table carries the text too.
+    // GH#1623: the same-page pass must never remove a repeated body paragraph.
     let p1 = para(vec![line(vec![full_line_seg("Brand loses market share in volume")])]);
     let p2 = para(vec![line(vec![full_line_seg("Some intervening paragraph")])]);
     let p3 = para(vec![line(vec![full_line_seg("Brand loses market share in volume")])]);
     let mut pages = vec![vec![p1, p2, p3]];
-    deduplicate_paragraphs(&mut pages, &ahash::AHashMap::new());
-    assert_eq!(
-        pages[0].len(),
-        3,
-        "a non-consecutive body duplicate with no matching table must be preserved"
-    );
+    deduplicate_paragraphs(&mut pages);
+    assert_eq!(pages[0].len(), 3, "a non-consecutive body duplicate must be preserved");
 }
 
 #[test]
@@ -551,8 +507,7 @@ fn test_deduplicate_paragraphs_preserves_non_consecutive_headings() {
     let mut h2 = para(vec![line(vec![full_line_seg("Brand loses market share in volume")])]);
     h2.heading_level = Some(2);
     let mut pages = vec![vec![h, filler, h2]];
-    let tables = table_coverage_with_text(0, "Brand loses market share in volume");
-    deduplicate_paragraphs(&mut pages, &tables);
+    deduplicate_paragraphs(&mut pages);
     assert_eq!(
         pages[0].len(),
         3,
@@ -581,8 +536,7 @@ fn should_preserve_body_paragraph_matching_earlier_title_in_different_case() {
         "the penguin history of britain the struggle for mastery",
     )])]);
     let mut pages = vec![vec![title, filler, body]];
-    let tables = table_coverage_with_text(0, "The Penguin History Of Britain The Struggle For Mastery");
-    deduplicate_paragraphs(&mut pages, &tables);
+    deduplicate_paragraphs(&mut pages);
     assert_eq!(
         pages[0].len(),
         3,
@@ -616,7 +570,7 @@ fn consecutive_spatial_footnotes_merge_into_one_paragraph() {
     merge_spatial_footnote_markers(&mut paragraphs);
     retain_page_furniture_safely(&mut paragraphs);
     let mut pages = vec![paragraphs];
-    deduplicate_paragraphs(&mut pages, &ahash::AHashMap::new());
+    deduplicate_paragraphs(&mut pages);
 
     assert_eq!(
         pages[0].iter().map(paragraph_text_raw).collect::<Vec<_>>(),
