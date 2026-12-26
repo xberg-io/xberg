@@ -113,7 +113,7 @@ fn input_specs(session: &Session) -> Vec<InputSpec> {
         .collect()
 }
 
-fn run_once(pool: &crate::onnx::SessionPool, specs: &[InputSpec]) {
+fn run_once(pool: &crate::inference::ort::onnx::SessionPool, specs: &[InputSpec]) {
     let inputs: Vec<(Cow<'static, str>, SessionInputValue<'static>)> = specs
         .iter()
         .map(|spec| {
@@ -145,7 +145,7 @@ fn parse_env(name: &str, default: usize) -> usize {
 fn child(count: usize) {
     let model = std::env::var(MODEL).expect("model path");
     let model = Path::new(&model);
-    let ort = crate::ort_discovery::test_ort_environment("pooled_session_throughput_rss");
+    let ort = crate::inference::discovery::test_ort_environment("pooled_session_throughput_rss");
     assert!(ort.is_some(), "ONNX Runtime is not available for the pool benchmark");
     crate::set_ort_sessions_per_model(i32::try_from(count).unwrap_or(i32::MAX));
     let clamped = crate::ort_sessions_per_model();

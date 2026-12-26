@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 
 use super::{DownloadedModel, ErrCtor};
 use crate::core::config::DownloadProgress;
-use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
+use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 
 /// A cache key that can be matched against the model a caller wants to evict.
 pub(crate) trait EngineKey: Clone + Eq + Hash {
@@ -105,7 +105,7 @@ impl<K: EngineKey, E> RetrievalFamily<K, E> {
         build: impl FnOnce(&DownloadedModel) -> crate::Result<E>,
     ) -> crate::Result<Arc<E>> {
         self.engines.get_or_try_init(key, || {
-            crate::ort_discovery::ensure_ort_available();
+            crate::inference::discovery::ensure_ort_available();
 
             let downloaded = super::download_model_files(
                 files.repo_name,

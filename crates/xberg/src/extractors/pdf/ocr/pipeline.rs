@@ -7773,7 +7773,7 @@ impl<OrderedProof, CaptionProof> PageRead<OrderedProof, CaptionProof> {
 // (see `run_ocr_pipeline_for_page`); bundling them into a params struct would only move the
 // arity, not remove it, since callers still need to name each field individually. Matches the
 // same suppression already used for other multi-parameter internal helpers in this crate (see
-// `onnx::download_model_files`).
+// `inference::ort::onnx::download_model_files`).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn extract_with_ocr_for_page(
     content: Option<&bytes::Bytes>,

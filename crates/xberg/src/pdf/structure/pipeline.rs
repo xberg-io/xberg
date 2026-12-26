@@ -5998,7 +5998,7 @@ fn table_page_workers(page_count: usize, session_thread_budget: usize, pool_capa
     table_page_workers_for(
         page_count,
         session_thread_budget,
-        crate::ort_discovery::shared_thread_pool_size(),
+        crate::inference::discovery::shared_thread_pool_size(),
         pool_capacity,
     )
 }

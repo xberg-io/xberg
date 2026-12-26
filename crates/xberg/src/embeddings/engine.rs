@@ -36,7 +36,7 @@ pub enum Pooling {
 /// sessions per model (default 1, so they serialize on the one session lock).
 pub struct EmbeddingEngine {
     tokenizer: Tokenizer,
-    sessions: crate::onnx::SessionPool,
+    sessions: crate::inference::ort::onnx::SessionPool,
     pooling: Pooling,
     need_token_type_ids: bool,
     /// Dynamically quantized graphs scale activations per batch tensor, so a text's vector
@@ -55,7 +55,7 @@ impl EmbeddingEngine {
     ) -> Self {
         Self::pooled(
             tokenizer,
-            crate::onnx::SessionPool::new(vec![session]),
+            crate::inference::ort::onnx::SessionPool::new(vec![session]),
             pooling,
             dynamic_quantized,
         )
@@ -64,7 +64,7 @@ impl EmbeddingEngine {
     /// Create an engine served by several sessions of one model.
     pub(crate) fn pooled(
         tokenizer: Tokenizer,
-        sessions: crate::onnx::SessionPool,
+        sessions: crate::inference::ort::onnx::SessionPool,
         pooling: Pooling,
         dynamic_quantized: bool,
     ) -> Self {
@@ -96,13 +96,13 @@ impl EmbeddingEngine {
         let batch_size = effective_batch_size(self.dynamic_quantized, batch_size);
 
         let texts: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
-        crate::onnx::run_in_length_order(
+        crate::inference::ort::onnx::run_in_length_order(
             &texts,
             batch_size,
             |batch| {
                 self.tokenizer
                     .encode_batch_fast(batch.to_vec(), true)
-                    .map(|encodings| crate::onnx::token_counts(&encodings))
+                    .map(|encodings| crate::inference::ort::onnx::token_counts(&encodings))
                     .map_err(|e| EmbedError::Tokenizer(e.to_string()))
             },
             |batch| {
@@ -121,11 +121,11 @@ impl EmbeddingEngine {
             .map_err(|e| EmbedError::Tokenizer(e.to_string()))?;
 
         let batch_size = batch.len();
-        let crate::onnx::BatchTensors {
+        let crate::inference::ort::onnx::BatchTensors {
             input_ids,
             attention_mask: mask_nd,
             token_type_ids,
-        } = crate::onnx::encoding_tensors(&encodings, self.need_token_type_ids)
+        } = crate::inference::ort::onnx::encoding_tensors(&encodings, self.need_token_type_ids)
             .map_err(|e| EmbedError::Shape(e.to_string()))?;
 
         let attention_mask_for_pooling = if matches!(self.pooling, Pooling::Mean | Pooling::Last) {
@@ -148,7 +148,8 @@ impl EmbeddingEngine {
             let mut session = self.sessions.acquire();
             let mut outputs = session.run(session_inputs).map_err(EmbedError::Ort)?;
             let names: Vec<&str> = outputs.keys().collect();
-            let selected = crate::onnx::select_output_name(&names, DENSE_OUTPUT_PRECEDENCE).map(str::to_owned);
+            let selected =
+                crate::inference::ort::onnx::select_output_name(&names, DENSE_OUTPUT_PRECEDENCE).map(str::to_owned);
             selected.and_then(|name| outputs.remove(name))
         }
         .ok_or(EmbedError::NoOutput)?;
@@ -367,7 +368,7 @@ mod tests {
 
     #[test]
     fn embed_batches_texts_by_length_and_returns_them_in_caller_order() {
-        use crate::onnx::test_models::{
+        use crate::inference::ort::onnx::test_models::{
             LENGTH_ORDER_TEXTS, assert_close, padded_word_tokenizer, session, token_id_and_width_model,
         };
 
@@ -390,7 +391,7 @@ mod tests {
     #[test]
     #[ignore = "needs the default embedding model and ONNX Runtime; prints timings"]
     fn length_order_keeps_default_model_vectors_and_prints_timings() {
-        use crate::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
+        use crate::inference::ort::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
 
         let engine = super::super::onnx_engine(&crate::core::config::EmbeddingConfig::default()).unwrap();
         let owned = mixed_length_texts();
@@ -470,7 +471,7 @@ mod tests {
 
     #[test]
     fn embed_rejects_a_pooled_output_without_one_row_per_text() {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let model = constant_outputs_model(&[("sentence_embedding", &[3, 2], &[1.0, 0.0, 0.0, 1.0, 1.0, 1.0])]);
         let Some(session) = session("embed_rejects_a_pooled_output_without_one_row_per_text", &model) else {
@@ -760,7 +761,7 @@ mod tests {
 
     #[test]
     fn embed_stops_at_an_expired_deadline() {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let model = constant_outputs_model(&[("sentence_embedding", &[1, 2], &[1.0, 0.0])]);
         let Some(session) = session("embed_stops_at_an_expired_deadline", &model) else {

@@ -125,7 +125,10 @@ fn missing_explicit_library_fails_instead_of_loading_a_discovered_one() {
 fn child_process(test: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args(["--exact", &format!("ort_discovery::dynamic_sceptre_tests::{test}")])
+        .args([
+            "--exact",
+            &format!("inference::discovery::dynamic_sceptre_tests::{test}"),
+        ])
         .env(EXPLICIT_RUNTIME, MISSING_LIBRARY)
         .env(CHILD_TEST, test);
     command

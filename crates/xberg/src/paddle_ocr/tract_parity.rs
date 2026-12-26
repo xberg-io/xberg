@@ -50,7 +50,7 @@ use xberg_paddle_ocr::ocr_utils::OcrUtils;
 use xberg_paddle_ocr::scale_param::ScaleParam;
 use xberg_paddle_ocr::{Angle, DetectOptions, InferenceBackend, OcrResult, PaddleOcrEngine, TextBox};
 
-use crate::inference::tract_backend::{PARITY_REPO, parity_required, resolve_model};
+use crate::inference::tract::{PARITY_REPO, parity_required, resolve_model};
 use crate::paddle_ocr::model_manager::HF_REPO_REVISION;
 
 /// A detection/recognition model generation, named as the release names it.
@@ -189,7 +189,7 @@ fn parity_model(suffix: &str) -> Option<PathBuf> {
     }
     if parity_required() {
         let downloaded =
-            crate::model_download::hf_resolve_file(PARITY_REPO, suffix, Some(HF_REPO_REVISION), None, None)
+            crate::models::download::hf_resolve_file(PARITY_REPO, suffix, Some(HF_REPO_REVISION), None, None)
                 .unwrap_or_else(|error| {
                     panic!(
                         "XBERG_REQUIRE_TRACT_PARITY is set but downloading {suffix} at {HF_REPO_REVISION} failed: \

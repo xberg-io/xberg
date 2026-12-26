@@ -18,8 +18,8 @@ const MAX_CONCURRENT_REQUESTS: usize = 1;
 
 struct CaptionerState {
     config: LocalCaptioningConfig,
-    pool: crate::model_cache::ModelCache<PreparedModel>,
-    prepared_options: Mutex<Option<crate::ort_options::OrtSessionOptions>>,
+    pool: crate::models::cache::ModelCache<PreparedModel>,
+    prepared_options: Mutex<Option<crate::inference::options::OrtSessionOptions>>,
     semaphore: Arc<tokio::sync::Semaphore>,
 }
 
@@ -36,15 +36,15 @@ pub struct LocalImageCaptioner {
 struct PreparedModel {
     captioner: PreparedCaptioner,
     identity: String,
-    session_options: crate::ort_options::OrtSessionOptions,
+    session_options: crate::inference::options::OrtSessionOptions,
     info: LocalCaptioningModelInfo,
 }
 
 fn validate_cpu_runtime() -> crate::Result<()> {
-    crate::ort_discovery::validate_execution_provider_override().map_err(|error| invalid(error.to_string()))?;
-    let override_provider = crate::ort_discovery::execution_provider_override();
+    crate::inference::discovery::validate_execution_provider_override().map_err(|error| invalid(error.to_string()))?;
+    let override_provider = crate::inference::discovery::execution_provider_override();
     validate_cpu_execution(override_provider.as_ref(), &[])?;
-    let environment = crate::ort_discovery::ort_environment()
+    let environment = crate::inference::discovery::ort_environment()
         .map_err(|error| invalid(format!("Local captioning CPU environment: {error}")))?;
     let providers = environment
         .execution_providers()
@@ -72,12 +72,12 @@ fn validate_cpu_execution(
 }
 
 pub(super) fn build_session(bytes: &[u8], label: &str) -> crate::Result<Session> {
-    let session_options = crate::ort_options::ort_session_options();
+    let session_options = crate::inference::options::ort_session_options();
     let acceleration = crate::core::config::acceleration::AccelerationConfig {
         provider: crate::core::config::acceleration::ExecutionProviderType::Cpu,
         ..Default::default()
     };
-    crate::onnx::build_session_with(&session_options, Some(&acceleration), invalid, |builder| {
+    crate::inference::ort::onnx::build_session_with(&session_options, Some(&acceleration), invalid, |builder| {
         builder.clone().commit_from_memory(bytes)
     })
     .map_err(|error| crate::XbergError::Validation {
@@ -286,7 +286,7 @@ fn prepare_model(config: &LocalCaptioningConfig, control: &WorkerControl) -> cra
     Ok(PreparedModel {
         captioner,
         identity: model_identity(&config.model),
-        session_options: crate::ort_options::ort_session_options(),
+        session_options: crate::inference::options::ort_session_options(),
         info,
     })
 }
@@ -298,7 +298,7 @@ impl LocalImageCaptioner {
         Ok(Self {
             state: Arc::new(CaptionerState {
                 config,
-                pool: crate::model_cache::ModelCache::with_capacity(MAX_CONCURRENT_REQUESTS),
+                pool: crate::models::cache::ModelCache::with_capacity(MAX_CONCURRENT_REQUESTS),
                 prepared_options: Mutex::new(None),
                 semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             }),
@@ -357,12 +357,12 @@ impl LocalImageCaptioner {
             };
             control.check()?;
             validate_cpu_runtime()?;
-            let session_options = crate::ort_options::ort_session_options();
+            let session_options = crate::inference::options::ort_session_options();
             let identity = model_identity(&state.config.model);
             let model = state.pool.take_or_create_matching(
                 |model| model.identity == identity && model.session_options == session_options,
                 || prepare_model(&state.config, &control),
-                crate::model_cache::wait_timeout_error,
+                crate::models::cache::wait_timeout_error,
             )?;
             control.check()?;
             let info = model.info.clone();
@@ -425,7 +425,7 @@ fn caption_admitted(
 ) -> crate::Result<LocalCaptioningResult> {
     control.check()?;
     validate_cpu_runtime()?;
-    let session_options = crate::ort_options::ort_session_options();
+    let session_options = crate::inference::options::ort_session_options();
     let prepared = state
         .prepared_options
         .lock()
@@ -443,7 +443,7 @@ fn caption_admitted(
                 "Local captioning session is not cached; explicitly prepare again",
             ))
         },
-        crate::model_cache::wait_timeout_error,
+        crate::models::cache::wait_timeout_error,
     )?;
     control.check()?;
     let image = decode_png_or_common(image_bytes, state.config.limits.max_pixels)?;

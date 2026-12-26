@@ -19,8 +19,8 @@ use crate::candle_ocr::config::{
 };
 use crate::candle_ocr::default_dtype_for;
 use crate::core::config::OcrConfig;
-use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
+use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
 use xberg_candle_ocr::DType;

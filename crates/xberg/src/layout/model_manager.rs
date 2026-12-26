@@ -1,14 +1,14 @@
 //! Model downloading and caching for layout detection.
 //!
 //! Downloads ONNX models from HuggingFace Hub and caches them locally.
-//! Uses shared download/checksum utilities from [`crate::model_download`].
+//! Uses shared download/checksum utilities from [`crate::models::download`].
 
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::layout::error::LayoutError;
-use crate::model_download;
+use crate::models::download;
 use crate::models::{ModelFamily, ModelManifestEntry};
 
 /// Monotonic counter giving each `atomic_publish` call a unique temp filename so concurrent
@@ -51,7 +51,7 @@ fn publish_lock(path: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
 
 #[cfg(any(windows, test))]
 fn finalize_verified_publish(dst: &Path, backup: &Path, sha256: &str, label: &str) -> Result<(), String> {
-    model_download::verify_sha256(dst, sha256, label)?;
+    download::verify_sha256(dst, sha256, label)?;
     if backup.exists()
         && let Err(error) = fs::remove_file(backup)
     {
@@ -87,7 +87,7 @@ fn publish_with_rollback(tmp: &Path, dst: &Path, backup: &Path, sha256: &str, la
         Ok(()) => finalize_verified_publish(dst, backup, sha256, label),
         Err(error) => {
             let cleanup_error = fs::remove_file(tmp).err();
-            if model_download::verify_sha256(dst, sha256, label).is_ok() {
+            if download::verify_sha256(dst, sha256, label).is_ok() {
                 finalize_verified_publish(dst, backup, sha256, label)?;
                 return Ok(());
             }
@@ -148,10 +148,10 @@ fn atomic_publish_with_lock_timeout(
     let _guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let file_lock_path = dst_dir.join(format!(".{stem}.xberg-publish.lock"));
     let _file_guard = match lock_timeout {
-        Some(timeout) => model_download::acquire_artifact_file_lock_with_timeout(&file_lock_path, timeout)?,
-        None => model_download::acquire_artifact_file_lock(&file_lock_path)?,
+        Some(timeout) => download::acquire_artifact_file_lock_with_timeout(&file_lock_path, timeout)?,
+        None => download::acquire_artifact_file_lock(&file_lock_path)?,
     };
-    if model_download::verify_sha256(dst, sha256, label).is_ok() {
+    if download::verify_sha256(dst, sha256, label).is_ok() {
         return Ok(());
     }
 
@@ -161,7 +161,7 @@ fn atomic_publish_with_lock_timeout(
         PUBLISH_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
     )));
     fs::copy(src, tmp.path()).map_err(|e| format!("Failed to stage model at {}: {e}", tmp.path().display()))?;
-    model_download::verify_sha256(tmp.path(), sha256, label)?;
+    download::verify_sha256(tmp.path(), sha256, label)?;
 
     // std::fs::rename replaces an existing file on Unix but not on Windows.
     // Serialize by destination and preserve the old file as a rollback backup
@@ -241,8 +241,8 @@ const MODELS: &[ModelDefinition] = &[
     },
     ModelDefinition {
         model_type: "slanet_wired",
-        hf_repo_id: model_download::PADDLE_MODELS_REPO_ID,
-        hf_revision: model_download::PADDLE_MODELS_REVISION,
+        hf_repo_id: download::PADDLE_MODELS_REPO_ID,
+        hf_revision: download::PADDLE_MODELS_REVISION,
         remote_filename: "v2/table/SLANeXt_wired.onnx",
         local_filename: "slanet_wired.onnx",
         sha256_checksum: "64990fa026a7e2e2c2d4ad2c810bc9c6992da76d5f91b54771dfc900927ca3d0",
@@ -250,8 +250,8 @@ const MODELS: &[ModelDefinition] = &[
     },
     ModelDefinition {
         model_type: "slanet_wireless",
-        hf_repo_id: model_download::PADDLE_MODELS_REPO_ID,
-        hf_revision: model_download::PADDLE_MODELS_REVISION,
+        hf_repo_id: download::PADDLE_MODELS_REPO_ID,
+        hf_revision: download::PADDLE_MODELS_REVISION,
         remote_filename: "v2/table/SLANeXt_wireless.onnx",
         local_filename: "slanet_wireless.onnx",
         sha256_checksum: "b29ae2b4fe0ff8bbf7efd73fda0951227eb1abaedcaa046ad016191c779b7766",
@@ -259,8 +259,8 @@ const MODELS: &[ModelDefinition] = &[
     },
     ModelDefinition {
         model_type: "slanet_plus",
-        hf_repo_id: model_download::PADDLE_MODELS_REPO_ID,
-        hf_revision: model_download::PADDLE_MODELS_REVISION,
+        hf_repo_id: download::PADDLE_MODELS_REPO_ID,
+        hf_revision: download::PADDLE_MODELS_REVISION,
         remote_filename: "v2/table/SLANet_plus.onnx",
         local_filename: "slanet_plus.onnx",
         sha256_checksum: "e48a401a4ebcddd47fe3822427db24d867a557324f58e438692f588bbe9231de",
@@ -268,8 +268,8 @@ const MODELS: &[ModelDefinition] = &[
     },
     ModelDefinition {
         model_type: "table_classifier",
-        hf_repo_id: model_download::PADDLE_MODELS_REPO_ID,
-        hf_revision: model_download::PADDLE_MODELS_REVISION,
+        hf_repo_id: download::PADDLE_MODELS_REPO_ID,
+        hf_revision: download::PADDLE_MODELS_REVISION,
         remote_filename: "v2/classifiers/PP-LCNet_x1_0_table_cls.onnx",
         local_filename: "table_cls.onnx",
         sha256_checksum: "f02bf087e924dadfb109e3b7887d7d56dc961b80e08c64cacf1030f97345b3c3",
@@ -321,11 +321,11 @@ fn verify_model_size(path: &Path, expected_size: u64, label: &str) -> Result<(),
 
 fn verify_model_file(path: &Path, expected_size: u64, expected_sha256: &str, label: &str) -> Result<(), String> {
     verify_model_size(path, expected_size, label)?;
-    model_download::verify_sha256(path, expected_sha256, label).map_err(String::from)
+    download::verify_sha256(path, expected_sha256, label).map_err(String::from)
 }
 
 fn resolve_verified_hf_model(definition: &ModelDefinition) -> Result<PathBuf, LayoutError> {
-    let path = model_download::hf_resolve_file(
+    let path = download::hf_resolve_file(
         definition.hf_repo_id,
         definition.remote_filename,
         Some(definition.hf_revision),
@@ -542,7 +542,7 @@ impl LayoutModelManager {
         if self.mode == CacheMode::Staged {
             return None;
         }
-        model_download::hf_cached_revision(
+        download::hf_cached_revision(
             definition.hf_repo_id,
             definition.remote_filename,
             definition.hf_revision,
@@ -586,7 +586,7 @@ impl LayoutModelManager {
         if staged == ModelCacheProbe::Present || self.mode == CacheMode::Staged {
             return staged;
         }
-        let path = match model_download::hf_cached_revision(
+        let path = match download::hf_cached_revision(
             definition.hf_repo_id,
             definition.remote_filename,
             definition.hf_revision,
@@ -656,15 +656,12 @@ mod tests {
     fn should_pin_the_paddle_models_repository_at_the_one_shared_revision() {
         let paddle_pins: Vec<_> = pinned_repo_revisions()
             .into_iter()
-            .filter(|(repo, _)| *repo == model_download::PADDLE_MODELS_REPO_ID)
+            .filter(|(repo, _)| *repo == download::PADDLE_MODELS_REPO_ID)
             .collect();
 
         assert_eq!(
             paddle_pins,
-            vec![(
-                model_download::PADDLE_MODELS_REPO_ID,
-                model_download::PADDLE_MODELS_REVISION
-            )]
+            vec![(download::PADDLE_MODELS_REPO_ID, download::PADDLE_MODELS_REVISION)]
         );
     }
 
@@ -688,8 +685,8 @@ mod tests {
             let written = paddle.manifest_cache_path(file);
             assert!(
                 manifest.iter().any(|entry| entry.relative_path == file
-                    && entry.repo == model_download::PADDLE_MODELS_REPO_ID
-                    && entry.revision == model_download::PADDLE_MODELS_REVISION),
+                    && entry.repo == download::PADDLE_MODELS_REPO_ID
+                    && entry.revision == download::PADDLE_MODELS_REVISION),
                 "the layout manifest lists {file}"
             );
             std::fs::create_dir_all(written.parent().unwrap()).unwrap();
@@ -859,7 +856,7 @@ mod tests {
             hex::encode(Sha256::digest(payload))
         };
         let lock_path = dir.path().join(".published.onnx.xberg-publish.lock");
-        let _held = model_download::acquire_artifact_file_lock(&lock_path).unwrap();
+        let _held = download::acquire_artifact_file_lock(&lock_path).unwrap();
 
         let error = atomic_publish_with_lock_timeout(
             &src,

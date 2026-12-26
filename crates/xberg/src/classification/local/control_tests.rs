@@ -110,7 +110,7 @@ async fn cancellation_signals_active_work_and_waits_for_its_native_return() {
 
 #[test]
 fn cancellation_terminates_the_actual_native_run_options_before_graph_execution() {
-    let Some(environment) = crate::ort_discovery::test_ort_environment(
+    let Some(environment) = crate::inference::discovery::test_ort_environment(
         "cancellation_terminates_the_actual_native_run_options_before_graph_execution",
     ) else {
         return;
@@ -154,7 +154,7 @@ async fn admission_wait_gives_up_after_the_model_wait_timeout() {
         matches!(
             result,
             Err(crate::XbergError::Timeout { limit_ms, .. })
-                if limit_ms == crate::model_cache::MODEL_WAIT_TIMEOUT.as_millis() as u64
+                if limit_ms == crate::models::cache::MODEL_WAIT_TIMEOUT.as_millis() as u64
         ),
         "{result:?}"
     );

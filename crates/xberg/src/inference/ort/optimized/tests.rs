@@ -586,8 +586,8 @@ fn pinned_model(root: &TempDir, name: &str, bytes: &[u8]) -> (PathBuf, PinnedFil
     use sha2::{Digest, Sha256};
     let path = root.path().join(name);
     fs::write(&path, bytes).unwrap();
-    crate::model_download::verify_sha256(&path, &hex::encode(Sha256::digest(bytes)), name).unwrap();
-    let pinned = crate::model_download::pinned_file(&path).expect("a verified model is pinned");
+    crate::models::download::verify_sha256(&path, &hex::encode(Sha256::digest(bytes)), name).unwrap();
+    let pinned = crate::models::download::pinned_file(&path).expect("a verified model is pinned");
     (path, pinned)
 }
 
@@ -601,7 +601,7 @@ fn run_tiny(session: &mut Session) -> Vec<u32> {
 
 #[test]
 fn a_verified_model_is_saved_then_loaded_with_identical_outputs() {
-    if crate::ort_discovery::test_ort_environment("a_verified_model_is_saved_then_loaded_with_identical_outputs")
+    if crate::inference::discovery::test_ort_environment("a_verified_model_is_saved_then_loaded_with_identical_outputs")
         .is_none()
     {
         return;
@@ -616,7 +616,7 @@ fn a_verified_model_is_saved_then_loaded_with_identical_outputs() {
         &Platform::current(),
     );
     let accel = cpu();
-    let configure = || super::super::ort_backend::session_builder(Some(&accel), 1, true);
+    let configure = || super::super::backend::session_builder(Some(&accel), 1, true);
 
     let mut online_session = online(&configure, &model).unwrap();
     let (mut saved, first) = commit_with_cache(&model, &pinned, &slot, &configure).unwrap();
@@ -631,7 +631,7 @@ fn a_verified_model_is_saved_then_loaded_with_identical_outputs() {
 
 #[test]
 fn a_forged_entry_that_fails_to_load_is_replaced() {
-    if crate::ort_discovery::test_ort_environment("a_forged_entry_that_fails_to_load_is_replaced").is_none() {
+    if crate::inference::discovery::test_ort_environment("a_forged_entry_that_fails_to_load_is_replaced").is_none() {
         return;
     }
     let root = TempDir::new().unwrap();
@@ -644,7 +644,7 @@ fn a_forged_entry_that_fails_to_load_is_replaced() {
         &Platform::current(),
     );
     let accel = cpu();
-    let configure = || super::super::ort_backend::session_builder(Some(&accel), 1, true);
+    let configure = || super::super::backend::session_builder(Some(&accel), 1, true);
     commit_with_cache(&model, &pinned, &slot, &configure).unwrap();
 
     // Whoever can write the cache can also write a matching sidecar; the load still fails
@@ -664,7 +664,9 @@ fn a_forged_entry_that_fails_to_load_is_replaced() {
 
 #[test]
 fn a_swapped_graph_path_still_loads_the_verified_graph() {
-    if crate::ort_discovery::test_ort_environment("a_swapped_graph_path_still_loads_the_verified_graph").is_none() {
+    if crate::inference::discovery::test_ort_environment("a_swapped_graph_path_still_loads_the_verified_graph")
+        .is_none()
+    {
         return;
     }
     let root = TempDir::new().unwrap();
@@ -677,7 +679,7 @@ fn a_swapped_graph_path_still_loads_the_verified_graph() {
         &Platform::current(),
     );
     let accel = cpu();
-    let configure = || super::super::ort_backend::session_builder(Some(&accel), 1, true);
+    let configure = || super::super::backend::session_builder(Some(&accel), 1, true);
     let disabled = || with_level(configure().unwrap(), GraphOptimizationLevel::Disable).unwrap();
     commit_with_cache(&model, &pinned, &slot, &configure).unwrap();
 
@@ -706,7 +708,7 @@ fn a_swapped_graph_path_still_loads_the_verified_graph() {
 
 #[test]
 fn a_model_changed_after_verification_is_not_saved() {
-    if crate::ort_discovery::test_ort_environment("a_model_changed_after_verification_is_not_saved").is_none() {
+    if crate::inference::discovery::test_ort_environment("a_model_changed_after_verification_is_not_saved").is_none() {
         return;
     }
     let root = TempDir::new().unwrap();
@@ -719,7 +721,7 @@ fn a_model_changed_after_verification_is_not_saved() {
         &Platform::current(),
     );
     let accel = cpu();
-    let configure = || super::super::ort_backend::session_builder(Some(&accel), 1, true);
+    let configure = || super::super::backend::session_builder(Some(&accel), 1, true);
 
     let replacement = root.path().join("replacement.onnx");
     fs::write(&replacement, tiny_model::onnx()).unwrap();
@@ -737,7 +739,7 @@ fn an_unverified_model_never_reaches_the_cache() {
     let root = TempDir::new().unwrap();
     let model = root.path().join("unverified.onnx");
     fs::write(&model, tiny_model::onnx()).unwrap();
-    assert_eq!(crate::model_download::pinned_file(&model), None);
+    assert_eq!(crate::models::download::pinned_file(&model), None);
 }
 
 #[cfg(feature = "layout-detection")]
@@ -783,7 +785,7 @@ fn image_tensor(height: usize, width: usize) -> ort::session::SessionInputValue<
 }
 
 /// Whether model-backed coverage is mandatory: the variable CI sets for the model parity
-/// suites (`inference::tract_backend::parity_required`, which only exists with `tract`).
+/// suites (`inference::tract::parity_required`, which only exists with `tract`).
 #[cfg(feature = "layout-detection")]
 fn parity_required() -> bool {
     std::env::var_os("XBERG_REQUIRE_TRACT_PARITY").is_some()
@@ -821,11 +823,11 @@ fn assert_saved_graph_is_bit_identical(
         return false;
     };
     // The manager pins the model when it hashes it; a build that skips the hash is pinned here.
-    let pinned = crate::model_download::pinned_file(&model).unwrap_or_else(|| {
+    let pinned = crate::models::download::pinned_file(&model).unwrap_or_else(|| {
         use sha2::{Digest, Sha256};
         let digest = hex::encode(Sha256::digest(fs::read(&model).unwrap()));
-        crate::model_download::verify_sha256(&model, &digest, model_type).unwrap();
-        crate::model_download::pinned_file(&model).expect("a verified model is pinned")
+        crate::models::download::verify_sha256(&model, &digest, model_type).unwrap();
+        crate::models::download::pinned_file(&model).expect("a verified model is pinned")
     });
     let root = TempDir::new().unwrap();
     let slot = Slot::new(
@@ -864,15 +866,16 @@ fn assert_saved_graph_is_bit_identical(
 #[test]
 fn saved_layout_graphs_reproduce_online_outputs_bit_for_bit() {
     // `Platform::current` reads `ort::info()`, which needs the runtime loaded.
-    if crate::ort_discovery::test_ort_environment("saved_layout_graphs_reproduce_online_outputs_bit_for_bit").is_none()
+    if crate::inference::discovery::test_ort_environment("saved_layout_graphs_reproduce_online_outputs_bit_for_bit")
+        .is_none()
     {
         return;
     }
     let accel = cpu();
     let rtdetr = assert_saved_graph_is_bit_identical(
         "rtdetr",
-        super::super::ort_backend::SESSION_RECIPE,
-        &|| super::super::ort_backend::session_builder(Some(&accel), 1, true),
+        super::super::backend::SESSION_RECIPE,
+        &|| super::super::backend::session_builder(Some(&accel), 1, true),
         &|session| {
             let sizes = ndarray::Array2::from_shape_vec((1, 2), vec![612_i64, 792]).unwrap();
             vec![
@@ -898,24 +901,27 @@ fn saved_layout_graphs_reproduce_online_outputs_bit_for_bit() {
 
 #[test]
 fn the_standard_session_builder_turns_off_intra_op_spinning() {
-    if crate::ort_discovery::test_ort_environment("the_standard_session_builder_turns_off_intra_op_spinning").is_none()
+    if crate::inference::discovery::test_ort_environment("the_standard_session_builder_turns_off_intra_op_spinning")
+        .is_none()
     {
         return;
     }
-    crate::ort_discovery::SPINNING_DISABLED.with(|cell| cell.set(false));
-    super::super::ort_backend::session_builder(Some(&cpu()), 1, false).unwrap();
-    assert!(crate::ort_discovery::SPINNING_DISABLED.with(|cell| cell.get()));
+    crate::inference::discovery::SPINNING_DISABLED.with(|cell| cell.set(false));
+    super::super::backend::session_builder(Some(&cpu()), 1, false).unwrap();
+    assert!(crate::inference::discovery::SPINNING_DISABLED.with(|cell| cell.get()));
 }
 
 #[cfg(feature = "layout-detection")]
 #[test]
 fn the_layout_session_builder_turns_off_intra_op_spinning() {
-    if crate::ort_discovery::test_ort_environment("the_layout_session_builder_turns_off_intra_op_spinning").is_none() {
+    if crate::inference::discovery::test_ort_environment("the_layout_session_builder_turns_off_intra_op_spinning")
+        .is_none()
+    {
         return;
     }
-    crate::ort_discovery::SPINNING_DISABLED.with(|cell| cell.set(false));
+    crate::inference::discovery::SPINNING_DISABLED.with(|cell| cell.set(false));
     crate::layout::session::session_builder(Some(&cpu()), 1).unwrap();
-    assert!(crate::ort_discovery::SPINNING_DISABLED.with(|cell| cell.get()));
+    assert!(crate::inference::discovery::SPINNING_DISABLED.with(|cell| cell.get()));
 }
 
 #[path = "measure.rs"]

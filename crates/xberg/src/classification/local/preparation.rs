@@ -15,15 +15,15 @@ pub(super) struct PreparedModel {
     pub(super) max_tokens: u32,
     pub(super) has_type_ids: bool,
     pub(super) identity: String,
-    pub(super) session_options: crate::ort_options::OrtSessionOptions,
+    pub(super) session_options: crate::inference::options::OrtSessionOptions,
     pub(super) info: LocalClassificationModelInfo,
 }
 
 pub(super) fn validate_cpu_runtime() -> crate::Result<()> {
-    crate::ort_discovery::validate_execution_provider_override().map_err(|error| invalid(error.to_string()))?;
-    let override_provider = crate::ort_discovery::execution_provider_override();
+    crate::inference::discovery::validate_execution_provider_override().map_err(|error| invalid(error.to_string()))?;
+    let override_provider = crate::inference::discovery::execution_provider_override();
     validate_cpu_execution(override_provider.as_ref(), &[])?;
-    let environment = crate::ort_discovery::ort_environment()
+    let environment = crate::inference::discovery::ort_environment()
         .map_err(|error| invalid(format!("Local NLI CPU environment: {error}")))?;
     let providers = environment
         .execution_providers()
@@ -160,11 +160,11 @@ pub(super) fn load_model(config: &LocalClassificationConfig, control: &WorkerCon
     } = read_artifacts(config, &inventory, control)?;
     let (tokenizer, max_tokens) = load_tokenizer_assets(config, tokenizer, metadata, tokenizer_config, special_tokens)?;
     control.check()?;
-    let session_options = crate::ort_options::ort_session_options();
+    let session_options = crate::inference::options::ort_session_options();
     let session = build_memory_session(graph, external, &session_options)?;
     control.check()?;
     validate_cpu_runtime()?;
-    if session_options != crate::ort_options::ort_session_options() {
+    if session_options != crate::inference::options::ort_session_options() {
         return Err(invalid(
             "ORT options changed during local NLI preparation; explicitly prepare again",
         ));
@@ -188,13 +188,13 @@ pub(super) fn load_model(config: &LocalClassificationConfig, control: &WorkerCon
 fn build_memory_session(
     graph: Vec<u8>,
     external: Vec<(String, Vec<u8>)>,
-    session_options: &crate::ort_options::OrtSessionOptions,
+    session_options: &crate::inference::options::OrtSessionOptions,
 ) -> crate::Result<PidSession> {
     let acceleration = crate::core::config::acceleration::AccelerationConfig {
         provider: crate::core::config::acceleration::ExecutionProviderType::Cpu,
         ..Default::default()
     };
-    crate::onnx::build_session_with(session_options, Some(&acceleration), invalid, |builder| {
+    crate::inference::ort::onnx::build_session_with(session_options, Some(&acceleration), invalid, |builder| {
         let mut builder = builder.clone();
         for (name, bytes) in external {
             builder = builder
@@ -218,7 +218,7 @@ pub(super) fn stage(config: &LocalClassificationConfig, control: &WorkerControl)
     let cache_directory = config.cache_directory.as_deref().map(std::path::Path::new);
     for pin in super::artifacts::pinned_files(model)? {
         control.check()?;
-        let path = crate::model_download::hf_resolve_file_with_progress(
+        let path = crate::models::download::hf_resolve_file_with_progress(
             &model.repository,
             &pin.path,
             Some(&model.revision),

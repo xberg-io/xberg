@@ -84,7 +84,7 @@ impl ArtifactInventory {
 
     pub(super) fn new(model: &LocalNliModel) -> crate::Result<Self> {
         let external_names = graph_relative_files(model)?;
-        let mut pins: PinMap = crate::model_download::parse_sha256_manifest(&model.sha256_manifest)
+        let mut pins: PinMap = crate::models::download::parse_sha256_manifest(&model.sha256_manifest)
             .map_err(invalid)?
             .into_iter()
             .collect();
@@ -116,7 +116,7 @@ impl ArtifactInventory {
 /// Every pinned artifact path with its size and SHA-256, from the descriptor's two manifests.
 /// The two manifests must list exactly the same artifacts.
 pub(super) fn pinned_files(model: &LocalNliModel) -> crate::Result<Vec<Pin>> {
-    let pins = crate::model_download::parse_sha256_manifest(&model.sha256_manifest).map_err(invalid)?;
+    let pins = crate::models::download::parse_sha256_manifest(&model.sha256_manifest).map_err(invalid)?;
     let mut sizes = parse_size_manifest(&model.size_manifest)?;
     let mut files = Vec::with_capacity(pins.len());
     for (path, sha256) in pins {
@@ -336,7 +336,7 @@ struct CachedReader<'a> {
 impl CachedReader<'_> {
     fn read(&mut self, pin: &Pin, max_bytes: usize) -> crate::Result<Vec<u8>> {
         self.control.check()?;
-        let path = crate::model_download::hf_cached_revision_with_client(
+        let path = crate::models::download::hf_cached_revision_with_client(
             &self.client,
             &self.model.repository,
             &pin.path,
@@ -370,7 +370,7 @@ pub(super) fn read_artifacts(
     let mut reader = CachedReader {
         model: &config.model,
         control,
-        client: crate::model_download::hf_client(cache_directory).map_err(invalid)?,
+        client: crate::models::download::hf_client(cache_directory).map_err(invalid)?,
         root: cache_directory
             .map(Path::to_path_buf)
             .unwrap_or_else(hf_hub::resolve_cache_dir),

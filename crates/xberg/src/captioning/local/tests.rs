@@ -455,8 +455,8 @@ fn smolvlm_prompt_matches_the_pinned_processor_token_expansion() {
         .iter()
         .find(|file| file.path.ends_with("/tokenizer.json"))
         .expect("the descriptor must pin tokenizer.json");
-    let client = crate::model_download::hf_client(None).expect("Hugging Face client");
-    let path = crate::model_download::hf_cached_revision_with_client(
+    let client = crate::models::download::hf_client(None).expect("Hugging Face client");
+    let path = crate::models::download::hf_cached_revision_with_client(
         &client,
         &model.repository,
         &tokenizer_file.path,
@@ -539,8 +539,8 @@ fn smolvlm_tiled_prompt_matches_the_pinned_processor_token_expansion() {
         .iter()
         .find(|file| file.path.ends_with("/tokenizer.json"))
         .expect("the descriptor must pin tokenizer.json");
-    let client = crate::model_download::hf_client(None).expect("Hugging Face client");
-    let path = crate::model_download::hf_cached_revision_with_client(
+    let client = crate::models::download::hf_client(None).expect("Hugging Face client");
+    let path = crate::models::download::hf_cached_revision_with_client(
         &client,
         &model.repository,
         &tokenizer_file.path,
@@ -796,7 +796,7 @@ async fn admission_wait_gives_up_after_the_model_wait_timeout() {
         matches!(
             result,
             Err(crate::XbergError::Timeout { limit_ms, .. })
-                if limit_ms == crate::model_cache::MODEL_WAIT_TIMEOUT.as_millis() as u64
+                if limit_ms == crate::models::cache::MODEL_WAIT_TIMEOUT.as_millis() as u64
         ),
         "{result:?}"
     );

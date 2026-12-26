@@ -25,7 +25,7 @@ fn every_session_entry_point_errors_without_loading_a_library() {
     let output = Command::new(std::env::current_exe().expect("locate the test executable"))
         .args([
             "--exact",
-            &format!("ort_discovery::unloaded_runtime_tests::{test}"),
+            &format!("inference::discovery::unloaded_runtime_tests::{test}"),
             "--nocapture",
         ])
         .env(EXPLICIT_RUNTIME, temp.path().join("libonnxruntime-missing"))
@@ -97,9 +97,9 @@ fn assert_entry_points_fail_cleanly(missing: &Path) {
 
     #[cfg(feature = "onnx-runtime")]
     {
-        let error = no_panic("onnx::build_session_with", || {
-            crate::onnx::build_session_with(
-                &crate::ort_options::OrtSessionOptions::default(),
+        let error = no_panic("inference::ort::onnx::build_session_with", || {
+            crate::inference::ort::onnx::build_session_with(
+                &crate::inference::options::OrtSessionOptions::default(),
                 None,
                 crate::XbergError::embedding,
                 |builder| builder.commit_from_memory(b"not a model"),

@@ -10,7 +10,7 @@ fn isolated(name: &str, run: impl FnOnce()) {
         run();
         return;
     }
-    let test = format!("ort_discovery::sceptre_tests::{name}");
+    let test = format!("inference::discovery::sceptre_tests::{name}");
     let output = Command::new(std::env::current_exe().expect("locate unit test binary"))
         .args(["--exact", &test, "--nocapture"])
         .env(CHILD_ENV, name)

@@ -443,7 +443,7 @@ mod tests {
     fn a_manifest_sealed_under_a_restrictive_umask_stays_readable() {
         let (root, _file) = store(b"weights");
         crate::utils::test_support::run_child_test(
-            "model_store::tests::seal_under_umask_child",
+            "models::store::tests::seal_under_umask_child",
             UMASK_ROOT,
             root.path(),
             |_| {},
