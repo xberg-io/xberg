@@ -53,8 +53,6 @@ pub(super) use representation::take_if_represented;
 pub(super) use representation::token_multiset;
 pub(super) use representation::{attach_unrepresented_tables, inject_unrepresented_table_elements};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-pub(super) use representation::{element_token_buckets, table_is_represented};
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use table_replacement::merge_structured_pages_replacing_tables;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) use table_replacement::replace_tables_with_ocr_output;

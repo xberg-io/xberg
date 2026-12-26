@@ -73,11 +73,27 @@ fn table_lines(page: &[u8], ocr_mode: OcrMode) -> usize {
     rows(&content).len()
 }
 
+/// The rows of values in the two tables of page 31.
+const PAGE_ROWS: usize = 90;
+
 #[test]
 fn an_automatic_read_prints_as_many_table_rows_as_a_forced_one() {
-    let automatic = table_lines(PAGE, OcrMode::Auto);
-    assert!(automatic > 0, "the tables of the page are printed");
-    assert_eq!(automatic, table_lines(PAGE, OcrMode::Force));
+    let [automatic, forced] = [OcrMode::Auto, OcrMode::Force].map(|ocr_mode| {
+        let (content, ocr_used) = markdown(PAGE, ocr_mode);
+        assert!(ocr_used, "OCR reads the page");
+        let printed = rows(&content);
+        assert!(
+            printed.len() >= PAGE_ROWS,
+            "{} table lines of {PAGE_ROWS} rows:\n{content}",
+            printed.len()
+        );
+        assert!(
+            printed.iter().any(|row| row.contains("2.368348")),
+            "a value that only the table holds is printed:\n{content}"
+        );
+        printed.len()
+    });
+    assert_eq!(automatic, forced);
 }
 
 #[test]

@@ -3,7 +3,7 @@
 use super::InternalDocument;
 use super::mixed_tables::is_read_again;
 use super::policy::OCR_MERGE_POLICY;
-use super::reconcile::{element_token_buckets, table_is_represented, token_multiset};
+use super::reconcile::token_multiset;
 use crate::types::internal::{ElementKind, ElementSource, InternalElement, RelationshipTarget};
 use crate::types::{BoundingBox, Table};
 
@@ -19,10 +19,10 @@ const MIN_PLACED_LINE_TOKEN_SHARE: f64 = 0.5;
 /// while `tables` keeps the native tables that the read did not find. Each gets a table element where the
 /// read's lines of it were, and those lines go. A line is the table's when it lies in the table's box, the
 /// cells hold at least half of its words and each other word is close to a cell word that no line holds
-/// as it is; a line with no box needs all of its words in the cells. A table gets no element and keeps its
-/// lines when a line in its box has a word that no cell accounts for, or when other text of the read that
-/// is not wholly outside its box holds most of the cell words that its lines lack, so that no word is lost
-/// and no row prints twice. Where a table of the read covers a native one, only the read's table prints. ~keep
+/// as it is; a line with no box needs all of its words in the cells. A line with a word that no cell accounts
+/// for stays beside its table, so that no word is lost. A table is left out, and keeps its lines, only when
+/// the text that stays holds every word of it: a table that the read holds in part prints, even if some of
+/// its rows then print twice. Where a table of the read covers a native one, only the read's table prints. ~keep
 ///
 /// Returns the tables of read pages that got no element, because the read prints their text. ~keep
 pub(super) fn print_tables_of_read_pages(
@@ -60,17 +60,6 @@ pub(super) fn print_tables_of_read_pages(
 
     let (claimed, claims) = claim_lines(&missing, &doc.elements);
 
-    let mut represented = element_token_buckets(doc);
-    for (element, _) in doc.elements.iter().zip(&claimed).filter(|(_, claimed)| **claimed) {
-        if let Some(bucket) = represented.get_mut(&(element.page, element.source)) {
-            for (token, count) in token_multiset([element.text.as_str()]) {
-                if let Some(remaining) = bucket.get_mut(&token) {
-                    *remaining = remaining.saturating_sub(count);
-                }
-            }
-        }
-    }
-
     let mut inserted = Vec::with_capacity(missing.len());
     for ((table_index, table), claim) in missing.into_iter().zip(claims) {
         let Some(claim) = claim else {
@@ -78,7 +67,6 @@ pub(super) fn print_tables_of_read_pages(
         };
         let at = match claim.lines.first() {
             Some(&first) => first,
-            None if table_is_represented(table, ElementSource::Native, &mut represented) => continue,
             None => position_on_page(table, &doc.elements),
         };
         let mut element = InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(table.page_number);
@@ -92,17 +80,33 @@ pub(super) fn print_tables_of_read_pages(
 }
 
 /// Claims the lines of each table of `missing`, and returns which elements are claimed and the claim of
-/// each table, `None` for a table that stays unprinted.
+/// each table, `None` for a table that is left out.
 fn claim_lines(missing: &[(u32, &Table)], elements: &[InternalElement]) -> (Vec<bool>, Vec<Option<Claim>>) {
     let mut claimed = vec![false; elements.len()];
     let mut claims: Vec<Option<Claim>> = missing
         .iter()
-        .map(|(_, table)| claim_lines_of(table, elements, &mut claimed))
+        .map(|(_, table)| Some(claim_lines_of(table, elements, &mut claimed)))
         .collect();
+    // The words that already back a left-out table of a page, so that they back no second one. ~keep
+    let mut spent = ahash::AHashMap::<u32, ahash::AHashMap<String, usize>>::new();
     // Only after every table has claimed, so that the lines of another table do not count as text left over. ~keep
     for ((_, table), claim) in missing.iter().zip(&mut claims) {
-        if let Some(found) = claim
-            && rows_stay_in_the_read(table, found, elements, &claimed)
+        let Some(found) = claim else {
+            continue;
+        };
+        let words = token_multiset(table.cells.iter().flatten().map(String::as_str));
+        let may_be_left_out = rows_stay_in_the_read(table, found, elements, &claimed)
+            || (found.lines.is_empty()
+                && words.values().sum::<usize>() >= OCR_MERGE_POLICY.min_table_tokens_for_containment);
+        if may_be_left_out
+            && text_that_stays_holds(
+                &words,
+                found,
+                elements,
+                &claimed,
+                table.page_number,
+                spent.entry(table.page_number).or_default(),
+            )
         {
             for &line in &found.lines {
                 claimed[line] = false;
@@ -111,6 +115,31 @@ fn claim_lines(missing: &[(u32, &Table)], elements: &[InternalElement]) -> (Vec<
         }
     }
     (claimed, claims)
+}
+
+/// Whether the text of `page` that stays without the table of `claim`, its own lines included, holds every
+/// one of `words` beside the `spent` ones. Adds `words` to `spent` if so.
+fn text_that_stays_holds(
+    words: &ahash::AHashMap<String, usize>,
+    claim: &Claim,
+    elements: &[InternalElement],
+    claimed: &[bool],
+    page: u32,
+    spent: &mut ahash::AHashMap<String, usize>,
+) -> bool {
+    let stays = elements.iter().enumerate().filter(|(index, element)| {
+        element.page.is_none_or(|own| own == page) && (!claimed[*index] || claim.lines.binary_search(index).is_ok())
+    });
+    let text = token_multiset(stays.map(|(_, element)| element.text.as_str()));
+    let holds = words.iter().all(|(word, count)| {
+        count + spent.get(word).copied().unwrap_or_default() <= text.get(word).copied().unwrap_or_default()
+    });
+    if holds {
+        for (word, count) in words {
+            *spent.entry(word.clone()).or_default() += count;
+        }
+    }
+    holds
 }
 
 /// The lines of the read that a table takes.
@@ -128,15 +157,37 @@ fn is_read_text(element: &InternalElement, page: u32) -> bool {
         && !matches!(element.kind, ElementKind::Table { .. } | ElementKind::Image { .. })
 }
 
-/// Claims the read elements that are lines of `table`. Claims nothing and returns `None` when such a line
-/// holds a word that is no misread of a cell word left over, as that word would go with the line.
-fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bool]) -> Option<Claim> {
+/// Claims the read elements that are lines of `table`. A line that holds a word that is no misread of a cell
+/// word left over is not claimed, as that word would go with the line.
+fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bool]) -> Claim {
+    // The other lines are matched again without such a line, so that the cell words it took go back to them. ~keep
+    let mut kept = ahash::AHashSet::new();
+    loop {
+        let (claim, unaccounted) = match_lines(table, elements, claimed, &kept);
+        if unaccounted.is_empty() {
+            for &line in &claim.lines {
+                claimed[line] = true;
+            }
+            return claim;
+        }
+        kept.extend(unaccounted);
+    }
+}
+
+/// Matches the lines of `table` among the elements that are neither `claimed` nor `kept`. Also returns the
+/// matched lines that hold a word that no cell accounts for.
+fn match_lines(
+    table: &Table,
+    elements: &[InternalElement],
+    claimed: &[bool],
+    kept: &ahash::AHashSet<usize>,
+) -> (Claim, Vec<usize>) {
     let mut words = token_multiset(table.cells.iter().flatten().map(String::as_str));
     let words_in_table: usize = words.values().sum();
     let mut lines = Vec::new();
     let mut misread = Vec::new();
     for (index, (element, claimed)) in elements.iter().zip(claimed.iter()).enumerate() {
-        if *claimed || !is_read_text(element, table.page_number) {
+        if *claimed || kept.contains(&index) || !is_read_text(element, table.page_number) {
             continue;
         }
         let tokens = token_multiset([element.text.as_str()]);
@@ -170,27 +221,29 @@ fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bo
                 *remaining -= taken;
                 taken
             });
-            misread.extend(std::iter::repeat_n(token, count - taken));
+            misread.extend(std::iter::repeat_n((token, index), count - taken));
         }
         lines.push(index);
     }
     // Paired after every line has taken its exact words, and in one order whatever the map yields. ~keep
     misread.sort_unstable();
-    for token in misread {
-        let (_, _, remaining) = words
+    let mut unaccounted = Vec::new();
+    for (token, index) in misread {
+        let nearest = words
             .iter_mut()
             .filter(|(_, remaining)| **remaining > 0)
             .filter_map(|(word, remaining)| Some((misread_distance(&token, word)?, word, remaining)))
-            .min_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)))?;
-        *remaining -= 1;
+            .min_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        match nearest {
+            Some((_, _, remaining)) => *remaining -= 1,
+            None => unaccounted.push(index),
+        }
     }
-    for &line in &lines {
-        claimed[line] = true;
-    }
-    Some(Claim {
+    let claim = Claim {
         lines,
         uncovered: words,
-    })
+    };
+    (claim, unaccounted)
 }
 
 /// The edit distance of `read` from `word` when it is small enough for `read` to be a misread of `word`:
@@ -567,6 +620,50 @@ mod tests {
 
         assert_eq!(printed(&doc), ["table 0 on 1"]);
     }
+
+    /// The read holds one row of the table in its place and, in a tall column that no table claims, most of
+    /// the other words, but not all of them.
+    #[test]
+    fn a_table_that_the_read_holds_only_in_part_prints_in_place_of_its_lines() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("8.45 .7170 2.367983", 435.0, 450.0));
+        doc.push_element(line("8.46 .7115 8.47 .7060", 300.0, 435.0));
+        doc.tables = vec![placed_table(
+            400.0,
+            450.0,
+            "8.45 .7170 2.367983 8.46 .7115 2.368166 8.47 .7060 2.368348",
+        )];
+
+        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+
+        assert_eq!(printed(&doc), ["table 0 on 1", "8.46 .7115 8.47 .7060"]);
+    }
+
+    #[test]
+    fn a_line_with_an_unaccounted_word_stays_beside_a_table_that_the_read_holds_only_in_part() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("8.45 .7170 2.367983", 435.0, 450.0));
+        doc.push_element(line("8.46 .7115 coat", 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "8.45 .7170 2.367983 8.46 .7115 2.368166")];
+
+        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+
+        assert_eq!(printed(&doc), ["table 0 on 1", "8.46 .7115 coat"]);
+    }
+
+    /// The text holds the words of one table, so it can stand in for only one of the two.
+    #[test]
+    fn words_of_the_read_stand_in_for_one_table_only() {
+        let prose = format!("the flow values are {ROWS} in this part of the report");
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, prose.clone(), 0).with_page(1));
+        doc.tables = vec![table(1, ROWS), table(1, ROWS)];
+
+        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+
+        assert_eq!(printed(&doc), [prose, "table 1 on 1".to_owned()]);
+    }
+
     /// The later injection appends the tables of a document that prints none.
     #[test]
     fn a_table_kept_as_text_is_not_appended_to_a_document_without_tables() {
