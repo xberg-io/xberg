@@ -170,13 +170,69 @@ class NextNightTests(Scans):
         assert self.read_pages() == ["page-1.pgm", "page-2.pgm"]
         assert "LOST b/two.pdf Account x1" in nights[-1][1], nights[-1][1]
 
-    def test_should_try_a_page_that_fails_twice_and_never_again(self) -> None:
+    def kept(self) -> tuple[str, str]:
+        """The readings of the last run, for the next one."""
+        return "--readings", str(self.tmp / f"out-{self.runs}/readings")
+
+    def test_should_try_a_failing_page_once_in_a_run_and_in_two_runs_for_each_version(self) -> None:
         self.put(f"{SCANS[0]}.fail", "")
         self.lose_a_line(SCANS[0])
-        nights = self.nights()
-        assert len(nights) == 2
-        self.go("--readings", str(self.tmp / f"out-{self.runs}/readings"))
-        assert self.read_pages() == ["s0.scan"] * 2
+        tried, kept = [], ()
+        for version in ("5.0.0",) * 3 + ("5.9.9",) * 3:
+            code, text, _ = self.go(*kept, env={"FAKE_TESSERACT_VERSION": version})
+            assert (code, "the reading failed or timed out on its only page" in text) == (1, True), text
+            tried.append(len(self.read_pages()))
+            kept = self.kept()
+        assert tried == [1, 1, 0, 1, 1, 0]
+
+    def test_should_read_only_the_failed_page_again_with_another_version(self) -> None:
+        self.env |= SPOTS.ScanTests.scanned_pdf(self)
+        failing = Path(self.env["FAKE_TESSERACT_PAGES"]) / "page-2.pgm.fail"
+        failing.write_text("")
+        self.reads("b/two.pdf", LINES[:-1])
+        self.go()
+        self.go(*self.kept())
+        assert self.read_pages() == ["page-1.pgm", "page-2.pgm", "page-2.pgm"]
+        failing.unlink()
+        code, text, out = self.go(*self.kept(), env={"FAKE_TESSERACT_VERSION": "5.9.9"})
+        assert (code, "LOST b/two.pdf Account x1" in text, self.read_pages()) == (1, True, ["page-2.pgm"]), text
+        kept = json.loads((out / "readings/b/two.pdf.json").read_text())
+        assert (kept["version"], kept["failed_version"], kept["failed"]) == ("5.0.0", "5.9.9", {})
+
+    def test_should_name_the_failed_page_when_no_time_is_left_to_try_it_again(self) -> None:
+        self.put(f"{SCANS[0]}.fail", "")
+        self.lose_a_line(SCANS[0])
+        self.go()
+        _, text, _ = self.go("--scan-limit", "0", *self.kept())
+        assert "not confirmed: the reading failed or timed out on its only page" in text, text
+
+    def test_should_hand_on_a_held_reading_that_the_run_does_not_need(self) -> None:
+        self.lose_a_line(*SCANS)
+        _, _, first = self.go()
+        held = {f.name: f.read_text() for f in (first / "readings/b").iterdir()}
+        kept = self.kept()
+        for rel in SCANS:
+            self.reads(rel, LINES)
+        self.put(SCANS[3], "another image")
+        self.read_pages()
+        shards = [self.go("--shard", f"{n}/2", *kept)[2] / "readings/b" for n in range(2)]
+        found = [{f.name: f.read_text() for f in folder.iterdir()} for folder in shards if folder.exists()]
+        assert sum(map(len, found)) == 3, "each reading is in one shard"
+        assert {name: text for part in found for name, text in part.items()} == {
+            name: text for name, text in held.items() if name != "s3.scan.json"
+        }
+        assert self.read_pages() == []
+
+    def test_should_hand_on_the_held_readings_before_it_reads_a_document(self) -> None:
+        self.lose_a_line(SCANS[0])
+        self.go()
+        out = self.tmp / "stopped"
+        args = ["run", "--exe", "none", "--root", str(self.root), "--out", str(out), "--tooling", str(self.tooling)]
+        argv = mock.patch.object(CORPUS.sys, "argv", ["corpus-baseline.py", *args, *self.kept()])
+        stop = mock.patch.object(CORPUS, "run_all", side_effect=KeyboardInterrupt)
+        with argv, stop, contextlib.suppress(KeyboardInterrupt):
+            CORPUS.main()
+        assert (out / f"readings/{SCANS[0]}.json").is_file()
 
     def test_should_keep_a_reading_that_it_used_for_the_night_after(self) -> None:
         self.lose_a_line(SCANS[0])
@@ -284,6 +340,7 @@ class StoredTests(Scans):
             "a page that is no text": json.dumps({**good, "texts": {"1": None}}),
             "tries that are no number": json.dumps({**good, "texts": {}, "failed": {"1": "2"}}),
             "pages below zero": json.dumps({**good, "pages": -1}),
+            "no version of the failures": json.dumps({k: v for k, v in good.items() if k != "failed_version"}),
         }
         for name, body in cases.items():
             with self.subTest(case=name):
@@ -296,11 +353,19 @@ class StoredTests(Scans):
         self.file.write_text(json.dumps({**good, "version": "4.0.0", "language": "eng+deu"}))
         assert self.again()[1] == []
 
-    def test_should_start_a_part_of_another_version_again(self) -> None:
+    def test_should_start_a_part_of_another_language_again(self) -> None:
         good = json.loads(self.file.read_text())
-        self.file.write_text(json.dumps({**good, "version": "4.0.0", "pages": 1, "texts": {}, "failed": {"1": 1}}))
+        self.file.write_text(json.dumps({**good, "language": "eng+deu", "pages": 2}))
         assert self.again()[1] == ["s0.scan"]
-        assert json.loads((self.tmp / f"out-{self.runs}/readings/{SCANS[0]}.json").read_text())["failed"] == {}
+        assert json.loads((self.tmp / f"out-{self.runs}/readings/{SCANS[0]}.json").read_text()) == good
+
+    def test_should_try_a_page_once_when_one_run_asks_twice(self) -> None:
+        self.put(f"{SCANS[1]}.fail", "")
+        readings = CORPUS.Readings(self.root, None, self.tmp / "twice")
+        with mock.patch.object(CORPUS, "read_page", return_value=None) as read:
+            first = readings.text(SCANS[1])
+            assert readings.text(SCANS[1]) == first == ("", "the reading failed or timed out on its only page")
+        assert read.call_count == 1
 
     def test_should_leave_the_last_page_when_the_run_is_stopped_while_it_writes(self) -> None:
         readings = CORPUS.Readings(self.root, None, self.held)
@@ -312,12 +377,13 @@ class StoredTests(Scans):
 
     def test_should_say_who_read_the_scan(self) -> None:
         good = json.loads(self.file.read_text())
-        held = {k: good[k] for k in ("schema", "rules", "source", "version", "language", "pages", "failed")}
+        held = {k: v for k, v in good.items() if k not in ("sha256", "texts")}
         assert held == {
             "schema": 1,
             "rules": 1,
             "source": "tesseract",
             "version": "5.0.0",
+            "failed_version": "5.0.0",
             "language": "eng",
             "pages": 1,
             "failed": {},
@@ -379,33 +445,30 @@ class ReadingsCommandTests(Scans):
         assert len(known) > 20
         assert known - CORPUS.SCAN_EXT == set()
 
-    def test_should_count_the_pages_of_a_pdf_twice_before_it_gives_up(self) -> None:
+    def test_should_count_the_pages_of_a_pdf_in_two_runs_before_it_gives_up(self) -> None:
         pdf = self.root / "c/two.pdf"
         pdf.write_bytes(GRADING.minimal_pdf("a", "b"))
+        none = ("", "poppler finds no page in the PDF")
         for good, want in ((True, (2, {})), (False, (0, {"0": 2}))):
             with self.subTest(good=good):
-                readings = CORPUS.Readings(self.root, self.out, self.out, limit=0.0001)
-                tries = [0, CORPUS.page_count(pdf) if good else 0, 0, 0]
+                tries = [0, CORPUS.page_count(pdf) if good else 0, 0]
                 (self.out / "c/two.pdf.json").unlink(missing_ok=True)
                 with mock.patch.object(CORPUS, "page_count", side_effect=tries) as count:
                     with mock.patch.object(CORPUS, "read_page", return_value=""):
-                        first = readings.text("c/two.pdf")
-                        assert first == (None, "the time for scans ended before its first page")
-                        readings.limit = None
-                        second = readings.text("c/two.pdf")
-                        assert readings.text("c/two.pdf") == second
+                        said = [CORPUS.Readings(self.root, self.out, self.out).text("c/two.pdf") for _ in range(3)]
                 kept = json.loads((self.out / "c/two.pdf.json").read_text())
                 assert (count.call_count, (kept["pages"], kept["failed"])) == (2, want)
-                assert second.missing == ("" if good else "poppler finds no page in the PDF")
+                assert said == [none, *[("\n", "") if good else none] * 2]
 
     def test_should_keep_why_a_scan_has_no_text(self) -> None:
         self.put("c/one.png.fail", "")
         assert "2 scans, 2 read now, 1 with no text" in self.make(self.out)
         kept = json.loads((self.out / "c/one.png.json").read_text())
-        assert (kept["texts"], kept["failed"]) == ({}, {"1": 2})
+        assert (kept["texts"], kept["failed"]) == ({}, {"1": 1})
         self.read_pages()
-        self.make(self.out)
-        assert self.read_pages() == []
+        for pages in (["one.png"], []):
+            self.make(self.out)
+            assert self.read_pages() == pages
 
     def test_should_stop_on_a_name_that_the_corpus_does_not_hold(self) -> None:
         args = ("readings", "--root", str(self.root), "--out", str(self.out), "--only", self.only("c/none.png"))

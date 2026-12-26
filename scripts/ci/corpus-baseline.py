@@ -55,9 +55,9 @@ document that prints much of its text twice fails (`REPEATED`). A reference from
 them: `run` then grades the words as before and prints `NOTGRADED`. `since` adds the lists of a red run to such a
 reference, so the rules grade from the next run on, and no difference from before them becomes an issue.
 
-Tesseract is slow, so `run` keeps each reading that it used or made in `readings/` of `--out`, one file for each scan,
-saved after each page. `--readings` names such a folder of an earlier run: `run` takes a complete reading from it and
-goes on with one that stops in the middle. `--scan-limit` (default none) is the time for all scans of the run: at the
+Tesseract is slow, so `run` keeps each reading that it made in `readings/` of `--out`, one file for each scan, saved
+after each page. `--readings` names such a folder of an earlier run: `run` copies the readings of its documents at its
+start, takes a complete one as it is and goes on with one that stops in the middle. `--scan-limit` (default none) is the time for all scans of the run: at the
 limit the run keeps every other finding. A scan that changed and that nothing confirms, because the time ended or a page
 failed, fails with `UNREAD-SCAN`, so the lists of the run never become the reference. `readings` reads every scan that
 has no other reading.
@@ -256,7 +256,8 @@ COUNT_TIMEOUT = 30
 READINGS_DIR = "readings"
 READING_SCHEMA = 1
 SCAN_RULES = 1
-# A page that fails this many times has no text. Else one page that always times out uses up the limit of every run. ~keep
+# A page that fails in this many runs has no text until the version of Tesseract changes. Else one page that always
+# times out uses up the limit of every run. A run makes one try, so one overloaded runner does not settle a page. ~keep
 PAGE_TRIES = 2
 OCR_LANGUAGE = "eng"
 # `readings` runs before any extraction, so it knows a scan by its extension: each one that `run` can take for a scan,
@@ -589,7 +590,10 @@ def tesseract_version() -> str:
 
 
 def page_settled(reading: Record, page: int) -> bool:
-    return str(page) in reading["texts"] or reading["failed"].get(str(page), 0) >= PAGE_TRIES
+    """Whether the page has a text, or failed often enough with this version of Tesseract."""
+    if str(page) in reading["texts"]:
+        return True
+    return reading["failed"].get(str(page), 0) >= PAGE_TRIES and reading["failed_version"] == tesseract_version()
 
 
 def is_whole(reading: Record) -> bool:
@@ -603,7 +607,7 @@ def stored_reading(file: Path, scan: Path) -> Record | None:
         reading = json.loads(file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    kinds = {"pages": int, "texts": dict, "failed": dict, "version": str, "language": str}
+    kinds = {"pages": int, "texts": dict, "failed": dict, "version": str, "failed_version": str, "language": str}
     if not isinstance(reading, dict) or any(not isinstance(reading.get(k), kind) for k, kind in kinds.items()):
         return None
     if (reading.get("schema"), reading.get("rules")) != (READING_SCHEMA, SCAN_RULES) or reading["pages"] < 0:
@@ -640,9 +644,9 @@ def failed_pages(reading: Record) -> str:
 class Readings:
     """What Tesseract alone reads on the scans of a run: from the files of `held`, else read now within `limit`.
 
-    Each reading that was asked for goes to `out`, also one that stops in the middle, so the next run goes on with it.
-    A page under way at the limit is read to its end, and a scan that was started gets one page at least, so runs with
-    any limit above zero finish every scan in the end. A limit of zero starts no Tesseract.
+    Each reading made now goes to `out`, also one that stops in the middle, so the next run goes on with it. `keep` puts
+    the held ones there. A page under way at the limit is read to its end, and a scan that was started gets one page at
+    least, so runs with any limit above zero finish every scan in the end. A limit of zero starts no Tesseract.
     """
 
     def __init__(
@@ -653,69 +657,78 @@ class Readings:
         self.spent = 0.0
         self.read_now: list[str] = []
 
+    def keep(self, files: list[str]) -> None:
+        """Copy the held reading of each of `files` to `out`, so that a run that does not need it hands it on.
+
+        Only the documents of this run: a shard that copied the reading of another one would write an old copy over the
+        pages that the other shard reads now.
+        """
+        for rel in files if self.held else []:
+            if reading := stored_reading(self.held / f"{rel}.json", self.root / rel):
+                self.save(rel, reading)
+
     def text(self, rel: str, *, renew: bool = False) -> ScanReading:
         """The text of a scan, and why a part of it is missing.
 
-        A complete reading serves whatever version of Tesseract made it, unless `renew` asks for one of this version
-        and language.
+        A page that has a text serves whatever version of Tesseract read it, unless `renew` asks for a reading of this
+        version and language. A second call reads nothing more, so a run makes one try at a page.
         """
-        reading = stored_reading(self.held / f"{rel}.json", self.root / rel) if self.held else None
-        ready = reading is not None and is_whole(reading) and not (renew and not self.same_reader(reading))
-        if not ready and (self.limit is None or self.spent < self.limit):
+        again = rel in self.read_now
+        folder = self.out if again else self.held
+        reading = stored_reading(folder / f"{rel}.json", self.root / rel) if folder else None
+        if reading and renew and (reading["version"], reading["language"]) != (tesseract_version(), self.language):
+            reading = None
+        if not again and not (reading and is_whole(reading)) and (self.limit is None or self.spent < self.limit):
             reading = self.read_on(rel, reading)
-        elif reading is not None:
-            self.save(rel, reading)
-        if reading is None:
+        if reading is None or not (reading["pages"] or "0" in reading["failed"]):
             return ScanReading(None, "the time for scans ended before its first page")
         numbers = range(1, reading["pages"] + 1)
-        if not is_whole(reading) and not reading["pages"]:
-            return ScanReading(None, "the time for scans ended before its first page")
-        if not is_whole(reading):
-            page = next(page for page in numbers if not page_settled(reading, page))
-            return ScanReading(None, f"the time for scans ended before page {page} of {reading['pages']}")
+        if untried := [page for page in numbers if not {str(page)} & {*reading["texts"], *reading["failed"]}]:
+            return ScanReading(None, f"the time for scans ended before page {untried[0]} of {reading['pages']}")
         return ScanReading("\n".join(reading["texts"].get(str(page), "") for page in numbers), failed_pages(reading))
 
-    def same_reader(self, reading: Record) -> bool:
-        return (reading["version"], reading["language"]) == (tesseract_version(), self.language)
-
     def read_on(self, rel: str, reading: Record | None) -> Record:
-        """Read the pages that the reading lacks, up to the limit. One of another version or language starts again."""
+        """Try each page that is not settled once, up to the limit.
+
+        A reading of another language starts again. One of another version keeps its texts, and its failed pages get
+        new tries.
+        """
         begun, before, path = time.monotonic(), self.spent, self.root / rel
         self.read_now.append(rel)
-        if reading is None or not self.same_reader(reading):
+        if reading is None or reading["language"] != self.language:
             reading = {
                 "schema": READING_SCHEMA,
                 "rules": SCAN_RULES,
                 "sha256": file_digest(path),
                 "source": TESSERACT,
                 "version": tesseract_version(),
+                "failed_version": tesseract_version(),
                 "language": self.language,
                 "pages": 0,
                 "texts": {},
                 "failed": {},
             }
             self.save(rel, reading)
-        while not reading["pages"] and not page_settled(reading, 0):
+        if reading["failed_version"] != tesseract_version():
+            reading |= {"failed_version": tesseract_version(), "failed": dict.fromkeys(reading["failed"], 0)}
+        if not reading["pages"]:
             reading["pages"] = page_count(path)
             if reading["pages"]:
                 reading["failed"].pop("0", None)
-                break
-            reading["failed"]["0"] = reading["failed"].get("0", 0) + 1
+            else:
+                reading["failed"]["0"] = reading["failed"].get("0", 0) + 1
+                self.save(rel, reading)
+        for page in [n for n in range(1, reading["pages"] + 1) if not page_settled(reading, n)]:
+            text = read_page(path, page, self.language)
+            if text is None:
+                reading["failed"][str(page)] = reading["failed"].get(str(page), 0) + 1
+            else:
+                reading["texts"][str(page)] = text
+                reading["failed"].pop(str(page), None)
             self.save(rel, reading)
             self.spent = before + time.monotonic() - begun
             if self.limit is not None and self.spent >= self.limit:
                 return reading
-        for page in range(1, reading["pages"] + 1):
-            while not page_settled(reading, page):
-                text = read_page(path, page, self.language)
-                if text is None:
-                    reading["failed"][str(page)] = reading["failed"].get(str(page), 0) + 1
-                else:
-                    reading["texts"][str(page)] = text
-                self.save(rel, reading)
-                self.spent = before + time.monotonic() - begun
-                if self.limit is not None and self.spent >= self.limit:
-                    return reading
         self.spent = before + time.monotonic() - begun
         return reading
 
@@ -2565,12 +2578,13 @@ def cmd_run(a: argparse.Namespace) -> int:
     mine = [f for f in mine if f not in gone]
     if a.retry_timeout is None:
         a.retry_timeout = 2 * a.timeout
+    readings = Readings(a.root, a.readings, a.out / READINGS_DIR, limit=a.scan_limit, language=a.ocr_language)
+    readings.keep(mine)  # before the documents are read, so that a run that is stopped hands them on too ~keep
     passes = max(1, a.noise_passes)
     begun = time.monotonic()
     runs = [run_all(a, mine, ref, begun, passes - n - 1) for n in range(passes)]
     noisy = write_lists(a.out, mine, runs, gitlink(a.root), len(everyone), output_format=output_format)
     rows: list[Record] = []
-    readings = Readings(a.root, a.readings, a.out / READINGS_DIR, limit=a.scan_limit, language=a.ocr_language)
     found = [f"MISSING {f}" for f in gone]
     if scope is not None:
         found += [

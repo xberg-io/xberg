@@ -289,24 +289,26 @@ not close its issue.
 
 A scan with a page that Tesseract cannot read fails in the same way while it has a lost word that nothing confirms. The
 line gives the reason: the time ended before a page, or the pages that failed or timed out. The next run goes on after
-the time limit by itself. It does not try a page again that failed twice, so a person accepts the change with ledger
-lines or with a new reference. A scan that did not change is never read and never fails.
+the time limit by itself, and tries a failed page once more. A page that failed in two runs is tried again only with
+another version of Tesseract, so a person accepts the change with ledger lines or with a new reference. A scan that did not change is never read and never fails.
 
 #### Stored readings
 
-The run keeps each reading that it used or made in `<out>/readings/<path>.json`, saved after each page. `--readings <folder>`
+The run keeps each reading that it made in `<out>/readings/<path>.json`, saved after each page. `--readings <folder>`
 gives a later run these files. It takes a complete reading as it is and goes on with one that stops in the middle, so
-nights with the same changed scans finish them.
+nights with the same changed scans finish them. At its start it copies the readings of all its documents to its own
+folder, also those that it does not need, so the next run has them too.
 
 - The nightly workflow keeps them in the artifacts `corpus-readings-0` and `corpus-readings-1` for 90 days, also after a
   red run. The next run on main takes the newest one of each shard. If one cannot be downloaded, the run warns and
   reads those scans again.
 - A reading serves only a file with the same SHA-256 and the same rules number (`SCAN_RULES`). A damaged file is no
   reading. The run then reads the scan again.
-- A reading names its Tesseract version and its language (`--ocr-language`, default `eng`). A complete reading serves
-  whatever made it. One that stops in the middle starts again when either differs.
-- A page that fails or times out twice has no text and is not tried again. `failed` in the file counts the tries, and
-  `pages` is 0 for a PDF that poppler cannot open. The two tries to count its pages stand under `0`.
+- A reading names its Tesseract version and its language (`--ocr-language`, default `eng`). A page that has a text
+  serves whatever version read it. A reading that is not complete starts again when the language differs.
+- A run tries a page that fails or times out once. After two such runs the page has no text, until the version of
+  Tesseract changes: it then gets two new tries. `failed` in the file counts them, and `failed_version` names the
+  version. `pages` is 0 for a PDF that poppler cannot open, and the tries to count its pages stand under `0`.
 - With `--scan-limit 0` the run reads no scan itself and uses the stored readings alone.
 
 `corpus-baseline.py readings --root <corpus> --out <folder>` reads every scan that has no other reading.
