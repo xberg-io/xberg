@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1391280545; // alef:dart-schema-salt original=1731237594
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1602105222; // alef:dart-schema-salt original=1731237594
 
 // Section: executor
 
@@ -16384,7 +16384,7 @@ const _: fn() = || {
             let _: bool = password_supported;
             let _: String = message;
         }
-        crate::XbergError::Runtime { message } => {
+        crate::XbergError::AsyncRuntime { message } => {
             let _: String = message;
         }
         crate::XbergError::Inference { component, message } => {
@@ -20018,7 +20018,7 @@ impl SseDecode for crate::ExtractionErrorType {
             17 => crate::ExtractionErrorType::Other,
             18 => crate::ExtractionErrorType::RegistryBusy,
             19 => crate::ExtractionErrorType::Encrypted,
-            20 => crate::ExtractionErrorType::Runtime,
+            20 => crate::ExtractionErrorType::AsyncRuntime,
             21 => crate::ExtractionErrorType::Inference,
             22 => crate::ExtractionErrorType::OcrAllPagesFailed,
             23 => crate::ExtractionErrorType::Network,
@@ -28220,7 +28220,7 @@ impl SseDecode for crate::XbergError {
             }
             20 => {
                 let mut var_message = <String>::sse_decode(deserializer);
-                return crate::XbergError::Runtime { message: var_message };
+                return crate::XbergError::AsyncRuntime { message: var_message };
             }
             21 => {
                 let mut var_component = <String>::sse_decode(deserializer);
@@ -31626,7 +31626,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ExtractionErrorType> {
             crate::ExtractionErrorType::Other => 17.into_dart(),
             crate::ExtractionErrorType::RegistryBusy => 18.into_dart(),
             crate::ExtractionErrorType::Encrypted => 19.into_dart(),
-            crate::ExtractionErrorType::Runtime => 20.into_dart(),
+            crate::ExtractionErrorType::AsyncRuntime => 20.into_dart(),
             crate::ExtractionErrorType::Inference => 21.into_dart(),
             crate::ExtractionErrorType::OcrAllPagesFailed => 22.into_dart(),
             crate::ExtractionErrorType::Network => 23.into_dart(),
@@ -37002,7 +37002,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::XbergError> {
                 message.into_into_dart().into_dart(),
             ]
             .into_dart(),
-            crate::XbergError::Runtime { message } => {
+            crate::XbergError::AsyncRuntime { message } => {
                 [20.into_dart(), message.into_into_dart().into_dart()].into_dart()
             }
             crate::XbergError::Inference { component, message } => [
@@ -39368,7 +39368,7 @@ impl SseEncode for crate::ExtractionErrorType {
                 crate::ExtractionErrorType::Other => 17,
                 crate::ExtractionErrorType::RegistryBusy => 18,
                 crate::ExtractionErrorType::Encrypted => 19,
-                crate::ExtractionErrorType::Runtime => 20,
+                crate::ExtractionErrorType::AsyncRuntime => 20,
                 crate::ExtractionErrorType::Inference => 21,
                 crate::ExtractionErrorType::OcrAllPagesFailed => 22,
                 crate::ExtractionErrorType::Network => 23,
@@ -46030,7 +46030,7 @@ impl SseEncode for crate::XbergError {
                 <bool>::sse_encode(password_supported, serializer);
                 <String>::sse_encode(message, serializer);
             }
-            crate::XbergError::Runtime { message } => {
+            crate::XbergError::AsyncRuntime { message } => {
                 <i32>::sse_encode(20, serializer);
                 <String>::sse_encode(message, serializer);
             }

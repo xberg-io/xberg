@@ -93,6 +93,54 @@ fn should_read_table_rows_outside_a_row_group() {
     assert!(markdown.contains("| Total | 3 |"), "got: {markdown}");
 }
 
+const JATS_SELF_CLOSED_CELLS: &str = r#"<article><body><table-wrap><table><tr><th/><th>B</th><th>C</th></tr><tr><td>1</td><td/><td>3</td></tr><tr><td></td><td>5</td><td align="left"/></tr></table></table-wrap></body></article>"#;
+
+#[test]
+fn should_keep_the_column_of_a_self_closed_cell() {
+    let expected = [["", "B", "C"], ["1", "", "3"], ["", "5", ""]];
+
+    let mut budget = SecurityBudget::with_defaults();
+    let doc = build_jats_internal_document(JATS_SELF_CLOSED_CELLS, &mut budget).expect("parse");
+    assert_eq!(doc.tables[0].cells, expected);
+}
+
+#[test]
+fn should_count_self_closed_cells_against_the_cell_limit() {
+    let limits = crate::extractors::security::SecurityLimits {
+        max_table_cells: 8,
+        ..Default::default()
+    };
+    let mut budget = SecurityBudget::from_limits(&limits);
+    assert!(build_jats_internal_document(JATS_SELF_CLOSED_CELLS, &mut budget).is_err());
+}
+
+/// Both passes over an article follow the configured cell limit, and each counts on its own.
+#[tokio::test]
+async fn should_apply_the_configured_cell_limit_to_the_whole_extraction() {
+    let default_max = crate::extractors::security::SecurityLimits::default().max_table_cells;
+    let row = "<td/>".repeat(default_max);
+    let jats = format!("<article><body><table><tr><td>B</td>{row}</tr></table></body></article>");
+    let config = |max_table_cells| ExtractionConfig {
+        security_limits: Some(crate::extractors::security::SecurityLimits {
+            max_table_cells,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let extractor = JatsExtractor::new();
+
+    let doc = extractor
+        .extract_content(jats.as_bytes(), "application/x-jats+xml", &config(default_max + 1))
+        .await
+        .expect("within the configured limit");
+    assert_eq!(doc.tables[0].cells[0].len(), default_max + 1);
+
+    let result = extractor
+        .extract_content(jats.as_bytes(), "application/x-jats+xml", &config(default_max))
+        .await;
+    assert!(matches!(result, Err(crate::error::XbergError::Security { .. })));
+}
+
 /// A journal writes its equation inside the sentence that refers to it.
 /// The paragraph reader consumed the whole `<p>`, so an article whose
 /// mathematics is inline reported none of it.

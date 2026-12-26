@@ -95,7 +95,7 @@ pub fn serve_command(
         } else if matches!(&error, xberg::XbergError::Validation { message, .. } if message.starts_with("Refusing to bind"))
         {
             CliError::tagged(CliExit::InvalidConfig, anyhow::anyhow!(error))
-        } else if matches!(&error, xberg::XbergError::Runtime { .. }) {
+        } else if matches!(&error, xberg::XbergError::AsyncRuntime { .. }) {
             // A failed warm-up comes after the bind, so the hint below about the port does not apply. ~keep
             anyhow::anyhow!(error)
         } else {

@@ -76,7 +76,7 @@ async fn serve_until_shutdown(
 /// Fails when `XBERG_API_TOKEN` was not applied to `server`, when the host does not resolve, when either token cannot be sent in a header, when the
 /// host has a non-loopback address and there is neither an API token nor `allow_unauthenticated`, when
 /// `server.warm` names a family this build cannot warm, when no address can be bound, or with
-/// [`XbergError::Runtime`](crate::XbergError::Runtime) when the startup warm-up fails.
+/// [`XbergError::AsyncRuntime`](crate::XbergError::AsyncRuntime) when the startup warm-up fails.
 ///
 /// # Examples
 ///

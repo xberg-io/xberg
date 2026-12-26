@@ -121,7 +121,7 @@ fn mcp_error_message(error: XbergError) -> String {
 
         encrypted @ XbergError::Encrypted { .. } => encrypted.to_string(),
 
-        XbergError::Runtime { message, source } => with_source_suffix("Runtime error", &message, source),
+        XbergError::AsyncRuntime { message, source } => with_source_suffix("Runtime error", &message, source),
 
         XbergError::Inference {
             component,
@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn runtime_and_inference_errors_keep_their_messages_and_codes() {
-        let runtime = map_xberg_error_to_mcp(XbergError::runtime("task panicked"));
+        let runtime = map_xberg_error_to_mcp(XbergError::async_runtime("task panicked"));
         let inference = map_xberg_error_to_mcp(XbergError::inference_with_source(
             "layout",
             "model failed",
@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(runtime.message, "Runtime error: task panicked");
         assert_eq!(
             runtime.data,
-            Some(serde_json::json!({"code": 1020, "error_type": "runtime"}))
+            Some(serde_json::json!({"code": 1020, "error_type": "async_runtime"}))
         );
         assert_eq!(inference.code.0, -32603);
         assert_eq!(

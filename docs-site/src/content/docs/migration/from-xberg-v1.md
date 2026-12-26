@@ -1000,14 +1000,14 @@ the model or endpoint, set `ExtractionConfig::cache_namespace`, because the clie
 
 An AsciiDoc document whose expanded text exceeds `security_limits.max_content_size` is refused.
 
-The error codes 1000 to 1017 keep their numbers. New are `registry_busy` 1018, `encrypted` 1019, `runtime` 1020,
+The error codes 1000 to 1017 keep their numbers. New are `registry_busy` 1018, `encrypted` 1019, `async_runtime` 1020,
 `inference` 1021, `ocr_all_pages_failed` 1022 and `network` 1023. Some failures changed their kind:
 
 | Failure                                       | 1.x                                            | 2.0                                                                                      |
 | --------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | URL fetch                                     | `Validation` (REST 400)                        | `Network` (502) or `Timeout` (504); a URL refused by the SSRF policy is `Security` (422) |
 | Password-protected or encrypted office file   | Parsing, unsupported format or detection error | `Encrypted` (1019, REST 422)                                                             |
-| Model engine or async runtime                 | `Plugin` or `Other`                            | `Inference` (1021) or `Runtime` (1020)                                                   |
+| Model engine or async runtime                 | `Plugin` or `Other`                            | `Inference` (1021) or `AsyncRuntime` (1020)                                              |
 | Embedding or reranker plugin deadline         | `Plugin`                                       | `Timeout` (1014)                                                                         |
 | OCR failed on every page                      | `plugin` (1008)                                | `ocr_all_pages_failed` (1022)                                                            |
 | Invalid PaddleOCR model tier or script family |                                                | `Validation`                                                                             |

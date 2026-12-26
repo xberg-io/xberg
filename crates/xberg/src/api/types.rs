@@ -141,7 +141,7 @@ pub enum ErrorCode {
     /// The document is password protected.
     Encrypted,
     /// The async runtime or a worker task failed.
-    Runtime,
+    AsyncRuntime,
     /// A model or inference engine failed.
     Inference,
     /// OCR failed on every page.
@@ -200,7 +200,7 @@ impl From<ErrorKind> for ErrorCode {
             ErrorKind::Other => Self::Other,
             ErrorKind::RegistryBusy => Self::RegistryBusy,
             ErrorKind::Encrypted => Self::Encrypted,
-            ErrorKind::Runtime => Self::Runtime,
+            ErrorKind::AsyncRuntime => Self::AsyncRuntime,
             ErrorKind::Inference => Self::Inference,
             ErrorKind::AllPagesOcrFailed => Self::AllPagesOcrFailed,
             ErrorKind::Network => Self::Network,

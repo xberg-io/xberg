@@ -279,7 +279,7 @@ const WARM_FAILED: &str = "startup warm-up failed";
 /// Warm `families` with `warm` on the blocking pool, then open the gate.
 ///
 /// The returned future resolves when the warm-up ends. A family that fails or panics leaves the
-/// gate closed and makes it resolve to an [`XbergError::Runtime`] that carries the cause.
+/// gate closed and makes it resolve to an [`XbergError::AsyncRuntime`] that carries the cause.
 pub(crate) fn spawn_warming(
     families: Vec<WarmFamily>,
     config: Arc<ExtractionConfig>,
@@ -290,7 +290,7 @@ pub(crate) fn spawn_warming(
         let started = web_time::Instant::now();
         for family in &families {
             if let Err(error) = warm(*family, &config) {
-                return Err(XbergError::Runtime {
+                return Err(XbergError::AsyncRuntime {
                     message: format!("{WARM_FAILED} for {family:?}: {error}"),
                     source: Some(Box::new(error)),
                 });
@@ -306,7 +306,7 @@ pub(crate) fn spawn_warming(
     });
     async move {
         task.await.unwrap_or_else(|error| {
-            Err(XbergError::Runtime {
+            Err(XbergError::AsyncRuntime {
                 message: format!("{WARM_FAILED}: {error}"),
                 source: Some(Box::new(error)),
             })

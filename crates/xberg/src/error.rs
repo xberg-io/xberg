@@ -97,7 +97,7 @@ pub enum ErrorKind {
     /// The document is password protected.
     Encrypted,
     /// The async runtime or a worker task failed.
-    Runtime,
+    AsyncRuntime,
     /// A model or inference engine failed.
     Inference,
     /// OCR failed on every page of a document.
@@ -131,7 +131,7 @@ impl ErrorKind {
             Self::Other => 1017,
             Self::RegistryBusy => 1018,
             Self::Encrypted => 1019,
-            Self::Runtime => 1020,
+            Self::AsyncRuntime => 1020,
             Self::Inference => 1021,
             Self::AllPagesOcrFailed => 1022,
             Self::Network => 1023,
@@ -162,7 +162,7 @@ impl ErrorKind {
             Self::Other => "other",
             Self::RegistryBusy => "registry_busy",
             Self::Encrypted => "encrypted",
-            Self::Runtime => "runtime",
+            Self::AsyncRuntime => "async_runtime",
             Self::Inference => "inference",
             Self::AllPagesOcrFailed => "ocr_all_pages_failed",
             Self::Network => "network",
@@ -193,7 +193,7 @@ impl ErrorKind {
             1017 => Some(Self::Other),
             1018 => Some(Self::RegistryBusy),
             1019 => Some(Self::Encrypted),
-            1020 => Some(Self::Runtime),
+            1020 => Some(Self::AsyncRuntime),
             1021 => Some(Self::Inference),
             1022 => Some(Self::AllPagesOcrFailed),
             1023 => Some(Self::Network),
@@ -225,7 +225,7 @@ impl From<ErrorKind> for ExtractionErrorType {
             ErrorKind::Other => Self::Other,
             ErrorKind::RegistryBusy => Self::RegistryBusy,
             ErrorKind::Encrypted => Self::Encrypted,
-            ErrorKind::Runtime => Self::Runtime,
+            ErrorKind::AsyncRuntime => Self::AsyncRuntime,
             ErrorKind::Inference => Self::Inference,
             ErrorKind::AllPagesOcrFailed => Self::OcrAllPagesFailed,
             ErrorKind::Network => Self::Network,
@@ -303,7 +303,7 @@ impl ClassifiedFailure {
 /// - `UnsupportedFormat` - Unsupported MIME type or file format
 /// - `RegistryBusy` - A plugin registry is in use by an active extraction (retryable)
 /// - `Encrypted` - The document is encrypted
-/// - `Runtime` - The async runtime or a worker task failed
+/// - `AsyncRuntime` - The async runtime or a worker task failed
 /// - `Inference` - A model or inference engine failed
 /// - `Network` - Fetching a URL failed (see [`XbergError::failure_kind`])
 /// - `Other` - Catch-all for uncommon errors
@@ -361,7 +361,7 @@ impl ClassifiedFailure {
 ///         XbergError::Security { .. } => 17,
 ///         XbergError::Other(_) => 18,
 ///         XbergError::RegistryBusy { .. } => 19,
-///         XbergError::Runtime { .. } => 20,
+///         XbergError::AsyncRuntime { .. } => 20,
 ///         XbergError::Inference { .. } => 21,
 ///         XbergError::Encrypted { .. } => 22,
 ///         XbergError::Network { .. } => 23,
@@ -566,7 +566,7 @@ pub enum XbergError {
     /// The async runtime could not be built, or a worker task panicked or was aborted.
     #[error("Runtime error: {message}")]
     #[cfg_attr(alef, alef(error_code = 1020))]
-    Runtime {
+    AsyncRuntime {
         /// Human-readable description of the runtime failure.
         message: String,
         #[source]
@@ -664,7 +664,7 @@ impl XbergError {
     error_constructor!(reranking, Reranking);
     error_constructor!(security, Security);
     error_constructor!(transcription, Transcription);
-    error_constructor!(runtime, Runtime);
+    error_constructor!(async_runtime, AsyncRuntime);
 
     /// How the text of a [`Self::contained_panic`] error starts.
     pub(crate) const CONTAINED_PANIC_PREFIX: &str = "internal error in ";
@@ -972,7 +972,7 @@ impl XbergError {
             XbergError::Security { .. } => ErrorKind::Security,
             XbergError::Other(_) => ErrorKind::Other,
             XbergError::RegistryBusy { .. } => ErrorKind::RegistryBusy,
-            XbergError::Runtime { .. } => ErrorKind::Runtime,
+            XbergError::AsyncRuntime { .. } => ErrorKind::AsyncRuntime,
             XbergError::Inference { .. } => ErrorKind::Inference,
             XbergError::Encrypted { .. } => ErrorKind::Encrypted,
             XbergError::Network { .. } => ErrorKind::Network,
@@ -1380,7 +1380,7 @@ mod tests {
                 ErrorKind::Other => 17,
                 ErrorKind::RegistryBusy => 18,
                 ErrorKind::Encrypted => 19,
-                ErrorKind::Runtime => 20,
+                ErrorKind::AsyncRuntime => 20,
                 ErrorKind::Inference => 21,
                 ErrorKind::AllPagesOcrFailed => 22,
                 ErrorKind::Network => 23,
@@ -1407,7 +1407,7 @@ mod tests {
             (ErrorKind::Other, 1017, "other"),
             (ErrorKind::RegistryBusy, 1018, "registry_busy"),
             (ErrorKind::Encrypted, 1019, "encrypted"),
-            (ErrorKind::Runtime, 1020, "runtime"),
+            (ErrorKind::AsyncRuntime, 1020, "async_runtime"),
             (ErrorKind::Inference, 1021, "inference"),
             (ErrorKind::AllPagesOcrFailed, 1022, "ocr_all_pages_failed"),
             (ErrorKind::Network, 1023, "network"),
@@ -1462,7 +1462,7 @@ mod tests {
                 },
                 ErrorKind::RegistryBusy,
             ),
-            (XbergError::runtime("t"), ErrorKind::Runtime),
+            (XbergError::async_runtime("t"), ErrorKind::AsyncRuntime),
             (XbergError::inference("layout", "t"), ErrorKind::Inference),
             (XbergError::encrypted("docx", "t"), ErrorKind::Encrypted),
             (
@@ -1509,7 +1509,7 @@ mod tests {
         );
         assert!(!XbergError::validation("t").is_retryable());
         assert!(!XbergError::Io(std::io::Error::other("t")).is_retryable());
-        assert!(!XbergError::runtime("t").is_retryable());
+        assert!(!XbergError::async_runtime("t").is_retryable());
         assert!(!XbergError::inference("layout", "t").is_retryable());
         assert!(!XbergError::encrypted("docx", "t").is_retryable());
     }

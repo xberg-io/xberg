@@ -545,7 +545,7 @@ pub enum ExtractionErrorType {
     /// The document is encrypted.
     Encrypted,
     /// The extraction runtime failed.
-    Runtime,
+    AsyncRuntime,
     /// Model inference failed.
     Inference,
     /// OCR failed on every page.
@@ -585,7 +585,7 @@ impl ExtractionErrorType {
             Self::Other => "other",
             Self::RegistryBusy => "registry_busy",
             Self::Encrypted => "encrypted",
-            Self::Runtime => "runtime",
+            Self::AsyncRuntime => "async_runtime",
             Self::Inference => "inference",
             Self::OcrAllPagesFailed => "ocr_all_pages_failed",
             Self::Network => "network",
@@ -1076,7 +1076,7 @@ mod tests {
             (ExtractionErrorType::Other, "other"),
             (ExtractionErrorType::RegistryBusy, "registry_busy"),
             (ExtractionErrorType::Encrypted, "encrypted"),
-            (ExtractionErrorType::Runtime, "runtime"),
+            (ExtractionErrorType::AsyncRuntime, "async_runtime"),
             (ExtractionErrorType::Inference, "inference"),
             (ExtractionErrorType::OcrAllPagesFailed, "ocr_all_pages_failed"),
             (ExtractionErrorType::Network, "network"),

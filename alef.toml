@@ -3247,7 +3247,6 @@ fields_optional = [
   "results[0].metadata.output_format",
   "results[0].elements",
   "results[0].document",
-  "results[0].extracted_keywords",
   "results[0].quality_score",
   "results[0].summary",
   "metadata.format",
@@ -3274,11 +3273,9 @@ fields_optional = [
   "document",
   "extraction_method",
   "detected_languages",
-  "extracted_keywords",
   "quality_score",
   "annotations",
   "translation",
-  "page_classifications",
   "redaction_report",
 ]
 fields_array = [

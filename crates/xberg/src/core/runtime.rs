@@ -156,7 +156,9 @@ fn build_runtime(workers: usize, blocking: usize) -> crate::Result<tokio::runtim
         // tokio's ~2 MB default worker stack and aborts rather than panicking.
         .thread_stack_size(GLOBAL_RUNTIME_STACK_SIZE_BYTES)
         .build()
-        .map_err(|e| crate::XbergError::runtime_with_source(format!("Failed to create global Tokio runtime: {e}"), e))
+        .map_err(|e| {
+            crate::XbergError::async_runtime_with_source(format!("Failed to create global Tokio runtime: {e}"), e)
+        })
 }
 
 /// Returns a reference to the shared multi-thread Tokio runtime, building it on

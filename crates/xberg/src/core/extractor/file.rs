@@ -418,7 +418,7 @@ fn deserialize_extraction_cache_entry(
 ///   format that only handles some of its own sub-variants).
 /// - [`XbergError::Plugin`] — a third-party extractor's own reported failure. That
 ///   is a property of the plugin, not necessarily of the document.
-/// - [`XbergError::Inference`] and [`XbergError::Runtime`] — the extractor's own model or
+/// - [`XbergError::Inference`] and [`XbergError::AsyncRuntime`] — the extractor's own model or
 ///   worker task failed, which says nothing about the document.
 /// - An all-page OCR failure previously reported as a plugin failure.
 ///
@@ -436,7 +436,7 @@ fn is_extractor_fallback_eligible(error: &XbergError) -> bool {
         XbergError::UnsupportedFormat(_)
             | XbergError::Plugin { .. }
             | XbergError::Inference { .. }
-            | XbergError::Runtime { .. }
+            | XbergError::AsyncRuntime { .. }
     ) || error.is_all_page_ocr_failure()
 }
 

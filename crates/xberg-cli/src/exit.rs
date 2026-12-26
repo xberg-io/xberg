@@ -89,7 +89,7 @@ mod tests {
     fn should_exit_4_for_a_missing_dependency_behind_context_or_a_source() {
         let plain = anyhow::Error::new(missing());
         let with_context = Err::<(), _>(missing()).context("Failed to extract").unwrap_err();
-        let as_source = anyhow::Error::new(XbergError::Runtime {
+        let as_source = anyhow::Error::new(XbergError::AsyncRuntime {
             message: "startup warm-up failed".to_string(),
             source: Some(Box::new(missing())),
         });

@@ -70,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1391280545; // alef:dart-schema-salt original=1731237594
+  int get rustContentHash => 1602105222; // alef:dart-schema-salt original=1731237594
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -27303,7 +27303,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           message: dco_decode_String(raw[3]),
         );
       case 20:
-        return XbergError_Runtime(message: dco_decode_String(raw[1]));
+        return XbergError_AsyncRuntime(message: dco_decode_String(raw[1]));
       case 21:
         return XbergError_Inference(
           component: dco_decode_String(raw[1]),
@@ -39930,7 +39930,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         );
       case 20:
         var var_message = sse_decode_String(deserializer);
-        return XbergError_Runtime(message: var_message);
+        return XbergError_AsyncRuntime(message: var_message);
       case 21:
         var var_component = sse_decode_String(deserializer);
         var var_message = sse_decode_String(deserializer);
@@ -51369,7 +51369,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(format, serializer);
         sse_encode_bool(passwordSupported, serializer);
         sse_encode_String(message, serializer);
-      case XbergError_Runtime(message: final message):
+      case XbergError_AsyncRuntime(message: final message):
         sse_encode_i_32(20, serializer);
         sse_encode_String(message, serializer);
       case XbergError_Inference(

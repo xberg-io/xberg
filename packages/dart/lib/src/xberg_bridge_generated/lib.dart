@@ -9275,7 +9275,7 @@ enum ExtractionErrorType {
   encrypted,
 
   /// The extraction runtime failed.
-  runtime,
+  asyncRuntime,
 
   /// Model inference failed.
   inference,
@@ -22182,8 +22182,8 @@ sealed class XbergError with _$XbergError {
   }) = XbergError_Encrypted;
 
   /// The async runtime could not be built, or a worker task panicked or was aborted.
-  const factory XbergError.runtime({required String message}) =
-      XbergError_Runtime;
+  const factory XbergError.asyncRuntime({required String message}) =
+      XbergError_AsyncRuntime;
 
   /// A built-in model or inference engine failed to load or to run.
   const factory XbergError.inference({

@@ -13823,7 +13823,7 @@ extension XbergErrorPatterns on XbergError {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( XbergError_Io value)?  io,TResult Function( XbergError_Parsing value)?  parsing,TResult Function( XbergError_Ocr value)?  ocr,TResult Function( XbergError_Validation value)?  validation,TResult Function( XbergError_Cache value)?  cache,TResult Function( XbergError_ImageProcessing value)?  imageProcessing,TResult Function( XbergError_Serialization value)?  serialization,TResult Function( XbergError_MissingDependency value)?  missingDependency,TResult Function( XbergError_Plugin value)?  plugin,TResult Function( XbergError_LockPoisoned value)?  lockPoisoned,TResult Function( XbergError_UnsupportedFormat value)?  unsupportedFormat,TResult Function( XbergError_Embedding value)?  embedding,TResult Function( XbergError_Reranking value)?  reranking,TResult Function( XbergError_Transcription value)?  transcription,TResult Function( XbergError_Timeout value)?  timeout,TResult Function( XbergError_Cancelled value)?  cancelled,TResult Function( XbergError_Security value)?  security,TResult Function( XbergError_Other value)?  other,TResult Function( XbergError_RegistryBusy value)?  registryBusy,TResult Function( XbergError_Encrypted value)?  encrypted,TResult Function( XbergError_Runtime value)?  runtime,TResult Function( XbergError_Inference value)?  inference,TResult Function( XbergError_Network value)?  network,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( XbergError_Io value)?  io,TResult Function( XbergError_Parsing value)?  parsing,TResult Function( XbergError_Ocr value)?  ocr,TResult Function( XbergError_Validation value)?  validation,TResult Function( XbergError_Cache value)?  cache,TResult Function( XbergError_ImageProcessing value)?  imageProcessing,TResult Function( XbergError_Serialization value)?  serialization,TResult Function( XbergError_MissingDependency value)?  missingDependency,TResult Function( XbergError_Plugin value)?  plugin,TResult Function( XbergError_LockPoisoned value)?  lockPoisoned,TResult Function( XbergError_UnsupportedFormat value)?  unsupportedFormat,TResult Function( XbergError_Embedding value)?  embedding,TResult Function( XbergError_Reranking value)?  reranking,TResult Function( XbergError_Transcription value)?  transcription,TResult Function( XbergError_Timeout value)?  timeout,TResult Function( XbergError_Cancelled value)?  cancelled,TResult Function( XbergError_Security value)?  security,TResult Function( XbergError_Other value)?  other,TResult Function( XbergError_RegistryBusy value)?  registryBusy,TResult Function( XbergError_Encrypted value)?  encrypted,TResult Function( XbergError_AsyncRuntime value)?  asyncRuntime,TResult Function( XbergError_Inference value)?  inference,TResult Function( XbergError_Network value)?  network,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case XbergError_Io() when io != null:
@@ -13846,8 +13846,8 @@ return cancelled(_that);case XbergError_Security() when security != null:
 return security(_that);case XbergError_Other() when other != null:
 return other(_that);case XbergError_RegistryBusy() when registryBusy != null:
 return registryBusy(_that);case XbergError_Encrypted() when encrypted != null:
-return encrypted(_that);case XbergError_Runtime() when runtime != null:
-return runtime(_that);case XbergError_Inference() when inference != null:
+return encrypted(_that);case XbergError_AsyncRuntime() when asyncRuntime != null:
+return asyncRuntime(_that);case XbergError_Inference() when inference != null:
 return inference(_that);case XbergError_Network() when network != null:
 return network(_that);case _:
   return orElse();
@@ -13867,7 +13867,7 @@ return network(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( XbergError_Io value)  io,required TResult Function( XbergError_Parsing value)  parsing,required TResult Function( XbergError_Ocr value)  ocr,required TResult Function( XbergError_Validation value)  validation,required TResult Function( XbergError_Cache value)  cache,required TResult Function( XbergError_ImageProcessing value)  imageProcessing,required TResult Function( XbergError_Serialization value)  serialization,required TResult Function( XbergError_MissingDependency value)  missingDependency,required TResult Function( XbergError_Plugin value)  plugin,required TResult Function( XbergError_LockPoisoned value)  lockPoisoned,required TResult Function( XbergError_UnsupportedFormat value)  unsupportedFormat,required TResult Function( XbergError_Embedding value)  embedding,required TResult Function( XbergError_Reranking value)  reranking,required TResult Function( XbergError_Transcription value)  transcription,required TResult Function( XbergError_Timeout value)  timeout,required TResult Function( XbergError_Cancelled value)  cancelled,required TResult Function( XbergError_Security value)  security,required TResult Function( XbergError_Other value)  other,required TResult Function( XbergError_RegistryBusy value)  registryBusy,required TResult Function( XbergError_Encrypted value)  encrypted,required TResult Function( XbergError_Runtime value)  runtime,required TResult Function( XbergError_Inference value)  inference,required TResult Function( XbergError_Network value)  network,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( XbergError_Io value)  io,required TResult Function( XbergError_Parsing value)  parsing,required TResult Function( XbergError_Ocr value)  ocr,required TResult Function( XbergError_Validation value)  validation,required TResult Function( XbergError_Cache value)  cache,required TResult Function( XbergError_ImageProcessing value)  imageProcessing,required TResult Function( XbergError_Serialization value)  serialization,required TResult Function( XbergError_MissingDependency value)  missingDependency,required TResult Function( XbergError_Plugin value)  plugin,required TResult Function( XbergError_LockPoisoned value)  lockPoisoned,required TResult Function( XbergError_UnsupportedFormat value)  unsupportedFormat,required TResult Function( XbergError_Embedding value)  embedding,required TResult Function( XbergError_Reranking value)  reranking,required TResult Function( XbergError_Transcription value)  transcription,required TResult Function( XbergError_Timeout value)  timeout,required TResult Function( XbergError_Cancelled value)  cancelled,required TResult Function( XbergError_Security value)  security,required TResult Function( XbergError_Other value)  other,required TResult Function( XbergError_RegistryBusy value)  registryBusy,required TResult Function( XbergError_Encrypted value)  encrypted,required TResult Function( XbergError_AsyncRuntime value)  asyncRuntime,required TResult Function( XbergError_Inference value)  inference,required TResult Function( XbergError_Network value)  network,}){
 final _that = this;
 switch (_that) {
 case XbergError_Io():
@@ -13890,8 +13890,8 @@ return cancelled(_that);case XbergError_Security():
 return security(_that);case XbergError_Other():
 return other(_that);case XbergError_RegistryBusy():
 return registryBusy(_that);case XbergError_Encrypted():
-return encrypted(_that);case XbergError_Runtime():
-return runtime(_that);case XbergError_Inference():
+return encrypted(_that);case XbergError_AsyncRuntime():
+return asyncRuntime(_that);case XbergError_Inference():
 return inference(_that);case XbergError_Network():
 return network(_that);}
 }
@@ -13907,7 +13907,7 @@ return network(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( XbergError_Io value)?  io,TResult? Function( XbergError_Parsing value)?  parsing,TResult? Function( XbergError_Ocr value)?  ocr,TResult? Function( XbergError_Validation value)?  validation,TResult? Function( XbergError_Cache value)?  cache,TResult? Function( XbergError_ImageProcessing value)?  imageProcessing,TResult? Function( XbergError_Serialization value)?  serialization,TResult? Function( XbergError_MissingDependency value)?  missingDependency,TResult? Function( XbergError_Plugin value)?  plugin,TResult? Function( XbergError_LockPoisoned value)?  lockPoisoned,TResult? Function( XbergError_UnsupportedFormat value)?  unsupportedFormat,TResult? Function( XbergError_Embedding value)?  embedding,TResult? Function( XbergError_Reranking value)?  reranking,TResult? Function( XbergError_Transcription value)?  transcription,TResult? Function( XbergError_Timeout value)?  timeout,TResult? Function( XbergError_Cancelled value)?  cancelled,TResult? Function( XbergError_Security value)?  security,TResult? Function( XbergError_Other value)?  other,TResult? Function( XbergError_RegistryBusy value)?  registryBusy,TResult? Function( XbergError_Encrypted value)?  encrypted,TResult? Function( XbergError_Runtime value)?  runtime,TResult? Function( XbergError_Inference value)?  inference,TResult? Function( XbergError_Network value)?  network,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( XbergError_Io value)?  io,TResult? Function( XbergError_Parsing value)?  parsing,TResult? Function( XbergError_Ocr value)?  ocr,TResult? Function( XbergError_Validation value)?  validation,TResult? Function( XbergError_Cache value)?  cache,TResult? Function( XbergError_ImageProcessing value)?  imageProcessing,TResult? Function( XbergError_Serialization value)?  serialization,TResult? Function( XbergError_MissingDependency value)?  missingDependency,TResult? Function( XbergError_Plugin value)?  plugin,TResult? Function( XbergError_LockPoisoned value)?  lockPoisoned,TResult? Function( XbergError_UnsupportedFormat value)?  unsupportedFormat,TResult? Function( XbergError_Embedding value)?  embedding,TResult? Function( XbergError_Reranking value)?  reranking,TResult? Function( XbergError_Transcription value)?  transcription,TResult? Function( XbergError_Timeout value)?  timeout,TResult? Function( XbergError_Cancelled value)?  cancelled,TResult? Function( XbergError_Security value)?  security,TResult? Function( XbergError_Other value)?  other,TResult? Function( XbergError_RegistryBusy value)?  registryBusy,TResult? Function( XbergError_Encrypted value)?  encrypted,TResult? Function( XbergError_AsyncRuntime value)?  asyncRuntime,TResult? Function( XbergError_Inference value)?  inference,TResult? Function( XbergError_Network value)?  network,}){
 final _that = this;
 switch (_that) {
 case XbergError_Io() when io != null:
@@ -13930,8 +13930,8 @@ return cancelled(_that);case XbergError_Security() when security != null:
 return security(_that);case XbergError_Other() when other != null:
 return other(_that);case XbergError_RegistryBusy() when registryBusy != null:
 return registryBusy(_that);case XbergError_Encrypted() when encrypted != null:
-return encrypted(_that);case XbergError_Runtime() when runtime != null:
-return runtime(_that);case XbergError_Inference() when inference != null:
+return encrypted(_that);case XbergError_AsyncRuntime() when asyncRuntime != null:
+return asyncRuntime(_that);case XbergError_Inference() when inference != null:
 return inference(_that);case XbergError_Network() when network != null:
 return network(_that);case _:
   return null;
@@ -13950,7 +13950,7 @@ return network(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String field0)?  io,TResult Function( String message)?  parsing,TResult Function( String message)?  ocr,TResult Function( String message)?  validation,TResult Function( String message)?  cache,TResult Function( String message)?  imageProcessing,TResult Function( String message)?  serialization,TResult Function( String field0)?  missingDependency,TResult Function( String message,  String pluginName)?  plugin,TResult Function( String field0)?  lockPoisoned,TResult Function( String field0)?  unsupportedFormat,TResult Function( String message)?  embedding,TResult Function( String message)?  reranking,TResult Function( String message)?  transcription,TResult Function( BigInt elapsedMs,  BigInt limitMs)?  timeout,TResult Function()?  cancelled,TResult Function( String message)?  security,TResult Function( String field0)?  other,TResult Function( String registry)?  registryBusy,TResult Function( String format,  bool passwordSupported,  String message)?  encrypted,TResult Function( String message)?  runtime,TResult Function( String component,  String message)?  inference,TResult Function( String message,  PlatformInt64? status)?  network,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String field0)?  io,TResult Function( String message)?  parsing,TResult Function( String message)?  ocr,TResult Function( String message)?  validation,TResult Function( String message)?  cache,TResult Function( String message)?  imageProcessing,TResult Function( String message)?  serialization,TResult Function( String field0)?  missingDependency,TResult Function( String message,  String pluginName)?  plugin,TResult Function( String field0)?  lockPoisoned,TResult Function( String field0)?  unsupportedFormat,TResult Function( String message)?  embedding,TResult Function( String message)?  reranking,TResult Function( String message)?  transcription,TResult Function( BigInt elapsedMs,  BigInt limitMs)?  timeout,TResult Function()?  cancelled,TResult Function( String message)?  security,TResult Function( String field0)?  other,TResult Function( String registry)?  registryBusy,TResult Function( String format,  bool passwordSupported,  String message)?  encrypted,TResult Function( String message)?  asyncRuntime,TResult Function( String component,  String message)?  inference,TResult Function( String message,  PlatformInt64? status)?  network,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case XbergError_Io() when io != null:
 return io(_that.field0);case XbergError_Parsing() when parsing != null:
@@ -13972,8 +13972,8 @@ return cancelled();case XbergError_Security() when security != null:
 return security(_that.message);case XbergError_Other() when other != null:
 return other(_that.field0);case XbergError_RegistryBusy() when registryBusy != null:
 return registryBusy(_that.registry);case XbergError_Encrypted() when encrypted != null:
-return encrypted(_that.format,_that.passwordSupported,_that.message);case XbergError_Runtime() when runtime != null:
-return runtime(_that.message);case XbergError_Inference() when inference != null:
+return encrypted(_that.format,_that.passwordSupported,_that.message);case XbergError_AsyncRuntime() when asyncRuntime != null:
+return asyncRuntime(_that.message);case XbergError_Inference() when inference != null:
 return inference(_that.component,_that.message);case XbergError_Network() when network != null:
 return network(_that.message,_that.status);case _:
   return orElse();
@@ -13993,7 +13993,7 @@ return network(_that.message,_that.status);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String field0)  io,required TResult Function( String message)  parsing,required TResult Function( String message)  ocr,required TResult Function( String message)  validation,required TResult Function( String message)  cache,required TResult Function( String message)  imageProcessing,required TResult Function( String message)  serialization,required TResult Function( String field0)  missingDependency,required TResult Function( String message,  String pluginName)  plugin,required TResult Function( String field0)  lockPoisoned,required TResult Function( String field0)  unsupportedFormat,required TResult Function( String message)  embedding,required TResult Function( String message)  reranking,required TResult Function( String message)  transcription,required TResult Function( BigInt elapsedMs,  BigInt limitMs)  timeout,required TResult Function()  cancelled,required TResult Function( String message)  security,required TResult Function( String field0)  other,required TResult Function( String registry)  registryBusy,required TResult Function( String format,  bool passwordSupported,  String message)  encrypted,required TResult Function( String message)  runtime,required TResult Function( String component,  String message)  inference,required TResult Function( String message,  PlatformInt64? status)  network,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String field0)  io,required TResult Function( String message)  parsing,required TResult Function( String message)  ocr,required TResult Function( String message)  validation,required TResult Function( String message)  cache,required TResult Function( String message)  imageProcessing,required TResult Function( String message)  serialization,required TResult Function( String field0)  missingDependency,required TResult Function( String message,  String pluginName)  plugin,required TResult Function( String field0)  lockPoisoned,required TResult Function( String field0)  unsupportedFormat,required TResult Function( String message)  embedding,required TResult Function( String message)  reranking,required TResult Function( String message)  transcription,required TResult Function( BigInt elapsedMs,  BigInt limitMs)  timeout,required TResult Function()  cancelled,required TResult Function( String message)  security,required TResult Function( String field0)  other,required TResult Function( String registry)  registryBusy,required TResult Function( String format,  bool passwordSupported,  String message)  encrypted,required TResult Function( String message)  asyncRuntime,required TResult Function( String component,  String message)  inference,required TResult Function( String message,  PlatformInt64? status)  network,}) {final _that = this;
 switch (_that) {
 case XbergError_Io():
 return io(_that.field0);case XbergError_Parsing():
@@ -14015,8 +14015,8 @@ return cancelled();case XbergError_Security():
 return security(_that.message);case XbergError_Other():
 return other(_that.field0);case XbergError_RegistryBusy():
 return registryBusy(_that.registry);case XbergError_Encrypted():
-return encrypted(_that.format,_that.passwordSupported,_that.message);case XbergError_Runtime():
-return runtime(_that.message);case XbergError_Inference():
+return encrypted(_that.format,_that.passwordSupported,_that.message);case XbergError_AsyncRuntime():
+return asyncRuntime(_that.message);case XbergError_Inference():
 return inference(_that.component,_that.message);case XbergError_Network():
 return network(_that.message,_that.status);}
 }
@@ -14032,7 +14032,7 @@ return network(_that.message,_that.status);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String field0)?  io,TResult? Function( String message)?  parsing,TResult? Function( String message)?  ocr,TResult? Function( String message)?  validation,TResult? Function( String message)?  cache,TResult? Function( String message)?  imageProcessing,TResult? Function( String message)?  serialization,TResult? Function( String field0)?  missingDependency,TResult? Function( String message,  String pluginName)?  plugin,TResult? Function( String field0)?  lockPoisoned,TResult? Function( String field0)?  unsupportedFormat,TResult? Function( String message)?  embedding,TResult? Function( String message)?  reranking,TResult? Function( String message)?  transcription,TResult? Function( BigInt elapsedMs,  BigInt limitMs)?  timeout,TResult? Function()?  cancelled,TResult? Function( String message)?  security,TResult? Function( String field0)?  other,TResult? Function( String registry)?  registryBusy,TResult? Function( String format,  bool passwordSupported,  String message)?  encrypted,TResult? Function( String message)?  runtime,TResult? Function( String component,  String message)?  inference,TResult? Function( String message,  PlatformInt64? status)?  network,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String field0)?  io,TResult? Function( String message)?  parsing,TResult? Function( String message)?  ocr,TResult? Function( String message)?  validation,TResult? Function( String message)?  cache,TResult? Function( String message)?  imageProcessing,TResult? Function( String message)?  serialization,TResult? Function( String field0)?  missingDependency,TResult? Function( String message,  String pluginName)?  plugin,TResult? Function( String field0)?  lockPoisoned,TResult? Function( String field0)?  unsupportedFormat,TResult? Function( String message)?  embedding,TResult? Function( String message)?  reranking,TResult? Function( String message)?  transcription,TResult? Function( BigInt elapsedMs,  BigInt limitMs)?  timeout,TResult? Function()?  cancelled,TResult? Function( String message)?  security,TResult? Function( String field0)?  other,TResult? Function( String registry)?  registryBusy,TResult? Function( String format,  bool passwordSupported,  String message)?  encrypted,TResult? Function( String message)?  asyncRuntime,TResult? Function( String component,  String message)?  inference,TResult? Function( String message,  PlatformInt64? status)?  network,}) {final _that = this;
 switch (_that) {
 case XbergError_Io() when io != null:
 return io(_that.field0);case XbergError_Parsing() when parsing != null:
@@ -14054,8 +14054,8 @@ return cancelled();case XbergError_Security() when security != null:
 return security(_that.message);case XbergError_Other() when other != null:
 return other(_that.field0);case XbergError_RegistryBusy() when registryBusy != null:
 return registryBusy(_that.registry);case XbergError_Encrypted() when encrypted != null:
-return encrypted(_that.format,_that.passwordSupported,_that.message);case XbergError_Runtime() when runtime != null:
-return runtime(_that.message);case XbergError_Inference() when inference != null:
+return encrypted(_that.format,_that.passwordSupported,_that.message);case XbergError_AsyncRuntime() when asyncRuntime != null:
+return asyncRuntime(_that.message);case XbergError_Inference() when inference != null:
 return inference(_that.component,_that.message);case XbergError_Network() when network != null:
 return network(_that.message,_that.status);case _:
   return null;
@@ -15400,8 +15400,8 @@ as String,
 /// @nodoc
 
 
-class XbergError_Runtime extends XbergError {
-  const XbergError_Runtime({required this.message}): super._();
+class XbergError_AsyncRuntime extends XbergError {
+  const XbergError_AsyncRuntime({required this.message}): super._();
 
 
  final  String message;
@@ -15410,13 +15410,13 @@ class XbergError_Runtime extends XbergError {
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
-$XbergError_RuntimeCopyWith<XbergError_Runtime> get copyWith => _$XbergError_RuntimeCopyWithImpl<XbergError_Runtime>(this, _$identity);
+$XbergError_AsyncRuntimeCopyWith<XbergError_AsyncRuntime> get copyWith => _$XbergError_AsyncRuntimeCopyWithImpl<XbergError_AsyncRuntime>(this, _$identity);
 
 
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is XbergError_Runtime&&(identical(other.message, message) || other.message == message));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is XbergError_AsyncRuntime&&(identical(other.message, message) || other.message == message));
 }
 
 
@@ -15434,8 +15434,8 @@ String toString() {
 }
 
 /// @nodoc
-abstract mixin class $XbergError_RuntimeCopyWith<$Res> implements $XbergErrorCopyWith<$Res> {
-  factory $XbergError_RuntimeCopyWith(XbergError_Runtime value, $Res Function(XbergError_Runtime) _then) = _$XbergError_RuntimeCopyWithImpl;
+abstract mixin class $XbergError_AsyncRuntimeCopyWith<$Res> implements $XbergErrorCopyWith<$Res> {
+  factory $XbergError_AsyncRuntimeCopyWith(XbergError_AsyncRuntime value, $Res Function(XbergError_AsyncRuntime) _then) = _$XbergError_AsyncRuntimeCopyWithImpl;
 @useResult
 $Res call({
  String message
@@ -15446,17 +15446,17 @@ $Res call({
 
 }
 /// @nodoc
-class _$XbergError_RuntimeCopyWithImpl<$Res>
-    implements $XbergError_RuntimeCopyWith<$Res> {
-  _$XbergError_RuntimeCopyWithImpl(this._self, this._then);
+class _$XbergError_AsyncRuntimeCopyWithImpl<$Res>
+    implements $XbergError_AsyncRuntimeCopyWith<$Res> {
+  _$XbergError_AsyncRuntimeCopyWithImpl(this._self, this._then);
 
-  final XbergError_Runtime _self;
-  final $Res Function(XbergError_Runtime) _then;
+  final XbergError_AsyncRuntime _self;
+  final $Res Function(XbergError_AsyncRuntime) _then;
 
 /// Create a copy of XbergError
 /// with the given fields replaced by the non-null parameter values.
 @pragma('vm:prefer-inline') $Res call({Object? message = null,}) {
-  return _then(XbergError_Runtime(
+  return _then(XbergError_AsyncRuntime(
 message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
 as String,
   ));

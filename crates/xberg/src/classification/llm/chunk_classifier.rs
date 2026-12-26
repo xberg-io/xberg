@@ -347,7 +347,7 @@ async fn classify_texts(
         let semaphore = Arc::clone(&semaphore);
         join_set.spawn(crate::llm::transport::inherit(async move {
             let _permit = semaphore.acquire_owned().await.map_err(|error| {
-                crate::XbergError::runtime_with_source(
+                crate::XbergError::async_runtime_with_source(
                     "chunk-classification concurrency semaphore closed unexpectedly",
                     error,
                 )
