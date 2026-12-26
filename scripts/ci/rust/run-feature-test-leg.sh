@@ -63,8 +63,8 @@ no-tokio)
     repeated_styled_terms_are_redacted_through_public_extraction_without_tokio
     the_pipeline_keeps_page_ranges_on_their_page_text_after_nfc
     canonical_normalization_without_a_runtime_feature_preserves_rendered_heading_and_script
-    test_extract_bytes_timeout_without_tokio_returns_validation_error
-    test_extract_file_timeout_without_tokio_returns_validation_error
+    test_extract_bytes_timeout_without_tokio_is_ignored
+    test_extract_file_timeout_without_tokio_reports_the_path
   )
   xberg_test --no-default-features --features pdf,redaction,quality --lib -- core::pipeline::
   xberg_test --no-default-features --features pdf,redaction,quality --test extraction_timeout_tests

@@ -8,7 +8,7 @@
 # 1.0.0 maps bytes::Bytes across bindings (alef#1178) and emits Python to_json for eligible classes.
 # 1.0.1 emits Python to_json for ExtractedDocument/ExtractionResult with serde-skipped,
 # binding-excluded private fields (alef#1219, xberg#4358). ~keep
-alef_version = "1.1.0"
+alef_version = "1.2.0"
 # Alef 0.115.5 emits a redundant PathBuf conversion closure in the Dart bridge. ~keep
 # Alef 1.0.0 emits `b"...\0".as_ptr() as *const c_char` in napi carried-state
 # descriptors and `Clone::clone` for a copied bool in the Dart bridge, which current
@@ -883,7 +883,10 @@ traineddata = "traineddata"
   "nesting-too-deep",
   "too-many-parameters",
 ]
-"crates/xberg-native-pdf/src/structure/spatial_table_detector/horizontal_rules.rs" = ["cyclomatic-complexity", "function-too-long"]
+"crates/xberg-native-pdf/src/structure/spatial_table_detector/horizontal_rules.rs" = [
+  "cyclomatic-complexity",
+  "function-too-long",
+]
 "crates/xberg-native-pdf/src/structure/table_extractor.rs" = ["file-too-long", "function-too-long", "nesting-too-deep"]
 "crates/xberg-native-pdf/src/structure/traversal.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg-native-pdf/src/xref.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
@@ -1503,7 +1506,6 @@ features = [
   "pdf-pdfium",
   "ocr",
   "paddle-ocr",
-  "paddle-ocr-types",
   "layout-detection",
   "layout-types",
   "embeddings",
@@ -1562,7 +1564,6 @@ wrapper_default_features = [
   "mcp",
   "mcp-http",
   "ner-onnx",
-  "paddle-ocr-types",
   "redaction-rehydrate",
   "sparse-embeddings",
   "tokio-runtime",
@@ -2023,7 +2024,6 @@ features = [
   "ocr",
   "sceptre-ocr",
   "paddle-ocr",
-  "paddle-ocr-types",
   "layout-detection",
   "layout-types",
   "embeddings",
@@ -2184,7 +2184,6 @@ features = [
   "ocr",
   "sceptre-ocr",
   "paddle-ocr",
-  "paddle-ocr-types",
   "layout-detection",
   "layout-types",
   "embeddings",
@@ -2307,7 +2306,6 @@ features = [
   "ocr",
   "sceptre-ocr",
   "paddle-ocr",
-  "paddle-ocr-types",
   "layout-detection",
   "layout-types",
   "embeddings",
@@ -2401,7 +2399,6 @@ features = [
   "mcp",
   "ocr",
   "paddle-ocr",
-  "paddle-ocr-types",
   "layout-detection",
   "layout-types",
   "embeddings",
@@ -2487,7 +2484,6 @@ features = [
   "mcp",
   "ocr",
   "paddle-ocr",
-  "paddle-ocr-types",
   "layout-detection",
   "formula-recognition",
   "layout-types",
@@ -2558,7 +2554,6 @@ features = [
   "late-interaction-presets",
   "layout-types",
   "auto-rotate-types",
-  "paddle-ocr-types",
   "ner",
   "presets",
   "redaction",
@@ -2673,7 +2668,6 @@ features = [
   "mcp",
   "ocr",
   "paddle-ocr",
-  "paddle-ocr-types",
   "layout-types",
   "embeddings",
   "embedding-presets",
@@ -2783,7 +2777,6 @@ features = [
   "ocr",
   "sceptre-ocr",
   "paddle-ocr",
-  "paddle-ocr-types",
   "layout-detection",
   "layout-types",
   "embeddings",
@@ -2858,7 +2851,6 @@ features = [
   "ocr",
   "sceptre-ocr",
   "paddle-ocr",
-  "paddle-ocr-types",
   "layout-detection",
   "layout-types",
   "embeddings",

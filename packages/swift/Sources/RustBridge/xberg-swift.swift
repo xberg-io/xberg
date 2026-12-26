@@ -1799,6 +1799,9 @@ public func glmOcrLayoutModeFromJson<GenericIntoRustString: IntoRustString>(_ js
 public func glmOcrTaskKindFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> GlmOcrTaskKind {
     try { let val = __swift_bridge__$glm_ocr_task_kind_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return GlmOcrTaskKind(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func hiddenContentFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> HiddenContent {
+    try { let val = __swift_bridge__$hidden_content_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return HiddenContent(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func hostMatcherFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> HostMatcher {
     try { let val = __swift_bridge__$host_matcher_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return HostMatcher(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -1891,6 +1894,9 @@ public func pdfBackendFromJson<GenericIntoRustString: IntoRustString>(_ json: Ge
 }
 public func piiCategoryFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PiiCategory {
     try { let val = __swift_bridge__$pii_category_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PiiCategory(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
+public func preprocessingPresetFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> PreprocessingPreset {
+    try { let val = __swift_bridge__$preprocessing_preset_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return PreprocessingPreset(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
 public func probeStatusFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> ProbeStatus {
     try { let val = __swift_bridge__$probe_status_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return ProbeStatus(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
@@ -10873,16 +10879,16 @@ extension ExtractedDocumentRef {
         DocumentCounts(ptr: __swift_bridge__$ExtractedDocument$counts(ptr))
     }
 
-    public func detectedLanguages() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$detected_languages(ptr))
+    public func __alef_owned_vec_detected_languages() -> RustVec<RustString> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$detected_languages(ptr))
     }
 
     public func __alef_owned_vec_detected_language_confidences() -> RustVec<LanguageConfidence> {
         RustVec(ptr: __swift_bridge__$ExtractedDocument$detected_language_confidences(ptr))
     }
 
-    public func chunks() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$chunks(ptr))
+    public func __alef_owned_vec_chunks() -> RustVec<Chunk> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$chunks(ptr))
     }
 
     public func images() -> RustString {
@@ -10901,8 +10907,8 @@ extension ExtractedDocumentRef {
         RustVec(ptr: __swift_bridge__$ExtractedDocument$ocr_page_coordinate_frames(ptr))
     }
 
-    public func elements() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$elements(ptr))
+    public func __alef_owned_vec_elements() -> RustVec<Element> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$elements(ptr))
     }
 
     public func ocrElements() -> RustString {
@@ -10925,20 +10931,20 @@ extension ExtractedDocumentRef {
         RustVec(ptr: __swift_bridge__$ExtractedDocument$processing_warnings(ptr))
     }
 
-    public func annotations() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$annotations(ptr))
+    public func __alef_owned_vec_annotations() -> RustVec<PdfAnnotation> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$annotations(ptr))
     }
 
-    public func children() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$children(ptr))
+    public func __alef_owned_vec_children() -> RustVec<ArchiveEntry> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$children(ptr))
     }
 
-    public func uris() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$uris(ptr))
+    public func __alef_owned_vec_uris() -> RustVec<ExtractedUri> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$uris(ptr))
     }
 
-    public func revisions() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$revisions(ptr))
+    public func __alef_owned_vec_revisions() -> RustVec<DocumentRevision> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$revisions(ptr))
     }
 
     public func structuredOutput() -> Optional<RustString> {
@@ -10949,12 +10955,12 @@ extension ExtractedDocumentRef {
         { let val = __swift_bridge__$ExtractedDocument$code_intelligence(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 
-    public func llmUsage() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$llm_usage(ptr))
+    public func __alef_owned_vec_llm_usage() -> RustVec<LlmUsage> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$llm_usage(ptr))
     }
 
-    public func entities() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$entities(ptr))
+    public func __alef_owned_vec_entities() -> RustVec<Entity> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$entities(ptr))
     }
 
     public func summary() -> Optional<DocumentSummary> {
@@ -10985,8 +10991,8 @@ extension ExtractedDocumentRef {
         RustVec(ptr: __swift_bridge__$ExtractedDocument$form_fields(ptr))
     }
 
-    public func ocrPageFailures() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$ocr_page_failures(ptr))
+    public func __alef_owned_vec_ocr_page_failures() -> RustVec<OcrPageFailure> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$ocr_page_failures(ptr))
     }
 
     public func outputFormatDowngraded() -> Bool {

@@ -43,7 +43,6 @@
 #define XBERG_FEATURE_OCR 1
 #define XBERG_FEATURE_OFFICE 1
 #define XBERG_FEATURE_PADDLE_OCR 1
-#define XBERG_FEATURE_PADDLE_OCR_TYPES 1
 #define XBERG_FEATURE_PDF 1
 #define XBERG_FEATURE_PRESETS 1
 #define XBERG_FEATURE_QR_CODES 1
@@ -698,7 +697,7 @@ typedef struct XBERGDocumentRelationship XBERGDocumentRelationship;
  *
  * Populated by per-format extractors that understand change-tracking metadata
  * (DOCX `w:ins`/`w:del`/`w:rPrChange`, ODT `text:change-*`, â¦). Every
- * extractor defaults to `ExtractedDocument.revisions = None` until a
+ * extractor leaves `ExtractedDocument.revisions` empty until a
  * format-specific implementation is added.
  */
 typedef struct XBERGDocumentRevision XBERGDocumentRevision;
@@ -3253,7 +3252,7 @@ typedef struct XBERGWhitespaceMode XBERGWhitespaceMode;
  * - `UnsupportedFormat` - Unsupported MIME type or file format
  * - `RegistryBusy` - A plugin registry is in use by an active extraction (retryable)
  * - `Encrypted` - The document is encrypted
- * - `Runtime` - The async runtime or a worker task failed
+ * - `AsyncRuntime` - The async runtime or a worker task failed
  * - `Inference` - A model or inference engine failed
  * - `Network` - Fetching a URL failed (see `XbergError.failure_kind`)
  * - `Other` - Catch-all for uncommon errors
@@ -3311,7 +3310,7 @@ typedef struct XBERGWhitespaceMode XBERGWhitespaceMode;
  *         XbergError::Security { .. } => 17,
  *         XbergError::Other(_) => 18,
  *         XbergError::RegistryBusy { .. } => 19,
- *         XbergError::Runtime { .. } => 20,
+ *         XbergError::AsyncRuntime { .. } => 20,
  *         XbergError::Inference { .. } => 21,
  *         XbergError::Encrypted { .. } => 22,
  *         XbergError::Network { .. } => 23,
@@ -3374,7 +3373,7 @@ enum XbergErrorCode
     XbergErrorOther = 1017,
     XbergErrorRegistryBusy = 1018,
     XbergErrorEncrypted = 1019,
-    XbergErrorRuntime = 1020,
+    XbergErrorAsyncRuntime = 1020,
     XbergErrorInference = 1021,
     XbergErrorNetwork = 1023,
 };
@@ -31813,6 +31812,24 @@ void xberg_heading_style_free(XbergHandle handle);
 void xberg_hidden_content_free(XbergHandle handle);
 
 /**
+ * Serialize a `HiddenContent` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_hidden_content_to_json(XbergHandle handle);
+
+/**
+ * Render a `HiddenContent` as its string representation
+ * (the unit-variant name as serialized by serde — e.g. `"completed"`,
+ * without surrounding JSON quotes).
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_hidden_content_to_string(XbergHandle handle);
+
+/**
  * Free a `HighlightStyle` handle.
  * # Safety
  * Handle must have been returned by this library, or be zero.
@@ -32472,6 +32489,24 @@ char *xberg_pii_category_to_string(XbergHandle handle);
  * Handle must have been returned by this library, or be zero.
  */
 void xberg_preprocessing_preset_free(XbergHandle handle);
+
+/**
+ * Serialize a `PreprocessingPreset` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_preprocessing_preset_to_json(XbergHandle handle);
+
+/**
+ * Render a `PreprocessingPreset` as its string representation
+ * (the unit-variant name as serialized by serde — e.g. `"completed"`,
+ * without surrounding JSON quotes).
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_preprocessing_preset_to_string(XbergHandle handle);
 
 /**
  * Free a `ProbeStatus` handle.

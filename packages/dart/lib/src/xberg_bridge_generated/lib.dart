@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'lib.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `alef_dart_block_on`, `alef_dart_runtime`, `alef_dart_wait_on_widened_stack`, `try_convert_annotation_kind_from_core`, `try_convert_asset_category_from_core`, `try_convert_auth_config_from_core`, `try_convert_boundary_reason_from_core`, `try_convert_browser_backend_from_core`, `try_convert_browser_mode_from_core`, `try_convert_browser_wait_from_core`, `try_convert_call_mode_from_core`, `try_convert_candle_deepseek_ocr_dtype_from_core`, `try_convert_candle_device_preference_from_core`, `try_convert_candle_trocr_variant_from_core`, `try_convert_caption_alt_text_mode_from_core`, `try_convert_chunk_sizing_from_core`, `try_convert_chunk_type_from_core`, `try_convert_chunker_type_from_core`, `try_convert_code_content_mode_from_core`, `try_convert_code_data_node_kind_from_core`, `try_convert_confidence_semantics_from_core`, `try_convert_content_filter_kind_from_core`, `try_convert_content_layer_from_core`, `try_convert_coordinate_origin_from_core`, `try_convert_coordinate_unit_from_core`, `try_convert_crawl_strategy_kind_from_core`, `try_convert_credential_provider_config_from_core`, `try_convert_diff_line_from_core`, `try_convert_document_content_encoding_from_core`, `try_convert_element_type_from_core`, `try_convert_embed_role_from_core`, `try_convert_embedding_model_type_from_core`, `try_convert_embeddings_embedding_backend_from_core`, `try_convert_entity_category_from_core`, `try_convert_execution_provider_type_from_core`, `try_convert_extract_input_kind_from_core`, `try_convert_extraction_error_type_from_core`, `try_convert_extraction_method_from_core`, `try_convert_form_field_type_from_core`, `try_convert_format_metadata_from_core`, `try_convert_formula_model_from_core`, `try_convert_glm_ocr_layout_mode_from_core`, `try_convert_glm_ocr_task_kind_from_core`, `try_convert_host_matcher_from_core`, `try_convert_html_theme_from_core`, `try_convert_image_kind_from_core`, `try_convert_image_output_format_from_core`, `try_convert_image_type_from_core`, `try_convert_jupyter_cell_rendering_from_core`, `try_convert_keyword_algorithm_from_core`, `try_convert_late_interaction_model_type_from_core`, `try_convert_layout_class_from_core`, `try_convert_layout_detection_model_from_core`, `try_convert_layout_strategy_from_core`, `try_convert_link_type_from_core`, `try_convert_merge_mode_from_core`, `try_convert_mime_detection_policy_from_core`, `try_convert_ner_backend_kind_from_core`, `try_convert_node_content_from_core`, `try_convert_ocr_backend_type_from_core`, `try_convert_ocr_bounding_geometry_from_core`, `try_convert_ocr_element_level_from_core`, `try_convert_ocr_mode_from_core`, `try_convert_ocr_strategy_from_core`, `try_convert_output_format_from_core`, `try_convert_paddle_inference_backend_from_core`, `try_convert_paddle_language_from_core`, `try_convert_paddle_ocr_vl_task_kind_from_core`, `try_convert_page_orientation_handling_from_core`, `try_convert_page_unit_type_from_core`, `try_convert_pdf_annotation_type_from_core`, `try_convert_pdf_backend_from_core`, `try_convert_pii_category_from_core`, `try_convert_probe_status_from_core`, `try_convert_processing_stage_from_core`, `try_convert_psm_mode_from_core`, `try_convert_redaction_offset_encoding_from_core`, `try_convert_redaction_strategy_from_core`, `try_convert_reduction_level_from_core`, `try_convert_region_kind_from_core`, `try_convert_relationship_kind_from_core`, `try_convert_reranker_head_from_core`, `try_convert_reranker_model_type_from_core`, `try_convert_result_format_from_core`, `try_convert_revision_anchor_from_core`, `try_convert_revision_kind_from_core`, `try_convert_schema_compliance_from_core`, `try_convert_sparse_embedding_model_type_from_core`, `try_convert_structured_data_type_from_core`, `try_convert_summary_strategy_from_core`, `try_convert_table_chunking_mode_from_core`, `try_convert_table_model_from_core`, `try_convert_table_overlap_preference_from_core`, `try_convert_tessdata_model_from_core`, `try_convert_tesseract_output_format_from_core`, `try_convert_text_direction_from_core`, `try_convert_text_layer_image_policy_from_core`, `try_convert_tier_strategy_from_core`, `try_convert_uri_kind_from_core`, `try_convert_url_extraction_mode_from_core`, `try_convert_vector_line_cap_from_core`, `try_convert_vector_line_join_from_core`, `try_convert_vector_segment_from_core`, `try_convert_vlm_fallback_policy_from_core`, `try_convert_whisper_model_from_core`
+// These functions are ignored because they are not marked as `pub`: `alef_dart_block_on`, `alef_dart_runtime`, `alef_dart_wait_on_widened_stack`, `try_convert_annotation_kind_from_core`, `try_convert_asset_category_from_core`, `try_convert_auth_config_from_core`, `try_convert_boundary_reason_from_core`, `try_convert_browser_backend_from_core`, `try_convert_browser_mode_from_core`, `try_convert_browser_wait_from_core`, `try_convert_call_mode_from_core`, `try_convert_candle_deepseek_ocr_dtype_from_core`, `try_convert_candle_device_preference_from_core`, `try_convert_candle_trocr_variant_from_core`, `try_convert_caption_alt_text_mode_from_core`, `try_convert_chunk_sizing_from_core`, `try_convert_chunk_type_from_core`, `try_convert_chunker_type_from_core`, `try_convert_code_content_mode_from_core`, `try_convert_code_data_node_kind_from_core`, `try_convert_confidence_semantics_from_core`, `try_convert_content_filter_kind_from_core`, `try_convert_content_layer_from_core`, `try_convert_coordinate_origin_from_core`, `try_convert_coordinate_unit_from_core`, `try_convert_crawl_strategy_kind_from_core`, `try_convert_credential_provider_config_from_core`, `try_convert_diff_line_from_core`, `try_convert_document_content_encoding_from_core`, `try_convert_element_type_from_core`, `try_convert_embed_role_from_core`, `try_convert_embedding_model_type_from_core`, `try_convert_embeddings_embedding_backend_from_core`, `try_convert_entity_category_from_core`, `try_convert_execution_provider_type_from_core`, `try_convert_extract_input_kind_from_core`, `try_convert_extraction_error_type_from_core`, `try_convert_extraction_method_from_core`, `try_convert_form_field_type_from_core`, `try_convert_format_metadata_from_core`, `try_convert_formula_model_from_core`, `try_convert_glm_ocr_layout_mode_from_core`, `try_convert_glm_ocr_task_kind_from_core`, `try_convert_hidden_content_from_core`, `try_convert_host_matcher_from_core`, `try_convert_html_theme_from_core`, `try_convert_image_kind_from_core`, `try_convert_image_output_format_from_core`, `try_convert_image_type_from_core`, `try_convert_jupyter_cell_rendering_from_core`, `try_convert_keyword_algorithm_from_core`, `try_convert_late_interaction_model_type_from_core`, `try_convert_layout_class_from_core`, `try_convert_layout_detection_model_from_core`, `try_convert_layout_strategy_from_core`, `try_convert_link_type_from_core`, `try_convert_merge_mode_from_core`, `try_convert_mime_detection_policy_from_core`, `try_convert_ner_backend_kind_from_core`, `try_convert_node_content_from_core`, `try_convert_ocr_backend_type_from_core`, `try_convert_ocr_bounding_geometry_from_core`, `try_convert_ocr_element_level_from_core`, `try_convert_ocr_mode_from_core`, `try_convert_ocr_strategy_from_core`, `try_convert_output_format_from_core`, `try_convert_paddle_inference_backend_from_core`, `try_convert_paddle_language_from_core`, `try_convert_paddle_ocr_vl_task_kind_from_core`, `try_convert_page_orientation_handling_from_core`, `try_convert_page_unit_type_from_core`, `try_convert_pdf_annotation_type_from_core`, `try_convert_pdf_backend_from_core`, `try_convert_pii_category_from_core`, `try_convert_preprocessing_preset_from_core`, `try_convert_probe_status_from_core`, `try_convert_processing_stage_from_core`, `try_convert_psm_mode_from_core`, `try_convert_redaction_offset_encoding_from_core`, `try_convert_redaction_strategy_from_core`, `try_convert_reduction_level_from_core`, `try_convert_region_kind_from_core`, `try_convert_relationship_kind_from_core`, `try_convert_reranker_head_from_core`, `try_convert_reranker_model_type_from_core`, `try_convert_result_format_from_core`, `try_convert_revision_anchor_from_core`, `try_convert_revision_kind_from_core`, `try_convert_schema_compliance_from_core`, `try_convert_sparse_embedding_model_type_from_core`, `try_convert_structured_data_type_from_core`, `try_convert_summary_strategy_from_core`, `try_convert_table_chunking_mode_from_core`, `try_convert_table_model_from_core`, `try_convert_table_overlap_preference_from_core`, `try_convert_tessdata_model_from_core`, `try_convert_tesseract_output_format_from_core`, `try_convert_text_direction_from_core`, `try_convert_text_layer_image_policy_from_core`, `try_convert_tier_strategy_from_core`, `try_convert_uri_kind_from_core`, `try_convert_url_extraction_mode_from_core`, `try_convert_vector_line_cap_from_core`, `try_convert_vector_line_join_from_core`, `try_convert_vector_segment_from_core`, `try_convert_vlm_fallback_policy_from_core`, `try_convert_whisper_model_from_core`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AlefAsyncRuntime`, `DocumentExtractorDartCallbacksDefaultCanHandle`, `DocumentExtractorDartCallbacksDefaultPriority`, `DocumentExtractorDartCallbacks`, `EmbeddingBackendDartCallbacks`, `FLUTTER_RUST_BRIDGE_HANDLER`, `OcrBackendDartCallbacksDefaultConfidenceSemantics`, `OcrBackendDartCallbacksDefaultEmitsStructuredMarkdown`, `OcrBackendDartCallbacksDefaultPageOrientationHandling`, `OcrBackendDartCallbacksDefaultProcessDocument`, `OcrBackendDartCallbacksDefaultProcessImageFile`, `OcrBackendDartCallbacksDefaultSupportedLanguagesFor`, `OcrBackendDartCallbacksDefaultSupportedLanguages`, `OcrBackendDartCallbacksDefaultSupportsDocumentProcessing`, `OcrBackendDartCallbacksDefaultSupportsLanguageFor`, `OcrBackendDartCallbacksDefaultSupportsTableDetection`, `OcrBackendDartCallbacks`, `ParsedDimension`, `PostProcessorDartCallbacksDefaultPriority`, `PostProcessorDartCallbacksDefaultShouldProcess`, `PostProcessorDartCallbacks`, `RendererDartCallbacksDefaultCapabilities`, `RendererDartCallbacksDefaultRenderResult`, `RendererDartCallbacks`, `RerankerBackendDartCallbacks`, `TokenizerBackendDartCallbacks`, `ValidatorDartCallbacksDefaultPriority`, `ValidatorDartCallbacksDefaultShouldValidate`, `ValidatorDartCallbacks`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `can_handle`, `can_handle`, `capabilities`, `capabilities`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `count_tokens`, `deref`, `dimensions`, `embed`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `extract`, `extract`, `extract`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `priority`, `priority`, `priority`, `priority`, `priority`, `priority`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process`, `process`, `process`, `processing_stage`, `processing_stage`, `processing_stage`, `render_result`, `render_result`, `rerank`, `should_process`, `should_process`, `should_validate`, `should_validate`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `spawn`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_mime_types`, `supported_mime_types`, `supported_mime_types`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `try_from`, `try_from`, `validate`, `validate`, `validate`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`
 
@@ -1821,6 +1821,13 @@ Future<HostMatcher> createHostMatcherFromJson({required String json}) =>
 Future<TierStrategy> createTierStrategyFromJson({required String json}) =>
     RustLib.instance.api.crateCreateTierStrategyFromJson(json: json);
 
+Future<PreprocessingPreset> createPreprocessingPresetFromJson({
+  required String json,
+}) => RustLib.instance.api.crateCreatePreprocessingPresetFromJson(json: json);
+
+Future<HiddenContent> createHiddenContentFromJson({required String json}) =>
+    RustLib.instance.api.crateCreateHiddenContentFromJson(json: json);
+
 /// Construct a `OcrBackendDartImpl` from Dart callback closures.
 /// FRB synthesises a Dart-callable function type for each closure parameter,
 /// which is the whole point of taking them as `impl Fn(...) -> DartFnFuture<R>`
@@ -3269,10 +3276,10 @@ class Chunk {
 
   const Chunk({
     required this.content,
-    required this.chunkType,
+    this.chunkType = ChunkType.unknown,
     this.embedding,
-    this.sparseEmbedding,
-    this.lateInteraction,
+    this.sparseEmbedding = null,
+    this.lateInteraction = null,
     required this.metadata,
   });
 
@@ -3472,7 +3479,7 @@ class ChunkMetadata {
   /// definitions. Empty when chunk classification was not configured.
   final List<ClassificationLabel> classifications;
 
-  const ChunkMetadata({
+  ChunkMetadata({
     required this.byteStart,
     required this.byteEnd,
     this.tokenCount,
@@ -3480,13 +3487,13 @@ class ChunkMetadata {
     required this.totalChunks,
     this.firstPage,
     this.lastPage,
-    this.headingContext,
-    required this.headingPath,
-    required this.imageIndices,
-    required this.nodeIds,
-    required this.pageSpans,
-    required this.classifications,
-  });
+    this.headingContext = null,
+    this.headingPath = const [],
+    Int64List? imageIndices,
+    this.nodeIds = const [],
+    this.pageSpans = const [],
+    this.classifications = const [],
+  }) : imageIndices = imageIndices ?? Int64List(0);
 
   @override
   int get hashCode =>
@@ -4029,10 +4036,10 @@ class CodeDataNode {
 
   const CodeDataNode({
     required this.kind,
-    this.key,
-    this.value,
-    required this.attributes,
-    required this.children,
+    this.key = null,
+    this.value = null,
+    this.attributes = const [],
+    this.children = const [],
     required this.byteStart,
     required this.byteEnd,
   });
@@ -5991,7 +5998,7 @@ class DetectionResult {
     required this.pageWidth,
     required this.pageHeight,
     required this.detections,
-    this.deformation,
+    this.deformation = null,
   });
 
   @override
@@ -6300,18 +6307,18 @@ class DocumentNode {
   /// LaTeX environment names, Excel cell formulas, slide layout names, etc.
   final Map<String, String>? attributes;
 
-  const DocumentNode({
-    required this.id,
+  DocumentNode({
+    this.id = "",
     required this.content,
     this.parent,
-    required this.children,
-    required this.contentLayer,
+    Int64List? children,
+    this.contentLayer = ContentLayer.body,
     this.page,
     this.pageEnd,
     this.bbox,
-    required this.annotations,
+    this.annotations = const [],
     this.attributes,
-  });
+  }) : children = children ?? Int64List(0);
 
   @override
   int get hashCode =>
@@ -6377,7 +6384,7 @@ class DocumentRelationship {
 ///
 /// Populated by per-format extractors that understand change-tracking metadata
 /// (DOCX `w:ins`/`w:del`/`w:rPrChange`, ODT `text:change-*`, …). Every
-/// extractor defaults to `ExtractedDocument.revisions = None` until a
+/// extractor leaves `ExtractedDocument.revisions` empty until a
 /// format-specific implementation is added.
 class DocumentRevision {
   /// Format-specific revision identifier.
@@ -6779,7 +6786,7 @@ class Element {
   final ElementMetadata metadata;
 
   const Element({
-    required this.elementId,
+    this.elementId = "",
     required this.elementType,
     required this.text,
     required this.metadata,
@@ -6825,7 +6832,7 @@ class ElementMetadata {
     this.filename,
     this.coordinates,
     this.elementIndex,
-    required this.additional,
+    this.additional = const {},
   });
 
   @override
@@ -7686,7 +7693,7 @@ class ExcelWorkbook {
   const ExcelWorkbook({
     required this.sheets,
     required this.metadata,
-    this.revisions,
+    this.revisions = null,
   });
 
   @override
@@ -7885,13 +7892,13 @@ class ExtractedDocument {
 
   /// ISO 639-3 codes (`eng`, `deu`) of the languages of the document: the detected ones when
   /// language detection is configured, else the ones an OCR backend was asked to read.
-  final List<String>? detectedLanguages;
+  final List<String> detectedLanguages;
 
   /// Structured per-language detection results: confidence, document share, script,
   /// and reliability, alongside the ISO-code-only `detected_languages` (#261).
   ///
   /// One entry per language in `detected_languages`, in the same order. Empty under
-  /// the same conditions that leave `detected_languages` unset: detection disabled, empty input
+  /// the same conditions that leave `detected_languages` empty: detection disabled, empty input
   /// text, or no language met the configured `min_confidence`.
   final List<LanguageConfidence> detectedLanguageConfidences;
 
@@ -7900,7 +7907,7 @@ class ExtractedDocument {
   /// When chunking configuration is provided, the content is split into
   /// overlapping chunks for efficient processing. Each chunk contains the text,
   /// optional embeddings (if enabled), and metadata about its position.
-  final List<Chunk>? chunks;
+  final List<Chunk> chunks;
 
   /// Extracted images from the document.
   ///
@@ -7938,7 +7945,7 @@ class ExtractedDocument {
   /// When result_format is set to ElementBased, this field contains semantic
   /// elements with type classification, unique identifiers, and metadata for
   /// Unstructured-compatible element-based processing.
-  final List<Element>? elements;
+  final List<Element> elements;
 
   /// OCR elements with full spatial and confidence metadata.
   ///
@@ -8006,32 +8013,32 @@ class ExtractedDocument {
   /// When annotation extraction is enabled via `PdfConfig::extract_annotations`,
   /// this field contains text notes, highlights, links, stamps, and other
   /// annotations found in PDF documents.
-  final List<PdfAnnotation>? annotations;
+  final List<PdfAnnotation> annotations;
 
   /// Nested extraction results from archive contents.
   ///
   /// When extracting archives, each processable file inside produces its own
-  /// full extraction result. Set to `None` for non-archive formats.
+  /// full extraction result. Empty for non-archive formats.
   /// Use `max_archive_depth` in config to control recursion depth.
-  final List<ArchiveEntry>? children;
+  final List<ArchiveEntry> children;
 
   /// URIs/links discovered during document extraction.
   ///
   /// Contains hyperlinks, image references, citations, email addresses, and
   /// other URI-like references found in the document. Always extracted when
   /// present in the source document.
-  final List<ExtractedUri>? uris;
+  final List<ExtractedUri> uris;
 
   /// Tracked changes embedded in the source document.
   ///
   /// Populated by per-format extractors that understand change-tracking
   /// metadata (DOCX `w:ins`/`w:del`/`w:rPrChange`, ODT `text:change-*`,
-  /// …). Every extractor defaults to `None` until its format-specific
+  /// …). Every extractor leaves it empty until its format-specific
   /// implementation is added. Extractors that do populate this field follow
   /// the "accepted-changes" convention: inserted text is present in
   /// `content`, deleted text is absent — the revision list is the separate
   /// audit trail.
-  final List<DocumentRevision>? revisions;
+  final List<DocumentRevision> revisions;
 
   /// Structured extraction output from LLM-based JSON schema extraction.
   ///
@@ -8057,14 +8064,14 @@ class ExtractedDocument {
   /// VLM OCR, structured extraction, or LLM embeddings run during
   /// the same extraction.
   ///
-  /// `None` when no LLM was used.
-  final List<LlmUsage>? llmUsage;
+  /// Empty when no LLM was used.
+  final List<LlmUsage> llmUsage;
 
   /// Named entities detected in `content` by the NER post-processor.
   ///
-  /// `None` when no NER backend is configured. Populated by the `xberg-gliner`
+  /// Empty when no NER backend is configured. Populated by the `xberg-gliner`
   /// ONNX backend or the LLM-driven backend (see `crates/xberg/src/text/ner/`).
-  final List<Entity>? entities;
+  final List<Entity> entities;
 
   /// Summary of `content` produced by the summarisation post-processor.
   ///
@@ -8118,9 +8125,8 @@ class ExtractedDocument {
   /// Pages whose OCR failed while extraction continued, in the order the failures were reported.
   ///
   /// A record with `recovered` set means the document still has content for that page
-  /// from native text or from embedded images. Xberg-produced results use `None` when
-  /// no page failed.
-  final List<OcrPageFailure>? ocrPageFailures;
+  /// from native text or from embedded images. Empty when no page failed.
+  final List<OcrPageFailure> ocrPageFailures;
 
   /// `true` when the requested output format could not be returned, so `content` holds plain
   /// text instead and `metadata.output_format` reads `plain`. `processing_warnings` says why.
@@ -8137,27 +8143,27 @@ class ExtractedDocument {
     this.extractionMethod,
     required this.tables,
     required this.counts,
-    this.detectedLanguages,
+    required this.detectedLanguages,
     required this.detectedLanguageConfidences,
-    this.chunks,
+    required this.chunks,
     this.images,
     this.pages,
     required this.pdfPageCoordinateFrames,
     required this.ocrPageCoordinateFrames,
-    this.elements,
+    required this.elements,
     this.ocrElements,
     this.document,
     required this.extractedKeywords,
     this.qualityScore,
     required this.processingWarnings,
-    this.annotations,
-    this.children,
-    this.uris,
-    this.revisions,
+    required this.annotations,
+    required this.children,
+    required this.uris,
+    required this.revisions,
     this.structuredOutput,
     this.codeIntelligence,
-    this.llmUsage,
-    this.entities,
+    required this.llmUsage,
+    required this.entities,
     this.summary,
     this.extractionConfidence,
     this.translation,
@@ -8165,7 +8171,7 @@ class ExtractedDocument {
     this.redactionReport,
     required this.formulas,
     required this.formFields,
-    this.ocrPageFailures,
+    required this.ocrPageFailures,
     required this.outputFormatDowngraded,
     this.alefCarriedFormattedContent,
   });
@@ -10028,7 +10034,7 @@ class Formula {
   /// format has no page concept. The C FFI reports an absent page as `0`.
   final PlatformInt64? page;
 
-  const Formula({required this.latex, this.bbox, this.page});
+  const Formula({required this.latex, this.bbox = null, this.page = null});
 
   @override
   int get hashCode => latex.hashCode ^ bbox.hashCode ^ page.hashCode;
@@ -10604,17 +10610,18 @@ class GridCell {
   /// named style this crate does not map to a heading. See [`GridCell::heading_level`].
   final String? styleName;
 
-  const GridCell({
+  GridCell({
     required this.content,
     required this.row,
     required this.col,
-    required this.rowSpan,
-    required this.colSpan,
-    required this.isHeader,
+    PlatformInt64? rowSpan,
+    PlatformInt64? colSpan,
+    this.isHeader = false,
     this.bbox,
-    this.headingLevel,
-    this.styleName,
-  });
+    this.headingLevel = null,
+    this.styleName = null,
+  }) : rowSpan = rowSpan ?? PlatformInt64Util.from(1),
+       colSpan = colSpan ?? PlatformInt64Util.from(1);
 
   @override
   int get hashCode =>
@@ -12633,7 +12640,7 @@ class LayoutDetection {
     required this.className,
     required this.confidence,
     required this.bbox,
-    this.quad,
+    this.quad = null,
   });
 
   @override
@@ -15681,7 +15688,7 @@ class OcrTable {
     required this.cells,
     required this.markdown,
     required this.pageNumber,
-    this.boundingBox,
+    this.boundingBox = null,
   });
 
   @override
@@ -16247,8 +16254,8 @@ class PageClassificationConfig {
   const PageClassificationConfig({
     this.promptTemplate,
     required this.labels,
-    required this.multiLabel,
-    this.maxPages,
+    this.multiLabel = false,
+    this.maxPages = null,
     required this.llm,
   });
 
@@ -16421,23 +16428,23 @@ class PageContent {
   /// `None` on every other format and on a page without `/VP`.
   final List<PageViewport> viewports;
 
-  const PageContent({
+  PageContent({
     required this.pageNumber,
     required this.content,
-    required this.tables,
-    required this.imageIndices,
-    this.imagePreprocessing,
+    this.tables = const [],
+    Int64List? imageIndices,
+    this.imagePreprocessing = null,
     this.hierarchy,
     this.isBlank,
-    required this.layoutRegions,
+    this.layoutRegions = const [],
     this.speakerNotes,
     this.sectionName,
     this.sheetName,
-    this.ocrConfidence,
-    this.nativeContent,
-    this.geometry,
-    required this.viewports,
-  });
+    this.ocrConfidence = null,
+    this.nativeContent = null,
+    this.geometry = null,
+    this.viewports = const [],
+  }) : imageIndices = imageIndices ?? Int64List(0);
 
   @override
   int get hashCode =>
@@ -16601,7 +16608,7 @@ class PageHierarchy {
   /// Hierarchical blocks with heading levels
   final List<HierarchicalBlock> blocks;
 
-  const PageHierarchy({required this.blockCount, required this.blocks});
+  const PageHierarchy({required this.blockCount, this.blocks = const []});
 
   @override
   int get hashCode => blockCount.hashCode ^ blocks.hashCode;
@@ -16656,12 +16663,12 @@ class PageInfo {
   const PageInfo({
     required this.number,
     this.title,
-    this.dimensions,
+    this.dimensions = null,
     this.imageCount,
     this.tableCount,
     this.hidden,
     this.isBlank,
-    required this.hasVectorGraphics,
+    this.hasVectorGraphics = false,
   });
 
   @override
@@ -17012,8 +17019,8 @@ class PatternMatch {
     required this.end,
     required this.category,
     required this.text,
-    this.country,
-    this.identifier,
+    this.country = null,
+    this.identifier = null,
   });
 
   @override
@@ -17103,15 +17110,15 @@ class PdfAnnotation {
     this.content,
     required this.pageNumber,
     this.boundingBox,
-    this.author,
-    this.modified,
-    this.color,
-    this.subject,
-    this.quadPoints,
-    this.markedText,
-    this.vertices,
-    this.inkList,
-    this.measure,
+    this.author = null,
+    this.modified = null,
+    this.color = null,
+    this.subject = null,
+    this.quadPoints = null,
+    this.markedText = null,
+    this.vertices = null,
+    this.inkList = null,
+    this.measure = null,
   });
 
   @override
@@ -17484,18 +17491,18 @@ class PdfFormField {
   /// Tooltip / alternate field description, if present.
   final String? tooltip;
 
-  const PdfFormField({
+  PdfFormField({
     required this.name,
     required this.fullName,
     required this.fieldType,
-    this.value,
-    this.defaultValue,
-    required this.flags,
-    this.page,
-    this.bbox,
-    this.maxLength,
-    this.tooltip,
-  });
+    this.value = null,
+    this.defaultValue = null,
+    PlatformInt64? flags,
+    this.page = null,
+    this.bbox = null,
+    this.maxLength = null,
+    this.tooltip = null,
+  }) : flags = flags ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -18713,9 +18720,9 @@ class RedactionFinding {
     required this.category,
     required this.strategy,
     required this.replacementToken,
-    this.country,
-    this.identifier,
-    this.surface,
+    this.country = null,
+    this.identifier = null,
+    this.surface = null,
   });
 
   @override
@@ -18774,7 +18781,7 @@ class RedactionPattern {
   const RedactionPattern({
     required this.label,
     required this.pattern,
-    required this.caseSensitive,
+    this.caseSensitive = false,
   });
 
   @override
@@ -18859,7 +18866,7 @@ class RedactionTerm {
   const RedactionTerm({
     required this.label,
     required this.value,
-    required this.caseSensitive,
+    this.caseSensitive = false,
   });
 
   @override
@@ -20442,7 +20449,7 @@ class SupportedFormat {
   const SupportedFormat({
     required this.extension_,
     required this.mimeType,
-    required this.aliases,
+    this.aliases = const [],
   });
 
   @override
@@ -21380,13 +21387,13 @@ class TranslationConfig {
   /// LLM configuration used for translation.
   final LlmConfig llm;
 
-  const TranslationConfig({
+  TranslationConfig({
     required this.targetLang,
     this.sourceLang,
-    required this.preserveMarkup,
-    required this.maxSegmentChars,
+    this.preserveMarkup = false,
+    PlatformInt64? maxSegmentChars,
     required this.llm,
-  });
+  }) : maxSegmentChars = maxSegmentChars ?? PlatformInt64Util.from(16000);
 
   @override
   int get hashCode =>
@@ -22322,7 +22329,8 @@ class YearRange {
   /// All individual years present in the collection.
   final Int64List years;
 
-  const YearRange({this.min, this.max, required this.years});
+  YearRange({this.min, this.max, Int64List? years})
+    : years = years ?? Int64List(0);
 
   @override
   int get hashCode => min.hashCode ^ max.hashCode ^ years.hashCode;

@@ -140,28 +140,26 @@ async fn test_extract_bytes_timeout_reports_the_elapsed_time_it_measured() {
     }
 }
 
-/// When no tokio-runtime is available, setting a timeout should return a Validation error.
+/// Without a tokio timer nothing can enforce a limit, and the default configuration sets one, so the
+/// extraction runs without it.
 #[cfg(not(feature = "tokio-runtime"))]
 #[tokio::test]
-async fn test_extract_bytes_timeout_without_tokio_returns_validation_error() {
+async fn test_extract_bytes_timeout_without_tokio_is_ignored() {
     let config = ExtractionConfig {
         extraction_timeout_secs: 5,
+        output_format: xberg::OutputFormat::Plain,
         ..Default::default()
     };
-    let content = b"testing";
-    let result = extract_bytes_document(content, "text/plain", &config).await;
-    match result {
-        Err(XbergError::Validation { message, .. }) => {
-            assert!(message.contains("requires the 'tokio-runtime' feature"));
-        }
-        other => panic!("Expected Validation error, got {other:?}"),
-    }
+    let document = extract_bytes_document(b"testing", "text/plain", &config)
+        .await
+        .expect("a limit that cannot be enforced does not refuse the input");
+    assert_eq!(document.content, "testing");
 }
 
-/// When no tokio-runtime is available, setting a timeout should return a Validation error.
+/// Reading a path needs the runtime, so the error names the path and not the limit.
 #[cfg(not(feature = "tokio-runtime"))]
 #[tokio::test]
-async fn test_extract_file_timeout_without_tokio_returns_validation_error() {
+async fn test_extract_file_timeout_without_tokio_reports_the_path() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file_path = dir.path().join("test.txt");
     std::fs::write(&file_path, b"testing").unwrap();
@@ -171,12 +169,10 @@ async fn test_extract_file_timeout_without_tokio_returns_validation_error() {
         ..Default::default()
     };
     let result = extract_uri_document(&file_path, Some("text/plain"), &config).await;
-    match result {
-        Err(XbergError::Validation { message, .. }) => {
-            assert!(message.contains("requires the 'tokio-runtime' feature"));
-        }
-        other => panic!("Expected Validation error, got {other:?}"),
-    }
+    assert!(
+        matches!(&result, Err(XbergError::Other(message)) if message == "Path extraction requires the tokio-runtime feature"),
+        "got {result:?}"
+    );
 }
 
 /// A synchronous parser on a current-thread runtime: the limit can only expire if the parse runs

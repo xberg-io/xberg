@@ -1676,6 +1676,8 @@ item; the metadata moved from the third item into `data`.
   `ORT_DYLIB_PATH`. The runtimes bundled with the packages, CLI archives and Docker images already fit.
 - **HEIC, HEIF and AVIF** are decoded without a native library. `XBERG_LIBHEIF_PATH` is gone, the `heic-dynamic` feature
   is an alias of `heic` and the `xberg-libheif` crate is no longer published.
+- **`paddle-ocr-types`** is removed from the features of the `xberg` crate. It did nothing since 1.x, so delete it from your
+  `features` list.
 - **Rust 1.100** is the minimum supported Rust version.
 - **Static pdfium linking** needs `PDFIUM_STATIC_LIB_PATH` at build time and the `static` feature on your own
   `pdfium-render = "0.9.8"` dependency. Setting `PDFIUM_DYNAMIC_LIB_PATH` at build time no longer links against the

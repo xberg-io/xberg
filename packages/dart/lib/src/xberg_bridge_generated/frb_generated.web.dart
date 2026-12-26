@@ -2695,28 +2695,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AnnotationPoint>? dco_decode_opt_list_annotation_point(dynamic raw);
 
   @protected
-  List<ArchiveEntry>? dco_decode_opt_list_archive_entry(dynamic raw);
-
-  @protected
   List<BoundingBox>? dco_decode_opt_list_bounding_box(dynamic raw);
-
-  @protected
-  List<Chunk>? dco_decode_opt_list_chunk(dynamic raw);
 
   @protected
   List<DocumentRevision>? dco_decode_opt_list_document_revision(dynamic raw);
 
   @protected
-  List<Element>? dco_decode_opt_list_element(dynamic raw);
-
-  @protected
-  List<Entity>? dco_decode_opt_list_entity(dynamic raw);
-
-  @protected
   List<ExtractedImage>? dco_decode_opt_list_extracted_image(dynamic raw);
-
-  @protected
-  List<ExtractedUri>? dco_decode_opt_list_extracted_uri(dynamic raw);
 
   @protected
   List<List<String>>? dco_decode_opt_list_list_String(dynamic raw);
@@ -2733,9 +2718,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LlmProviderConfig>? dco_decode_opt_list_llm_provider_config(dynamic raw);
 
   @protected
-  List<LlmUsage>? dco_decode_opt_list_llm_usage(dynamic raw);
-
-  @protected
   List<MarkdownCodeBlock>? dco_decode_opt_list_markdown_code_block(dynamic raw);
 
   @protected
@@ -2745,9 +2727,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OcrElement>? dco_decode_opt_list_ocr_element(dynamic raw);
 
   @protected
-  List<OcrPageFailure>? dco_decode_opt_list_ocr_page_failure(dynamic raw);
-
-  @protected
   List<PageBoundary>? dco_decode_opt_list_page_boundary(dynamic raw);
 
   @protected
@@ -2755,9 +2734,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PageInfo>? dco_decode_opt_list_page_info(dynamic raw);
-
-  @protected
-  List<PdfAnnotation>? dco_decode_opt_list_pdf_annotation(dynamic raw);
 
   @protected
   List<Point2D>? dco_decode_opt_list_point_2_d(dynamic raw);
@@ -6318,17 +6294,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<ArchiveEntry>? sse_decode_opt_list_archive_entry(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<BoundingBox>? sse_decode_opt_list_bounding_box(
     SseDeserializer deserializer,
   );
-
-  @protected
-  List<Chunk>? sse_decode_opt_list_chunk(SseDeserializer deserializer);
 
   @protected
   List<DocumentRevision>? sse_decode_opt_list_document_revision(
@@ -6336,18 +6304,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<Element>? sse_decode_opt_list_element(SseDeserializer deserializer);
-
-  @protected
-  List<Entity>? sse_decode_opt_list_entity(SseDeserializer deserializer);
-
-  @protected
   List<ExtractedImage>? sse_decode_opt_list_extracted_image(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<ExtractedUri>? sse_decode_opt_list_extracted_uri(
     SseDeserializer deserializer,
   );
 
@@ -6372,9 +6329,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<LlmUsage>? sse_decode_opt_list_llm_usage(SseDeserializer deserializer);
-
-  @protected
   List<MarkdownCodeBlock>? sse_decode_opt_list_markdown_code_block(
     SseDeserializer deserializer,
   );
@@ -6390,11 +6344,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<OcrPageFailure>? sse_decode_opt_list_ocr_page_failure(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<PageBoundary>? sse_decode_opt_list_page_boundary(
     SseDeserializer deserializer,
   );
@@ -6406,11 +6355,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PageInfo>? sse_decode_opt_list_page_info(SseDeserializer deserializer);
-
-  @protected
-  List<PdfAnnotation>? sse_decode_opt_list_pdf_annotation(
-    SseDeserializer deserializer,
-  );
 
   @protected
   List<Point2D>? sse_decode_opt_list_point_2_d(SseDeserializer deserializer);
@@ -10980,19 +10924,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_list_archive_entry(
-    List<ArchiveEntry>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_list_bounding_box(
     List<BoundingBox>? self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_opt_list_chunk(List<Chunk>? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_list_document_revision(
@@ -11001,23 +10936,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_list_element(
-    List<Element>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_entity(List<Entity>? self, SseSerializer serializer);
-
-  @protected
   void sse_encode_opt_list_extracted_image(
     List<ExtractedImage>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_extracted_uri(
-    List<ExtractedUri>? self,
     SseSerializer serializer,
   );
 
@@ -11046,12 +10966,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_list_llm_usage(
-    List<LlmUsage>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_list_markdown_code_block(
     List<MarkdownCodeBlock>? self,
     SseSerializer serializer,
@@ -11070,12 +10984,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_list_ocr_page_failure(
-    List<OcrPageFailure>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_list_page_boundary(
     List<PageBoundary>? self,
     SseSerializer serializer,
@@ -11090,12 +10998,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_page_info(
     List<PageInfo>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_pdf_annotation(
-    List<PdfAnnotation>? self,
     SseSerializer serializer,
   );
 

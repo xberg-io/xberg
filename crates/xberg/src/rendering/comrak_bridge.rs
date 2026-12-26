@@ -21,8 +21,7 @@ use crate::types::internal::{
     ADMONITION_BLOCKS_ATTRIBUTE, ADMONITION_BODY_ATTRIBUTE, ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, INLINE_IMAGE_MARK,
     InternalDocument, InternalElement, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, MARKDOWN_INLINE_IMAGES_ATTRIBUTE,
     MARKDOWN_LINE_BREAKS_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, PICTURE_PLACEHOLDER_ATTRIBUTE,
-    VERBATIM_HTML_ATTRIBUTE,
-    is_record_group, list_item_source_label_from_attributes,
+    VERBATIM_HTML_ATTRIBUTE, is_record_group, list_item_source_label_from_attributes,
 };
 
 use super::common::{

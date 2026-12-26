@@ -96,6 +96,7 @@ fn span(text: &str, x: f32, y: f32, width: f32, height: f32) -> xberg_native_pdf
         primary_detected: false,
         char_widths: vec![],
         char_x_offsets: Vec::new(),
+        inferred_space_offsets: Vec::new(),
         heading_level: None,
         rotation_degrees: 0.0,
         wmode: 0,
@@ -412,14 +413,14 @@ fn a_page_over_the_segment_limit_skips_the_text_pass_and_drops_paths() {
 fn an_unreadable_text_pass_still_honours_the_keep_paths_contract() {
     let mut dropped = vec![rectangle(0.0, 0.0, 10.0, 10.0)];
     let regions = close_page_regions(&mut dropped, &config(0.5, 0.0), false, || {
-        Err(xberg_native_pdf::Error::InvalidPdf("no text".to_string()))
+        Err::<Vec<_>, _>(xberg_native_pdf::Error::InvalidPdf("no text".to_string()))
     });
     assert!(regions.is_empty());
     assert!(dropped.is_empty(), "the error path must drop unrequested paths");
 
     let mut kept = vec![rectangle(0.0, 0.0, 10.0, 10.0)];
     let regions = close_page_regions(&mut kept, &config(0.5, 0.0), true, || {
-        Err(xberg_native_pdf::Error::InvalidPdf("no text".to_string()))
+        Err::<Vec<_>, _>(xberg_native_pdf::Error::InvalidPdf("no text".to_string()))
     });
     assert!(regions.is_empty());
     assert_eq!(kept.len(), 1, "paths the caller asked for survive the error path");

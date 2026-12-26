@@ -309,9 +309,6 @@ heic-dynamic = ["heic"]
 # WordPerfect (.wpd) extraction via the vendored libwpd/librevenge shim in
 # xberg-libwpd. Native C++ dependency (vendors boost).
 wordperfect = ["dep:xberg-libwpd"]
-# Deprecated no-op compatibility alias; PaddleOCR config types compile in every build.
-# Planned for removal in 2.0.
-paddle-ocr-types = []
 # Candle-based VLM OCR backends. Pure-Rust transformer inference via candle —
 # no ORT, no native binaries. Compatible with `ort-bundled` / `paddle-ocr`;
 # multiple OCR backends can be registered side-by-side.
@@ -362,7 +359,6 @@ paddle-ocr = ["paddle-ocr-ort"]
 # PaddleOCR via ONNX Runtime
 # Requires 'ocr' feature for shared conversion utilities and table reconstruction
 paddle-ocr-ort = [
-    "paddle-ocr-types",
     "dep:xberg-paddle-ocr",
     "xberg-paddle-ocr/ort",
     "dep:sha2",
@@ -386,7 +382,6 @@ paddle-ocr-ort = [
 # xberg-paddle-ocr. Deliberately omits `dep:ort`. `paddle-ocr-ort` stays the native default —
 # never enable both in one build.
 paddle-ocr-tract = [
-    "paddle-ocr-types",
     "dep:xberg-paddle-ocr",
     "xberg-paddle-ocr/tract",
     "dep:sha2",
@@ -849,7 +844,6 @@ no-ort-target = [
     "late-interaction-presets",
     "layout-types",
     "auto-rotate-types",
-    "paddle-ocr-types",
     "ner",
     "presets",
     "redaction",
@@ -996,9 +990,9 @@ windows-target = [
     "stopwords",
     # ORT-dependent ML features. Each implies its corresponding *-types /
     # *-presets marker feature, so the standalone type-only entries that used
-    # to sit here (auto-rotate-types, layout-types, paddle-ocr-types,
-    # embedding-presets, reranker-presets, transcription-types) are now
-    # redundant and have been folded into the full features below.
+    # to sit here (auto-rotate-types, layout-types, embedding-presets,
+    # reranker-presets, transcription-types) are now redundant and have been
+    # folded into the full features below.
     "auto-rotate",
     "layout-detection",
     "paddle-ocr",
@@ -1114,9 +1108,8 @@ windows-target = [
 # consumer calls an ORT-backed API, on every machine that installs the
 # gem. So this variant drops the ORT-dependent leaves entirely instead,
 # keeping each leaf's pure-Rust *-types / *-presets marker feature
-# (auto-rotate-types, layout-types, paddle-ocr-types, embedding-presets,
-# reranker-presets, sparse-embedding-presets, late-interaction-presets,
-# transcription-types) so the generated bindings that reference those
+# (auto-rotate-types, layout-types, embedding-presets, reranker-presets,
+# sparse-embedding-presets, late-interaction-presets, transcription-types) so the generated bindings that reference those
 # public types unconditionally still compile. `candle-vlm-ocr` is also
 # dropped even though it is itself ORT-free: its `candle-glm-ocr`
 # sub-feature requires `layout-detection` for paired dispatch, reintroducing
@@ -1144,7 +1137,6 @@ windows-gnu-target = [
     "stopwords",
     "auto-rotate-types",
     "layout-types",
-    "paddle-ocr-types",
     "embedding-presets",
     # static-embeddings = [embedding-presets, tokio-runtime, dep:xberg-model2vec,
     # dep:tokenizers, dep:hf-hub, dep:reqwest, dep:sha2, dep:fs2]: no `dep:ort`/`onnx-runtime`, so unlike `reranker` /
