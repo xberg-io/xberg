@@ -64,7 +64,7 @@ function makeResult(results: ExtractedDoc[], errors?: ResultEnvelope["errors"]):
 
 describe("isChunkingEnabled / isPerPageEnabled", () => {
   it("should_report_chunking_when_config_present", () => {
-    expect(isChunkingEnabled({ chunking: { maxCharacters: 500 } } as never)).toBe(true);
+    expect(isChunkingEnabled({ chunking: { maxSize: 500 } } as never)).toBe(true);
     expect(isChunkingEnabled(undefined)).toBe(false);
     expect(isChunkingEnabled(null)).toBe(false);
   });

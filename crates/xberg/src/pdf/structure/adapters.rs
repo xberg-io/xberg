@@ -1938,6 +1938,10 @@ fn accepts_marker_run_body(paragraph: &types::PdfParagraph) -> bool {
         return false;
     }
 
+    if !super::pipeline::paragraph_has_letters(paragraph) {
+        return false;
+    }
+
     let body_words = paragraph
         .lines
         .iter()
@@ -4002,6 +4006,21 @@ mod tests {
         assert_eq!(paragraphs[0].heading_level, Some(2));
         assert!(paragraphs[1].is_list_item);
         assert_eq!(paragraphs[1].text, "1. Overview of the setback requirements");
+    }
+
+    /// NACA Report 1135, page 25: OCR reads `54.529` as two words, and `2.07426` twice after a stray `2.`.
+    #[cfg(all(feature = "ocr", feature = "layout-detection"))]
+    #[test]
+    fn a_number_of_a_table_is_no_body_of_a_list_marker() {
+        for (marker, number) in [("54.", "529 529"), ("2.", "2.07426 07426")] {
+            let mut marker = list_test_paragraph(marker, (10.0, 780.0, 30.0, 800.0));
+            marker.is_list_item = false;
+            let body = list_test_paragraph(number, (35.0, 780.0, 500.0, 800.0));
+            let mut paragraphs = vec![marker, body];
+            reattach_ocr_layout_list_markers(&mut paragraphs, 0);
+            assert_eq!(paragraphs.len(), 2, "{number}");
+            assert!(paragraphs.iter().all(|paragraph| !paragraph.is_list_item), "{number}");
+        }
     }
 
     /// #729 false-positive guard: a single-word neighbour must not be treated as a

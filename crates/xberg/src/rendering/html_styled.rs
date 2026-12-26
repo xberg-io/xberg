@@ -19,10 +19,11 @@ use crate::XbergError;
 use crate::core::config::html_output::{HtmlOutputConfig, HtmlTheme};
 use crate::plugins::{InternalRenderer, Plugin};
 use crate::rendering::common::{
-    NestingKind, RenderState, annotated_math, is_body_element, render_annotated_text_with_plain,
-    render_nested_annotated_text, safe_link_url, valid_math_annotation,
+    NestingKind, RenderState, admonition_body_ends, annotated_math, holds_admonition_blocks, is_body_element,
+    render_annotated_text_with_plain, render_nested_annotated_text, safe_link_url, valid_math_annotation,
 };
-use crate::types::document_structure::{AnnotationKind, ContentLayer};
+use crate::rendering::comrak_bridge::{fill_inline_images, image_ocr_content, marked_sentence, stands_in_sentence};
+use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
 fn theme_css(theme: &HtmlTheme) -> &'static str {
@@ -290,13 +291,18 @@ fn esc(text: &str) -> String {
 fn render_elements(doc: &InternalDocument, p: &str, buf: &mut String) {
     let mut state = RenderState::default();
     let mut list_ordered_stack: Vec<bool> = Vec::new();
+    let admonition_ends = admonition_body_ends(&doc.elements);
 
-    for elem in &doc.elements {
+    for (index, elem) in doc.elements.iter().enumerate() {
         // Footnote definitions live on the footnote layer; they are rendered once, where
         // they were pushed, like the body-layer definitions of formats that kept them there.
         let footnote_definition =
             elem.kind == ElementKind::FootnoteDefinition && matches!(elem.layer, ContentLayer::Footnote);
         if !is_body_element(elem) && !footnote_definition {
+            continue;
+        }
+        // The sentence of a later element writes this image; a picture still shows its OCR text. ~keep
+        if stands_in_sentence(elem) && !matches!(elem.kind, ElementKind::Image { .. }) {
             continue;
         }
 
@@ -336,9 +342,7 @@ fn render_elements(doc: &InternalDocument, p: &str, buf: &mut String) {
             ElementKind::FootnoteRef => render_footnote_ref(elem, p, buf),
             ElementKind::CommentDefinition => render_comment_definition(doc, elem, p, buf),
             ElementKind::CommentRef => render_comment_ref(elem, p, buf),
-            ElementKind::Citation => {
-                write!(buf, r#"<cite class="{p}citation">{}</cite>"#, esc(&elem.text)).unwrap();
-            }
+            ElementKind::Citation => render_citation(doc, elem, p, buf),
 
             ElementKind::Slide { number } => render_slide(doc, elem, p, buf, number),
 
@@ -365,6 +369,10 @@ fn render_elements(doc: &InternalDocument, p: &str, buf: &mut String) {
 
             ElementKind::PageBreak => render_page_break(elem, p, buf),
         }
+
+        for _ in 0..admonition_ends[index] {
+            buf.push_str("</aside>");
+        }
     }
 }
 
@@ -374,20 +382,12 @@ fn render_heading(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: 
         Some(label) if !label.is_empty() => format!(r#"<span class="{p}list-marker">{}</span> "#, esc(label)),
         _ => String::new(),
     };
-    let attributes = if doc.source_format == "xml" {
-        let values = crate::rendering::common::readable_xml_attribute_values(elem.attributes.as_ref());
-        if values.is_empty() {
-            String::new()
-        } else {
-            format!(" {}", esc(&values.join(" ")))
-        }
-    } else {
-        String::new()
-    };
+    let attributes = crate::rendering::common::heading_attribute_text(&doc.source_format, elem.attributes.as_ref());
     write!(
         buf,
-        r#"<h{lvl} class="{p}h {p}h{lvl}">{label}{}{attributes}</h{lvl}>"#,
-        render_inline(doc, elem, p)
+        r#"<h{lvl} class="{p}h {p}h{lvl}">{label}{}{}</h{lvl}>"#,
+        render_inline(doc, elem, p),
+        esc(&attributes)
     )
     .unwrap();
 }
@@ -497,6 +497,15 @@ fn render_footnote_definition(doc: &InternalDocument, elem: &InternalElement, p:
     .unwrap();
 }
 
+fn render_citation(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: &mut String) {
+    write!(
+        buf,
+        r#"<cite class="{p}citation">{}</cite>"#,
+        render_inline(doc, elem, p)
+    )
+    .unwrap();
+}
+
 fn render_footnote_ref(elem: &InternalElement, p: &str, buf: &mut String) {
     let anchor = elem.anchor.as_deref().unwrap_or("");
     write!(
@@ -556,11 +565,18 @@ fn render_admonition(doc: &InternalDocument, elem: &InternalElement, p: &str, bu
         .as_ref()
         .and_then(|a| a.get("title"))
         .filter(|_| elem.admonition_body().is_some() || elem.text.is_empty());
+    // An alert whose body follows it has no text to show its label. ~keep
+    let holds_blocks = holds_admonition_blocks(elem);
+    let title = title.map(String::as_str).or_else(|| holds_blocks.then_some(kind));
     write!(buf, r#"<aside class="{p}admonition {p}admonition-{safe_kind}">"#).unwrap();
     if let Some(title) = title {
         write!(buf, r#"<p class="{p}admonition-title">{}</p>"#, esc(title)).unwrap();
     }
-    write!(buf, "{}</aside>", render_inline(doc, elem, p)).unwrap();
+    buf.push_str(&render_inline(doc, elem, p));
+    // The elements of a body close the container after the last of them.
+    if !holds_blocks {
+        buf.push_str("</aside>");
+    }
 }
 
 fn render_raw_block(elem: &InternalElement, p: &str, buf: &mut String) {
@@ -603,6 +619,14 @@ fn render_table_element(doc: &InternalDocument, p: &str, buf: &mut String, table
 }
 
 fn render_image_element(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: &mut String, image_index: u32) {
+    if stands_in_sentence(elem) {
+        if (doc.ocr_text_only || doc.append_ocr_text)
+            && let Some(text) = image_ocr_content(doc, elem)
+        {
+            write!(buf, r#"<p class="{p}ocr-text">{}</p>"#, esc(text)).unwrap();
+        }
+        return;
+    }
     if let Some(image) = doc.images.get(image_index as usize) {
         let render_ocr = elem.should_render_image_ocr();
         render_image(
@@ -621,15 +645,32 @@ fn render_page_break(elem: &InternalElement, p: &str, buf: &mut String) {
     write!(buf, r#"<hr class="{p}page-break" data-page="{page}">"#).unwrap();
 }
 
-fn render_inline(_doc: &InternalDocument, elem: &crate::types::internal::InternalElement, p: &str) -> String {
-    if elem
-        .annotations
+fn render_inline(doc: &InternalDocument, elem: &crate::types::internal::InternalElement, p: &str) -> String {
+    match marked_sentence(&elem.text, &elem.annotations, elem.attributes.as_ref()) {
+        Some((inline, annotations)) => fill_inline_images(
+            &render_inline_text(&inline.text, &annotations, p),
+            &inline.images,
+            |image| {
+                let picture = image.picture.and_then(|index| doc.images.get(index as usize));
+                let src = match picture.filter(|picture| !picture.data.is_empty()) {
+                    Some(picture) => data_uri(picture),
+                    None => image.url.clone(),
+                };
+                format!(r#"<img class="{p}img" src="{}" alt="{}">"#, esc(&src), esc(&image.alt))
+            },
+        ),
+        None => render_inline_text(&elem.text, &elem.annotations, p),
+    }
+}
+
+fn render_inline_text(text: &str, annotations: &[TextAnnotation], p: &str) -> String {
+    if annotations
         .iter()
-        .any(|annotation| valid_math_annotation(&elem.text, annotation))
+        .any(|annotation| valid_math_annotation(text, annotation))
     {
         return render_nested_annotated_text(
-            &elem.text,
-            &elem.annotations,
+            text,
+            annotations,
             &|span, kind| {
                 if let Some((_, display)) = annotated_math(span, kind) {
                     let style = if display { "display" } else { "inline" };
@@ -647,12 +688,7 @@ fn render_inline(_doc: &InternalDocument, elem: &crate::types::internal::Interna
             &esc,
         );
     }
-    render_annotated_text_with_plain(
-        &elem.text,
-        &elem.annotations,
-        |span, kind| wrap_inline(&esc(span), kind, p),
-        esc,
-    )
+    render_annotated_text_with_plain(text, annotations, |span, kind| wrap_inline(&esc(span), kind, p), esc)
 }
 
 fn wrap_inline(span: &str, kind: &AnnotationKind, p: &str) -> String {
@@ -710,8 +746,6 @@ fn render_image(
     append_ocr_text: bool,
     buf: &mut String,
 ) {
-    use base64::Engine as _;
-
     let ocr_content = image
         .ocr_result
         .as_ref()
@@ -723,6 +757,24 @@ fn render_image(
         return;
     }
 
+    write!(
+        buf,
+        r#"<figure class="{p}figure"><img class="{p}img" src="{}" alt="{}">"#,
+        data_uri(image),
+        esc(alt)
+    )
+    .unwrap();
+
+    if append_ocr_text && let Some(text) = ocr_content {
+        write!(buf, r#"<figcaption class="{p}figcaption">{}</figcaption>"#, esc(text)).unwrap();
+    }
+
+    buf.push_str("</figure>");
+}
+
+fn data_uri(image: &crate::types::ExtractedImage) -> String {
+    use base64::Engine as _;
+
     let b64 = base64::engine::general_purpose::STANDARD.encode(&image.data);
     let mime = match image.format.as_ref() {
         "jpeg" | "jpg" => "image/jpeg",
@@ -733,18 +785,7 @@ fn render_image(
         "tiff" => "image/tiff",
         _ => "image/png",
     };
-    write!(
-        buf,
-        r#"<figure class="{p}figure"><img class="{p}img" src="data:{mime};base64,{b64}" alt="{}">"#,
-        esc(alt)
-    )
-    .unwrap();
-
-    if append_ocr_text && let Some(text) = ocr_content {
-        write!(buf, r#"<figcaption class="{p}figcaption">{}</figcaption>"#, esc(text)).unwrap();
-    }
-
-    buf.push_str("</figure>");
+    format!("data:{mime};base64,{b64}")
 }
 
 #[cfg(test)]

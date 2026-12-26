@@ -78,7 +78,7 @@ impl Authority {
             return false;
         };
         font.has_explicit_widths()
-            && trusted_mapping(span)
+            && trusted_source(span)
             && glyph.mcid == span.mcid
             && glyph.font_name == span.font_name
             && glyph.font_size == span.font_size
@@ -115,12 +115,17 @@ fn close(left: f32, right: f32) -> bool {
 }
 
 fn trusted_mapping(span: &TextSpan) -> bool {
+    trusted_source(span) && !span.split_boundary_before
+}
+
+// A base may be a piece that extraction cut off at a wide glyph gap: its operand is proved glyph
+// by glyph against the page characters. The power itself must be an uncut span. ~keep
+fn trusted_source(span: &TextSpan) -> bool {
     matches!(
         span.provenance,
         Some(MappingProvenance::EncodingName | MappingProvenance::ToUnicode)
     ) && span.mcid.is_none()
         && matches!(span.mcid_scope, Some(McidScope::Page(_)))
-        && !span.split_boundary_before
         && !span.offset_semantic
         && span.char_x_offsets.is_empty()
         && span.rotation_degrees == 0.0
@@ -174,7 +179,7 @@ fn raised_base_geometry(base: &TextSpan, script: &TextSpan) -> bool {
     let ratio = script.font_size / base.font_size;
     let shift = baseline(script) - baseline(base);
     same_context(base, script)
-        && trusted_mapping(base)
+        && trusted_source(base)
         && base.font_name == script.font_name
         && terminal_operand(base).is_some()
         && (super::super::INLINE_SCRIPT_MIN_FONT_RATIO..=super::super::INLINE_SCRIPT_MAX_FONT_RATIO).contains(&ratio)
@@ -357,7 +362,9 @@ fn terminal_operand(span: &TextSpan) -> Option<String> {
     Some(letters.into_iter().collect())
 }
 
-fn terminal_edge(span: &TextSpan, authority: &Authority) -> Option<f32> {
+/// The right edge of the operand that ends `span`, unless another source glyph follows it on the
+/// same row inside the span or before `reach`, the right edge of the raised number.
+fn terminal_edge(span: &TextSpan, authority: &Authority, reach: f32) -> Option<f32> {
     let operand: Vec<_> = terminal_operand(span)?.chars().collect();
     let mut glyphs: Vec<_> = authority
         .row(baseline(span))?
@@ -384,10 +391,11 @@ fn terminal_edge(span: &TextSpan, authority: &Authority) -> Option<f32> {
     let last = operand_glyphs.last()?;
     let end = last.origin_x + last.advance_width;
     let start = operand_glyphs[0].origin_x;
+    let right = span.bbox.right().max(reach);
     let unclaimed = authority.row(baseline(span))?.into_iter().any(|glyph| {
         !glyph.char.is_whitespace()
             && glyph.origin_x + glyph.advance_width > start + COORDINATE_TOLERANCE_PT
-            && glyph.origin_x < span.bbox.right() - COORDINATE_TOLERANCE_PT
+            && glyph.origin_x < right - COORDINATE_TOLERANCE_PT
             && !operand_glyphs.iter().any(|claimed| std::ptr::eq(*claimed, glyph))
     });
     (!unclaimed).then_some(end)
@@ -403,7 +411,7 @@ fn base_candidates(spans: &[TextSpan], authority: &Authority, number: usize, sig
             if !raised_base_geometry(base, script) {
                 return false;
             }
-            terminal_edge(base, authority).is_some_and(|edge| {
+            terminal_edge(base, authority, script.bbox.right()).is_some_and(|edge| {
                 left - edge >= -base.font_size * super::NUMERIC_SUFFIX_OVERHANG_EM
                     && left - edge <= base.font_size * super::super::INLINE_SCRIPT_MAX_SUFFIX_GAP_EM
             })

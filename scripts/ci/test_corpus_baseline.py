@@ -105,6 +105,25 @@ mime = "image/tiff" if path.endswith(".scan") else "text/plain"
 print(json.dumps({"result": {"content": text, "mime_type": mime, "metadata": {"ocr_used": ocr}}}))
 """
 
+# The stand-in for `tesseract`: it prints the words of `<image>.ocr` as the TSV of the real one, and fails with no such
+# file. `word~40` gives the word a confidence of 40, else it is 96. A page that pdftoppm made is looked up by its name
+# in the folder FAKE_TESSERACT_PAGES. ~keep
+FAKE_TESSERACT = """#!/usr/bin/env python3
+import os, sys
+image = sys.argv[1]
+pages = os.environ.get("FAKE_TESSERACT_PAGES")
+if pages and image.endswith(".pgm"):
+    image = os.path.join(pages, os.path.basename(image))
+if "tessedit_create_tsv=1" not in sys.argv or not os.path.exists(image + ".ocr"):
+    sys.exit(1)
+print("\\t".join("level page_num block_num par_num line_num word_num left top width height conf text".split()))
+for n, line in enumerate(open(image + ".ocr", encoding="utf-8"), 1):
+    print("\\t".join(["4", "1", "1", "1", str(n), "0", "0", "0", "0", "0", "-1", ""]))
+    for word in line.split():
+        text, _, sure = word.partition("~")
+        print("\\t".join(["5", "1", "1", "1", str(n), "1", "0", "0", "0", "0", sure or "96", text]))
+"""
+
 DOCS = {
     "a.txt": "alpha beta gamma beta possible",
     "dir/b.txt": "one two three",
@@ -164,15 +183,23 @@ class CheckCase(unittest.TestCase):
         self.exe = self.tmp / "fake-xberg"
         self.exe.write_text(FAKE)
         self.exe.chmod(0o700)
+        self.tools = self.tmp / "tools"
+        self.tools.mkdir()
+        (self.tools / "tesseract").write_text(FAKE_TESSERACT)
+        (self.tools / "tesseract").chmod(0o700)
         code, out = self.cli(self.ref, "--noise-passes", "1")
         assert code == 0, out
+
+    def with_tools(self, env: dict[str, str] | None) -> dict[str, str]:
+        """The environment of a run: the stand-in `tesseract` comes first on the PATH, unless `env` sets its own."""
+        return {"PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}", **(env or {})}
 
     def cli_full(
         self, out: Path | str, *extra: str, env: dict[str, str] | None = None, cwd: Path | None = None
     ) -> subprocess.CompletedProcess[str]:
         args = ["--exe", str(self.exe), "--root", str(self.root), "--jobs", "2", "--tooling", str(self.tooling)]
         args += ["--config", str(self.config), "--ledger", str(self.ledger_path), "--out", str(out)]
-        return run_full("run", *args, *extra, env=env, cwd=cwd)
+        return run_full("run", *args, *extra, env=self.with_tools(env), cwd=cwd)
 
     def put(self, rel: str, text: str) -> None:
         path = self.root / rel
@@ -189,7 +216,7 @@ class CheckCase(unittest.TestCase):
     def cli(self, out: Path, *extra: str, env: dict[str, str] | None = None) -> tuple[int, str]:
         args = ["--exe", str(self.exe), "--root", str(self.root), "--jobs", "2", "--tooling", str(self.tooling)]
         args += ["--config", str(self.config), "--ledger", str(self.ledger_path), "--out", str(out)]
-        return run("run", *args, *extra, env=env)
+        return run("run", *args, *extra, env=self.with_tools(env))
 
     def calls_of(self, rel: str) -> int:
         calls = self.tmp / "calls"

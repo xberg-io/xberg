@@ -25,8 +25,23 @@ pub(crate) const OCR_ORIENTATION_DEGREES_METADATA_KEY: &str = "orientation_degre
 pub(crate) const OCR_ORIENTATION_CONFIDENCE_METADATA_KEY: &str = "orientation_confidence";
 /// Set when the pipeline actually rotated the image before running OCR.
 pub(crate) const OCR_AUTO_ROTATED_METADATA_KEY: &str = "auto_rotated";
+/// Set when `auto_rotate` was requested but orientation detection did not run to an answer.
+pub(crate) const OCR_ORIENTATION_FAILED_METADATA_KEY: &str = "auto_rotate_failed";
+/// The warning of a read that [`OCR_ORIENTATION_FAILED_METADATA_KEY`] marks.
+pub(crate) const OCR_ORIENTATION_FAILED_WARNING: &str = "auto_rotate was requested, but the page-orientation model \
+     PP-LCNet_x1_0_doc_ori was not available or failed, so the image was OCR'd without rotation";
+/// Whether the gates that only take a clean read may take this one. A failed orientation check does not
+/// count against it: the words are those of a read with no rotation requested. ~keep
+pub(crate) fn is_clean_read(warnings: &[crate::types::ProcessingWarning]) -> bool {
+    warnings
+        .iter()
+        .all(|warning| warning.message == OCR_ORIENTATION_FAILED_WARNING)
+}
 /// Backend rotation has already been inverted on all returned geometry; orientation metadata retains its provenance.
 pub(crate) const OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY: &str = "ocr_backend_rotation_undone";
+/// Degrees by which the page route turned the raster (a PDF `/Rotate`) before the backend read it, also
+/// inverted on all returned geometry. Absent when it did not turn the raster.
+pub(crate) const OCR_PAGE_CORRECTION_METADATA_KEY: &str = "ocr_page_correction_degrees";
 /// Fraction of a page's dictionary-checkable words that Tesseract's own DAWG dictionary
 /// (`TesseractAPI::is_valid_word`) rejects as not-a-word. Tesseract-only: other backends
 /// never write this key, so consumers must treat its absence as "no evidence" rather than

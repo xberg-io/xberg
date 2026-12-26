@@ -220,7 +220,7 @@ volumes:
 
 ## Security
 
-Core and Full run as the non-root `xberg` system user created during the image build. The CLI image runs as `10001:10001` by default. An arbitrary non-root UID with group 0 can write to the pre-created `/app`, `/app/.xberg` and `/app/.xberg/huggingface` directories in a fresh CLI container.
+Every image (Core, Full, CLI and their `-best` twins) runs as the non-root user `10001:10001`. An arbitrary non-root UID with group 0 can write to the pre-created `/app`, `/app/.xberg` and `/app/.xberg/huggingface` directories in a fresh CLI container.
 
 Use filesystem ownership or permissions to grant the effective container user read access to input mounts and write access to cache and output mounts. For hardened deployments, you can make the root filesystem read-only:
 
@@ -232,11 +232,27 @@ docker run --security-opt no-new-privileges \
   ghcr.io/xberg-io/xberg:latest
 ```
 
-For Core and Full, check the UID and GID of the tag you deploy before assigning ownership to a writable bind mount:
+Grant `10001:10001` ownership of writable bind mounts. Earlier Core and Full images used a UID assigned at build time, so a cache volume or bind mount they wrote needs a one-time ownership change:
 
 ```bash title="Terminal"
-docker run --rm --entrypoint /bin/sh ghcr.io/xberg-io/xberg:latest -c 'id -u; id -g'
+docker run --rm --user 0 --entrypoint chown \
+  -v xberg-cache:/app/.xberg \
+  ghcr.io/xberg-io/xberg:latest -R 10001:10001 /app/.xberg
 ```
+
+### Verify image signatures
+
+The published images are signed with [cosign](https://docs.sigstore.dev/) keyless signing, starting with the first release after signing was added. Resolve the digest of the tag you deploy, then verify it:
+
+```bash title="Terminal"
+docker buildx imagetools inspect ghcr.io/xberg-io/xberg:<tag> --format '{{.Manifest.Digest}}'
+
+cosign verify ghcr.io/xberg-io/xberg@<digest> \
+  --certificate-identity-regexp '^https://github.com/xberg-io/xberg/.github/workflows/publish-docker.yaml@.*$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`ghcr.io/xberg-io/xberg-cli` is signed the same way. Deploy by digest (`ghcr.io/xberg-io/xberg@<digest>`) to run exactly the image you verified.
 
 ## Resource Allocation
 
@@ -274,7 +290,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends your-package-here && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
-USER xberg
+USER 10001:10001
 COPY xberg.toml /app/xberg.toml
 CMD ["serve", "--config", "/app/xberg.toml"]
 ```

@@ -61,7 +61,7 @@ impl Crop {
 fn read_words(read: &crate::types::ExtractedDocument, crop: &Crop, psm: i32) -> Option<Vec<RegionWord>> {
     if read.metadata.additional.get("psm")?.as_str()?.parse::<i32>().ok()? != psm
         || super::super::document::processed_ocr_layout_dimensions(&read.metadata)? != crop.dimensions
-        || !read.processing_warnings.is_empty()
+        || !crate::ocr_metadata_keys::is_clean_read(&read.processing_warnings)
         || !read.tables.is_empty()
         || !read.formulas.is_empty()
     {

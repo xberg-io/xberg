@@ -80,10 +80,69 @@ Container image reference.
 {{- end }}
 
 {{/*
+"true" for the values the server reads as an enabled flag; otherwise empty.
+*/}}
+{{- define "xberg.truthy" -}}
+{{- if has (lower (trim (toString (. | default "")))) (list "1" "true" "yes" "on") }}true{{- end }}
+{{- end }}
+
+{{/*
+"true" when the values give the server a token or the unauthenticated opt-out; otherwise empty.
+The server binds 0.0.0.0 and exits at startup with neither.
+*/}}
+{{- define "xberg.authConfigured" -}}
+{{- /* The keys behind envFrom cannot be read at render time, so a non-empty list is trusted. */}}
+{{- $configured := or (.Values.xberg.apiTokenSecret).name .Values.xberg.allowUnauthenticated (not (empty .Values.envFrom)) }}
+{{- range .Values.extraEnv }}
+{{- $value := .value | default "" | toString | trim }}
+{{- if eq .name "XBERG_API_TOKEN" }}
+{{- if or .valueFrom $value }}
+{{- $configured = true }}
+{{- end }}
+{{- else if eq .name "XBERG_ALLOW_UNAUTHENTICATED" }}
+{{- if or .valueFrom (include "xberg.truthy" $value) }}
+{{- $configured = true }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $configured }}true{{- end }}
+{{- end }}
+
+{{/*
+Name of the config file inside the mounted ConfigMap.
+*/}}
+{{- define "xberg.configKey" -}}
+{{- if .Values.xberg.config -}}
+xberg.toml
+{{- else -}}
+{{- (.Values.xberg.existingConfigMap).key | default "xberg.toml" }}
+{{- end }}
+{{- end }}
+
+{{/*
 Reject values that cannot work together.
 */}}
 {{- define "xberg.validate" -}}
 {{- if and (eq .Values.ocr.tesseractModelSet "best") .Values.xberg.tessdataPrefix }}
 {{- fail "xberg.tessdataPrefix must be empty with ocr.tesseractModelSet=best: TESSDATA_PREFIX is used as given for every model set, so it would replace the best models" }}
+{{- end }}
+{{- if and .Values.xberg.config (.Values.xberg.existingConfigMap).name }}
+{{- fail "set only one of xberg.config and xberg.existingConfigMap.name" }}
+{{- end }}
+{{- if (.Values.xberg.existingConfigMap).name }}
+{{- if not (regexMatch "\\.(toml|yaml|yml|json)$" (lower (include "xberg.configKey" .))) }}
+{{- fail "xberg.existingConfigMap.key must end in .toml, .yaml, .yml or .json: the server picks the config format from it" }}
+{{- end }}
+{{- end }}
+{{- if not (include "xberg.authConfigured" .) }}
+{{- fail `no API authentication is configured and the server refuses to start without it: create a Secret with 'kubectl create secret generic xberg-api-token --from-literal=token="$(openssl rand -hex 32)"' and set xberg.apiTokenSecret.name=xberg-api-token, or set xberg.allowUnauthenticated=true to run an open API` }}
+{{- end }}
+{{- $sharedCache := has "ReadWriteMany" .Values.cache.accessModes }}
+{{- $manyReplicas := or (gt (int .Values.replicaCount) 1) .Values.autoscaling.enabled }}
+{{- if and .Values.cache.enabled (not $sharedCache) $manyReplicas }}
+{{- fail "cache.enabled=true without ReadWriteMany in cache.accessModes cannot serve more than one replica: set replicaCount=1 and autoscaling.enabled=false, use ReadWriteMany storage in cache.accessModes, or set cache.enabled=false" }}
+{{- end }}
+{{- if and .Values.autoscaling.enabled (eq ((.Values.strategy).type | default "") "Recreate") }}
+{{- fail "autoscaling.enabled=true cannot be used with strategy.type=Recreate, which takes every replica down on each rollout: set strategy.type=RollingUpdate" }}
 {{- end }}
 {{- end }}

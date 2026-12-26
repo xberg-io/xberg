@@ -54,7 +54,6 @@ pub(super) fn stock_backend(config: &ExtractionConfig) -> Option<Arc<dyn OcrBack
         || ocr.element_config.is_some()
         || ocr.quality_thresholds.is_some()
         || ocr.paddle_ocr_settings.is_some()
-        || ocr.auto_rotate == Some(true)
         || ocr.numeric_repair
         || !matches!(ocr.vlm_fallback, VlmFallbackPolicy::Disabled)
     {
@@ -69,7 +68,6 @@ pub(super) fn stock_backend(config: &ExtractionConfig) -> Option<Arc<dyn OcrBack
 fn preserves_requested_projection(config: &ExtractionConfig) -> bool {
     !config.requests_scanned_pages()
         && !config.include_document_structure
-        && config.content_filter.is_none()
         && config.images.as_ref().is_none_or(|images| !images.include_page_rasters)
         && config.ocr_near_empty_fallback != Some(false)
         && config.pdf_options.as_ref().is_none_or(|pdf| {

@@ -580,12 +580,20 @@ pub(super) fn strip_native_lost_glyphs(
 
 pub(super) fn attach_prebuilt_pages(
     doc: &mut InternalDocument,
+    config: &ExtractionConfig,
     mut final_pages: Option<Vec<PageContent>>,
     pdf_page_coordinate_frames: Vec<PdfPageCoordinateFrame>,
     extraction_method: ExtractionMethod,
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] ocr_text_pages: &[u32],
 ) {
-    if let Some(ref mut pages) = final_pages {
+    let hierarchy_disabled = config
+        .pdf_options
+        .as_ref()
+        .and_then(|options| options.hierarchy.as_ref())
+        .is_some_and(|hierarchy| !hierarchy.enabled);
+    if let Some(ref mut pages) = final_pages
+        && !hierarchy_disabled
+    {
         assign_hierarchy_to_pages(pages, doc);
     }
 
@@ -753,7 +761,14 @@ mod tests {
         let mut doc = InternalDocument::new("pdf");
         doc.tables = vec![table(1, "native"), table(2, "ocr-canonical")];
 
-        attach_prebuilt_pages(&mut doc, Some(mixed_pages()), Vec::new(), ExtractionMethod::Mixed, &[2]);
+        attach_prebuilt_pages(
+            &mut doc,
+            &ExtractionConfig::default(),
+            Some(mixed_pages()),
+            Vec::new(),
+            ExtractionMethod::Mixed,
+            &[2],
+        );
 
         let pages = doc.prebuilt_pages.as_deref().expect("pages");
         assert_eq!(listed(pages), [vec!["native".to_string()], vec!["ocr".to_string()]]);

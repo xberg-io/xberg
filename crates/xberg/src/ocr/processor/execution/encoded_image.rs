@@ -282,7 +282,7 @@ impl Preparation<'_> {
             .is_none_or(|peak| peak <= self.limits.max_content_size as u64))
     }
 
-    fn prepare_candidate(&self, decoded: DecodedOcrImage) -> crate::Result<Candidate> {
+    fn prepare_candidate(&self, mut decoded: DecodedOcrImage) -> crate::Result<Candidate> {
         let (width, height) = decoded.image.dimensions();
         log_ci_debug(self.ci_debug_enabled, "image", || {
             format!("dimensions={width}x{height} color_type=RGB8")
@@ -313,6 +313,17 @@ impl Preparation<'_> {
         } else {
             (width, height)
         };
+        // The gray route needs about a third of the memory of the colour route, and the engine reads
+        // luminance anyway. A page whose enlargement is too large in colour gets it in gray. ~keep
+        if native_dimensions.0 > width
+            && native_dimensions.1 > height
+            && !self.gray_input.get()
+            && policy.is_some_and(native_image_budget::releases_source_rgb)
+            && !self.known_native_fits(native_dimensions, policy)?
+        {
+            crate::ocr::preprocessing::rgb_to_gray_in_place(&mut decoded.image);
+            self.gray_input.set(true);
+        }
         if let (Some(dpi), Some(policy)) = (dpi, policy)
             && let Some(target_dpi) = self.budgeted_upscale(&decoded, native_dimensions, dpi, policy)?
         {
@@ -884,25 +895,30 @@ mod tests {
     }
 
     #[test]
-    fn budgeted_colour_png_uses_the_colour_workspace_boundary() {
-        let bytes = png_fixture([245, 245, 244], false);
+    fn budgeted_colour_png_tracks_the_gray_workspace_boundary() {
+        let bytes = png_fixture([245, 245, 200], false);
         let policy = contrast_policy();
-        let source_peak = native_image_budget::known_phase_peak(200, 100, bytes.len(), Some(&policy))
+        let gray_peak = |width, height| {
+            native_image_budget::known_gray_phase_peak(width, height, bytes.len(), Some(&policy))
+                .unwrap()
+                .unwrap() as usize
+        };
+        assert_budget_cases(&bytes, &policy, gray_peak(200, 100), gray_peak(600, 300));
+    }
+
+    #[test]
+    fn a_colour_page_turns_gray_only_when_its_colours_do_not_fit() {
+        let bytes = png_fixture([80, 150, 220], false);
+        let policy = contrast_policy();
+        let colour_peak = native_image_budget::known_phase_peak(600, 300, bytes.len(), Some(&policy))
             .unwrap()
             .unwrap() as usize;
-        let target_peak = native_image_budget::known_phase_peak(600, 300, bytes.len(), Some(&policy))
-            .unwrap()
-            .unwrap() as usize;
-        assert_budget_cases(&bytes, &policy, source_peak, target_peak);
-        // Same decision as the gray test: the admission search clamps to 299 DPI one byte under
-        // the 300 DPI peak, and the chosen raster's peak must sit more than one byte under the
-        // budget for the search, not the post-upscale workspace check, to decide the outcome.
-        // xberg#2910.
-        let clamped_peak = native_image_budget::known_phase_peak(598, 299, bytes.len(), Some(&policy))
-            .unwrap()
-            .unwrap() as usize;
-        let margin = target_peak - 1 - clamped_peak;
-        assert!(margin > 1, "target_below_peak margin is only {margin} bytes");
+        // (3 * 80 + 5 * 150 + 2 * 220 + 5) / 10 is 143.
+        for (budget, pixel) in [(colour_peak, [80, 150, 220]), (colour_peak - 1, [143; 3])] {
+            let prepared = prepare_fixture(&bytes, &policy, budget).unwrap();
+            assert_eq!((prepared.width, prepared.height, prepared.source_dpi), (600, 300, 300));
+            assert_eq!(prepared.data.first_chunk::<3>(), Some(&pixel), "{budget}");
+        }
     }
 
     #[test]
@@ -956,7 +972,7 @@ mod tests {
     }
 
     fn assert_target_workspace_boundary(bytes: &[u8], policy: &ImagePreprocessingConfig) {
-        let peak = native_image_budget::known_phase_peak(600, 300, bytes.len(), Some(policy))
+        let peak = native_image_budget::known_gray_phase_peak(600, 300, bytes.len(), Some(policy))
             .unwrap()
             .unwrap() as usize;
         for (budget, expected) in [(peak, (600, 300, 300)), (peak - 1, (598, 299, 299))] {
@@ -1002,7 +1018,9 @@ mod tests {
 
     #[test]
     fn gray_route_switch_charges_only_the_gray_raster_the_gray_model() {
+        // The source is at 100 DPI, so nothing is enlarged and the colour raster stays in colour.
         let policy = ImagePreprocessingConfig {
+            target_dpi: 100,
             contrast_enhance: true,
             binarization_method: "none".into(),
             deskew: false,

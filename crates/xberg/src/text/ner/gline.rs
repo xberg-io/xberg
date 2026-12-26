@@ -1060,7 +1060,7 @@ mod tests {
     /// Smoke test — downloads the real model and runs one inference.
     /// Excluded from normal CI; run with:
     ///   cargo test -p xberg --features ner-onnx,ner --lib ner::gline -- --ignored
-    #[ignore]
+    #[ignore = "downloads the real model and needs network access"]
     #[tokio::test]
     async fn smoke_test_real_inference() {
         let backend = GlineBackend::new(None).expect("GlineBackend::new failed");

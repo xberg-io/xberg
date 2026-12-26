@@ -1,0 +1,11 @@
+{{- if .Values.xberg.config -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "xberg.fullname" . }}-config
+  labels:
+    {{- include "xberg.labels" . | nindent 4 }}
+data:
+  {{ include "xberg.configKey" . }}: |
+    {{- .Values.xberg.config | nindent 4 }}
+{{- end }}

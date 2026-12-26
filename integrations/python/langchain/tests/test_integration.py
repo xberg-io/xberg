@@ -88,7 +88,7 @@ def test_load_multiple_file_paths() -> None:
 
 
 def test_load_with_chunking() -> None:
-    config = ExtractionConfig(chunking=ChunkingConfig(max_characters=200, overlap=20))
+    config = ExtractionConfig(chunking=ChunkingConfig(max_size=200, overlap=20))
     loader = XbergLoader(file_path=FIXTURES / "sample.pdf", config=config)
     docs = loader.load()
 

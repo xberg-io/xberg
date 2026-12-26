@@ -7,7 +7,7 @@ with the xberg core. This script reads the single source of truth (the root
 to every integration manifest:
 
 * the package's own ``version`` field, and
-* its ``xberg`` dependency pin (floor).
+* its ``xberg`` dependency pin (floor; Python manifests also cap it below the next major).
 
 The MCP Registry entry ``server.json`` is synced too (its version and its npm package version).
 
@@ -18,7 +18,8 @@ exactly (not a floor). Run via ``mise run version:sync`` after ``alef sync-versi
 has synced the alef-managed binding manifests.
 
 It also syncs the Helm chart (``charts/xberg/Chart.yaml`` + its README), which is both a
-published OCI artifact and installable directly from a checkout.
+published OCI artifact and installable directly from a checkout, and the chart versions
+quoted in the Kubernetes deployment guide.
 
 It also syncs the coding-agent plugin: the ``[plugin].version`` field in
 ``plugin/.ai-rulez/config.toml`` (the single source ai-rulez generates from). The
@@ -65,6 +66,9 @@ LAUNCHER_PIN_RE = re.compile(r'(?m)^(PINNED_VERSION=")([^"]*)(")')
 # native/semver form Helm requires. ~keep
 HELM_CHART = "charts/xberg/Chart.yaml"
 HELM_CHART_README = "charts/xberg/README.md"
+HELM_GUIDE = "docs-site/src/content/docs/guides/kubernetes.md"
+# A chart version as quoted in prose: punctuation that follows it is not part of the match. ~keep
+HELM_QUOTED_VERSION = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
 HELM_IMAGE_REPOSITORY = "ghcr.io/xberg-io/xberg"
 # The artifacthub.io/images entries: the image the default values deploy, and its tessdata_best
 # twin that ocr.tesseractModelSet=best selects. Each tag is <version><suffix>. ~keep
@@ -106,6 +110,7 @@ VERSION_TARGETS = [
     "integrations/java/spring-ai/pom.xml",
     HELM_CHART,
     HELM_CHART_README,
+    HELM_GUIDE,
     MCP_SERVER_JSON,
     *NPM_MANIFESTS,
 ]
@@ -240,6 +245,12 @@ def transform(rel: str, sync_version: bool, sync_dep: bool, maven: str, pep440: 
         if sync_version:
             updated = re.sub(r"--version \S+", f"--version {maven}", updated)
         return original, updated
+    if rel == HELM_GUIDE:
+        if sync_version:
+            updated = re.sub(rf"--version {HELM_QUOTED_VERSION}", f"--version {maven}", updated)
+            # The chart reference that `cosign verify` takes carries the version as its OCI tag. ~keep
+            updated = re.sub(rf"(?<=charts/xberg:){HELM_QUOTED_VERSION}", maven, updated)
+        return original, updated
     if rel == MCP_SERVER_JSON:
         if sync_version:
             updated = re.sub(r'(?m)^(\s*"version":\s*)"[^"]*"', rf'\g<1>"{maven}"', updated)
@@ -262,7 +273,13 @@ def transform(rel: str, sync_version: bool, sync_dep: bool, maven: str, pep440: 
         if sync_version:
             updated = re.sub(r'(?m)^version = "[^"]*"', f'version = "{pep440}"', updated, count=1)
         if sync_dep:
-            updated = re.sub(r'(?<![\w.-])xberg>=[^"\',\]]+', f"xberg>={pep440}", updated)
+            # The old upper bound is part of the match: left behind, a new major yields an empty range. ~keep
+            next_major = int(pep440.split(".", 1)[0]) + 1
+            updated = re.sub(
+                r'(?<![\w.-])xberg>=[^"\',\]\s;]+(?:\s*,\s*<[^"\',\]\s;]+)?',
+                f"xberg>={pep440},<{next_major}",
+                updated,
+            )
     return original, updated
 
 

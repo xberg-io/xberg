@@ -8,6 +8,10 @@ use crate::types::{ExtractedDocument, ProcessingWarning};
 use std::borrow::Cow;
 use xberg_native_pdf::{PdfDocument, document::PageRotation};
 
+/// Why layout detection keeps strip recovery from running: strips carry no boxes to set the
+/// detected regions against.
+pub(in super::super) const LAYOUT_IN_USE: &str = "layout detection results are in use";
+
 /// [`unsupported_reason`] including the languages the resolved backend actually offers.
 pub(in super::super) fn supports_for(config: &ExtractionConfig, ocr: &OcrConfig, backend: &dyn OcrBackend) -> bool {
     unsupported_reason_for(config, ocr, backend).is_none()
@@ -15,10 +19,11 @@ pub(in super::super) fn supports_for(config: &ExtractionConfig, ocr: &OcrConfig,
 
 /// Names the first configuration choice that keeps strip recovery from running. Callers
 /// that report it have already excluded layout detection and stored scans.
+///
+/// The output format is not one of them: every renderer can write the recovered paragraphs.
 pub(in super::super) fn unsupported_reason(config: &ExtractionConfig, ocr: &OcrConfig) -> Option<&'static str> {
-    if !matches!(config.output_format, OutputFormat::Plain | OutputFormat::Markdown) {
-        return Some("the output format is not plain text or Markdown");
-    }
+    // Strips carry no word boxes and no headings, so they cannot fill per-element results or a
+    // document tree. ~keep
     if config.result_format != crate::types::ResultFormat::Unified || config.include_document_structure {
         return Some("per-element results or document structure were requested");
     }
@@ -27,9 +32,8 @@ pub(in super::super) fn unsupported_reason(config: &ExtractionConfig, ocr: &OcrC
             .pdf_options
             .as_ref()
             .is_some_and(|pdf| !annotation_only_options(pdf))
-        || config.content_filter.is_some()
     {
-        return Some("image, PDF or content-filter options are set");
+        return Some("image or PDF options are set");
     }
     unsupported_ocr_options(ocr)
 }
@@ -49,14 +53,8 @@ pub(in super::super) fn standalone_unsupported_reason(
     ocr: &OcrConfig,
     backend: &dyn OcrBackend,
 ) -> Option<&'static str> {
-    if !matches!(config.output_format, OutputFormat::Plain | OutputFormat::Markdown) {
-        return Some("the output format is not plain text or Markdown");
-    }
     if config.result_format != crate::types::ResultFormat::Unified || config.include_document_structure {
         return Some("per-element results or document structure were requested");
-    }
-    if config.content_filter.is_some() {
-        return Some("content-filter options are set");
     }
     unsupported_ocr_options(ocr).or_else(|| unsupported_language(ocr, backend))
 }
@@ -69,9 +67,8 @@ fn unsupported_ocr_options(ocr: &OcrConfig) -> Option<&'static str> {
         || ocr.element_config.is_some()
         || ocr.output_format.is_some()
         || ocr.pipeline.is_some()
-        || ocr.auto_rotate == Some(true)
     {
-        return Some("OCR preprocessing, element, pipeline or rotation options are set");
+        return Some("OCR preprocessing, element or pipeline options are set");
     }
     if ocr.has_tuning_backend_options() {
         return Some("custom OCR backend options are set");
@@ -113,18 +110,22 @@ fn annotation_only_options(pdf: &PdfConfig) -> bool {
     )
 }
 
-/// Strips are joined as plain paragraphs, so a Markdown caller must be told no structure was rebuilt.
+/// Strips are joined as plain paragraphs, so a caller of a structured format must be told no
+/// structure was rebuilt.
 pub(in super::super) fn note_flat_structure(result: &mut ExtractedDocument, config: &ExtractionConfig, page: usize) {
-    if config.output_format == OutputFormat::Markdown {
-        result.processing_warnings.push(ProcessingWarning {
-            source: Cow::Borrowed("ocr"),
-            message: Cow::Owned(format!(
-                "Page {} was recovered from source-image strips as plain text; Markdown structure such as headings \
-                 and paragraph breaks was not rebuilt.",
-                page + 1
-            )),
-        });
-    }
+    let structure = match config.output_format {
+        OutputFormat::Plain => return,
+        OutputFormat::Markdown => "Markdown",
+        _ => "document",
+    };
+    result.processing_warnings.push(ProcessingWarning {
+        source: Cow::Borrowed("ocr"),
+        message: Cow::Owned(format!(
+            "Page {} was recovered from source-image strips as plain text; {structure} structure such as headings \
+             and paragraph breaks was not rebuilt.",
+            page + 1
+        )),
+    });
 }
 
 /// Why a tall page kept the read made from its downscaled render.
@@ -310,7 +311,7 @@ mod tests {
         let mut original = clamped_pdf_read();
         let ocr = OcrConfig::default();
         let source = (&document, 0);
-        let why = || Unrecovered::Config("the output format is not plain text or Markdown");
+        let why = || Unrecovered::Config("image or PDF options are set");
         note_unrecovered(&mut original, &ocr, source, (1275, 12_000), why());
         let [warning] = original.processing_warnings.as_slice() else {
             panic!("expected exactly one warning, got {:?}", original.processing_warnings);
@@ -319,7 +320,7 @@ mod tests {
         assert_eq!(
             warning.message,
             "Page 1 was read from a 150 DPI render that OCR preprocessing reduced to 51 DPI and its \
-             source-image strips were not used: the output format is not plain text or Markdown. The text may be incomplete."
+             source-image strips were not used: image or PDF options are set. The text may be incomplete."
         );
 
         original.processing_warnings.clear();
@@ -473,28 +474,41 @@ mod tests {
         }
     }
 
+    fn every_format() -> [OutputFormat; 7] {
+        [
+            OutputFormat::Plain,
+            OutputFormat::Markdown,
+            OutputFormat::Djot,
+            OutputFormat::Html,
+            OutputFormat::Json,
+            OutputFormat::DocTags,
+            OutputFormat::Custom("latex".into()),
+        ]
+    }
+
     #[test]
-    fn recovery_runs_for_plain_and_markdown_and_names_what_blocks_it() {
+    fn recovery_runs_for_every_output_format_and_names_what_blocks_it() {
         let ocr = OcrConfig {
             language: vec!["eng".into()],
             ..Default::default()
         };
         let allowed = |config: &ExtractionConfig, ocr: &OcrConfig| unsupported_reason(config, ocr);
-        for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        for format in every_format() {
             let config = ExtractionConfig {
                 output_format: format,
                 ..Default::default()
             };
-            assert_eq!(allowed(&config, &ocr), None);
+            assert_eq!(allowed(&config, &ocr), None, "{}", config.output_format);
+            assert_eq!(
+                standalone_unsupported_reason(&config, &ocr, &Languages(&["eng"])),
+                None,
+                "{}",
+                config.output_format
+            );
             let mut page_mode = ocr.clone();
             page_mode.tesseract_config = Some(Default::default());
             assert_eq!(allowed(&config, &page_mode), None);
         }
-        let html = ExtractionConfig {
-            output_format: OutputFormat::Html,
-            ..Default::default()
-        };
-        assert!(allowed(&html, &ocr).is_some_and(|reason| reason.contains("output format")));
         let structured = ExtractionConfig {
             include_document_structure: true,
             ..Default::default()
@@ -573,17 +587,9 @@ mod tests {
         });
         assert_eq!(
             unsupported_reason_for(&ExtractionConfig::default(), &preprocessed, &bilingual),
-            Some("OCR preprocessing, element, pipeline or rotation options are set")
+            Some("OCR preprocessing, element or pipeline options are set")
         );
 
-        let html = ExtractionConfig {
-            output_format: OutputFormat::Html,
-            ..Default::default()
-        };
-        assert_eq!(
-            standalone_unsupported_reason(&html, &german, &bilingual),
-            Some("the output format is not plain text or Markdown")
-        );
         assert_eq!(
             standalone_unsupported_reason(&ExtractionConfig::default(), &german, &english_only),
             Some("the OCR backend does not support every requested language")
@@ -592,6 +598,76 @@ mod tests {
             standalone_unsupported_reason(&ExtractionConfig::default(), &german, &bilingual),
             None
         );
+    }
+
+    #[test]
+    fn every_structured_format_is_told_that_strips_rebuilt_no_structure() {
+        for format in every_format() {
+            let config = ExtractionConfig {
+                output_format: format,
+                ..Default::default()
+            };
+            let mut result = ExtractedDocument::default();
+            note_flat_structure(&mut result, &config, 2);
+            let messages: Vec<&str> = result
+                .processing_warnings
+                .iter()
+                .map(|warning| warning.message.as_ref())
+                .collect();
+            let structure = match config.output_format {
+                OutputFormat::Plain => {
+                    assert_eq!(messages, Vec::<&str>::new());
+                    continue;
+                }
+                OutputFormat::Markdown => "Markdown",
+                _ => "document",
+            };
+            assert_eq!(
+                messages,
+                [format!(
+                    "Page 3 was recovered from source-image strips as plain text; {structure} structure such as \
+                     headings and paragraph breaks was not rebuilt."
+                )],
+                "{}",
+                config.output_format
+            );
+        }
+    }
+
+    #[test]
+    fn a_content_filter_does_not_keep_strip_recovery_from_running() {
+        let ocr = OcrConfig {
+            language: vec!["eng".into()],
+            ..Default::default()
+        };
+        let backend = Languages(&["eng"]);
+        let config = ExtractionConfig {
+            content_filter: Some(Default::default()),
+            ..Default::default()
+        };
+        assert_eq!(unsupported_reason_for(&config, &ocr, &backend), None);
+        assert_eq!(standalone_unsupported_reason(&config, &ocr, &backend), None);
+    }
+
+    /// A rotation request with no model leaves the read unturned, so it must not lose this
+    /// recovery. A read that was turned is refused by its geometry, and strips are read unturned.
+    #[test]
+    fn a_rotation_request_does_not_keep_strip_recovery_from_running() {
+        let backend = Languages(&["eng"]);
+        let config = ExtractionConfig::default();
+        for auto_rotate in [None, Some(false), Some(true)] {
+            let ocr = OcrConfig {
+                language: vec!["eng".into()],
+                auto_rotate,
+                ..Default::default()
+            };
+            assert_eq!(unsupported_reason_for(&config, &ocr, &backend), None, "{auto_rotate:?}");
+            assert_eq!(
+                standalone_unsupported_reason(&config, &ocr, &backend),
+                None,
+                "{auto_rotate:?}"
+            );
+        }
     }
 
     #[test]

@@ -109,7 +109,7 @@ fn assert_mixed_tables(
 
 async fn check_mixed_tables(native_pages: &[u8], stamp: bool, force_scan: bool) {
     let models = tempfile::tempdir().unwrap();
-    let mut config = super::pinned_config(models.path());
+    let mut config = super::plain_config(models.path());
     let native_count = Document::load_mem(native_pages).unwrap().get_pages().len();
     let bytes = with_scanned_table(native_pages, stamp);
     let native = read(
@@ -175,7 +175,7 @@ async fn detected_scanned_page_attaches_ocr_tables_and_keeps_native_tables() {
 #[tokio::test]
 async fn detected_scan_without_native_elements_renders_the_accepted_table() {
     let models = tempfile::tempdir().unwrap();
-    let mut config = super::pinned_config(models.path());
+    let mut config = super::plain_config(models.path());
     let bytes = include_bytes!("../fixtures/ocr/shaded_table_scan.pdf");
     let forced = read(
         bytes,
@@ -235,7 +235,7 @@ async fn selected_scan_renders_prose_before_and_after_the_ocr_table() {
     source.save_to(&mut bytes).unwrap();
 
     let models = tempfile::tempdir().unwrap();
-    let mut config = super::pinned_config(models.path());
+    let mut config = super::plain_config(models.path());
     config.ocr_mode = xberg::OcrMode::ForcePages { pages: vec![1] };
     let actual = read(&bytes, &config).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
@@ -244,7 +244,7 @@ async fn selected_scan_renders_prose_before_and_after_the_ocr_table() {
     let body = &actual.pages.as_ref().unwrap()[0].content;
     let before = body
         .find("Quarterly report introduction")
-        .expect("recognized introductory prose");
+        .unwrap_or_else(|| panic!("recognized introductory prose: {body}"));
     let table = body.find("48,210").expect("recognized table cell");
     let after = body.find("End of quarterly report").expect("recognized closing prose");
     assert!(before < table && table < after, "{body}");

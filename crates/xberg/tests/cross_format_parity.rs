@@ -543,7 +543,6 @@ fn feature_available(feature: &str) -> bool {
 #[test]
 fn cross_format_parity_all_documents() {
     if !test_documents_available() {
-        eprintln!("Skipping: test_documents not available");
         return;
     }
 
@@ -593,7 +592,7 @@ fn cross_format_parity_all_documents() {
         };
 
         if md_tokens.is_empty() {
-            eprintln!("  [SKIP] {} — markdown produced no tokens", doc.label);
+            failures.push(format!("{}: markdown produced no tokens", doc.label));
             continue;
         }
 
@@ -673,7 +672,6 @@ fn cross_format_parity_all_documents() {
 #[test]
 fn cross_format_table_content_parity() {
     if !test_documents_available() {
-        eprintln!("Skipping: test_documents not available");
         return;
     }
 
@@ -745,7 +743,6 @@ fn cross_format_table_content_parity() {
 #[test]
 fn markdown_gfm_lint_validation() {
     if !test_documents_available() {
-        eprintln!("Skipping: test_documents not available");
         return;
     }
 
@@ -806,7 +803,6 @@ fn markdown_gfm_lint_validation() {
 #[test]
 fn structural_block_comparison() {
     if !test_documents_available() {
-        eprintln!("Skipping: test_documents not available");
         return;
     }
 
@@ -868,7 +864,6 @@ fn structural_block_comparison() {
 #[test]
 fn no_escaped_brackets_in_markdown() {
     if !test_documents_available() {
-        eprintln!("Skipping: test_documents not available");
         return;
     }
 

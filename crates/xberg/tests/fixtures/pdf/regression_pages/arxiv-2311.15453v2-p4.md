@@ -28,7 +28,11 @@ step
 
 **Fig. 3**. Restoration results on test images drawn from the AT-LAS [17], BraTS-T1, and BraTS-T2 [18], after step size = 25, along with anomaly scores AS in grayscale compared with the ground truth outline in red.
 
-When using single-step restorations we found that AP peaks at different t values for different anomalies and modal- **Fig. 2**. AP profiles as a function of t. Blue line shows singleities (Fig. 2). We hypothesize that these profiles are associstep restoration. Orange line shows the cumulative AS as deated with how the anomalies manifest in each image modality, fined in Section 2 up-to t stage (step size = 25). Single seed.
+When using single-step restorations we found that AP peaks at different t values for different anomalies and modal- **Fig. 2**. AP profiles as a function of t. Blue line shows single-
+
+ities (Fig. 2). We hypothesize that these profiles are associstep restoration. Orange line shows the cumulative AS as de-
+
+ated with how the anomalies manifest in each image modality, fined in Section 2 up-to t stage (step size = 25). Single seed.
 
 Method VAE [2] r-VAE [5]
 
@@ -110,7 +114,9 @@ our final experiments as it provides a good balance between coverage of the anom
 
 **Table 2**. Localization results of the image-reconstruction
 
-In this work we propose DISYRE, a new strategy that (**IR**), feature-modeling (**FM**), attention-based (**AB**), and selfadapts diffusion models to UAD. With the motivation of supervised (**S-S**) methods. Best scores are bold. learning a score function $\nabla_{x}\log p(x)$ which generalizes to naturally occurring medical anomalies, we replace the standard Gaussian noise corruption with gradual, synthetic
+In this work we propose DISYRE, a new strategy that (**IR**), feature-modeling (**FM**), attention-based (**AB**), and self-
+
+adapts diffusion models to UAD. With the motivation of supervised (**S-S**) methods. Best scores are bold. learning a score function $\nabla_{x}\log p(x)$ which generalizes to naturally occurring medical anomalies, we replace the standard Gaussian noise corruption with gradual, synthetic
 
 **4. DISCUSSION & CONCLUSION**
 

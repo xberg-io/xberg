@@ -204,6 +204,7 @@ fn retain_headerless_financial_tables(
             && financial_rows.get(&table.page_number) == Some(&table.cells)
             && table.columns.is_none()
             && !metadata.complete_leading_header
+            && !crate::pdf::table_reconstruct::first_row_heads_the_values_below(&table.cells)
             && metadata
                 .grid
                 .as_ref()
@@ -266,13 +267,13 @@ fn effective_layout_acceleration<'a>(
 /// its own tables while the structure asking for them came back flat.
 fn needs_structured_extraction(
     hierarchy_enabled: bool,
-    include_document_structure: bool,
+    exposes_document_elements: bool,
     output_format: &OutputFormat,
     ocr_inline_images: bool,
     content_filter_configured: bool,
 ) -> bool {
     hierarchy_enabled
-        || include_document_structure
+        || exposes_document_elements
         || matches!(
             output_format,
             OutputFormat::Markdown | OutputFormat::Djot | OutputFormat::Html | OutputFormat::DocTags
@@ -280,6 +281,13 @@ fn needs_structured_extraction(
         || matches!(output_format, OutputFormat::Custom(name) if crate::plugins::registry::renders_structure(name))
         || ocr_inline_images
         || content_filter_configured
+}
+
+/// Whether the result exposes the document's elements, as the structure tree or as the
+/// element-based result. A flat document holds paragraphs only, so either one needs the
+/// structured pass whatever the output format.
+fn exposes_document_elements(config: &ExtractionConfig) -> bool {
+    config.include_document_structure || config.result_format == crate::types::ResultFormat::ElementBased
 }
 
 fn hierarchy_cluster_count(config: &ExtractionConfig) -> usize {
@@ -927,7 +935,7 @@ pub(crate) fn extract_all_from_native_document(
     let ocr_inline_images = super::inline_image_ocr_enabled(config);
     let needs_structured = needs_structured_extraction(
         hierarchy_enabled,
-        config.include_document_structure,
+        exposes_document_elements(config),
         &config.output_format,
         ocr_inline_images,
         config.content_filter.is_some(),
@@ -1819,10 +1827,11 @@ fn join_pages_with_boundaries(
 #[cfg(test)]
 mod tests {
     use super::{
-        dropped_white_text_warning, hierarchy_cluster_count, map_native_text_error, needs_structured_extraction,
-        page_has_exact_text_block, retain_segments_inside_page_margins, table_stage_failure_warning,
+        dropped_white_text_warning, exposes_document_elements, hierarchy_cluster_count, map_native_text_error,
+        needs_structured_extraction, page_has_exact_text_block, retain_segments_inside_page_margins,
+        table_stage_failure_warning,
     };
-    use crate::core::config::OutputFormat;
+    use crate::core::config::{ExtractionConfig, OutputFormat};
 
     #[test]
     fn a_proven_headerless_financial_table_reports_no_header_in_tables_and_document() {
@@ -2451,6 +2460,17 @@ mod tests {
             false,
             false
         ));
+    }
+
+    /// Element-based results carry headings and lists whatever the output format (#961).
+    #[test]
+    fn should_expose_document_elements_for_element_based_results() {
+        assert!(!exposes_document_elements(&ExtractionConfig::default()));
+        let element_based = ExtractionConfig {
+            result_format: crate::types::ResultFormat::ElementBased,
+            ..Default::default()
+        };
+        assert!(exposes_document_elements(&element_based));
     }
 
     /// `Plain` and `Json` must not trigger the structured path on their own.

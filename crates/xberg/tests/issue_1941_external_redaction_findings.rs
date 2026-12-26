@@ -19,12 +19,19 @@ use xberg::types::redaction::PiiCategory;
 use xberg::types::tables::Table;
 use xberg::types::{Chunk, ChunkMetadata, ChunkType};
 use xberg::{
-    ExternalRedactionFinding, ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionResult, RedactionConfig,
-    RedactionOffsetEncoding, extract, extract_with_external_redaction as extract_with_external_redaction_json,
-    redact_external as redact_external_json,
+    ExternalRedactionFinding, ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionResult, OutputFormat,
+    RedactionConfig, RedactionOffsetEncoding, extract,
+    extract_with_external_redaction as extract_with_external_redaction_json, redact_external as redact_external_json,
 };
 
 const MASK: &str = "[REDACTED]";
+
+fn plain_config() -> ExtractionConfig {
+    ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    }
+}
 
 fn run_extraction_test<T, F>(future: F) -> T
 where
@@ -319,14 +326,14 @@ fn should_redact_every_text_field_and_populate_the_report() {
     assert_eq!(output.tables[0].cells[0][1], MASK);
     assert_eq!(
         xberg::table_to_markdown(&output.tables[0]),
-        format!("| Signatory | {MASK} |\n| --- |\n")
+        format!("| Signatory | {MASK} |\n| --- | --- |\n")
     );
     assert_eq!(output.metadata.subject, Some(format!("Agreement with {MASK}")));
     assert_eq!(
         categories(&output),
         HashSet::from([PiiCategory::Custom("PERSON".to_string())])
     );
-    assert_eq!(output.redaction_report.as_ref().expect("report").total_redacted, 8);
+    assert_eq!(output.redaction_report.as_ref().expect("report").total_redacted, 7);
 }
 
 #[test]
@@ -459,6 +466,7 @@ fn should_accept_configured_and_request_findings_at_the_iteration_limit() {
                 max_iterations: 10,
                 ..Default::default()
             }),
+            output_format: OutputFormat::Plain,
             ..Default::default()
         };
         let output = extract_with_external_redaction(
@@ -527,7 +535,10 @@ fn should_apply_only_external_matchers_when_base_redaction_is_absent() {
         .await
         .expect("extraction must succeed");
 
-        assert_eq!(output.results[0].content, format!("{MASK} emailed alice@example.com."));
+        assert_eq!(
+            output.results[0].content,
+            format!("{MASK} emailed alice@example.com.\n")
+        );
     });
 }
 
@@ -545,7 +556,7 @@ fn should_combine_external_findings_with_per_input_redaction() {
 
         let output = extract_with_external_redaction(
             input,
-            &ExtractionConfig::default(),
+            &plain_config(),
             vec![text_finding("PERSON", "Zarnak Quorlim")],
             Some("unicode_code_points"),
             Some(10),
@@ -563,7 +574,7 @@ fn should_isolate_concurrent_external_redaction_scopes() {
         let first = tokio::spawn(async {
             extract_with_external_redaction(
                 ExtractInput::from_bytes(b"Zarnak Quorlim met Blorp Nazzle.".to_vec(), "text/plain", None),
-                &ExtractionConfig::default(),
+                &plain_config(),
                 vec![text_finding("PERSON", "Zarnak Quorlim")],
                 Some("unicode_code_points"),
                 Some(10),
@@ -573,7 +584,7 @@ fn should_isolate_concurrent_external_redaction_scopes() {
         let second = tokio::spawn(async {
             extract_with_external_redaction(
                 ExtractInput::from_bytes(b"Zarnak Quorlim met Blorp Nazzle.".to_vec(), "text/plain", None),
-                &ExtractionConfig::default(),
+                &plain_config(),
                 vec![text_finding("PERSON", "Blorp Nazzle")],
                 Some("unicode_code_points"),
                 Some(10),
@@ -593,7 +604,7 @@ fn should_isolate_concurrent_external_redaction_scopes() {
 
         let ordinary = extract(
             ExtractInput::from_bytes(b"Zarnak Quorlim met Blorp Nazzle.".to_vec(), "text/plain", None),
-            &ExtractionConfig::default(),
+            &plain_config(),
         )
         .await
         .expect("ordinary extraction");
@@ -651,7 +662,7 @@ fn findings_file_config(path: &std::path::Path) -> ExtractionConfig {
             findings_path: Some(path.to_path_buf()),
             ..Default::default()
         }),
-        ..Default::default()
+        ..plain_config()
     }
 }
 
@@ -719,7 +730,7 @@ fn should_bypass_engine_and_extraction_caches_for_scoped_findings() {
         let output = engine
             .extract_with_external_redaction(
                 ExtractInput::from_bytes(b"Zarnak Quorlim".to_vec(), "text/plain", None),
-                &ExtractionConfig::default(),
+                &plain_config(),
                 vec![text_finding("PERSON", "Zarnak Quorlim")],
                 RedactionOffsetEncoding::UnicodeCodePoints,
                 Some(10),
@@ -734,7 +745,7 @@ fn should_bypass_engine_and_extraction_caches_for_scoped_findings() {
         let second = engine
             .extract_with_external_redaction(
                 ExtractInput::from_bytes(b"Zarnak Quorlim".to_vec(), "text/plain", None),
-                &ExtractionConfig::default(),
+                &plain_config(),
                 vec![text_finding("PERSON", "Quorlim")],
                 RedactionOffsetEncoding::UnicodeCodePoints,
                 Some(10),
@@ -804,7 +815,7 @@ fn should_reject_uri_input_and_leave_no_scope_after_an_error() {
     run_extraction_test(async {
         let error = extract_with_external_redaction(
             ExtractInput::from_uri("document.txt"),
-            &ExtractionConfig::default(),
+            &plain_config(),
             vec![text_finding("PERSON", "Zarnak")],
             Some("unicode_code_points"),
             Some(10),
@@ -815,7 +826,7 @@ fn should_reject_uri_input_and_leave_no_scope_after_an_error() {
 
         let ordinary = extract(
             ExtractInput::from_bytes(b"Zarnak".to_vec(), "text/plain", None),
-            &ExtractionConfig::default(),
+            &plain_config(),
         )
         .await
         .expect("ordinary extraction after error");
@@ -845,7 +856,7 @@ fn should_leave_no_scope_after_cancellation() {
 
         let ordinary = extract(
             ExtractInput::from_bytes(b"Zarnak".to_vec(), "text/plain", None),
-            &ExtractionConfig::default(),
+            &plain_config(),
         )
         .await
         .expect("ordinary extraction after cancellation");

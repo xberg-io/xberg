@@ -65,3 +65,27 @@ setup() {
 	xberg_assert_status 2
 	xberg_assert_output_contains "unrecognized argument '--on-fetch-failure=ignore'"
 }
+
+@test "submodule gate should fail when there is no submodule to verify" {
+	: >.gitmodules
+	run bash "$REPOSITORY_ROOT/scripts/ci/check-submodule-gitlinks.sh"
+	xberg_assert_status 1
+	xberg_assert_output_contains '.gitmodules declares no submodule path'
+	rm .gitmodules
+	run bash "$REPOSITORY_ROOT/scripts/ci/check-submodule-gitlinks.sh"
+	xberg_assert_status 1
+	xberg_assert_output_contains 'there is no submodule to verify'
+}
+
+@test "submodule gate should fail on a declared submodule without a gitlink or url" {
+	git config -f .gitmodules submodule.absent.path absent
+	git config -f .gitmodules submodule.absent.url "$XBERG_WORK/remote"
+	run bash "$REPOSITORY_ROOT/scripts/ci/check-submodule-gitlinks.sh"
+	xberg_assert_status 1
+	xberg_assert_output_contains "error: could not resolve a gitlink for submodule 'absent' at HEAD"
+	xberg_assert_output_contains 'resolved 1 of 2 gitlinks declared in .gitmodules'
+	git config -f .gitmodules --unset submodule.absent.url
+	run bash "$REPOSITORY_ROOT/scripts/ci/check-submodule-gitlinks.sh" --on-fetch-failure=warn
+	xberg_assert_status 1
+	xberg_assert_output_contains "error: submodule 'absent' has no url in .gitmodules"
+}

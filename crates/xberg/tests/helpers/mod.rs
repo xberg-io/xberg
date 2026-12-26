@@ -234,9 +234,27 @@ pub fn skip_if_missing(relative_path: &str) -> bool {
 }
 
 pub fn require_test_fixtures() -> bool {
-    std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_some_and(|value| value == "1")
+    env_requires("XBERG_REQUIRE_TEST_FIXTURES")
 }
 
+fn env_requires(env_var: &str) -> bool {
+    std::env::var_os(env_var).is_some_and(|value| value == "1")
+}
+
+/// Report a test whose input is absent. Panics when `env_var` is `1`; otherwise
+/// logs and returns `false`.
+pub fn require_or_skip(env_var: &str, what: &str) -> bool {
+    require_or_skip_when(env_requires(env_var), env_var, what)
+}
+
+#[allow(clippy::print_stderr)]
+pub fn require_or_skip_when(required: bool, env_var: &str, what: &str) -> bool {
+    assert!(!required, "{env_var}=1 but {what} is unavailable");
+    eprintln!("SKIP: {what} is unavailable (set {env_var}=1 to fail instead)");
+    false
+}
+
+#[allow(clippy::print_stderr)]
 fn fixture_available(path: &Path, required: bool) -> bool {
     let opened = std::fs::metadata(path).and_then(|metadata| {
         if !metadata.is_file() {
@@ -251,7 +269,7 @@ fn fixture_available(path: &Path, required: bool) -> bool {
         Ok(_) => true,
         Err(error) if required => panic!("required test fixture unavailable at {}: {error}", path.display()),
         Err(error) => {
-            tracing::debug!("SKIP: fixture {} not available ({error})", path.display());
+            eprintln!("SKIP: fixture {} not available ({error})", path.display());
             false
         }
     }
@@ -259,12 +277,17 @@ fn fixture_available(path: &Path, required: bool) -> bool {
 
 /// Check whether the corpus is present. In required runs, a missing corpus manifest
 /// fails instead of letting callers return before they reach their per-fixture checks.
+#[allow(clippy::print_stderr)]
 pub fn test_documents_available() -> bool {
     let dir = get_test_documents_dir();
     if require_test_fixtures() {
         return fixture_available(&dir.join("corpus.lock.json"), true);
     }
-    dir.exists() && dir.read_dir().map(|mut d| d.next().is_some()).unwrap_or(false)
+    let available = dir.exists() && dir.read_dir().map(|mut d| d.next().is_some()).unwrap_or(false);
+    if !available {
+        eprintln!("SKIP: test corpus not present at {}", dir.display());
+    }
+    available
 }
 
 /// Assert that content length is above a minimum threshold.

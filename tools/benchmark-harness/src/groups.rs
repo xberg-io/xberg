@@ -373,7 +373,7 @@ mod tests {
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures");
         assert_maintained_group_size(&fixtures, "smoke", 9);
         assert_maintained_group_size(&fixtures, "promotion", 25);
-        assert_maintained_group_size(&fixtures, "holdout", 136);
+        assert_maintained_group_size(&fixtures, "holdout", 180);
 
         let smoke: BTreeSet<String> = resolve_maintained_group(&fixtures, "smoke").into_iter().collect();
         let promotion: BTreeSet<String> = resolve_maintained_group(&fixtures, "promotion").into_iter().collect();

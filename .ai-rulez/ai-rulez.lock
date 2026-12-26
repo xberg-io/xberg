@@ -4,7 +4,7 @@
 version = 1
 ai_rulez_version = '5.20.0'
 scope = 'all'
-tree = 'sha256:f85e5abd4e1f92e8a6efb467d202d5d4261f5288598c23fbd851581dc368b3b6'
+tree = 'sha256:bc96c6c582074639f358b6a428c6d94624e8f13b7cfbe72590d397bbdb9268c9'
 
 [[include]]
 name = 'xberg-bindings'
@@ -599,7 +599,7 @@ digest = 'sha256:34cd1aa1df87f323a2003541b06c78bc06279b4f1abb136ab2bbf1612361f40
 name = 'xberg-release'
 source = '.ai-rulez/skills/xberg-release/SKILL.md'
 commit = ''
-digest = 'sha256:7256f89546ee63a75c30c32da17c2e0ab184669daef75a70ee555d86b819b7fe'
+digest = 'sha256:d695be557d9fe742e626fd41ae65b2b4e8890e1208e9513b39d961eebc5387cb'
 
 [[served]]
 name = 'xberg-typescript-toolchain'
@@ -611,7 +611,7 @@ digest = 'sha256:47d056e80f29b7bbf70a9293bb7f960c623d3549ba100f2631357ffadde0a95
 kind = 'context'
 id = 'area-map'
 path = 'context/area-map.md'
-digest = 'sha256:84c3a163e06e2d363552af53f8aa178c96cbb6272919f0e357adc60d54680203'
+digest = 'sha256:cd136580ecd4996d5103c7430d1e8112df16d30f360b4924b2cb48ca35de31ad'
 
 [[item]]
 kind = 'rule'
@@ -772,7 +772,7 @@ digest = 'sha256:2e813a6a3898c512ccf571cb3a6a78a310ce067c90a5b4cb43ba880c9a639c5
 kind = 'skill'
 id = 'xberg-release'
 path = 'skills/xberg-release'
-digest = 'sha256:9ca776dbb306de2cf6265d8b7eace0953e4b8b46566b471b02462a9506979927'
+digest = 'sha256:be8de9634f23a2f60c5a6bbd4a5d47c3c666373d43eac7521342ef938483f45f'
 
 [[item]]
 kind = 'skill'

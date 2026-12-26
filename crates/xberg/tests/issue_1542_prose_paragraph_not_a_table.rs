@@ -31,7 +31,6 @@ const FIXTURE: &str = "pdf/issue-1542-prose-paragraph-shredded-into-table.pdf";
 #[test]
 fn should_not_reconstruct_a_prose_paragraph_as_a_table_when_its_last_line_holds_digits() {
     if skip_if_missing(FIXTURE) {
-        eprintln!("SKIP: fixture {FIXTURE} not available; run python3 test_documents/scripts/fetch_corpus.py");
         return;
     }
 

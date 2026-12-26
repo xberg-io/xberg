@@ -14,7 +14,8 @@ use std::time::Duration;
 use super::SubprocessAdapter;
 use super::ocr_args::{apply_tesseract_ocr_override_to_args, xberg_ocr_language_args};
 use super::support::{
-    SubprocessExecution, bytes_per_second, detect_pdf_page_count, error_to_error_kind, is_debug_enabled,
+    SubprocessExecution, bytes_per_second, detect_pdf_page_count, duration_from_ms, error_to_error_kind,
+    is_debug_enabled,
 };
 
 /// Everything one parsed single-file payload contributes to a benchmark row, grouped to keep the
@@ -212,6 +213,11 @@ impl SubprocessAdapter {
             }
         }
 
+        // A negative or unrepresentable self-reported time is a protocol fault. ~keep
+        if let Some(time) = parsed.get("_extraction_time_ms").filter(|time| time.is_number()) {
+            duration_from_ms(time, "_extraction_time_ms")?;
+        }
+
         if !parsed.get("content").is_some_and(|v| v.is_string()) {
             let extraction_time = parsed
                 .get("_extraction_time_ms")
@@ -376,9 +382,8 @@ impl SubprocessAdapter {
                 "parsed subprocess extraction metadata"
             );
         }
-        let extraction_duration = extraction_time_raw
-            .and_then(|v| v.as_f64())
-            .map(|ms| Duration::from_secs_f64(ms / 1000.0));
+        let extraction_duration =
+            extraction_time_raw.and_then(|time| duration_from_ms(time, "_extraction_time_ms").ok());
         let extracted_text = parsed.get("content").and_then(|v| v.as_str()).map(|s| s.to_string());
         let self_reported_memory = parsed.get("_peak_memory_bytes").and_then(|v| v.as_u64());
         (extraction_duration, extracted_text, self_reported_memory)

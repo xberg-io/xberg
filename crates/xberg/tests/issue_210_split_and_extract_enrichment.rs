@@ -62,7 +62,6 @@ async fn whole_document(bytes: &[u8]) -> ExtractedDocument {
 
 fn read_fixture() -> Option<Vec<u8>> {
     if skip_if_missing(FIXTURE) {
-        eprintln!("skipping: fixture {FIXTURE} not found");
         return None;
     }
     Some(std::fs::read(get_test_file_path(FIXTURE)).expect("read multi_page.pdf"))

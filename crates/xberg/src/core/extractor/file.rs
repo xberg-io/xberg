@@ -1129,6 +1129,7 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    source: Option<&mut Option<crate::types::internal::InternalDocument>>,
 ) -> Result<ExtractedDocument> {
     let config = config.normalized();
     let config = config.as_ref();
@@ -1195,6 +1196,9 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
     };
 
     ensure_builtin_extraction_method(&mut doc, is_builtin);
+    if let Some(source) = source {
+        *source = Some(doc.clone());
+    }
 
     let builtin_extractor = is_builtin.then(|| extractor.name());
     let result = crate::core::runtime::pin_boxed(|| {

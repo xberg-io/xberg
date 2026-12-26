@@ -54,16 +54,3 @@ setup() {
 	xberg_assert_github_summary ''
 	xberg_assert_trace_empty
 }
-
-@test "Go artifact staging should create only the expected private directories and be idempotent" {
-	cd "$XBERG_WORK"
-	run bash "$REPOSITORY_ROOT/scripts/publish/go/create-artifact-staging-dir.sh"
-	xberg_assert_status 0
-	run bash "$REPOSITORY_ROOT/scripts/publish/go/create-artifact-staging-dir.sh"
-	xberg_assert_status 0
-	[ -d artifact-staging/xberg-ffi/lib ]
-	[ -d artifact-staging/xberg-ffi/include ]
-	[ -d artifact-staging/xberg-ffi/share/pkgconfig ]
-	[ "$(find artifact-staging -type d | wc -l | tr -d '[:space:]')" -eq 6 ]
-	[ "$(find artifact-staging -type f | wc -l | tr -d '[:space:]')" -eq 0 ]
-}

@@ -33,7 +33,8 @@ on:
 
 concurrency:
   group: ci-integrations-${{ github.ref }}
-  cancel-in-progress: true
+  # A push never cancels a running one; only a manual dispatch does. ~keep
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 env:
   CARGO_TERM_COLOR: always

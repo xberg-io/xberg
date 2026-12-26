@@ -1,7 +1,7 @@
 #[test]
 fn test_no_color_env_disables_ansi_in_output() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 

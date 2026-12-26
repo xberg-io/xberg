@@ -161,8 +161,7 @@ fn test_include_page_rasters_produces_rasters_on_force_ocr_pdf() {
     use xberg::types::ImageKind;
 
     let path = test_documents_dir().join("pdf/fake_memo.pdf");
-    if !path.exists() {
-        eprintln!("SKIP: test_documents/pdf/fake_memo.pdf not present");
+    if crate::helpers::skip_if_missing("pdf/fake_memo.pdf") {
         return;
     }
 
@@ -251,8 +250,7 @@ fn test_include_page_rasters_false_does_not_capture_rasters() {
     use xberg::types::ImageKind;
 
     let path = test_documents_dir().join("pdf/fake_memo.pdf");
-    if !path.exists() {
-        eprintln!("SKIP: test_documents/pdf/fake_memo.pdf not present");
+    if crate::helpers::skip_if_missing("pdf/fake_memo.pdf") {
         return;
     }
 
@@ -303,8 +301,7 @@ fn test_include_page_rasters_on_force_ocr_pages_path() {
     use xberg::types::ImageKind;
 
     let path = test_documents_dir().join("pdf/fake_memo.pdf");
-    if !path.exists() {
-        eprintln!("SKIP: test_documents/pdf/fake_memo.pdf not present");
+    if crate::helpers::skip_if_missing("pdf/fake_memo.pdf") {
         return;
     }
 
@@ -377,8 +374,7 @@ fn test_include_page_rasters_no_warning_on_out_of_range_pages() {
     use xberg::core::config::{ImageExtractionConfig, OcrConfig};
 
     let path = test_documents_dir().join("pdf/fake_memo.pdf");
-    if !path.exists() {
-        eprintln!("SKIP: test_documents/pdf/fake_memo.pdf not present");
+    if crate::helpers::skip_if_missing("pdf/fake_memo.pdf") {
         return;
     }
 
@@ -438,8 +434,7 @@ fn test_include_page_rasters_emits_warning_on_document_level_ocr_bypass() {
     use xberg::types::ExtractedDocument;
 
     let pdf_path = test_documents_dir().join("pdf/fake_memo.pdf");
-    if !pdf_path.exists() {
-        eprintln!("SKIP: test_documents/pdf/fake_memo.pdf not present");
+    if crate::helpers::skip_if_missing("pdf/fake_memo.pdf") {
         return;
     }
 
@@ -542,8 +537,7 @@ fn test_regression_1077_raw_pdf_images_re_encoded_as_png() {
     use xberg::core::config::ImageExtractionConfig;
 
     let path = test_documents_dir().join("user_reports/mp_axmp_rec_en.pdf");
-    if !path.exists() {
-        eprintln!("SKIP: user_reports/mp_axmp_rec_en.pdf not present");
+    if crate::helpers::skip_if_missing("user_reports/mp_axmp_rec_en.pdf") {
         return;
     }
 

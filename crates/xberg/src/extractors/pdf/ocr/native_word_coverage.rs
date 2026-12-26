@@ -1043,6 +1043,21 @@ pub(super) fn final_ocr_structure_can_yield_to_native(
     false
 }
 
+/// The yield decision for a page as the document-global pass left it. That pass only cuts the page's
+/// read again, so a page proven before it is not judged on words a second time: only payload the
+/// pass added keeps the OCR page. A page without that proof is judged as it is now.
+pub(super) fn reshaped_ocr_page_can_yield_to_native(
+    page: u32,
+    doc: &InternalDocument,
+    read: &str,
+    proven_before_reshape: bool,
+    sets: FinalOcrStructureYieldSets<'_>,
+) -> bool {
+    (proven_before_reshape
+        && super::document::ocr_page_holds_only_text_and_tables_with(doc, is_hocr_bookkeeping_with_tables))
+        || final_ocr_structure_can_yield_to_native(page, doc, read, sets)
+}
+
 fn is_hocr_bookkeeping_with_tables(key: &str, value: &serde_json::Value) -> bool {
     match key {
         "tables_detected" | "table_count" | "table_rows" | "table_cols" => value.as_u64().is_some(),

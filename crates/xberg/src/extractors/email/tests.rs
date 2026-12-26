@@ -664,14 +664,14 @@ fn an_msg_shaped_html_body_over_the_element_cap_uses_the_plain_body() {
         attachments: vec![],
         metadata: std::collections::HashMap::new(),
     };
-    let within = EmailExtractor::build_internal_document(&result, &SecurityLimits::default(), &[]);
+    let within = EmailExtractor::build_internal_document(&result, &SecurityLimits::default());
     assert_eq!(paragraph_texts(&within), vec!["one", "two"]);
 
     let limits = SecurityLimits {
         max_html_elements: 3,
         ..SecurityLimits::default()
     };
-    let over = EmailExtractor::build_internal_document(&result, &limits, &[]);
+    let over = EmailExtractor::build_internal_document(&result, &limits);
     assert_eq!(paragraph_texts(&over), vec!["plain body"]);
 }
 
@@ -701,5 +701,32 @@ async fn extract_path_matches_extract_content() {
     assert_eq!(
         from_bytes.children.as_ref().map(Vec::len),
         from_path.children.as_ref().map(Vec::len)
+    );
+}
+
+#[test]
+fn inline_fragment_keeps_raw_blocks_out_of_raw_output() {
+    let kinds_and_texts = |source_format: &str| {
+        let mut builder = InternalDocumentBuilder::new(source_format);
+        builder.push_raw_block("html", "<script>run()</script>", None);
+        builder.push_paragraph("first line\nsecond line", vec![], Some(3), None);
+        inline_fragment(&builder.build())
+            .elements
+            .into_iter()
+            .map(|element| (element.kind, element.text, element.page))
+            .collect::<Vec<_>>()
+    };
+    let paragraph = (ElementKind::Paragraph, "first line\nsecond line".to_string(), None);
+
+    assert_eq!(
+        kinds_and_texts("markdown"),
+        vec![
+            (ElementKind::Code, "<script>run()</script>".to_string(), None),
+            paragraph.clone(),
+        ]
+    );
+    assert_eq!(
+        kinds_and_texts("html"),
+        vec![(ElementKind::Paragraph, String::new(), None), paragraph]
     );
 }

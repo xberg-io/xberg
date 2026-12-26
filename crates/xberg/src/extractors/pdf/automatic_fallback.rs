@@ -8,10 +8,7 @@ pub(super) fn automatic_page_acceptance_supported(config: &ExtractionConfig) -> 
         let Some(ocr_config) = config.ocr.as_ref() else {
             return false;
         };
-        if config.output_format != crate::core::config::OutputFormat::Plain
-            || config.include_document_structure
-            || config.result_format == crate::types::ResultFormat::ElementBased
-        {
+        if config.include_document_structure || config.result_format == crate::types::ResultFormat::ElementBased {
             return false;
         }
         if config.requests_ocr_pages() {

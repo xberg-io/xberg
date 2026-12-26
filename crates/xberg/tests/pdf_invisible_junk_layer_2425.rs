@@ -16,9 +16,10 @@ use xberg::{ExtractInput, ExtractionConfig, OcrConfig};
 const PAGE: &str = "pdf/regression_pages/nasa-naca-report-1135-p25.pdf";
 const PAGE_SHA256: &str = "1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9d890f0a3ed0";
 /// Words of the junk layer in the native output. The rebuild of a scan's text layer writes spaces
-/// between its strings (#4803), but some table entries stay glued: 113 of these words hold two or
-/// more decimals of at least three digits. ~keep
-const NATIVE_WORDS: usize = 1122;
+/// between its strings (#4803), but some table entries stay glued: 115 of these words hold two or
+/// more decimals of at least three digits. The layer draws `3 26` and `3 48` with no point between,
+/// and none is added. ~keep
+const NATIVE_WORDS: usize = 1124;
 const FETCH_HINT: &str = "The corpus is fetched with: python3 test_documents/scripts/fetch_corpus.py";
 
 fn page_bytes() -> Vec<u8> {
@@ -54,6 +55,24 @@ fn words(document: &xberg::ExtractedDocument) -> Vec<&str> {
     document.content.split_whitespace().collect()
 }
 
+/// The words of `left` that `right` does not hold as often, in order of their last places.
+fn words_without<'a>(left: &[&'a str], right: &[&str]) -> Vec<&'a str> {
+    let mut counts = std::collections::HashMap::new();
+    for word in right {
+        *counts.entry(*word).or_insert(0usize) += 1;
+    }
+    left.iter()
+        .filter(|word| match counts.get_mut(**word) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        })
+        .copied()
+        .collect()
+}
+
 #[tokio::test]
 async fn automatic_ocr_replaces_the_junk_invisible_layer_over_the_ccitt_scan() {
     let native = read(ExtractionConfig {
@@ -83,7 +102,16 @@ async fn automatic_ocr_replaces_the_junk_invisible_layer_over_the_ccitt_scan() {
     assert!(automatic.metadata.ocr_used);
     assert!(words(&automatic).contains(&"COMMITTEE"));
     assert!(!automatic.content.contains("COMMI2\"rEE"));
-    assert_eq!(words(&automatic).len(), words(&forced).len());
+    let missing = words_without(&words(&forced), &words(&automatic));
+    assert!(missing.is_empty(), "automatic OCR lacks words of the read: {missing:?}");
+    // The table lost the `2.` of `2.12900`. Automatic OCR joins it to the line behind it and keeps that
+    // line beside the table; a forced read judges the two apart and finds each in the table.
+    let extra = words_without(&words(&automatic), &words(&forced));
+    assert_eq!(
+        extra,
+        ["2.", "GA.", "48"],
+        "automatic OCR adds no word of the junk layer"
+    );
     assert!(words(&automatic).len() > 2000, "{}", words(&automatic).len());
     // The replacement needs a calibrated score of at least the default 0.75 gate. Record the
     // margin so CI on each architecture shows it.

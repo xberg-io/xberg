@@ -6,8 +6,9 @@ THE BUDGET FOR FISCAL YEAR 1997
 
 *Page*
 
-| Section 9 (Continued). |  |  |
+|  |  |  |
 | --- | --- | --- |
+| Section 9 (Continued). |  |  |
 | Table 9.7—Summary of Outlays for the Conduct of Research and Development: 1949–1997 (In Current Dollars, as |  |  |
 |  | Percentages of Total Outlays, as Percentages of GDP, and in Constant (FY 1987) Dollars) ...................................... | 149 |
 | Table 9.8—Composition of Outlays for the Conduct of Research and Development: 1949–1997 .................................... |  | 150 |

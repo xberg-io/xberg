@@ -11,6 +11,7 @@ use crate::XbergError;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::{LEGACY_POWERPOINT_MIME_TYPE, LEGACY_WORD_MIME_TYPE};
 use crate::types::ExtractedDocument;
+use crate::types::internal::InternalDocument;
 
 /// Extract content from a byte array.
 ///
@@ -53,7 +54,7 @@ use crate::types::ExtractedDocument;
 /// # }
 /// ```
 #[cfg_attr(
-    not(any(feature = "office", feature = "archives", feature = "email", feature = "ocr", test)),
+    not(any(feature = "office", feature = "archives", feature = "email", test)),
     allow(
         dead_code,
         reason = "only embedded-document and archive extractors call the borrowed-slice entry"
@@ -89,11 +90,11 @@ pub(crate) async fn extract_shared_bytes_with_layout_pages(
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> Result<ExtractedDocument> {
-    extract_bytes_impl(content, Some(content), mime_type, config, pages).await
+    extract_bytes_impl(content, Some(content), mime_type, config, pages, None).await
 }
 
 #[cfg_attr(
-    not(any(feature = "office", feature = "archives", feature = "email", feature = "ocr", test)),
+    not(any(feature = "office", feature = "archives", feature = "email", test)),
     allow(dead_code, reason = "only called through extract_bytes")
 )]
 pub(crate) async fn extract_bytes_with_layout_pages(
@@ -102,7 +103,21 @@ pub(crate) async fn extract_bytes_with_layout_pages(
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> Result<ExtractedDocument> {
-    extract_bytes_impl(content, None, mime_type, config, pages).await
+    extract_bytes_impl(content, None, mime_type, config, pages, None).await
+}
+
+/// [`extract_bytes`] that also returns the extractor's document as it was before the pipeline
+/// rendered it, for a caller that embeds its elements in another document. `None` when no
+/// extractor document exists, as after a plain-text recovery.
+#[cfg_attr(not(feature = "email"), allow(dead_code, reason = "only email inlines attachments"))]
+pub(crate) async fn extract_bytes_with_source(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<(ExtractedDocument, Option<InternalDocument>)> {
+    let mut source = None;
+    let result = extract_bytes_impl(content, None, mime_type, config, None, Some(&mut source)).await?;
+    Ok((result, source))
 }
 
 async fn extract_bytes_impl(
@@ -111,6 +126,7 @@ async fn extract_bytes_impl(
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    source: Option<&mut Option<InternalDocument>>,
 ) -> Result<ExtractedDocument> {
     let config_with_tessdata_model = config.resolved_for_extraction();
     let config: &ExtractionConfig = config_with_tessdata_model.as_deref().unwrap_or(config);
@@ -128,7 +144,8 @@ async fn extract_bytes_impl(
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let config: &ExtractionConfig = owned_config_with_cancel_token.as_deref().unwrap_or(config);
 
-    let work = super::document_slot::scoped(config, extract_bytes_ungated(content, shared, mime_type, config, pages));
+    let ungated = extract_bytes_ungated(content, shared, mime_type, config, pages, source);
+    let work = super::document_slot::scoped(config, ungated);
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let work: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractedDocument>> + Send + '_>> =
         Box::pin(work);
@@ -190,8 +207,9 @@ async fn extract_bytes_ungated(
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    source: Option<&mut Option<InternalDocument>>,
 ) -> Result<ExtractedDocument> {
-    let extraction_future = Box::pin(run_byte_extraction(content, shared, mime_type, config, pages));
+    let extraction_future = Box::pin(run_byte_extraction(content, shared, mime_type, config, pages, source));
     // Type-erase before adding the OCR scope to bound the Send proof for native batches. ~keep
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let extraction_future: std::pin::Pin<
@@ -254,6 +272,7 @@ async fn run_byte_extraction(
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    source: Option<&mut Option<InternalDocument>>,
 ) -> Result<ExtractedDocument> {
     super::validate_forced_ocr(config)?;
 
@@ -293,6 +312,7 @@ async fn run_byte_extraction(
         &validated_mime,
         config,
         pages,
+        source,
     ))
     .await
 }

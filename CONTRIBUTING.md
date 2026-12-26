@@ -23,18 +23,8 @@ This installs the toolchain, the dependencies, and the pre-commit hooks via `pol
 - to compile the WASM bindings, you will need [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases) installed to `$HOME/wasi-sdk` or set via `WASI_SDK_PATH`. This is optional.
 - to run android emulation, you will need the Android SDK installed as well.
 
-- Install these to run the e2e tests for specific languages - on a need basis:
-
-| Language | Version | Tool                                     |
-| -------- | ------- | ---------------------------------------- |
-| Python   | 3.11+   | [`uv`](https://docs.astral.sh/uv/)       |
-| Node.js  | 20+     | [`pnpm`](https://pnpm.io/)               |
-| Ruby     | 3.2+    | `rbenv` or `rvm`                         |
-| Go       | 1.26+   | [Official installer](https://go.dev/dl/) |
-| Java     | 25+     | JDK (via [sdkman](https://sdkman.io/))   |
-| .NET     | 10+     | `dotnet`                                 |
-| PHP      | 8.1+    | `composer`                               |
-| Elixir   | 1.17+   | `mix` (OTP 25+)                          |
+`mise install` provides the tools for the Python, Node.js, Ruby, Go, Java, .NET and Zig bindings at the pinned
+versions. To run the e2e tests for PHP, Elixir, Swift or Dart, install that toolchain yourself.
 
 ## Quick reference
 
@@ -67,6 +57,22 @@ The optional pdfium PDF backend needs a real `libpdfium`. The pinned build is `s
 | `mise run pdfium:bump <build>`   | Dry-run a pin update from the release digests; `--apply` writes it (needs matching bindings)   |
 
 For the complete development workflow, build profiles, coding standards, and PR guidelines, see the full [Contributing Guide](https://docs.xberg.io/contributing/).
+
+## Before you open a pull request
+
+Pull requests run no CI. Run the gates for what you changed locally:
+
+| Command                            | What it checks                                  |
+| ---------------------------------- | ----------------------------------------------- |
+| `mise run alef:verify`             | Generated bindings are up to date               |
+| `mise run e2e:verify`              | Generated e2e suites are up to date             |
+| `mise run plugin:verify`           | Generated plugin and skill bundles              |
+| `mise run docs:verify:changelog`   | The docs changelog matches `CHANGELOG.md`       |
+| `mise run supported-counts:verify` | Published format and language counts            |
+| `mise run verify:feature-parity`   | Feature parity across bindings                  |
+| `mise run verify:docker-crates`    | Dockerfiles copy the workspace crates they need |
+
+CI runs on `main`. Maintainers can start a workflow by hand, for example `gh workflow run ci-lint.yaml --ref main`.
 
 ## Commit guidelines
 

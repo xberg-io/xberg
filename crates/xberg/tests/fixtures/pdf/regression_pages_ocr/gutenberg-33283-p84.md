@@ -2,7 +2,9 @@
 
 73
 
-Examples. 7 √ dv
+Examples.
+
+7 √ dv
 
 - (1) If z = 3x<sup>4</sup>; v = ; y = 1 + v, find z<sup>2</sup> $dx.$ We have dy 1 = √ ;
 

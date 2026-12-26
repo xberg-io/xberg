@@ -266,7 +266,7 @@ async fn plain_auto_recovers_words_missing_from_a_partial_hidden_layer() {
             missing.push((percent, words(&automatic).len()));
         } else {
             assert!(automatic.metadata.ocr_used);
-            assert!(automatic.tables.is_empty());
+            assert!(automatic.tables.is_empty(), "{:?}", automatic.tables);
         }
     }
     assert!(
@@ -801,6 +801,30 @@ async fn the_probe_decision_follows_the_language_check_on_a_covered_layer() {
     )
     .await;
     assert_eq!(abstained, [("1".into(), "false".into(), "true".into())]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_decision_is_captured_when_another_thread_logs_it_first() {
+    let log = || {
+        tracing::debug!(
+            page = 1,
+            plausible = false,
+            probed = true,
+            "Hidden PDF text probe decision"
+        )
+    };
+    let ((), decisions) = probe_capture::capture(
+        async {
+            std::thread::scope(|scope| {
+                scope.spawn(log);
+            });
+            log();
+        },
+        "plausible",
+        None,
+    )
+    .await;
+    assert_eq!(decisions, [("1".into(), "false".into(), "true".into())]);
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -6,7 +6,7 @@ use crate::types::internal_builder::InternalDocumentBuilder;
 
 const HEADING: &str = "Cafe\u{301}";
 const BODY: &str = "x2 belongs to ACCOUNT-1234.";
-const MARKDOWN: &str = "# Cafe\u{301}\n\nx<sup>2</sup> belongs to ACCOUNT-1234.\n";
+const MARKDOWN: &str = "# Caf\u{e9}\n\nx<sup>2</sup> belongs to ACCOUNT-1234.\n";
 
 fn document() -> InternalDocument {
     let mut builder = InternalDocumentBuilder::new("test");
@@ -147,7 +147,7 @@ fn normalize_nfc_keeps_already_nfc_text_in_its_original_buffers() {
     let page_buffer = pages[0].content.as_ptr();
     let native_buffer = pages[0].native_content.as_ref().unwrap().as_ptr();
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     assert_eq!(result.content, text);
     assert_eq!(result.content.as_ptr(), content_buffer);
@@ -166,7 +166,7 @@ fn normalize_nfc_still_composes_decomposed_content_and_pages() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     assert_eq!(result.content, "Caf\u{e9} na\u{131}ve");
     let page = &result.pages.as_ref().unwrap()[0];
@@ -183,7 +183,7 @@ fn normalize_nfc_skips_an_nfc_page_beside_a_decomposed_one() {
     };
     let nfc_page_buffer = result.pages.as_ref().unwrap()[0].content.as_ptr();
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let pages = result.pages.as_ref().unwrap();
     assert_eq!(pages[0].content.as_ptr(), nfc_page_buffer);
@@ -240,7 +240,7 @@ fn normalize_nfc_composes_the_kept_internal_document() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let document = result.internal_document.unwrap();
     assert_eq!(document.elements[0].text, "Caf\u{e9}");
@@ -258,7 +258,7 @@ fn normalize_nfc_moves_annotations_with_the_composed_element_text() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let document = result.internal_document.unwrap();
     let paragraph = &document.elements[0];
@@ -309,7 +309,7 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     for table in [&result.tables[0], &*result.pages.as_ref().unwrap()[0].tables[0]] {
         assert_eq!(table.cells, [["h\u{e3}lf"]]);
@@ -346,7 +346,7 @@ fn normalize_nfc_moves_cell_annotations_with_the_composed_cell() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let annotation = &result.tables[0].cell_annotations[0].annotation;
     assert_eq!((annotation.start, annotation.end), (3, 4));
@@ -379,7 +379,7 @@ fn normalize_nfc_keeps_code_and_raw_element_text_exact() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let elements = result.internal_document.unwrap().elements;
     let texts: Vec<&str> = elements[..5].iter().map(|element| element.text.as_str()).collect();
@@ -505,7 +505,7 @@ fn normalize_nfc_composes_the_document_structure_like_the_elements() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let nodes = result.document.unwrap().nodes;
     let NodeContent::Paragraph { text } = &nodes[0].content else {
@@ -642,7 +642,7 @@ fn definition_item_after_nfc(term: &str, definition: &str) -> (NodeContent, (u32
         document: Some(structure),
         ..Default::default()
     };
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
     let node = result.document.unwrap().nodes.remove(0);
     (node.content, (node.annotations[0].start, node.annotations[0].end))
 }
@@ -784,7 +784,7 @@ fn normalize_nfc_composes_a_description_attribute() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let attributes = result.internal_document.unwrap().elements[0]
         .attributes
@@ -808,7 +808,7 @@ fn normalize_nfc_composes_a_page_table_whose_only_decomposed_text_is_a_column_na
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let table = &result.pages.unwrap()[0].tables[0];
     assert_eq!(table.columns.as_deref(), Some(&["h\u{e3}lf".to_owned()][..]));
@@ -831,7 +831,7 @@ fn normalize_nfc_composes_a_link_title_in_a_table_whose_text_is_already_nfc() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     match &result.tables[0].cell_annotations[0].annotation.kind {
         crate::types::AnnotationKind::Link { title, .. } => assert_eq!(title.as_deref(), Some("Caf\u{e9}")),

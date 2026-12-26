@@ -1,4 +1,16 @@
 {{- include "xberg.validate" . }}
+{{- $configMapName := (.Values.xberg.existingConfigMap).name }}
+{{- $annotations := .Values.podAnnotations | default dict }}
+{{- if .Values.xberg.config }}
+{{- $configMapName = printf "%s-config" (include "xberg.fullname" .) }}
+{{- $checksum := include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+{{- $annotations = merge (dict "checksum/config" $checksum) $annotations }}
+{{- end }}
+{{- $args := list "serve" "--host" "0.0.0.0" "--port" "8000" }}
+{{- if $configMapName }}
+{{- $args = concat $args (list "--config" (printf "/etc/xberg/%s" (include "xberg.configKey" .))) }}
+{{- end }}
+{{- $args = concat $args (.Values.extraArgs | default list) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,7 +30,7 @@ spec:
       {{- include "xberg.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- with .Values.podAnnotations }}
+      {{- with $annotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -35,16 +47,20 @@ spec:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- $initChown := and .Values.cache.enabled .Values.cache.initChown }}
       {{- if $initChown }}
+      {{- $uid := (.Values.podSecurityContext).runAsUser | default 10001 | int }}
+      {{- $gid := (.Values.podSecurityContext).runAsGroup | default (.Values.podSecurityContext).fsGroup | default 10001 | int }}
       initContainers:
         - name: init-cache
           image: busybox:1.37-glibc
-          command: ['sh', '-c', 'mkdir -p /app/.xberg && chown -R 1000:1000 /app/.xberg']
+          command: ['sh', '-c', 'mkdir -p /app/.xberg && chown -R {{ $uid }}:{{ $gid }} /app/.xberg']
           securityContext:
             runAsUser: 0
             runAsNonRoot: false
             allowPrivilegeEscalation: false
             capabilities:
-              add: ["CHOWN"]
+              # DAC_OVERRIDE walks 0700 directories owned by another UID; unlike DAC_READ_SEARCH it is
+              # allowed by the baseline Pod Security Standard.
+              add: ["CHOWN", "DAC_OVERRIDE"]
               drop: ["ALL"]
           volumeMounts:
             - name: cache
@@ -56,7 +72,7 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           image: {{ include "xberg.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["serve", "--host", "0.0.0.0", "--port", "8000"]
+          args: {{ toJson $args }}
           ports:
             - name: http
               containerPort: 8000
@@ -96,6 +112,10 @@ spec:
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          {{- with .Values.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           startupProbe:
             httpGet:
               path: /health
@@ -128,6 +148,14 @@ spec:
               mountPath: /app/.xberg
             - name: tmp
               mountPath: /tmp
+            {{- if $configMapName }}
+            - name: config
+              mountPath: /etc/xberg
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: cache
           {{- if .Values.cache.enabled }}
@@ -138,6 +166,14 @@ spec:
           {{- end }}
         - name: tmp
           emptyDir: {}
+        {{- if $configMapName }}
+        - name: config
+          configMap:
+            name: {{ $configMapName | quote }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

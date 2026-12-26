@@ -101,18 +101,16 @@ fn test_internal_document_walk_preserves_reading_order() {
 
 /// Integration test: extract a real DOCX with ElementBased result format and assert
 /// the element sequence is heading → paragraph (in that order, not reversed or mixed).
-///
-/// Skipped when the test fixture is absent (e.g. CI without test_documents submodule).
 #[tokio::test]
 async fn test_docx_element_based_result_format_preserves_order() {
-    use helpers::get_test_file_path;
+    use helpers::{get_test_file_path, skip_if_missing};
     use xberg::core::config::ExtractionConfig;
     use xberg::types::{ElementType, ResultFormat};
 
-    let path = get_test_file_path("docx/unit_test_headers.docx");
-    if !path.exists() {
+    if skip_if_missing("docx/unit_test_headers.docx") {
         return;
     }
+    let path = get_test_file_path("docx/unit_test_headers.docx");
 
     let config = ExtractionConfig {
         result_format: ResultFormat::ElementBased,

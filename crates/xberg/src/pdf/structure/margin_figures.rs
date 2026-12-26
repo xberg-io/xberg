@@ -23,6 +23,19 @@ fn is_currency_sign(character: char) -> bool {
     matches!(character, '$' | '€' | '£' | '¥' | '₹')
 }
 
+/// `text` with every run of digits replaced by one `#`.
+pub(super) fn mask_all_numbers(text: &str) -> String {
+    let mut key = String::with_capacity(text.len());
+    for character in text.chars() {
+        if !character.is_ascii_digit() {
+            key.push(character);
+        } else if !key.ends_with(MASK) {
+            key.push(MASK);
+        }
+    }
+    key
+}
+
 /// The end of the number that starts at `start`, and whether a separator joins it from parts.
 fn number_end(chars: &[char], start: usize) -> (usize, bool) {
     let mut end = start;
@@ -104,20 +117,72 @@ pub(super) fn margin_line(text: &str, alphanumeric_only: bool) -> MarginLine {
     MarginLine { key, figures }
 }
 
-/// Whether the figures of lines that share a key behave like page furniture: from one page that
-/// carries the key to the next, each figure stays, advances with the page index, or restarts at 1.
+/// How many pages that carry the key, before and after a page, can hold the neighbor of its counter. Left and
+/// right pages can print their counters in different lines, so the next page is not enough.
+const COUNTER_REACH: usize = 2;
+
+/// Whether the figures of lines that share a key behave like page furniture: each figure is 1, or a
+/// nearby page that carries the key has the same figure or one that differs by as much as the page index.
 /// `pages` maps a page index to the figures its lines hide.
 pub(super) fn figures_follow_pages(pages: &BTreeMap<usize, Vec<u128>>) -> bool {
-    pages
+    let pages: Vec<(usize, &[u128])> = pages
         .iter()
-        .zip(pages.iter().skip(1))
-        .all(|((page, before), (next_page, after))| {
-            let step = (next_page - page) as u128;
-            after.iter().all(|value| {
-                *value == 1
-                    || before
-                        .iter()
-                        .any(|earlier| earlier == value || earlier.checked_add(step) == Some(*value))
-            })
+        .map(|(page, figures)| (*page, figures.as_slice()))
+        .collect();
+    let agree = |(page, value): (usize, u128), (other_page, other): (usize, &[u128])| {
+        let step = page.abs_diff(other_page) as u128;
+        other.iter().any(|&other_value| {
+            let (first, second) = if page < other_page {
+                (value, other_value)
+            } else {
+                (other_value, value)
+            };
+            other_value == value || first.checked_add(step) == Some(second)
         })
+    };
+    pages.len() < 2
+        || pages.iter().enumerate().all(|(index, &(page, figures))| {
+            let near = index.saturating_sub(COUNTER_REACH)..(index + COUNTER_REACH + 1).min(pages.len());
+            let others = || pages[near.clone()].iter().filter(|(other, _)| *other != page);
+            figures
+                .iter()
+                .all(|&value| value == 1 || others().any(|&other| agree((page, value), other)))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn follow(pages: &[(usize, &[u128])]) -> bool {
+        figures_follow_pages(&pages.iter().map(|(page, figures)| (*page, figures.to_vec())).collect())
+    }
+
+    #[test]
+    fn a_counter_that_only_the_left_pages_print_follows_the_pages() {
+        assert!(follow(&[
+            (0, &[47700, 85, 152]),
+            (1, &[85, 152]),
+            (2, &[47702, 85, 152]),
+            (3, &[85, 152]),
+            (4, &[47704, 85, 152]),
+        ]));
+        assert!(follow(&[(0, &[85]), (1, &[47701, 85]), (2, &[85]), (3, &[47703, 85])]));
+    }
+
+    #[test]
+    fn a_counter_can_start_again_at_one() {
+        assert!(follow(&[(0, &[1]), (1, &[2]), (2, &[3]), (3, &[1]), (4, &[2])]));
+    }
+
+    #[test]
+    fn one_figure_that_no_nearby_page_explains_makes_the_lines_content() {
+        assert!(!follow(&[(0, &[412]), (1, &[97]), (2, &[655]), (3, &[230])]));
+        assert!(!follow(&[(0, &[12]), (1, &[13]), (2, &[40]), (3, &[15])]));
+        assert!(!follow(&[(0, &[12, 412]), (1, &[13, 97]), (2, &[14, 655])]));
+        assert!(
+            !follow(&[(0, &[500]), (1, &[90]), (2, &[91]), (7, &[507])]),
+            "too far apart"
+        );
+    }
 }

@@ -419,7 +419,7 @@ benchmark-harness run \
 | `-w, --warmup`         | Warmup iterations (discarded)                  | `1`           |
 | `-c, --max-concurrent` | Native batch worker limit where supported       | CPU count     |
 | `--xberg-max-threads`  | Xberg thread budget in both modes; other frameworks ignore it | automatic / `--max-concurrent` |
-| `-t, --timeout`        | Timeout in seconds                             | `1800`        |
+| `-t, --timeout`        | Seconds per invocation, for every framework    | `1800`        |
 | `--ocr`                | Enable OCR                                     | `false`       |
 | `--measure-quality`    | Enable quality assessment                      | `false`       |
 | `--output-format`      | `markdown` or `plaintext`                        | `markdown`    |

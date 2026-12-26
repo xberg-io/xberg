@@ -7,11 +7,13 @@ use crate::types::document_structure::AnnotationKind;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
 use super::common::{
-    FootnoteCollector, NestingKind, RenderState, annotated_math, annotation_display_text, annotation_type_label,
-    decimal_ordinal, ensure_trailing_newline, finalize_output, get_admonition_kind, get_admonition_title, get_language,
-    handle_container_end, is_body_element, is_container_end, normalize_inline_text, parse_metadata_entries,
-    push_with_bq, render_nested_annotated_text, render_table_djot, safe_image_url, safe_link_url,
+    FootnoteCollector, NestingKind, RenderState, admonition_body_ends, annotated_math, annotation_display_text,
+    annotation_type_label, apply_blockquote_prefix, decimal_ordinal, ensure_trailing_newline, finalize_output,
+    get_admonition_kind, get_admonition_title, get_language, handle_container_end, holds_admonition_blocks,
+    is_body_element, is_container_end, normalize_inline_text, parse_metadata_entries, push_with_bq,
+    render_nested_annotated_text, render_table_djot, safe_image_url, safe_link_url,
 };
+use super::comrak_bridge::{fill_inline_images, image_ocr_content, marked_sentence, stands_in_sentence};
 
 /// Render an `InternalDocument` to Djot markup.
 pub(crate) fn render_djot(doc: &InternalDocument) -> String {
@@ -40,12 +42,23 @@ fn render_djot_inner(
     // after it would continue the item's paragraph lazily, so it gets a blank line first.
     let mut after_list_item = false;
     let mut spans: Option<Vec<(usize, Option<u32>)>> = page_of_element.map(|_| Vec::new());
+    let admonition_ends = admonition_body_ends(&doc.elements);
+    // A fence closes every div opened with no more colons than it has, so an outer one is longer.
+    let max_admonition_depth = doc
+        .elements
+        .iter()
+        .filter(|elem| elem.kind == ElementKind::Admonition)
+        .map(InternalElement::admonition_depth)
+        .max()
+        .unwrap_or(0);
+    // The fence length and blockquote depth of each admonition whose body is being written.
+    let mut open_admonitions: Vec<(usize, usize)> = Vec::new();
 
     for (i, elem) in doc.elements.iter().enumerate() {
         let is_footnote_ref = elem.kind == ElementKind::FootnoteRef;
         let page = page_of_element.and_then(|map| map.get(i).copied().flatten());
         (|| {
-            if !is_body_element(elem) {
+            if !is_body_element(elem) || (stands_in_sentence(elem) && image_ocr_content(doc, elem).is_none()) {
                 return;
             }
 
@@ -85,7 +98,12 @@ fn render_djot_inner(
                 }
                 ElementKind::QuoteStart => state.push_container(NestingKind::BlockQuote, elem.depth),
                 ElementKind::GroupStart => state.push_container(NestingKind::Group, elem.depth),
-                _ => push_block(&mut out, elem, bq_depth, doc.source_format == "xml"),
+                ElementKind::Admonition if holds_admonition_blocks(elem) => {
+                    let fence = 3 + max_admonition_depth.saturating_sub(elem.admonition_depth());
+                    push_with_bq(&mut out, &admonition_opening(elem, fence), bq_depth);
+                    open_admonitions.push((fence, bq_depth));
+                }
+                _ => push_block(&mut out, elem, bq_depth, &doc.source_format),
             }
 
             if matches!(elem.kind, ElementKind::ListItem { .. }) {
@@ -94,6 +112,12 @@ fn render_djot_inner(
 
             inline_block_end = inline_block_end_after(elem, &out, bq_depth, inline_block_end);
         })();
+        for _ in 0..admonition_ends[i] {
+            if let Some((fence, bq_depth)) = open_admonitions.pop() {
+                close_admonition(&mut out, fence, bq_depth);
+                after_list_item = false;
+            }
+        }
         if let Some(spans) = spans.as_mut() {
             let end = out.len();
             if is_footnote_ref && !spans.is_empty() {
@@ -148,7 +172,7 @@ fn render_djot_inner(
 
 /// Write an element whose markup depends on nothing but the element itself. Ends of containers,
 /// definitions written after the body and page breaks write nothing.
-fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize, xml: bool) {
+fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize, source_format: &str) {
     let block = match elem.kind {
         ElementKind::Title => format!("# {}\n\n", render_djot_heading_text(&elem.text, &elem.annotations)),
         ElementKind::Heading { level } => {
@@ -157,14 +181,8 @@ fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize, xml: bo
             if let Some(label) = elem.list_item_source_label().filter(|label| !label.is_empty()) {
                 text = format!("{} {text}", escape_djot_label(label));
             }
-            if xml {
-                for value in crate::rendering::common::readable_xml_attribute_values(elem.attributes.as_ref()) {
-                    if !text.is_empty() && !text.ends_with(' ') {
-                        text.push(' ');
-                    }
-                    text.push_str(&escape_djot_label(&value));
-                }
-            }
+            let attributes = crate::rendering::common::heading_attribute_text(source_format, elem.attributes.as_ref());
+            text.push_str(&escape_djot_label(&attributes));
             format!("{} {}\n\n", hashes, text)
         }
         ElementKind::Paragraph => return push_paragraph(out, elem, bq_depth),
@@ -213,8 +231,20 @@ fn push_paragraph(out: &mut String, elem: &InternalElement, bq_depth: usize) {
             push_with_bq(out, &block, bq_depth);
         }
     } else {
-        let text = render_djot_annotated(&elem.text, &elem.annotations);
+        let text = render_djot_sentence(elem);
         push_with_bq(out, &format!("{text}\n\n"), bq_depth);
+    }
+}
+
+/// An element's text with the images of its sentence written where they stand.
+fn render_djot_sentence(elem: &InternalElement) -> String {
+    match marked_sentence(&elem.text, &elem.annotations, elem.attributes.as_ref()) {
+        Some((inline, annotations)) => fill_inline_images(
+            &render_djot_annotated(&inline.text, &annotations),
+            &inline.images,
+            |image| format!("![{}]({})", image.alt, image.url),
+        ),
+        None => render_djot_annotated(&elem.text, &elem.annotations),
     }
 }
 
@@ -238,20 +268,29 @@ fn slide_block(elem: &InternalElement) -> String {
     format!("\n---\n\n## {text}\n\n")
 }
 
-fn admonition_block(elem: &InternalElement) -> String {
-    let kind = get_admonition_kind(elem);
-    let title = get_admonition_title(elem);
-    let text = render_djot_annotated(&elem.text, &elem.annotations);
-
-    let mut block = String::with_capacity(kind.len() + text.len() + 32);
-    block.push_str("::: ");
-    block.push_str(kind);
-    block.push('\n');
-    if let Some(t) = title {
+/// The fence, class and title that open an admonition.
+fn admonition_opening(elem: &InternalElement, fence: usize) -> String {
+    let mut block = format!("{} {}\n", ":".repeat(fence), get_admonition_kind(elem));
+    if let Some(t) = get_admonition_title(elem) {
         block.push_str("**");
         block.push_str(t);
         block.push_str("**\n\n");
     }
+    block
+}
+
+/// Close an admonition directly after the last block of its body.
+fn close_admonition(out: &mut String, fence: usize, bq_depth: usize) {
+    let blank = apply_blockquote_prefix("\n", bq_depth);
+    while out.strip_suffix(&*blank).is_some_and(|rest| rest.ends_with('\n')) {
+        out.truncate(out.len() - blank.len());
+    }
+    push_with_bq(out, &format!("{}\n\n", ":".repeat(fence)), bq_depth);
+}
+
+fn admonition_block(elem: &InternalElement) -> String {
+    let text = render_djot_annotated(&elem.text, &elem.annotations);
+    let mut block = admonition_opening(elem, 3);
     if !text.is_empty() {
         block.push_str(&text);
         block.push('\n');
@@ -281,7 +320,7 @@ fn metadata_block(text: &str) -> String {
 fn push_list_item(out: &mut String, elem: &InternalElement, ordered: bool, state: &mut RenderState, bq_depth: usize) {
     let list_depth = state.list_depth();
     let indent = "  ".repeat(list_depth.saturating_sub(1));
-    let text = render_djot_annotated(&elem.text, &elem.annotations);
+    let text = render_djot_sentence(elem);
     let source_label = elem.list_item_source_label().filter(|label| !label.is_empty());
     let mut block = String::with_capacity(indent.len() + text.len() + 8);
     block.push_str(&indent);
@@ -345,7 +384,9 @@ fn push_image(
             }
         })
         .unwrap_or_default();
-    push_with_bq(out, &format!("![{}]({})\n\n", desc, url), bq_depth);
+    if !stands_in_sentence(elem) {
+        push_with_bq(out, &format!("![{}]({})\n\n", desc, url), bq_depth);
+    }
 
     if elem.should_render_image_ocr()
         && let Some(ocr_result) = image.and_then(|img| img.ocr_result.as_ref())
@@ -403,7 +444,12 @@ fn push_definitions(
     for (index, elem) in doc.elements.iter().enumerate() {
         if elem.kind == ElementKind::Citation {
             let key = elem.anchor.as_deref().unwrap_or("?");
-            push_definition(out, key, &escape_text_lines(&elem.text));
+            let text = if elem.annotations.is_empty() {
+                escape_text_lines(&elem.text)
+            } else {
+                render_djot_annotated(&elem.text, &elem.annotations)
+            };
+            push_definition(out, key, &text);
             record(Some(index), out.len());
         }
     }
@@ -443,7 +489,8 @@ fn inline_block_end_after(
         | ElementKind::DefinitionTerm
         | ElementKind::DefinitionDescription
         | ElementKind::OcrText { .. }
-            if !elem.text.is_empty() =>
+            if !elem.text.is_empty()
+                || marked_sentence(&elem.text, &elem.annotations, elem.attributes.as_ref()).is_some() =>
         {
             Some(block_text_end(out, bq_depth))
         }

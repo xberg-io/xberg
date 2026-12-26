@@ -4,7 +4,10 @@ use tempfile::TempDir;
 
 #[tokio::test]
 async fn warm_native_batch_uses_engine_batch_and_emits_one_process_sample() {
-    let adapter = NativeAdapter::new();
+    let adapter = NativeAdapter::with_config(ExtractionConfig {
+        output_format: xberg::OutputFormat::Plain,
+        ..Default::default()
+    });
     let temp_dir = TempDir::new().unwrap();
     let first = temp_dir.path().join("first.txt");
     let second = temp_dir.path().join("second.txt");

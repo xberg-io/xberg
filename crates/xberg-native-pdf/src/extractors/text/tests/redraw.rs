@@ -429,3 +429,63 @@ fn should_keep_the_second_draw_of_a_run_with_a_glyph_whose_width_is_missing() {
     assert_eq!(buffer.drop_redrawn_draws(), 0);
     assert_eq!(buffer.unicode, "peoplepeople");
 }
+
+// Below, `a` is 4.44 pt wide, `b` and `d` 5 pt, `c` 4.44 pt and the space 2.5 pt. ~keep
+
+#[test]
+fn should_drop_a_redrawn_letter_that_also_holds_a_space_and_keep_the_words_apart() {
+    let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (a) Tj 1 0 0 1 72.4 700 Tm (a ) Tj 1 0 0 1 78.94 700 Tm (b) Tj ET";
+    assert_eq!(text_of(stream), "a b");
+}
+
+#[test]
+fn should_keep_one_space_of_several_in_a_redrawn_draw() {
+    let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (a) Tj 1 0 0 1 72.4 700 Tm (a   ) Tj 1 0 0 1 78.94 700 Tm (b) Tj ET";
+    assert_eq!(text_of(stream), "a b");
+}
+
+#[test]
+fn should_put_the_space_of_a_later_redraw_behind_the_letter_it_follows() {
+    let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (ab) Tj 1 0 0 1 81.44 700 Tm (cd) Tj 1 0 0 1 72.4 700 Tm (ab ) Tj ET";
+    assert_eq!(text_of(stream), "ab cd");
+}
+
+#[test]
+fn should_put_the_leading_space_of_a_redraw_before_the_letter_it_precedes() {
+    let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (people) Tj 1 0 0 1 98.66 700 Tm (market) Tj \
+                  1 0 0 1 96.61 700 Tm ( market) Tj ET";
+    assert_eq!(text_of(stream), "people market");
+}
+
+#[test]
+fn should_drop_a_redrawn_letter_with_a_space_when_each_draw_is_its_own_span() {
+    let stream = "BT /F1 10 Tf 72 700 Td (a) Tj 0.4 0 Td (a ) Tj 6.54 0 Td (b) Tj ET";
+    assert_eq!(text_of(stream), "a b");
+}
+
+#[test]
+fn should_drop_a_redrawn_letter_that_follows_its_draw_with_a_leading_space() {
+    // ` a` starts a space width left of the `a` it draws again, so it is ordered first. ~keep
+    let stream = "BT /F1 10 Tf 65 700 Td (b) Tj 7 0 Td (a) Tj -2.1 0 Td ( a) Tj ET";
+    assert_eq!(text_of(stream), "b a");
+}
+
+#[test]
+fn should_drop_a_redrawn_letter_with_a_space_shown_by_a_tj_array() {
+    let stream = "BT /F1 10 Tf 72 700 Td [(a)] TJ 0.4 0 Td [(a )] TJ ET";
+    assert_eq!(text_of(stream), "a ");
+}
+
+#[test]
+fn should_drop_a_redrawn_letter_with_a_space_on_a_turned_line() {
+    let stream = "BT /F1 10 Tf 0 1 -1 0 100 300 Tm (a) Tj 0.4 0 Td (a ) Tj ET";
+    assert_eq!(text_of(stream), "a ");
+}
+
+#[test]
+fn should_keep_words_that_share_only_a_letter_position() {
+    let spans = "BT /F1 10 Tf 72 700 Td (at) Tj 0.4 0 Td (as ) Tj ET";
+    assert_eq!(text_of(spans), "at|as ");
+    let run = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (ab) Tj 1 0 0 1 72.4 700 Tm (cb ) Tj ET";
+    assert_eq!(text_of(run), "abcb ");
+}

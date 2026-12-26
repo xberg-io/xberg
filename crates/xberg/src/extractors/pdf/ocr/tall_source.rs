@@ -23,7 +23,9 @@ mod policy;
 // under `paddle_ocr`, which is when this re-export has no user. ~keep
 #[cfg(all(test, not(paddle_ocr)))]
 pub(super) use policy::unsupported_reason;
-pub(super) use policy::{Unrecovered, note_flat_structure, note_unrecovered, supports_for, unsupported_reason_for};
+pub(super) use policy::{
+    LAYOUT_IN_USE, Unrecovered, note_flat_structure, note_unrecovered, supports_for, unsupported_reason_for,
+};
 #[cfg(test)]
 #[path = "tall_source/geometry_tests.rs"]
 mod geometry_tests;
@@ -271,11 +273,17 @@ pub(super) async fn probe_anchored_occurrences(
         return Ok(());
     };
     use crate::core::config::OutputFormat;
-    let heading_only = match config.output_format {
-        OutputFormat::Plain => false,
-        OutputFormat::Markdown | OutputFormat::Html | OutputFormat::Djot | OutputFormat::DocTags => true,
-        _ => return Ok(()),
-    };
+    // Word edits reach plain output on its final text, and Markdown, HTML, Djot and DocTags on the
+    // element that holds the word. No other format applies an element edit, so it takes headings only.
+    // A line inserted between two paragraphs and two side panels put in reading order are written on
+    // the final plain text alone: a new element moves the index of each element that a relationship
+    // names, and the order proof reads the rendered paragraph seams. ~keep
+    let plain = config.output_format == OutputFormat::Plain;
+    let heading_only = !(plain
+        || matches!(
+            config.output_format,
+            OutputFormat::Markdown | OutputFormat::Html | OutputFormat::Djot | OutputFormat::DocTags
+        ));
     if selected.raw_ocr_source_frame.is_some()
         || !crate::plugins::registry::get_ocr_backend_registry()
             .read()
@@ -322,7 +330,7 @@ pub(super) async fn probe_anchored_occurrences(
         region_probe::scan_selected_inventory(&attempt, &source, backend, ocr, selected, (read, budget), heading_only)
             .await?
     };
-    if heading_only {
+    if !plain {
         tracing::trace!(
             edits = edits.as_ref().map_or(0, Vec::len),
             public_structure = selected.document.is_some(),
@@ -331,7 +339,7 @@ pub(super) async fn probe_anchored_occurrences(
         );
     }
     if !collapsed_only
-        && !heading_only
+        && plain
         && edits.is_none()
         && let Some(insertion) =
             region_probe::scan_owned_gap(&attempt, &source, backend, ocr, selected, read, budget).await?
@@ -349,7 +357,7 @@ pub(super) async fn probe_anchored_occurrences(
             owner.insertion = Some(insertion);
         }
     }
-    if !heading_only
+    if plain
         && let Some([first, last]) = edits.as_deref()
         && selected.tables.is_empty()
         && selected.formulas.is_empty()
@@ -541,6 +549,8 @@ async fn recover(
         };
     };
     let mut config = ocr_config_with_page_rotation_hint(config, 0, Some(source.dpi), true, false, false).into_owned();
+    // A strip is a slice of an unturned scan and is never oriented on its own. ~keep
+    config.auto_rotate = config.auto_rotate.map(|_| false);
     crate::core::config::ocr::stamp_page_number_hint(&mut config, u32::try_from(attempt.page + 1).unwrap_or(u32::MAX));
     config.element_config = (!ink_rows.is_empty()).then_some(crate::types::OcrElementConfig {
         include_elements: true,

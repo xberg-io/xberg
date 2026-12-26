@@ -128,11 +128,7 @@ pub(super) use tall_source::with_document_region_ocr_budget;
 pub(in crate::extractors::pdf) use pipeline::HiddenLayerProbeLayout;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) use pipeline::probe_incomplete_hidden_layers;
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf"
-))]
+#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
 pub(in crate::extractors::pdf) use pipeline::{PreparedLayoutInputs, prepare_layout_inputs_for_pages};
 
 #[cfg(all(

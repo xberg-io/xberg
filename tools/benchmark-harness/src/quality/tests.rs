@@ -912,3 +912,27 @@ fn malformed_sidecar_is_an_error() {
     let error = sidecars::ScoringSidecars::load_beside(&ground_truth, None).unwrap_err();
     assert!(error.contains("invalid formulas sidecar"), "{error}");
 }
+
+#[test]
+fn tokenize_splits_html_table_cells_and_drops_comments() {
+    assert_eq!(tokenize("<td>a</td><td>b</td>"), vec!["a", "b"]);
+    assert_eq!(
+        tokenize("<tr><td colspan=\"2\">Revenue</td><td>1,200<br/></td></tr>"),
+        vec!["revenue", "1200"]
+    );
+    assert_eq!(tokenize("<!-- image -->"), Vec::<String>::new());
+    assert_eq!(tokenize("<!-- formula-not-decoded\n-->"), Vec::<String>::new());
+}
+
+#[test]
+fn tokenize_keeps_angle_brackets_that_are_not_tags() {
+    assert_eq!(tokenize("a < b > c"), vec!["a", "b", "c"]);
+    assert_eq!(tokenize("x<5 and y>3"), vec!["x5", "and", "y3"]);
+    assert_eq!(tokenize("i<n && j>0"), vec!["in", "j0"]);
+}
+
+#[test]
+fn tokenize_keeps_the_table_cells_that_follow_a_bare_url() {
+    assert_eq!(tokenize("|http://example.com/a|12|"), vec!["12"]);
+    assert_eq!(tokenize("<td>www.example.com</td><td>12</td>"), vec!["12"]);
+}

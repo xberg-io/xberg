@@ -20,7 +20,14 @@
 mod helpers;
 use helpers::{extract_bytes_document, get_test_file_path, skip_if_missing};
 
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
+
+fn plain_config() -> ExtractionConfig {
+    ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    }
+}
 
 /// Helper to validate that content contains expected text
 fn assert_contains_ci(content: &str, needle: &str, description: &str) {
@@ -350,7 +357,7 @@ async fn test_orgmode_links() {
     let test_file = get_test_file_path(fixture);
 
     let content = std::fs::read(&test_file).expect("Should read Org Mode file");
-    let result = extract_bytes_document(&content, "text/x-org", &ExtractionConfig::default())
+    let result = extract_bytes_document(&content, "text/x-org", &plain_config())
         .await
         .expect("Should extract links from Org Mode");
 
@@ -491,7 +498,7 @@ AT&T has an ampersand. Check prices @ 50%.
 Backslash: \ and other symbols: | ~ `
 "#;
 
-    let result = extract_bytes_document(org_content.as_bytes(), "text/x-org", &ExtractionConfig::default())
+    let result = extract_bytes_document(org_content.as_bytes(), "text/x-org", &plain_config())
         .await
         .expect("Should extract special characters from Org Mode");
 
@@ -720,7 +727,7 @@ async fn test_orgmode_comprehensive_document() {
     let test_file = get_test_file_path(fixture);
 
     let content = std::fs::read(&test_file).expect("Should read Org Mode file");
-    let result = extract_bytes_document(&content, "text/x-org", &ExtractionConfig::default())
+    let result = extract_bytes_document(&content, "text/x-org", &plain_config())
         .await
         .expect("Should extract comprehensive document");
 

@@ -154,11 +154,10 @@ fn test_minimal_document_html_quality() {
 #[cfg(feature = "office")]
 #[test]
 fn test_file_extraction_html_quality() {
-    use helpers::{get_test_file_path, test_documents_available};
+    use helpers::{get_test_file_path, skip_if_missing, test_documents_available};
     use xberg::core::config::ExtractionConfig;
 
     if !test_documents_available() {
-        eprintln!("test_documents not available, skipping file extraction HTML test");
         return;
     }
 
@@ -170,11 +169,10 @@ fn test_file_extraction_html_quality() {
     };
 
     for &rel_path in test_files {
-        let path = get_test_file_path(rel_path);
-        if !path.exists() {
-            eprintln!("Skipping {rel_path}: file not found");
+        if skip_if_missing(rel_path) {
             continue;
         }
+        let path = get_test_file_path(rel_path);
 
         let result = helpers::extract_uri_document_blocking(&path, None, &config).expect("extraction should succeed");
         let html = result.formatted_content.as_deref().unwrap_or(&result.content);

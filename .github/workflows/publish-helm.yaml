@@ -125,8 +125,8 @@ jobs:
       - name: Lint chart
         run: |
           set -euo pipefail
-          helm lint --strict charts/xberg/
-          helm template charts/xberg/ > /tmp/xberg-chart.yaml
+          helm lint --strict charts/xberg/ --set xberg.apiTokenSecret.name=xberg-api-token
+          helm template charts/xberg/ --set xberg.apiTokenSecret.name=xberg-api-token > /tmp/xberg-chart.yaml
           kubeconform -strict -summary /tmp/xberg-chart.yaml
 
       - name: Publish chart

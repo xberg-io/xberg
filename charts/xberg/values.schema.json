@@ -3,7 +3,9 @@
   "title": "Xberg Helm chart values",
   "description": "Configuration schema for the Xberg Helm chart.",
   "type": "object",
+  "additionalProperties": false,
   "properties": {
+    "global": { "type": "object" },
     "replicaCount": {
       "type": "integer",
       "minimum": 0,
@@ -11,15 +13,18 @@
     },
     "strategy": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "type": {
           "type": "string",
           "enum": ["Recreate", "RollingUpdate"]
-        }
+        },
+        "rollingUpdate": { "type": "object" }
       }
     },
     "image": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "registry": { "type": "string" },
         "repository": { "type": "string" },
@@ -38,6 +43,7 @@
     "fullnameOverride": { "type": "string" },
     "serviceAccount": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "create": { "type": "boolean" },
         "annotations": { "type": "object" },
@@ -49,6 +55,7 @@
     "securityContext": { "type": "object" },
     "service": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "type": {
           "type": "string",
@@ -63,6 +70,7 @@
     },
     "ingress": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
         "className": { "type": "string" },
@@ -81,6 +89,7 @@
     },
     "autoscaling": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
         "minReplicas": { "type": "integer", "minimum": 1 },
@@ -101,8 +110,25 @@
     "tolerations": { "type": "array" },
     "affinity": { "type": "object" },
     "extraEnv": { "type": "array" },
+    "envFrom": {
+      "type": "array",
+      "items": { "type": "object" }
+    },
+    "extraArgs": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "extraVolumes": {
+      "type": "array",
+      "items": { "type": "object" }
+    },
+    "extraVolumeMounts": {
+      "type": "array",
+      "items": { "type": "object" }
+    },
     "xberg": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "logLevel": {
           "type": "string",
@@ -112,17 +138,28 @@
         "ocrLanguage": { "type": "string" },
         "apiTokenSecret": {
           "type": "object",
+          "additionalProperties": false,
           "properties": {
             "name": { "type": "string" },
             "key": { "type": "string" }
           }
         },
         "allowUnauthenticated": { "type": "boolean" },
-        "warm": { "type": "string" }
+        "warm": { "type": "string" },
+        "config": { "type": "string" },
+        "existingConfigMap": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": { "type": "string" },
+            "key": { "type": "string" }
+          }
+        }
       }
     },
     "ocr": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "tesseractModelSet": {
           "type": "string",
@@ -136,6 +173,7 @@
     },
     "cache": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
         "size": { "type": "string" },
@@ -153,6 +191,7 @@
     "enableServiceLinks": { "type": "boolean" },
     "podDisruptionBudget": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
         "minAvailable": {

@@ -152,12 +152,12 @@ fn whole_line_keys(all_pages: &[Vec<PdfParagraph>], page_frames: &[PageBandFrame
         .collect()
 }
 
-/// Whether a figure goes down from one page of its line to the next.
+/// Whether a figure goes back to 1 from one page of its line to the next.
 fn starts_again(figures: &BTreeMap<usize, Vec<u128>>) -> bool {
     figures
         .values()
         .zip(figures.values().skip(1))
-        .any(|(earlier, later)| earlier.iter().zip(later).any(|(earlier, later)| later < earlier))
+        .any(|(earlier, later)| later.contains(&1) && !earlier.contains(&1) && earlier.iter().any(|&figure| figure > 1))
 }
 
 /// Puts every split into `pages` and marks them: the lines from a count without the number

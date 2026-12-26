@@ -42,7 +42,7 @@ fn nfc_moves_entity_spans_with_the_text_they_name() {
             ..Default::default()
         };
 
-        normalize_nfc(&mut result);
+        normalize_nfc(&mut result, &[]);
 
         assert_eq!(result.content, COMPOSED);
         assert_eq!(
@@ -66,7 +66,7 @@ fn nfc_leaves_an_entity_span_that_was_not_on_a_character_boundary_as_it_was_and_
     entities[0].start = inside_the_accent;
     let untouched = entities[0].clone();
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     assert_eq!(result.content, COMPOSED);
     let entities = result.entities.unwrap();
@@ -127,7 +127,7 @@ fn nfc_grows_an_entity_span_that_splits_a_letter_from_the_mark_that_joins_it() {
                 ..Default::default()
             };
 
-            normalize_nfc(&mut result);
+            normalize_nfc(&mut result, &[]);
 
             assert_eq!(result.content, format!("Lyon, {composed} in Paris, {composed} again"));
             assert_eq!(mentions(&result), expected, "{decomposed:?}, reversed {reversed}");
@@ -215,7 +215,7 @@ fn result_with_one_range(content: &str, byte_start: usize, byte_end: usize) -> E
 fn nfc_omits_a_page_range_that_splits_a_letter_from_its_accent_and_says_so() {
     let mut result = result_with_one_range("e\u{0301}ab", 0, 1);
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     assert_eq!(result.content, "\u{00e9}ab");
     assert!(result.metadata.pages.unwrap().boundaries.is_none());

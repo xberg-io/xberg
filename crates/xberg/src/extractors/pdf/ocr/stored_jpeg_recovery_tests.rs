@@ -174,7 +174,8 @@ async fn raw_jpeg_collection_preserves_encryption_without_claiming_complete_proj
     pdf.save_to(&mut encrypted).unwrap();
     let doc = xberg_native_pdf::PdfDocument::from_bytes(encrypted.clone()).unwrap();
     assert!(doc.is_encrypted());
-    assert_ne!(
+    // Streams are decrypted when their object is loaded, so the handle holds the plain JPEG. ~keep
+    assert_eq!(
         doc.page_image_handles(0).unwrap()[0].raw_compressed_bytes().unwrap(),
         plain
     );

@@ -966,11 +966,14 @@ mod availability_tests {
         }
         // Under the shared ONNX Runtime pool the key carries no thread budget, so a session
         // built for one budget serves another instead of evicting and rebuilding it.
+        // `sceptre-ocr-ort` supplies the environment, which has no shared pool. ~keep
+        let shared = cfg!(not(feature = "sceptre-ocr-ort"));
         let cache = ModelCache::with_capacity(1);
         let stored = ModelSessionKey::new(acceleration_key(0), 1);
         let lookup = ModelSessionKey::new(acceleration_key(0), 8);
-        assert!(
+        assert_eq!(
             stored == lookup,
+            shared,
             "sessions under the shared pool must share a key across thread budgets"
         );
         drop(
@@ -998,6 +1001,10 @@ mod availability_tests {
             .unwrap();
 
         assert!(lease.matches_session(&lookup));
-        assert_eq!(**lease, 1, "the pooled session must be reused, not rebuilt");
+        assert_eq!(
+            **lease,
+            if shared { 1 } else { 2 },
+            "only a shared-pool session is reused across thread budgets"
+        );
     }
 }

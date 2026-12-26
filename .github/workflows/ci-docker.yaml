@@ -15,9 +15,15 @@ on:
       - "scripts/ci/actions/setup-onnx-runtime/stage-runtime.sh"
       - "scripts/ci/docker/**"
       - "scripts/ci/tessdata/**"
+      - "scripts/ci/install-system-deps/build-ocr-linux.sh"
+      - "scripts/ci/install-system-deps/verify-ocr-linux.py"
+      - "scripts/ci/install-system-deps/verify-ocr-fixture.sh"
+      - "scripts/ci/verify_no_gpl_codecs.py"
       - "scripts/test/test-docker-config-local.sh"
-      - "crates/xberg/Cargo.toml"
-      - "crates/xberg-cli/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      # Manifests only: matching crate sources would start the image builds on every core change. ~keep
+      - "crates/*/Cargo.toml"
       - ".github/workflows/ci-docker.yaml"
   workflow_dispatch:
 
@@ -66,12 +72,10 @@ jobs:
 
       # fetch-test-documents stages every object through `mktemp` (mode 0600) and
       # copies it into place with plain `cp`, so the corpus lands readable only by
-      # the runner user. The core and full images run as the unprivileged `xberg`
-      # user (`USER xberg`), which then cannot read the /data:ro mount at all --
-      # both failed with `Cache error: Failed to open file for hashing: Permission
-      # denied (os error 13)` while the cli image, which has no USER directive and
-      # so runs as root, passed. The durable fix belongs upstream in
-      # xberg-io/actions/fetch-test-documents; this keeps the mount readable meanwhile.
+      # the runner user. The images run as the unprivileged UID 10001, which then
+      # cannot read the /data:ro mount at all: `Cache error: Failed to open file for
+      # hashing: Permission denied (os error 13)`. The durable fix belongs upstream in
+      # xberg-io/actions/fetch-test-documents; this keeps the mount readable meanwhile. ~keep
       - name: Make fetched fixtures readable inside the container
         run: chmod -R a+rX test_documents
 

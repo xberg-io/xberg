@@ -251,10 +251,15 @@ fn convert_inline_html(text: &str) -> String {
 ///
 /// Maps the outline hierarchy to headings and paragraphs, mirroring
 /// `build_document_structure`.
+///
+/// Only the plain renderer writes heading attributes, so `prose_paragraphs` turns an outline's
+/// `description` and `_note` from attributes into paragraphs for every other output format. Keeping
+/// both would write the text twice in the plain projection of those formats.
 #[cfg(feature = "office")]
 pub(crate) fn build_internal_document(
     content: &[u8],
     budget: &mut SecurityBudget,
+    prose_paragraphs: bool,
 ) -> Result<crate::types::internal::InternalDocument> {
     use crate::types::internal_builder::InternalDocumentBuilder;
 
@@ -275,7 +280,7 @@ pub(crate) fn build_internal_document(
             Some(body) => {
                 for outline in body.children().filter(|n| n.tag_name().name() == "outline") {
                     budget.step()?;
-                    build_outline_internal(outline, 1, &mut builder, budget)?;
+                    build_outline_internal(outline, 1, &mut builder, budget, prose_paragraphs)?;
                 }
             }
             None => missing_structure = Some("<body>"),
@@ -298,6 +303,23 @@ pub(crate) fn build_internal_document(
     Ok(document)
 }
 
+/// Push an outline's `description` and `_note` as paragraphs.
+#[cfg(feature = "office")]
+fn push_outline_prose(
+    node: Node,
+    builder: &mut crate::types::internal_builder::InternalDocumentBuilder,
+    budget: &mut SecurityBudget,
+) -> Result<()> {
+    for name in ["description", "_note"] {
+        if let Some(value) = node.attribute(name).map(str::trim).filter(|v| !v.is_empty()) {
+            budget.check_attr(name, value)?;
+            budget.account_text(value.len())?;
+            builder.push_paragraph(&convert_inline_html(value), Vec::new(), None, None);
+        }
+    }
+    Ok(())
+}
+
 /// Recursively build internal document from outline nodes.
 #[cfg(feature = "office")]
 fn build_outline_internal(
@@ -305,24 +327,20 @@ fn build_outline_internal(
     depth: u8,
     builder: &mut crate::types::internal_builder::InternalDocumentBuilder,
     budget: &mut SecurityBudget,
+    prose_paragraphs: bool,
 ) -> Result<()> {
     budget.enter()?;
     let text = node.attribute("text").unwrap_or("").trim();
-    let note = node.attribute("_note").map(str::trim).filter(|n| !n.is_empty());
 
     let child_outlines: Vec<Node> = node.children().filter(|n| n.tag_name().name() == "outline").collect();
 
-    // An outline with no `text` still carries meaningful content when it has a
-    // `_note` (or other attributes/children); only truly empty nodes are skipped.
+    // An outline with no `text` has no heading to carry attributes, so its prose is written as
+    // paragraphs for every output format.
     if text.is_empty() {
-        if let Some(note) = note {
-            budget.check_attr("_note", note)?;
-            budget.account_text(note.len())?;
-            builder.push_paragraph(&convert_inline_html(note), Vec::new(), None, None);
-        }
+        push_outline_prose(node, builder, budget)?;
         for child in child_outlines {
             budget.step()?;
-            build_outline_internal(child, depth, builder, budget)?;
+            build_outline_internal(child, depth, builder, budget, prose_paragraphs)?;
         }
         budget.leave();
         return Ok(());
@@ -331,7 +349,11 @@ fn build_outline_internal(
     budget.check_entity(text)?;
     budget.account_text(text.len())?;
 
-    let attrs = extract_outline_attributes(node);
+    let mut attrs = extract_outline_attributes(node);
+    if prose_paragraphs {
+        attrs.remove("description");
+        attrs.remove("_note");
+    }
 
     let label = Some(text.to_string());
     if let Some(xml_url) = node.attribute("xmlUrl") {
@@ -355,9 +377,12 @@ fn build_outline_internal(
     if !attrs.is_empty() {
         builder.set_attributes(idx, attrs);
     }
+    if prose_paragraphs {
+        push_outline_prose(node, builder, budget)?;
+    }
     for child in child_outlines {
         budget.step()?;
-        build_outline_internal(child, depth + 1, builder, budget)?;
+        build_outline_internal(child, depth + 1, builder, budget, prose_paragraphs)?;
     }
     budget.leave();
     Ok(())

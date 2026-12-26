@@ -11,7 +11,7 @@
 #![cfg(feature = "office")]
 
 mod helpers;
-use helpers::extract_uri_document;
+use helpers::{extract_uri_document, skip_if_missing};
 
 use std::io::Write;
 use tempfile::NamedTempFile;
@@ -36,8 +36,7 @@ async fn test_ppsx_slideshow_extraction() {
         .expect("Operation failed");
     let test_file = workspace_root.join("test_documents/pptx/sample.ppsx");
 
-    if !test_file.exists() {
-        println!("Skipping test: PPSX test file not found at {:?}", test_file);
+    if skip_if_missing("pptx/sample.ppsx") {
         return;
     }
 
@@ -80,8 +79,7 @@ async fn test_ppsx_with_explicit_mime_type() {
         .expect("Operation failed");
     let test_file = workspace_root.join("test_documents/pptx/sample.ppsx");
 
-    if !test_file.exists() {
-        println!("Skipping test: PPSX test file not found at {:?}", test_file);
+    if skip_if_missing("pptx/sample.ppsx") {
         return;
     }
 
@@ -698,8 +696,7 @@ async fn test_pptx_image_page_numbers_issue329_user_file() {
         .expect("Operation failed");
     let test_file = workspace_root.join("test_documents/pptx/pptx_reversed_slide_order_issue329.pptx");
 
-    if !test_file.exists() {
-        println!("Skipping test: User file not found at {:?}", test_file);
+    if skip_if_missing("pptx/pptx_reversed_slide_order_issue329.pptx") {
         return;
     }
 

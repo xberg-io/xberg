@@ -188,7 +188,7 @@ fn ambiguous_source_operands_are_not_resolved_to_the_nearest_copy() {
     let (doc, mut spans) = actual_source();
     let base = spans
         .iter()
-        .find(|span| span.text.ends_with("Re") && span.bbox.y > 390.0)
+        .find(|span| span.text.ends_with("Re") && (390.0..400.0).contains(&span.bbox.y))
         .unwrap();
     let mut authority = Authority::load(&doc.doc, 0).unwrap();
     let copies: Vec<_> = authority
@@ -206,7 +206,8 @@ fn ambiguous_source_operands_are_not_resolved_to_the_nearest_copy() {
     assert_eq!(copies.len(), 2);
     std::sync::Arc::make_mut(&mut authority.chars).extend(copies);
     rebuild_index(&mut authority);
-    assert!(terminal_edge(base, &authority).is_none());
+    let reach = spans.iter().find(|span| span.text == "015").unwrap().bbox.right();
+    assert!(terminal_edge(base, &authority, reach).is_none());
     assert_eq!(prepare_test(&mut spans, || Some(authority)).len(), 1);
     assert!(spans.iter().any(|span| span.text == "015"));
 }
@@ -325,7 +326,7 @@ fn unclaimed_source_text_after_the_operand_cannot_be_hidden_by_its_span_width() 
     let (doc, mut spans) = actual_source();
     let base = spans
         .iter()
-        .find(|span| span.text.ends_with("Re") && span.bbox.y > 390.0)
+        .find(|span| span.text.ends_with("Re") && (390.0..400.0).contains(&span.bbox.y))
         .unwrap();
     let mut authority = Authority::load(&doc.doc, 0).unwrap();
     let mut glyph = authority

@@ -96,7 +96,8 @@ impl InternalDocumentExtractor for OpmlExtractor {
             .remove("dateModified")
             .and_then(|v| v.as_str().map(|s| s.to_string()));
 
-        let mut doc = parser::build_internal_document(content, &mut budget)?;
+        let prose_paragraphs = config.output_format != crate::core::config::OutputFormat::Plain;
+        let mut doc = parser::build_internal_document(content, &mut budget, prose_paragraphs)?;
         doc.mime_type = mime_type.to_string();
         doc.metadata = Metadata {
             title: meta_title,

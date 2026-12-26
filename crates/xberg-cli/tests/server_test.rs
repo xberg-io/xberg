@@ -31,7 +31,7 @@ fn xberg_debug_binary() -> PathBuf {
 
 #[cfg(not(coverage))]
 #[test]
-#[ignore]
+#[ignore = "builds the CLI with all features and starts a server on fixed port 18000"]
 fn test_serve_command_starts() {
     let status = Command::new("cargo")
         .args(["build", "--bin", "xberg", "--features", "all"])
@@ -82,7 +82,7 @@ fn test_serve_command_starts() {
 
 #[cfg(not(coverage))]
 #[test]
-#[ignore]
+#[ignore = "needs a prebuilt xberg binary and starts a server on fixed port 18001"]
 fn test_serve_command_with_config() {
     use std::fs;
 
