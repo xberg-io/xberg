@@ -12119,12 +12119,13 @@ mod tests {
                 let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(OcrText)]);
 
                 let read = |global| {
+                    let plugins = plugins.clone();
                     crate::extractors::image::STUB_LAYOUT_FAILURE.scope("stub layout failure".to_string(), async move {
                         let doc = ImageExtractor::new()
                             .extract_with_layout_ocr(
                                 &tiny_png(),
                                 "image/png",
-                                &config(None, global).with_plugin_set(plugins.clone()),
+                                &config(None, global).with_plugin_set(plugins),
                             )
                             .await
                             .expect("the whole-image read is retained when the layout stage fails");
