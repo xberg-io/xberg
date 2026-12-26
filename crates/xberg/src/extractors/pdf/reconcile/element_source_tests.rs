@@ -152,7 +152,7 @@ fn a_read_table_replaces_only_the_native_tables_whose_place_it_covers() {
         {
             native.push_table(table(cell, y0, y1));
             let table_index = index as u32;
-            native.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(1));
+            native.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0));
         }
         let mut read = InternalDocument::new("pdf");
         read.push_table(read_table);

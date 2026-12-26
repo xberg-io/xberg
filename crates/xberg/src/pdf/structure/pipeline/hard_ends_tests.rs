@@ -847,8 +847,12 @@ fn hard_end_leaves_a_list_of_longer_lines_without_end_marks_joined() {
 /// Moves the lines from `first` on to a second column that starts at the top of the page.
 fn move_to_second_column(page: &mut [PdfParagraph], first: usize) {
     for (row, line) in page[0].lines[first..].iter_mut().enumerate() {
-        line.segments[0].x = 300.0;
-        line.segments[0].baseline_y = 740.0 - 14.0 * row as f32;
+        let segment = &mut line.segments[0];
+        let word = segment.leading_word_advance();
+        segment.x = 300.0;
+        segment.baseline_y = 740.0 - 14.0 * row as f32;
+        // The measured word counts only at the place it was measured at.
+        segment.set_leading_word(word);
     }
 }
 
