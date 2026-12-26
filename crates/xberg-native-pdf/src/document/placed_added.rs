@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use crate::error::Result;
 use crate::extractors::TextExtractor;
 use crate::geometry::Rect;
-use crate::layout::TextSpan;
+use crate::layout::{TextChar, TextSpan};
 use crate::optional_content::ExcludedLayers;
 
 use super::{PdfDocument, ReadingOrder};
@@ -54,10 +54,11 @@ impl PdfDocument {
         let spans = self.extract_spans_filtered_with_reading_order_with_layers(
             page_index,
             ReadingOrder::TopToBottom,
-            hidden_layers,
+            hidden_layers.clone(),
             HashSet::new(),
         )?;
-        Ok(Glyphs::of(&spans))
+        let chars = self.extract_chars_impl(page_index, hidden_layers, HashSet::new())?;
+        Ok(Glyphs::of(&spans).with_chars(&chars))
     }
 
     /// Whether the content of the page, or a form that it names, holds a `/PlacedPDF` tag.
@@ -97,6 +98,17 @@ impl Glyphs {
                 .push((glyph.bbox.x, glyph.bbox.y));
         }
         Glyphs(places)
+    }
+
+    /// Add the glyphs of the char read, which holds the real place of each glyph of a kerned string.
+    fn with_chars(mut self, chars: &[TextChar]) -> Self {
+        for glyph in chars {
+            self.0
+                .entry((glyph.char, glyph.bbox.y.round() as i32))
+                .or_default()
+                .push((glyph.bbox.x, glyph.bbox.y));
+        }
+        self
     }
 
     fn holds(&self, character: char, bbox: &Rect) -> bool {

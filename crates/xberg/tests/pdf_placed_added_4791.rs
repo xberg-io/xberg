@@ -581,3 +581,36 @@ mod with_ocr {
         assert_eq!(text.matches(LABEL).count(), 1, "{text}");
     }
 }
+
+/// A turned or a spaced line of the page, drawn again at its place inside a placed region, adds nothing.
+#[tokio::test]
+async fn a_turned_or_spaced_line_drawn_again_at_its_place_adds_nothing() {
+    let turned = |matrix: &str| format!("BT /F1 10 Tf {matrix} 200 300 Tm (LIGHTHOUSE KEEPERS) Tj ET\n");
+    // Helvetica advances in thousandths of the size, then the added space of the array. ~keep
+    let mut x = 80.0_f32;
+    let letters: String = [('L', 556.0), ('I', 278.0), ('G', 778.0), ('H', 722.0), ('T', 611.0)]
+        .iter()
+        .map(|&(letter, advance)| {
+            let show = line(x, 300.0, &letter.to_string());
+            x += advance / 100.0 + 3.0;
+            show
+        })
+        .collect();
+    let spaced = "BT /F1 10 Tf 1 0 0 1 80 300 Tm [(L) -300 (I) -300 (G) -300 (H) -300 (T)] TJ ET\n".to_string();
+    let turned_30 = turned("0.866 0.5 -0.5 0.866");
+    let turned_5 = turned("0.9962 0.0872 -0.0872 0.9962");
+    let mut added = Vec::new();
+    for (what, page, copy) in [
+        ("turned by 30 degrees", turned_30.clone(), turned_30),
+        ("turned by 5 degrees", turned_5.clone(), turned_5),
+        ("spaced by the array", spaced, letters),
+    ] {
+        let page = format!("{}{page}", body());
+        let with = read(&[format!("{page}{}", placed(&copy))], OutputFormat::Plain).await;
+        let without = read(&[page], OutputFormat::Plain).await;
+        if with != without {
+            added.push(format!("{what}: {with}"));
+        }
+    }
+    assert!(added.is_empty(), "{added:#?}");
+}

@@ -2371,7 +2371,7 @@ impl PdfDocument {
         )
     }
 
-    fn extract_chars_impl(
+    pub(crate) fn extract_chars_impl(
         &self,
         page_index: usize,
         excluded_layers: crate::optional_content::ExcludedLayers,
