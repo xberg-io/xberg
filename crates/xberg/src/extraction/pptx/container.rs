@@ -10,6 +10,7 @@ use zip::ZipArchive;
 
 use super::elements::{Slide, SlideElement};
 use super::image_handling::get_full_image_path;
+use super::slide_order::{SlideOrder, is_slide_part, resolve_slide_order};
 use crate::core::diagnostics::push_warning;
 use crate::error::{Result, XbergError};
 use crate::extractors::security::{SecurityLimits, ZipBombValidator};
@@ -33,7 +34,7 @@ const MAX_PPTX_MEMBER_SIZE: u64 = 100 * 1024 * 1024;
 
 pub(super) struct PptxContainer<R: Read + Seek> {
     pub(super) archive: ZipArchive<R>,
-    slide_paths: Vec<String>,
+    slides: SlideOrder,
 }
 
 impl PptxContainer<std::fs::File> {
@@ -63,9 +64,9 @@ impl PptxContainer<std::fs::File> {
         check_entry_count(&archive, limits.max_files_in_archive)?;
         ZipBombValidator::new(limits.clone()).validate(&mut archive)?;
 
-        let slide_paths = Self::find_slide_paths(&mut archive)?;
+        let slides = Self::find_slides(&mut archive);
 
-        Ok(Self { archive, slide_paths })
+        Ok(Self { archive, slides })
     }
 }
 
@@ -91,9 +92,9 @@ impl<'a> PptxContainer<Cursor<&'a [u8]>> {
         check_entry_count(&archive, limits.max_files_in_archive)?;
         ZipBombValidator::new(limits.clone()).validate(&mut archive)?;
 
-        let slide_paths = Self::find_slide_paths(&mut archive)?;
+        let slides = Self::find_slides(&mut archive);
 
-        Ok(Self { archive, slide_paths })
+        Ok(Self { archive, slides })
     }
 }
 
@@ -127,7 +128,17 @@ fn part_contents(path: &str, contents: Vec<u8>) -> Vec<u8> {
 
 impl<R: Read + Seek> PptxContainer<R> {
     pub(super) fn slide_paths(&self) -> &[String] {
-        &self.slide_paths
+        &self.slides.paths
+    }
+
+    /// `p:sldId/@id` to the 1-indexed position of that slide in [`Self::slide_paths`].
+    pub(super) fn slide_id_positions(&self) -> &HashMap<u32, u32> {
+        &self.slides.id_positions
+    }
+
+    /// The warnings raised while ordering the slides; a second call returns none.
+    pub(super) fn take_slide_order_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.slides.warnings)
     }
 
     pub(super) fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
@@ -150,63 +161,16 @@ impl<R: Read + Seek> PptxContainer<R> {
         super::image_handling::get_slide_rels_path(slide_path)
     }
 
-    fn find_slide_paths(archive: &mut ZipArchive<R>) -> Result<Vec<String>> {
-        if let Ok(rels_data) = Self::read_file_from_archive(archive, "ppt/_rels/presentation.xml.rels")
-            && let Ok(paths) = super::parser::parse_presentation_rels(&rels_data)
-        {
-            if let Ok(presentation) = Self::read_file_from_archive(archive, "ppt/presentation.xml")
-                && let Ok(order) = super::parser::parse_slide_id_list(&presentation)
-                && !order.is_empty()
-                && let Ok(rels) = super::parser::parse_presentation_slide_rels(&rels_data)
-            {
-                let ordered = Self::order_slides_by_id_list(&rels, &order);
-                // Only trust the list when it accounts for every slide part.
-                if ordered.len() == paths.len() {
-                    return Ok(ordered);
-                }
-            }
-            return Ok(paths);
-        }
-
-        let mut slide_paths = Vec::new();
-        for i in 0..archive.len() {
-            if let Ok(file) = archive.by_index(i) {
-                let name = file
-                    .name()
-                    .map_err(|error| XbergError::parsing(format!("Invalid ZIP entry name: {error}")))?;
-                if name.starts_with("ppt/slides/slide") && name.ends_with(".xml") {
-                    slide_paths.push(name.into_owned());
-                }
-            }
-        }
-
-        slide_paths.sort_by(|a, b| {
-            fn slide_num(s: &str) -> u32 {
-                s.rsplit('/')
-                    .next()
-                    .unwrap_or("")
-                    .strip_prefix("slide")
-                    .unwrap_or("")
-                    .strip_suffix(".xml")
-                    .unwrap_or("")
-                    .parse()
-                    .unwrap_or(u32::MAX)
-            }
-            slide_num(a).cmp(&slide_num(b))
-        });
-        Ok(slide_paths)
-    }
-
-    fn order_slides_by_id_list(rels: &[(String, String)], order: &[String]) -> Vec<String> {
-        let mut ordered = Vec::with_capacity(rels.len());
-        for id in order {
-            if let Some((_, path)) = rels.iter().find(|(rel_id, _)| rel_id == id)
-                && !ordered.contains(path)
-            {
-                ordered.push(path.clone());
-            }
-        }
-        ordered
+    fn find_slides(archive: &mut ZipArchive<R>) -> SlideOrder {
+        let presentation = Self::read_file_from_archive(archive, "ppt/presentation.xml").ok();
+        let rels = Self::read_file_from_archive(archive, "ppt/_rels/presentation.xml.rels").ok();
+        let part_names = archive
+            .file_names()
+            .filter_map(std::result::Result::ok)
+            .filter(|name| is_slide_part(name))
+            .map(|name| name.into_owned())
+            .collect();
+        resolve_slide_order(presentation.as_deref(), rels.as_deref(), part_names)
     }
 
     fn read_file_from_archive(archive: &mut ZipArchive<R>, path: &str) -> Result<Vec<u8>> {

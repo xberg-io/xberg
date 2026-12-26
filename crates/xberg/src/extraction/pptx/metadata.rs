@@ -25,9 +25,7 @@ use serde_json::Value;
 
 use super::container::PptxContainer;
 
-use crate::extraction::ooxml_constants::{
-    DRAWINGML_NAMESPACE, PRESENTATIONML_2010_NAMESPACE, PRESENTATIONML_NAMESPACE,
-};
+use crate::extraction::ooxml_constants::{DRAWINGML_NAMESPACE, PRESENTATIONML_2010_NAMESPACE};
 
 /// Extract comprehensive metadata from PPTX using office_metadata module.
 ///
@@ -274,32 +272,6 @@ fn resolve_notes_path<R: Read + Seek>(container: &mut PptxContainer<R>, slide_pa
         })
 }
 
-/// Build the slide-id -> 1-indexed-position map from the document's `<p:sldIdLst>`.
-fn build_slide_id_positions(doc: &Document) -> HashMap<u32, u32> {
-    let mut id_to_position: HashMap<u32, u32> = HashMap::new();
-    let Some(sld_id_lst) = doc
-        .descendants()
-        .find(|node| node.has_tag_name((PRESENTATIONML_NAMESPACE, "sldIdLst")))
-    else {
-        return id_to_position;
-    };
-
-    let mut position: u32 = 1;
-    for child in sld_id_lst.children() {
-        if !child.has_tag_name((PRESENTATIONML_NAMESPACE, "sldId")) {
-            continue;
-        }
-        if let Some(id_str) = child.attribute("id")
-            && let Ok(id) = id_str.parse::<u32>()
-        {
-            id_to_position.insert(id, position);
-        }
-        position += 1;
-    }
-
-    id_to_position
-}
-
 /// Map each slide id in `sld_id_lst`'s `<p14:sectionSldId>` children to `name` in `result`,
 /// using `id_to_position` to translate slide id to 1-indexed slide position.
 fn insert_section_slide_positions(
@@ -372,12 +344,7 @@ pub(super) fn extract_section_names<R: Read + Seek>(container: &mut PptxContaine
         Err(_) => return Ok(HashMap::new()),
     };
 
-    let id_to_position = build_slide_id_positions(&doc);
-    if id_to_position.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    Ok(build_section_names(&doc, &id_to_position))
+    Ok(build_section_names(&doc, container.slide_id_positions()))
 }
 
 fn extract_notes_text(notes_xml: &[u8]) -> Result<String> {

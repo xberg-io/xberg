@@ -45,6 +45,7 @@ mod elements;
 mod image_handling;
 mod metadata;
 mod parser;
+mod slide_order;
 
 use ahash::AHashMap;
 use bytes::Bytes;
@@ -151,10 +152,10 @@ impl Default for PptxExtractionOptions {
 /// Unlike PDF, where the page count needs a fallback parser because some
 /// documents defeat the primary one (see `extractors::pdf::enforce_page_limit`),
 /// a PPTX's slide count has no such failure mode here: `PptxContainer::open`/
-/// `from_bytes` already resolve `slide_paths` (via
-/// `ppt/_rels/presentation.xml.rels`, falling back to scanning
-/// `ppt/slides/slideN.xml` names) before this function ever runs, so the count is
-/// exact by the time it is checked.
+/// `from_bytes` already resolve `slide_paths` (the slide list of
+/// `ppt/presentation.xml`, falling back to the file numbers of the slide parts, see
+/// [`slide_order`]) before this function ever runs, so the count is exact by the
+/// time it is checked.
 fn enforce_slide_limit(slide_count: usize, max_pages: Option<usize>) -> Result<()> {
     Ok(crate::extractors::security::enforce_page_count(slide_count, max_pages)?)
 }
@@ -542,6 +543,9 @@ fn extract_pptx_from_container<R: std::io::Read + std::io::Seek>(
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<PptxInternalExtraction> {
     enforce_slide_limit(container.slide_paths().len(), options.max_pages)?;
+    for message in container.take_slide_order_warnings() {
+        push_warning(warnings, "pptx", message);
+    }
 
     let page_config = options.page_config.as_ref();
     let include_structure = options.include_structure;

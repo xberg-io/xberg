@@ -846,135 +846,62 @@ pub(super) fn parse_slide_rels(rels_data: &[u8]) -> Result<SlideRels> {
 pub(super) fn parse_presentation_slide_rels(rels_data: &[u8]) -> Result<Vec<(String, String)>> {
     let xml_str = utf8_validation::from_utf8(rels_data)
         .map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in presentation rels: {}", e)))?;
-
     let doc = Document::parse(xml_str)
         .map_err(|e| XbergError::parsing(format!("Failed to parse presentation rels: {}", e)))?;
 
     let mut slides = Vec::new();
-    for node in doc.descendants() {
-        if node.has_tag_name("Relationship")
-            && let Some(rel_type) = node.attribute("Type")
-            && rel_type.contains("slide")
-            && !rel_type.contains("slideMaster")
-            && let Some(target) = node.attribute("Target")
-        {
-            let normalized_target = target.strip_prefix('/').unwrap_or(target);
-            let path = if normalized_target.starts_with("ppt/") {
-                normalized_target.to_string()
-            } else {
-                format!("ppt/{}", normalized_target)
-            };
-            slides.push((node.attribute("Id").unwrap_or("").to_string(), path));
+    for node in doc.descendants().filter(|node| node.has_tag_name("Relationship")) {
+        let rel_type = node.attribute("Type").unwrap_or_default();
+        let target = node.attribute("Target").unwrap_or_default();
+        if !rel_type.contains("slide") || rel_type.contains("slideMaster") || target.is_empty() {
+            continue;
         }
+        let target = target.strip_prefix('/').unwrap_or(target);
+        let path = if target.starts_with("ppt/") {
+            target.to_string()
+        } else {
+            format!("ppt/{target}")
+        };
+        slides.push((node.attribute("Id").unwrap_or_default().to_string(), path));
     }
     Ok(slides)
 }
 
-/// Relationship ids of the slides in `ppt/presentation.xml`, in the order of its
-/// `<p:sldIdLst>`. That list is the order PowerPoint shows the slides in; the part
-/// numbers stay as they were when each slide was first created.
-pub(super) fn parse_slide_id_list(presentation_data: &[u8]) -> Result<Vec<String>> {
-    let xml_str = utf8_validation::from_utf8(presentation_data)
-        .map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in presentation.xml: {}", e)))?;
-    let doc = Document::parse(xml_str)
-        .map_err(|e| XbergError::parsing(format!("Failed to parse presentation.xml: {}", e)))?;
-
-    let mut ids = Vec::new();
-    for list in doc.descendants().filter(|n| n.has_tag_name("sldIdLst")) {
-        for node in list.children().filter(|n| n.has_tag_name("sldId")) {
-            if let Some(id) = node.attributes().find(|a| a.name() == "id" && a.namespace().is_some()) {
-                ids.push(id.value().to_string());
-            }
-        }
-    }
-    Ok(ids)
+/// One `<p:sldId>` of the presentation's slide list.
+pub(super) struct ListedSlide {
+    /// The slide id that section lists refer to.
+    pub(super) id: Option<u32>,
+    /// The `r:id` of the slide part's relationship; empty when the element has none.
+    pub(super) rel_id: String,
 }
 
-pub(super) fn parse_presentation_rels(rels_data: &[u8]) -> Result<Vec<String>> {
-    let xml_str = utf8_validation::from_utf8(rels_data)
-        .map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in presentation rels: {}", e)))?;
+/// The `<p:sldIdLst>` of `ppt/presentation.xml`, in the order PowerPoint shows the slides.
+pub(super) fn parse_slide_id_list(presentation_data: &[u8]) -> Result<Vec<ListedSlide>> {
+    let xml_str = utf8_validation::from_utf8(presentation_data)
+        .map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in presentation.xml: {}", e)))?;
+    let xml_str = normalize_strict_namespaces(xml_str);
+    let doc = Document::parse(&xml_str)
+        .map_err(|e| XbergError::parsing(format!("Failed to parse presentation.xml: {}", e)))?;
 
-    let doc = Document::parse(xml_str)
-        .map_err(|e| XbergError::parsing(format!("Failed to parse presentation rels: {}", e)))?;
-
-    let mut slide_paths = Vec::new();
-
-    for node in doc.descendants() {
-        if node.has_tag_name("Relationship")
-            && let Some(rel_type) = node.attribute("Type")
-            && rel_type.contains("slide")
-            && !rel_type.contains("slideMaster")
-            && let Some(target) = node.attribute("Target")
-        {
-            let normalized_target = target.strip_prefix('/').unwrap_or(target);
-            let final_path = if normalized_target.starts_with("ppt/") {
-                normalized_target.to_string()
-            } else {
-                format!("ppt/{}", normalized_target)
-            };
-            slide_paths.push(final_path);
-        }
-    }
-
-    slide_paths.sort_by(|a, b| {
-        fn slide_num(s: &str) -> u32 {
-            s.rsplit('/')
-                .next()
-                .unwrap_or("")
-                .strip_prefix("slide")
-                .unwrap_or("")
-                .strip_suffix(".xml")
-                .unwrap_or("")
-                .parse()
-                .unwrap_or(u32::MAX)
-        }
-        slide_num(a).cmp(&slide_num(b))
-    });
-
-    Ok(slide_paths)
+    let Some(list) = doc
+        .descendants()
+        .find(|node| node.has_tag_name((PRESENTATIONML_NAMESPACE, "sldIdLst")))
+    else {
+        return Ok(Vec::new());
+    };
+    let slides = list
+        .children()
+        .filter(|node| node.has_tag_name((PRESENTATIONML_NAMESPACE, "sldId")))
+        .map(|node| ListedSlide {
+            id: node.attribute("id").and_then(|id| id.parse().ok()),
+            rel_id: node
+                .attribute((RELATIONSHIPS_NAMESPACE, "id"))
+                .unwrap_or_default()
+                .to_string(),
+        })
+        .collect();
+    Ok(slides)
 }
 
 #[cfg(test)]
 mod chart_number_tests;
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn test_slide_paths_sorted_numerically() {
-        let mut paths = vec![
-            "ppt/slides/slide1.xml".to_string(),
-            "ppt/slides/slide10.xml".to_string(),
-            "ppt/slides/slide2.xml".to_string(),
-            "ppt/slides/slide20.xml".to_string(),
-            "ppt/slides/slide3.xml".to_string(),
-            "ppt/slides/slide11.xml".to_string(),
-        ];
-
-        paths.sort_by(|a, b| {
-            fn slide_num(s: &str) -> u32 {
-                s.rsplit('/')
-                    .next()
-                    .unwrap_or("")
-                    .strip_prefix("slide")
-                    .unwrap_or("")
-                    .strip_suffix(".xml")
-                    .unwrap_or("")
-                    .parse()
-                    .unwrap_or(u32::MAX)
-            }
-            slide_num(a).cmp(&slide_num(b))
-        });
-
-        assert_eq!(
-            paths,
-            vec![
-                "ppt/slides/slide1.xml",
-                "ppt/slides/slide2.xml",
-                "ppt/slides/slide3.xml",
-                "ppt/slides/slide10.xml",
-                "ppt/slides/slide11.xml",
-                "ppt/slides/slide20.xml",
-            ]
-        );
-    }
-}
