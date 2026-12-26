@@ -9,10 +9,11 @@
 
 mod helpers;
 
+use std::fmt::Write as _;
 use std::io::Read as _;
 
 use flate2::read::GzDecoder;
-use xberg::{ExtractionConfig, OcrConfig, OcrMode, OutputFormat};
+use xberg::{ElementType, ExtractedDocument, ExtractionConfig, OcrConfig, OcrMode, OutputFormat, ResultFormat};
 
 /// NACA Report 1135, page 31 (public domain): two flow tables with a poor hidden text layer. The gate
 /// sends the page to OCR, which finds no table on it.
@@ -33,13 +34,24 @@ const PAGE_25: &[u8] = include_bytes!("fixtures/pdf_read_page_tables/nasa-naca-r
 fn markdown(page: &[u8], ocr_mode: OcrMode) -> (String, bool) {
     let mut pdf = Vec::new();
     GzDecoder::new(page).read_to_end(&mut pdf).unwrap();
+    let result = extract(&pdf, ocr_mode, OutputFormat::Markdown, ResultFormat::Unified);
+    (result.content, result.metadata.ocr_used)
+}
+
+fn extract(
+    pdf: &[u8],
+    ocr_mode: OcrMode,
+    output_format: OutputFormat,
+    result_format: ResultFormat,
+) -> ExtractedDocument {
     let models = tempfile::tempdir().unwrap();
     let english = xberg_tesseract::bundled_eng_traineddata().expect("bundled English");
     std::fs::write(models.path().join("eng.traineddata"), english).unwrap();
     let config = ExtractionConfig {
         use_cache: false,
         ocr_mode,
-        output_format: OutputFormat::Markdown,
+        output_format,
+        result_format,
         ocr: Some(OcrConfig {
             backend: "tesseract".into(),
             language: vec!["eng".into()],
@@ -48,8 +60,7 @@ fn markdown(page: &[u8], ocr_mode: OcrMode) -> (String, bool) {
         }),
         ..Default::default()
     };
-    let result = helpers::extract_bytes_document_blocking(&pdf, "application/pdf", &config).unwrap();
-    (result.content, result.metadata.ocr_used)
+    helpers::extract_bytes_document_blocking(pdf, "application/pdf", &config).unwrap()
 }
 
 fn rows(content: &str) -> Vec<&str> {
@@ -96,4 +107,151 @@ fn an_automatic_read_prints_no_table_of_a_junk_text_layer() {
         .filter(|row| layer_rows.contains(row))
         .collect();
     assert_eq!(printed, Vec::<&str>::new());
+}
+
+/// One US letter page with two ruled tables and a correct text layer, none of whose words is a common
+/// small word, so automatic OCR reads the page.
+fn two_ruled_tables() -> Vec<u8> {
+    let mut content = String::from("0.5 w\n");
+    let mut y = 740.0;
+    let codes = ["F3 0F 10 /r", "VEX.LIG.F3.0F.WIG 11 /r", "EVEX.LLIG.F3.0F.W0 11 /r"];
+    let columns = [45.0, 200.0, 240.0, 290.0, 360.0];
+    let header: [&[&str]; 5] = [
+        &["Code/", "Unit"],
+        &["Op / En"],
+        &["64/32 bit", "Mode"],
+        &["CPU Unit", "Feature Flag"],
+        &["Description"],
+    ];
+    ruled_row(&mut content, &mut y, &columns, &header);
+    for i in 0..12 {
+        let name = format!("rmm{}", i % 4 + 1);
+        let operands = format!("WINCHSS {name}, m32");
+        let action = format!(
+            "{} scalar single-precision floating-point value from",
+            ["Move", "Merge", "Load"][i % 3]
+        );
+        let target = format!("m32 to {name} register.");
+        let cells: [&[&str]; 5] = [
+            &[codes[i % 3], &operands],
+            &[["A", "B", "C", "D", "E", "F", "G"][i % 7]],
+            &["V/V"],
+            &[["SSE", "AVX", "AVX512F"][i % 3]],
+            &[&action, &target],
+        ];
+        ruled_row(&mut content, &mut y, &columns, &cells);
+    }
+    y -= 16.0;
+    text(&mut content, 270.0, y, "Code Operand Encoding");
+    y -= 16.0;
+    let columns = [45.0, 105.0, 200.0, 330.0, 455.0];
+    let header: [&[&str]; 5] = [
+        &["Op/En"],
+        &["Tuple Type"],
+        &["Operand 1"],
+        &["Operand 2"],
+        &["Operand 3"],
+    ];
+    ruled_row(&mut content, &mut y, &columns, &header);
+    for i in 0..7 {
+        let cells: [&[&str]; 5] = [
+            &[["A", "B", "C", "D", "E", "F", "G"][i]],
+            &[["NA", "Tuple1 Scalar"][i % 2]],
+            &["ModRM:reg (r, w)"],
+            &["ModRM:r/m (r)"],
+            &["NA"],
+        ];
+        ruled_row(&mut content, &mut y, &columns, &cells);
+    }
+    one_page_pdf(&content)
+}
+
+fn text(content: &mut String, x: f64, y: f64, line: &str) {
+    writeln!(content, "BT /F1 7 Tf {x} {y} Td ({line}) Tj ET").unwrap();
+}
+
+fn rule(content: &mut String, from: (f64, f64), to: (f64, f64)) {
+    writeln!(content, "{} {} m {} {} l S", from.0, from.1, to.0, to.1).unwrap();
+}
+
+/// Draws one row of a ruled table at `y` and moves `y` to the next row.
+fn ruled_row(content: &mut String, y: &mut f64, columns: &[f64], cells: &[&[&str]]) {
+    let top = *y + 7.0;
+    for (x, cell) in columns.iter().zip(cells) {
+        for (index, line) in cell.iter().enumerate() {
+            text(content, *x, *y - 8.5 * index as f64, line);
+        }
+    }
+    let lines = cells.iter().map(|cell| cell.len()).max().unwrap_or(1);
+    *y -= 8.5 * lines as f64 + 3.0;
+    let bottom = *y + 7.0;
+    rule(content, (42.0, top), (560.0, top));
+    rule(content, (42.0, bottom), (560.0, bottom));
+    for x in columns.iter().map(|column| column - 3.0).chain([560.0]) {
+        rule(content, (x, top), (x, bottom));
+    }
+}
+
+fn one_page_pdf(content: &str) -> Vec<u8> {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> \
+         /Contents 4 0 R >>"
+            .to_string(),
+        format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        write!(pdf, "{} 0 obj\n{object}\nendobj\n", index + 1).unwrap();
+    }
+    let xref = pdf.len();
+    write!(pdf, "xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).unwrap();
+    for offset in offsets {
+        writeln!(pdf, "{offset:010} 00000 n ").unwrap();
+    }
+    write!(pdf, "trailer\n<< /Size {} /Root 1 0 R >>\n", objects.len() + 1).unwrap();
+    write!(pdf, "startxref\n{xref}\n%%EOF\n").unwrap();
+    pdf.into_bytes()
+}
+
+/// The number of tables in the Markdown: runs of lines that start with a pipe.
+fn markdown_tables(content: &str) -> usize {
+    let lines: Vec<bool> = content.lines().map(|line| line.starts_with('|')).collect();
+    let after_other = std::iter::once(false).chain(lines.iter().copied());
+    lines
+        .iter()
+        .zip(after_other)
+        .filter(|(row, previous)| **row && !previous)
+        .count()
+}
+
+fn assert_two_ruled_tables_are_printed(ocr_mode: OcrMode) {
+    let pdf = two_ruled_tables();
+
+    let elements = extract(&pdf, ocr_mode, OutputFormat::Plain, ResultFormat::ElementBased);
+    let markdown = extract(&pdf, ocr_mode, OutputFormat::Markdown, ResultFormat::Unified);
+
+    assert!(elements.metadata.ocr_used, "OCR reads the page");
+    assert_eq!(elements.tables.len(), 2);
+    let table_elements = elements
+        .elements
+        .iter()
+        .filter(|element| element.element_type == ElementType::Table)
+        .count();
+    assert_eq!(table_elements, 2);
+    assert_eq!(markdown_tables(&markdown.content), 2, "{}", markdown.content);
+}
+
+#[test]
+fn an_automatic_read_of_a_correct_text_layer_prints_both_ruled_tables() {
+    assert_two_ruled_tables_are_printed(OcrMode::Auto);
+}
+
+#[test]
+fn a_forced_read_prints_both_ruled_tables() {
+    assert_two_ruled_tables_are_printed(OcrMode::Force);
 }
