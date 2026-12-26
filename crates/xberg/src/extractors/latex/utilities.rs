@@ -5,14 +5,7 @@
 
 use std::ops::Range;
 
-/// Extracts content from within braces for a given command.
-///
-/// Example: `\title{Hello World}` with command "title" returns "Hello World"
-pub(crate) fn extract_braced(text: &str, command: &str) -> Option<String> {
-    extract_braced_raw(text, command).map(|content| clean_text(&content))
-}
-
-/// Like [`extract_braced`], but returns the content as written, with its commands.
+/// The content between the braces of the first `command` in `text`, as written, with its commands.
 pub(crate) fn extract_braced_raw(text: &str, command: &str) -> Option<String> {
     let pattern = format!("\\{}{{", command);
     if let Some(start) = text.find(&pattern) {
@@ -43,46 +36,6 @@ pub(crate) fn extract_braced_raw(text: &str, command: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// Reads braced content from a character iterator.
-///
-/// Handles nested braces correctly and maintains proper depth tracking.
-pub(crate) fn read_braced_from_chars(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<String> {
-    while let Some(&c) = chars.peek() {
-        if c.is_whitespace() {
-            chars.next();
-        } else {
-            break;
-        }
-    }
-
-    if chars.peek() != Some(&'{') {
-        return None;
-    }
-    chars.next();
-
-    let mut content = String::new();
-    let mut depth = 1;
-
-    for c in chars.by_ref() {
-        match c {
-            '{' => {
-                depth += 1;
-                content.push(c);
-            }
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(content);
-                }
-                content.push(c);
-            }
-            _ => content.push(c),
-        }
-    }
-
-    Some(content)
 }
 
 /// Extracts environment name from a \begin{} statement.
@@ -464,6 +417,24 @@ fn delimited_span_len(text: &str) -> Option<usize> {
     })
 }
 
+/// Length of the command at the start of `text` with its literal argument, such as `\url{a&b}`.
+/// `literals_close` stops the search for braced arguments once one is not closed up to the end of the body,
+/// which keeps the scan linear.
+fn literal_span_len(text: &str, in_group: bool, literals_close: &mut bool) -> Option<usize> {
+    if let Some(len) = delimited_span_len(text) {
+        return Some(len);
+    }
+    if !*literals_close {
+        return None;
+    }
+    let Some(LiteralArgument::Braced(open)) = literal_argument(text) else {
+        return None;
+    };
+    let len = literal_group_len(&text[open..], in_group).map(|len| open + len);
+    *literals_close = len.is_some();
+    len
+}
+
 /// Comment parsing state retained across physical source lines. ~keep
 #[derive(Default)]
 pub(super) struct CommentState {
@@ -471,8 +442,12 @@ pub(super) struct CommentState {
     argument: Option<LiteralBraces>,
     /// A command at the end of the last source line, whose literal argument may start on the next one.
     pending: String,
-    /// The literal arguments that start and end on the last source line.
+    /// The literal text of the last source line, in order.
     literals: Vec<Range<usize>>,
+    /// The line, as counted by [`Self::code_line_of`], on which the open argument is closed.
+    closes_on: usize,
+    /// Set in a paragraph with an argument that is never closed.
+    unclosed: bool,
 }
 
 /// A source line without its comment.
@@ -484,7 +459,8 @@ struct CodeLine<'a> {
 
 impl CodeLine<'_> {
     fn is_literal(&self, index: usize) -> bool {
-        self.literals.iter().any(|literal| literal.contains(&index))
+        let next = self.literals.partition_point(|literal| literal.end <= index);
+        self.literals.get(next).is_some_and(|literal| literal.start <= index)
     }
 
     /// Byte offset of the first `needle` outside literal text.
@@ -528,6 +504,31 @@ impl CommentState {
         }
     }
 
+    /// [`Self::code_line`] for line `index` of `lines`. An argument that is not closed before the paragraph
+    /// ends is code, so it hides no marker. No other argument of that paragraph is then looked up, which keeps
+    /// the scan linear.
+    fn code_line_of<'a>(&mut self, lines: &[&'a str], index: usize) -> CodeLine<'a> {
+        if lines[index].trim().is_empty() {
+            self.unclosed = false;
+        }
+        let mut code = self.code_line(lines[index]);
+        if let Some(braces) = &self.argument
+            && (self.unclosed || index >= self.closes_on)
+        {
+            let rest = &lines[index + 1..];
+            match (!self.unclosed).then(|| braces.closing_line(rest)).flatten() {
+                Some(offset) => self.closes_on = index + 1 + offset,
+                None => {
+                    self.unclosed = true;
+                    self.argument = None;
+                    // The open argument is the last literal text of its line.
+                    code.literals.pop();
+                }
+            }
+        }
+        code
+    }
+
     /// Where the comment of the next source line starts. A literal argument may go on from the line
     /// before, but not past a blank line, where TeX ends it with an error.
     fn comment_start(&mut self, text: &str) -> Option<usize> {
@@ -553,11 +554,13 @@ impl CommentState {
         let mut escaped = false;
         let mut verbatim_end = 0;
         if let Some(mut braces) = self.argument.take() {
-            let Some(len) = braces.close(text, false) else {
+            let LineClose::At(len) = braces.close(text, false) else {
                 self.argument = Some(braces);
+                self.literals.push(0..text.len());
                 return None;
             };
             verbatim_end = len;
+            self.literals.push(0..len);
         }
         for (index, ch) in text.char_indices() {
             if index < verbatim_end {
@@ -579,8 +582,9 @@ impl CommentState {
                     LiteralArgument::Braced(open) => {
                         let start = index + open;
                         let mut braces = LiteralBraces::default();
-                        let Some(len) = braces.close(&text[start..], false) else {
+                        let LineClose::At(len) = braces.close(&text[start..], false) else {
                             self.argument = Some(braces);
+                            self.literals.push(index..text.len());
                             return None;
                         };
                         verbatim_end = start + len;
@@ -611,6 +615,18 @@ impl CommentState {
     }
 }
 
+/// Byte offset of the first `marker` of a source line outside its comment and literal text.
+pub(super) fn find_marker(line: &str, marker: &str) -> Option<usize> {
+    CommentState::default().code_line(line).find(marker)
+}
+
+/// Byte offset of each `marker` of a source line outside its comment and literal text.
+pub(super) fn find_markers(line: &str, marker: &str) -> Vec<usize> {
+    let code = CommentState::default().code_line(line);
+    let offsets = code.text.match_indices(marker).map(|(index, _)| index);
+    offsets.filter(|index| !code.is_literal(*index)).collect()
+}
+
 /// Byte offset of the first `%` that no backslash escapes.
 fn unescaped_percent(text: &str) -> Option<usize> {
     let mut escaped = false;
@@ -632,15 +648,18 @@ fn unescaped_percent(text: &str) -> Option<usize> {
 /// lines are the rows. In one that also has a row break, for example after the header, the macro that ends
 /// the lines ends a row if the rows are too wide without it or if the last one ends in it. One that stands
 /// before a line that starts with `&` may also be the last word of a cell, so there only the width counts.
-pub(crate) fn split_table_rows(content: &str) -> Vec<Vec<String>> {
+///
+/// A macro that the document defines is not guessed at: one in `macros` that is a row break ends a row
+/// wherever it stands, and one that is not is cell text.
+pub(crate) fn split_table_rows(content: &str, macros: &DefinedMacros) -> Vec<Vec<String>> {
     let source = strip_table_comments(content);
-    let Some(rows) = split_rows(&source, RowEnd::Break) else {
-        return split_rows(&source, RowEnd::Line).unwrap_or_default();
+    let Some(rows) = split_rows(&source, RowEnd::Break, macros) else {
+        return split_rows(&source, RowEnd::Line, macros).unwrap_or_default();
     };
-    let Some((name, line_ends)) = row_end_macro(&source) else {
+    let Some((name, line_ends)) = row_end_macro(&source, macros) else {
         return rows;
     };
-    let rows_at_macro = split_rows(&source, RowEnd::Macro(name)).unwrap_or_default();
+    let rows_at_macro = split_rows(&source, RowEnd::Macro(name), macros).unwrap_or_default();
     let width = |rows: &[Vec<String>]| rows.iter().map(Vec::len).max();
     let is_narrower = width(&rows_at_macro) < width(&rows);
     let ends_in_macro = rows
@@ -657,6 +676,62 @@ pub(crate) fn split_table_rows(content: &str) -> Vec<Vec<String>> {
         is_narrower
     };
     if ends_rows { rows_at_macro } else { rows }
+}
+
+/// The macros that a document defines without arguments, each with whether it is a row break.
+pub(crate) type DefinedMacros = ahash::AHashMap<String, bool>;
+
+/// The macros of `source` that are a row break with nothing but rules after it, such as
+/// `\newcommand{\nl}{\\ \hline}`, or that hold text. One whose body goes on with another command is left out.
+pub(crate) fn defined_macros(source: &str) -> DefinedMacros {
+    let source = strip_table_comments(source);
+    let mut macros = DefinedMacros::default();
+    for definition in ["\\newcommand", "\\renewcommand", "\\providecommand", "\\def"] {
+        for (index, _) in source.match_indices(definition) {
+            let rest = &source[index + definition.len()..];
+            let rest = rest.strip_prefix('*').unwrap_or(rest).trim_start();
+            let (braced, rest) = match rest.strip_prefix('{') {
+                Some(rest) => (true, rest.trim_start()),
+                None => (false, rest),
+            };
+            let Some(rest) = rest.strip_prefix('\\') else {
+                continue;
+            };
+            let (name, rest) = rest.split_at(rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len()));
+            let rest = rest.trim_start();
+            let body = if braced { rest.strip_prefix('}') } else { Some(rest) }
+                .and_then(|rest| rest.trim_start().strip_prefix('{'));
+            if let Some(is_row_break) = body.and_then(is_row_break_body)
+                && !name.is_empty()
+            {
+                *macros.entry(name.to_string()).or_default() |= is_row_break;
+            }
+        }
+    }
+    macros
+}
+
+/// Whether `body`, up to the brace that closes it, is a row break followed only by rules. `None` if it goes
+/// on with another command, whose effect is not known.
+fn is_row_break_body(body: &str) -> Option<bool> {
+    let mut rest = body.trim_start();
+    let mut breaks = false;
+    while let Some(after) = rest.strip_prefix('\\') {
+        let name_len = after
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(after.len())
+            .max(after.chars().next().map_or(0, char::len_utf8));
+        let (name, tail) = after.split_at(name_len);
+        rest = if ROW_BREAKS.contains(&name) {
+            breaks = true;
+            skip_row_break_length(tail)
+        } else {
+            let arguments = row_separator_arguments(name).filter(|_| breaks)?;
+            skip_command_arguments(tail, arguments)
+        }
+        .trim_start();
+    }
+    Some(breaks && rest.starts_with('}'))
 }
 
 /// How many columns a row spans. A `\multicolumn{3}` cell counts as three.
@@ -717,11 +792,16 @@ impl LineEnds {
 
 /// The macro that ends the most source lines of a table body and may end its rows. One that also stands
 /// elsewhere is cell text.
-fn row_end_macro(source: &str) -> Option<(&str, LineEnds)> {
+fn row_end_macro<'a>(source: &'a str, macros: &DefinedMacros) -> Option<(&'a str, LineEnds)> {
     let mut line_ends: Vec<(&str, Option<LineEnds>)> = Vec::new();
     let mut slots: ahash::AHashMap<&str, usize> = ahash::AHashMap::new();
     let mut rest = source;
+    let mut literals_close = true;
     while let Some(start) = rest.find('\\') {
+        if let Some(len) = literal_span_len(&rest[start..], false, &mut literals_close) {
+            rest = &rest[start + len..];
+            continue;
+        }
         let after = &rest[start + 1..];
         let name_len = after.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(after.len());
         let (name, tail) = after.split_at(name_len);
@@ -730,7 +810,11 @@ fn row_end_macro(source: &str) -> Option<(&str, LineEnds)> {
             continue;
         }
         rest = tail;
-        if ROW_BREAKS.contains(&name) || row_separator_arguments(name).is_some() || styles_cell_text(name) {
+        if ROW_BREAKS.contains(&name)
+            || row_separator_arguments(name).is_some()
+            || styles_cell_text(name)
+            || macros.contains_key(name)
+        {
             continue;
         }
         let slot = *slots.entry(name).or_insert_with(|| {
@@ -747,7 +831,7 @@ fn row_end_macro(source: &str) -> Option<(&str, LineEnds)> {
 }
 
 /// The rows of a table body without comments. With [`RowEnd::Break`] a body that has no row break gives `None`.
-fn split_rows(source: &str, row_end: RowEnd) -> Option<Vec<Vec<String>>> {
+fn split_rows(source: &str, row_end: RowEnd, macros: &DefinedMacros) -> Option<Vec<Vec<String>>> {
     let mut has_row_break = row_end != RowEnd::Break;
     let mut literals_close = true;
     let mut rows = Vec::new();
@@ -758,16 +842,7 @@ fn split_rows(source: &str, row_end: RowEnd) -> Option<Vec<Vec<String>>> {
     let mut rest = source;
     while let Some(ch) = rest.chars().next() {
         let nested = braces > 0 || environments > 0;
-        let mut literal = delimited_span_len(rest);
-        if literal.is_none()
-            && literals_close
-            && let Some(LiteralArgument::Braced(open)) = literal_argument(rest)
-        {
-            literal = literal_group_len(&rest[open..], braces > 0).map(|len| open + len);
-            // Not closed up to the end of the body; not looking again keeps the scan linear.
-            literals_close = literal.is_some();
-        }
-        if let Some(len) = literal {
+        if let Some(len) = literal_span_len(rest, braces > 0, &mut literals_close) {
             push_to_cell(&mut row, &rest[..len]);
             rest = &rest[len..];
             continue;
@@ -810,6 +885,7 @@ fn split_rows(source: &str, row_end: RowEnd) -> Option<Vec<Vec<String>>> {
         if !nested
             && row.len() == 1
             && row[0].trim().is_empty()
+            && macros.get(name) != Some(&true)
             && let Some(len) = lone_command_line_len(rest)
         {
             push_to_cell(&mut row, &rest[..len]);
@@ -818,6 +894,12 @@ fn split_rows(source: &str, row_end: RowEnd) -> Option<Vec<Vec<String>>> {
             continue;
         }
         rest = tail;
+        if !nested && macros.get(name) == Some(&true) {
+            has_row_break = true;
+            rest = skip_row_end_macro_arguments(tail);
+            finish_table_row(&mut rows, &mut row);
+            continue;
+        }
         has_row_break |= !nested && ROW_BREAKS.contains(&name);
         match name {
             "\\" => {
@@ -914,14 +996,42 @@ impl Default for LiteralBraces {
 }
 
 impl LiteralBraces {
-    /// Reads one source line and returns the length up to and including the brace that closes the argument.
-    /// A brace that closes it with escapes counts first, but with `in_group` the first closing brace of
-    /// either reading does, since a later one on the line may close the group around the command.
-    fn close(&mut self, line: &str, in_group: bool) -> Option<usize> {
+    /// The first of `lines`, before a blank one, on which the argument ends.
+    fn closing_line(&self, lines: &[&str]) -> Option<usize> {
+        let mut braces = Self {
+            literal: self.literal,
+            escaped: self.escaped,
+        };
+        let mut paragraph = lines.iter().take_while(|line| !line.trim().is_empty());
+        paragraph.position(|line| matches!(braces.close(line, false), LineClose::At(_)))
+    }
+
+    /// Reads `text` up to the end of its first line.
+    /// A brace that closes the argument with escapes counts first, but with `in_group` the first closing brace
+    /// of either reading does, since a later one on the line may close the group around the command. A `%`
+    /// after a space starts a comment once the literal reading has closed. When that reading closes at the end
+    /// of a line, the next line is read too, for the brace that closes the argument with escapes.
+    fn close(&mut self, text: &str, in_group: bool) -> LineClose {
+        let carried = self.literal == 0;
+        let mut after_space = true;
+        let mut content_end = 0;
         let mut literal_end = None;
         let mut is_escaped = false;
-        for (index, ch) in line.char_indices() {
+        let mut read = text.len();
+        for (index, ch) in text.char_indices() {
+            if ch == '%' && !is_escaped && after_space && (carried || literal_end.is_some()) {
+                content_end = index + 1;
+                break;
+            }
+            after_space = ch.is_whitespace();
+            if !after_space {
+                content_end = index + ch.len_utf8();
+            }
             match ch {
+                '\n' => {
+                    read = index + 1;
+                    break;
+                }
                 '{' => {
                     self.literal += 1;
                     self.escaped += usize::from(!is_escaped);
@@ -934,9 +1044,9 @@ impl LiteralBraces {
             }
             is_escaped = ch == '\\' && !is_escaped;
             if self.escaped == 0 {
-                return Some(index + 1);
+                return LineClose::At(index + 1);
             }
-            if self.literal == 0 && literal_end.is_none() {
+            if !carried && self.literal == 0 && literal_end.is_none() {
                 literal_end = Some(index + 1);
             }
             // The depth limit keeps the search past `literal_end` linear, as for options.
@@ -944,19 +1054,40 @@ impl LiteralBraces {
                 break;
             }
         }
-        literal_end
+        match literal_end {
+            _ if carried => LineClose::At(0),
+            Some(end) if in_group || end != content_end => LineClose::At(end),
+            _ => LineClose::Open { read, literal_end },
+        }
     }
 }
 
-/// Length of the literal text at the start of `text` up to and including the brace that closes it.
+/// What one source line does to an open literal argument.
+enum LineClose {
+    /// The argument ends after this many bytes; zero if it ended with the line before.
+    At(usize),
+    /// It may go on after the line, which takes `read` bytes. `literal_end` is where it ends on this line
+    /// if its backslashes are literal.
+    Open { read: usize, literal_end: Option<usize> },
+}
+
+/// Length of the literal text at the start of `text` up to and including the brace that closes it. No line
+/// is read past that brace, which keeps many arguments on one line linear.
 fn literal_group_len(text: &str, in_group: bool) -> Option<usize> {
     let mut braces = LiteralBraces::default();
     let mut start = 0;
-    text.split_inclusive('\n').find_map(|line| {
-        let end = braces.close(line, in_group).map(|len| start + len);
-        start += line.len();
-        end
-    })
+    let mut literal_end = None;
+    while start < text.len() {
+        match braces.close(&text[start..], in_group) {
+            LineClose::At(0) => break,
+            LineClose::At(len) => return Some(start + len),
+            LineClose::Open { read, literal_end: end } => {
+                literal_end = end.map(|end| start + end);
+                start += read;
+            }
+        }
+    }
+    literal_end
 }
 
 /// Length of the command at the start of a table row that has its source line to itself, such as
@@ -1217,20 +1348,31 @@ fn strip_table_comments(content: &str) -> String {
     source
 }
 
-/// The body of the first `tabular` in a `table` environment. It ends at its own `\end{tabular}`, not at
-/// that of a `tabular` in one of its cells. If the two do not pair up, it ends at the last one.
-pub(crate) fn captioned_tabular_body(content: &str) -> Option<String> {
-    let begin_marker = "\\begin{tabular}";
+/// The first tabular environment of a `table` environment: its name, the range it takes in `content`
+/// and its body. It ends at its own end marker, not at that of a tabular in one of its cells. If the
+/// two do not pair up, it ends at the last one.
+pub(crate) fn captioned_tabular_body(content: &str) -> Option<(&'static str, Range<usize>, String)> {
+    let (env_name, begin_marker) = [
+        ("tabular", "\\begin{tabular}"),
+        ("tabularx", "\\begin{tabularx}"),
+        ("tabulary", "\\begin{tabulary}"),
+        ("longtable", "\\begin{longtable}"),
+    ]
+    .into_iter()
+    .filter_map(|(name, marker)| Some((content.find(marker)?, name, marker)))
+    .min()
+    .map(|(_, name, marker)| (name, marker))?;
     let mut comments = CommentState::default();
+    let source_lines: Vec<&str> = content.split_inclusive('\n').collect();
     let mut offset = 0;
     let mut start = None;
     let mut end = None;
     let mut depth = 0_usize;
-    'lines: for line in content.split_inclusive('\n') {
-        let code = comments.code_line(line);
+    'lines: for (line_index, line) in source_lines.iter().enumerate() {
+        let code = comments.code_line_of(&source_lines, line_index);
         let first = start.or_else(|| code.find(begin_marker).map(|index| offset + index));
         start = first;
-        for (index, opens) in code.markers("tabular") {
+        for (index, opens) in code.markers(env_name) {
             let index = offset + index;
             if first.is_none_or(|first| index < first) {
                 continue;
@@ -1247,12 +1389,16 @@ pub(crate) fn captioned_tabular_body(content: &str) -> Option<String> {
         }
         offset += line.len();
     }
-    let tabular = &content[start?..end?];
-    if !tabular.contains('\n') {
-        return Some(tabular[begin_marker.len()..].to_string());
-    }
-    let lines: Vec<&str> = tabular.lines().collect();
-    Some(collect_environment(&lines, 0, "tabular").0)
+    let (start, end) = (start?, end?);
+    let tabular = &content[start..end];
+    let span = start..end + content[end..].find('}')? + 1;
+    let body = if tabular.contains('\n') {
+        let lines: Vec<&str> = tabular.lines().collect();
+        collect_environment(&lines, 0, env_name).0
+    } else {
+        tabular[begin_marker.len()..].to_string()
+    };
+    Some((env_name, span, body))
 }
 
 /// Whether a `%` in the environment is literal text or, as in `comment`, not read at all, so it hides no
@@ -1287,20 +1433,20 @@ pub(crate) fn collect_environment(lines: &[&str], start_idx: usize, env_name: &s
     // `%` and `\verb` are literal text in a verbatim environment, so a marker after one still counts.
     let is_literal = is_literal_environment(env_name);
     let mut comments = CommentState::default();
-    let mut code_line = |line| {
+    let mut code_line = |index: usize| {
         if is_literal {
             CodeLine {
-                text: line,
+                text: lines[index],
                 literals: Vec::new(),
             }
         } else {
-            comments.code_line(line)
+            comments.code_line_of(lines, index)
         }
     };
 
     let mut content = String::new();
     let mut depth = 1_isize;
-    let mut start_line = code_line(lines[start_idx]);
+    let mut start_line = code_line(start_idx);
     // [`extract_env_name`] also takes a `\begin` in literal text, as in `\verb|\begin{table}|`, and the `\end`
     // that goes with it is then in literal text too.
     let opens_in_literal = start_line.text.contains(&begin_marker) && start_line.find(&begin_marker).is_none();
@@ -1328,7 +1474,7 @@ pub(crate) fn collect_environment(lines: &[&str], start_idx: usize, env_name: &s
 
     while i < lines.len() {
         let line = lines[i];
-        let mut code = code_line(line);
+        let mut code = code_line(i);
         if opens_in_literal {
             code.literals.clear();
         }
@@ -1419,7 +1565,7 @@ mod tests {
             ("", &[]),
         ];
         for (row, rows) in cases {
-            assert_eq!(split_table_rows(row), rows, "{row}");
+            assert_eq!(split_table_rows(row, &DefinedMacros::default()), rows, "{row}");
         }
     }
 }

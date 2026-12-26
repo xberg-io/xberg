@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use super::LatexExtractor;
-use super::utilities::extract_braced_raw;
+use super::utilities::{extract_braced_raw, find_marker};
 use crate::types::Metadata;
 
 /// The text of `\command{...}` on a line, with its LaTeX markup read; `None` when empty.
@@ -20,7 +20,7 @@ fn braced_metadata(line: &str, command: &str) -> Option<String> {
 ///
 /// Looks for \title{}, \author{}, and \date{} commands and populates
 /// the provided Metadata structure and additional fields.
-pub(crate) fn extract_metadata_from_line(line: &str, metadata: &mut Metadata) {
+fn extract_metadata_from_line(line: &str, metadata: &mut Metadata) {
     if line.starts_with("\\title{") {
         if let Some(title) = braced_metadata(line, "title")
             && metadata.title.is_none()
@@ -48,4 +48,20 @@ pub(crate) fn extract_metadata_from_line(line: &str, metadata: &mut Metadata) {
             .additional
             .insert(Cow::Borrowed("date"), serde_json::json!(date));
     }
+}
+
+/// The metadata the preamble of `source` declares. Plain TeX has no preamble.
+pub(crate) fn extract_metadata(source: &str) -> Metadata {
+    let mut metadata = Metadata::default();
+    if source.contains("\\bye") && !source.contains("\\begin{document}") {
+        return metadata;
+    }
+    for line in source.lines() {
+        let trimmed = line.trim();
+        extract_metadata_from_line(trimmed, &mut metadata);
+        if find_marker(trimmed, "\\begin{document}").is_some() || find_marker(trimmed, "\\end{document}").is_some() {
+            break;
+        }
+    }
+    metadata
 }

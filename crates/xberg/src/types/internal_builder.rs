@@ -253,6 +253,28 @@ impl InternalDocumentBuilder {
         self.push_table_from_cells_with_roles(cells, &[], columns, page, bbox)
     }
 
+    /// Push a table whose source markup says whether it declares a header row.
+    ///
+    /// `has_header` is `false` only when the format has a header construct and this table has
+    /// none; see [`Table::has_header`].
+    #[cfg(feature = "office")]
+    pub(crate) fn push_table_from_cells_with_header(
+        &mut self,
+        cells: &[Vec<String>],
+        has_header: bool,
+        page: Option<u32>,
+        bbox: Option<BoundingBox>,
+    ) -> u32 {
+        let table_index = self.doc.tables.len();
+        let element = self.push_table_from_cells(cells, page, bbox);
+        self.doc
+            .tables
+            .get_mut(table_index)
+            .expect("push_table_from_cells pushes one table")
+            .has_header = has_header;
+        element
+    }
+
     /// [`Self::push_table_from_cells_with_columns`] for a caller that owns the grid: the cells move
     /// into the table instead of being copied.
     pub(crate) fn push_table_from_owned_cells_with_columns(
