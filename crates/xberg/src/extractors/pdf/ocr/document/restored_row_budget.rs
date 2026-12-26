@@ -9,16 +9,18 @@
 //! between two words of the row, such as a multiplication sign, never allows it. A row with no such
 //! copy is written whole. A number keeps its sign: `.5` is not `5`, and a number with a sign that
 //! stands alone before it is only a copy of a number with that sign. A minus that stands alone between
-//! two numbers is a range or a negative amount, and a number in brackets can be a negative amount.
+//! two numbers is a range or a negative amount, a number in brackets can be a negative amount, and a
+//! comparison, currency or percent sign that stands alone beside a number is part of its value.
 //!
 //! Rows claim their copies longest row first, and one OCR word serves one row. Per page, a word is
 //! spent as often as the OCR text holds it, minus the copies that belong to native rows that are not
 //! restored. Words that the OCR text holds in other places do not make a copy of a row.
 //!
 //! The text layer is exact for case and signs, and OCR is not. A copy is a run with the case of the
-//! row. A run that differs from the row only in case, or only lacks such a minus or such brackets,
+//! row. A run that differs from the row only in case, or only lacks such a sign or such brackets,
 //! misreads it: the row is written, the run is spent, and each OCR line that the run fills whole
-//! leaves the page. ~keep
+//! leaves the page. A run that holds another sign than the row, or a sign or brackets that the row
+//! lacks, is no copy: which of the two is right is not known, so both are written. ~keep
 
 use super::{LayerFirst, MisreadOcrRow, line_key};
 
@@ -40,6 +42,16 @@ const LEADER_RUN: usize = 2;
 /// The most OCR lines from the line of one word of a copy to the line of the next word. Two whole
 /// lines may stand between them. ~keep
 const MAX_LINE_STEP: usize = 3;
+
+/// The signs that stand before a number and belong to its value. Dashes count as a minus. ~keep
+const LEADING_SIGNS: &str = "+-<>≤≥±≈~=×÷/#$€£¥";
+
+/// The signs that stand after a number and belong to its value. ~keep
+const TRAILING_SIGNS: &str = "%‰°$€£¥";
+
+/// The signs that make another number when only the OCR text holds them. OCR reads specks as some of
+/// the other signs. ~keep
+const DECIDING_SIGNS: &str = "+-<>≤≥";
 
 pub(crate) type Budget = ahash::AHashMap<String, usize>;
 type Places = ahash::AHashMap<String, Vec<usize>>;
@@ -122,8 +134,8 @@ fn written_lines(lines: &str, budget: &mut Budget, run: &mut OcrWords) -> String
     collapsed.join("\n")
 }
 
-/// How the OCR text holds a restored row: as it is, or only once case, a minus between two numbers
-/// and the brackets of a number are ignored. ~keep
+/// How the OCR text holds a restored row: as it is, or only once case and the signs and brackets that
+/// it lacks are ignored. ~keep
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Copy {
     Exact,
@@ -133,17 +145,41 @@ enum Copy {
 /// The marks of a number that are no part of its word. ~keep
 #[derive(Clone, Copy, Default)]
 struct Marks {
-    /// A minus stands alone between the number before it and this one.
-    minus: bool,
-    opens_bracket: bool,
-    closes_bracket: bool,
+    /// The sign that stands alone before the number, unless it is part of the word.
+    before: Option<char>,
+    /// The sign that stands alone after the number.
+    after: Option<char>,
+    /// The opening bracket of the number, `(` or `[`, also when only its closing one is there.
+    bracket: Option<char>,
+}
+
+/// How an OCR word holds the marks of a native word. ~keep
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    Same,
+    Lacks,
+    Differs,
 }
 
 impl Marks {
-    /// Whether an OCR word with the marks `read` keeps these marks of a native word. One bracket is
-    /// enough: OCR often loses the other. ~keep
-    fn kept_by(self, read: Marks) -> bool {
-        (!self.minus || read.minus) && (!self.opens_bracket || read.opens_bracket || read.closes_bracket)
+    /// How an OCR word with the marks `read` holds these marks of a native word. ~keep
+    fn read_as(self, read: Marks) -> Reading {
+        let sign = |own: Option<char>, read: Option<char>| match (own, read) {
+            (Some(own), Some(read)) if own != read => Reading::Differs,
+            (Some(_), None) => Reading::Lacks,
+            (None, Some(read)) if DECIDING_SIGNS.contains(read) => Reading::Differs,
+            _ => Reading::Same,
+        };
+        let bracket = match (self.bracket, read.bracket) {
+            (own, read) if own == read => Reading::Same,
+            (Some(_), None) => Reading::Lacks,
+            _ => Reading::Differs,
+        };
+        let all = [sign(self.before, read.before), sign(self.after, read.after), bracket];
+        [Reading::Differs, Reading::Lacks]
+            .into_iter()
+            .find(|reading| all.contains(reading))
+            .unwrap_or(Reading::Same)
     }
 }
 
@@ -231,7 +267,7 @@ impl<'a> OcrWords<'a> {
     /// the row first, else a run that misreads only those. Returns `None` and marks nothing when the OCR
     /// text holds neither. ~keep
     fn take(&mut self, row: &str) -> Option<Copy> {
-        let (need, marks): (Vec<String>, Vec<Marks>) = signed_words(row).unzip();
+        let (need, marks): (Vec<String>, Vec<Marks>) = signed_words(row).into_iter().unzip();
         if need.is_empty() {
             return None;
         }
@@ -275,12 +311,16 @@ impl<'a> OcrWords<'a> {
             let Some(copy) = self.walk(places, need, leaders, anchor, start, kind) else {
                 continue;
             };
+            let holds_marks = |(own, &place): (&Marks, &usize)| match own.read_as(self.words[place].marks) {
+                Reading::Same => true,
+                Reading::Lacks => kind == Copy::Misread,
+                Reading::Differs => false,
+            };
+            if !marks.iter().zip(&copy).all(holds_marks) {
+                continue;
+            }
             if kind == Copy::Misread {
                 return Some(copy);
-            }
-            let keeps_marks = |(own, &place): (&Marks, &usize)| own.kept_by(self.words[place].marks);
-            if !marks.iter().zip(&copy).all(keeps_marks) {
-                continue;
             }
             let others = self.other_words_in_lines(&copy);
             if others == 0 {
@@ -455,43 +495,87 @@ fn exact_word(token: &str) -> Option<String> {
     trimmed.chars().any(char::is_alphanumeric).then(|| trimmed.to_string())
 }
 
-/// The words of one line as `exact_word` gives them, with the marks of each number. A sign that
-/// stands alone before a number stays with it (`- 100` is `- 100`, not `100`) when the sign opens the
-/// line or a cell, or follows a word that ends in no digit. A minus after a number is a mark. ~keep
-fn signed_words(line: &str) -> impl Iterator<Item = (String, Marks)> + '_ {
+/// The words of one line as `exact_word` gives them, with the marks of each number. A plus or minus
+/// that stands alone before a number stays with it (`- 100` is `- 100`, not `100`) when it opens the
+/// line or a cell, or follows a word that ends in no digit. Every other sign beside it is a mark. ~keep
+fn signed_words(line: &str) -> Vec<(String, Marks)> {
+    let is_number = |word: &str| word.chars().find(|c| c.is_alphanumeric()).is_some_and(char::is_numeric);
+    let mut words: Vec<(String, Marks)> = Vec::new();
     let mut opens = true;
     let mut sign = None;
-    let mut marks = Marks::default();
-    line.split_whitespace().filter_map(move |token| {
+    let mut bracket = None;
+    for token in line.split_whitespace() {
         let Some(word) = exact_word(token) else {
-            let minus = matches!(token, "-" | "\u{2212}" | "\u{2013}");
-            sign = match token {
-                "+" if opens => Some('+'),
-                _ if minus && opens => Some('-'),
-                _ => None,
-            };
-            marks = Marks {
-                minus: minus && !opens && !marks.opens_bracket,
-                opens_bracket: token == "(",
-                closes_bracket: false,
-            };
-            opens = token == "|";
-            return None;
+            let previous = words.last_mut().filter(|_| !opens && sign.is_none());
+            match (lone_sign(token), token) {
+                (Some(own), _) => {
+                    if let Some((_, marks)) = previous
+                        && TRAILING_SIGNS.contains(own)
+                        && marks.after.is_none()
+                    {
+                        marks.after = Some(own);
+                    } else {
+                        sign = Some(own);
+                    }
+                }
+                (None, "(" | "[") => bracket = token.chars().next(),
+                (None, ")" | "]") => {
+                    if let Some((_, marks)) = previous {
+                        marks.bracket = marks.bracket.or(opening_bracket(token));
+                    }
+                }
+                (None, _) => {
+                    sign = None;
+                    bracket = None;
+                }
+            }
+            opens |= token == "|";
+            continue;
         };
-        let number = word.chars().find(|c| c.is_alphanumeric()).is_some_and(char::is_numeric);
+        let (before, held) = (sign.take(), bracket.take());
+        if !is_number(&word) {
+            opens = !word
+                .chars()
+                .rfind(|c| c.is_alphanumeric())
+                .is_some_and(char::is_numeric);
+            words.push((word, Marks::default()));
+            continue;
+        }
+        let part_of_word = before.filter(|own| opens && held.is_none() && matches!(own, '+' | '-'));
+        let marks = Marks {
+            before: before.filter(|_| part_of_word.is_none()),
+            after: None,
+            bracket: held
+                .or(token.chars().next().filter(|first| matches!(first, '(' | '[')))
+                .or_else(|| opening_bracket(token.trim_end_matches(['.', ',', ';', ':']))),
+        };
         opens = !word
             .chars()
             .rfind(|c| c.is_alphanumeric())
             .is_some_and(char::is_numeric);
-        let before = std::mem::take(&mut marks);
-        let own = Marks {
-            minus: number && before.minus,
-            opens_bracket: number && (before.opens_bracket || token.starts_with('(')),
-            closes_bracket: number && token.trim_end_matches(['.', ',', ';', ':']).ends_with(')'),
-        };
-        Some(match sign.take() {
-            Some(sign) if number => (format!("{sign} {word}"), own),
-            _ => (word, own),
-        })
-    })
+        words.push(match part_of_word {
+            Some(own) => (format!("{own} {word}"), marks),
+            None => (word, marks),
+        });
+    }
+    words
+}
+
+/// The sign that `token` alone is, with every dash as `-`. ~keep
+fn lone_sign(token: &str) -> Option<char> {
+    let mut characters = token.chars();
+    let own = match characters.next()? {
+        '\u{2212}' | '\u{2013}' | '\u{2014}' => '-',
+        other => other,
+    };
+    (characters.next().is_none() && (LEADING_SIGNS.contains(own) || TRAILING_SIGNS.contains(own))).then_some(own)
+}
+
+/// The opening bracket that belongs to the closing one at the end of `token`. ~keep
+fn opening_bracket(token: &str) -> Option<char> {
+    match token.chars().next_back()? {
+        ')' => Some('('),
+        ']' => Some('['),
+        _ => None,
+    }
 }
