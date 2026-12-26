@@ -827,6 +827,23 @@ async fn should_keep_the_formatting_and_links_of_table_cells() {
 }
 
 #[tokio::test]
+async fn should_keep_the_text_after_an_empty_pre_element() {
+    let document = extract_chapter(
+        "<p>Before words.</p><pre/><h4>Alpha line.</h4><p>After words.</p>",
+        &ExtractionConfig::default(),
+    )
+    .await;
+
+    let texts: Vec<&str> = document
+        .elements
+        .iter()
+        .map(|element| element.text.as_str())
+        .filter(|text| !text.is_empty())
+        .collect();
+    assert_eq!(texts, ["Before words.", "Alpha line.", "After words."]);
+}
+
+#[tokio::test]
 async fn should_keep_cell_formatting_when_column_padding_is_undone() {
     use crate::types::TableCellAnnotation;
 

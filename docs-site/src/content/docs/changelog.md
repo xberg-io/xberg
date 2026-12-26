@@ -732,6 +732,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **epub:** a self-closing `<pre/>` no longer opens a code block that swallows the rest of the chapter (#5190).
+
 #### PDF
 
 - **pdf:** Markdown output keeps `!`, `"`, `#` and `*` next to letters. They printed as `fi`, `ff`, `ffi` or `tt`, so `#summer` read `fisummer`, `SELECT*FROM` read `SELECTttFROM` and Chinese quotation marks were lost (#5166).

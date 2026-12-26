@@ -22,7 +22,7 @@ impl HtmlWalker<'_, '_> {
             "sup" => self.push_inline(InlineKind::Superscript),
             "mark" => self.push_inline(InlineKind::Highlight),
             "a" => self.handle_open_a(attrs_str),
-            "pre" => self.handle_open_pre(),
+            "pre" => self.handle_open_pre(is_self_closing),
             // An empty XHTML element has no end tag to close a quote. ~keep
             "blockquote" if is_self_closing => self.flush_paragraph(),
             "blockquote" => self.handle_open_blockquote(attrs_str),
@@ -128,8 +128,11 @@ impl HtmlWalker<'_, '_> {
         self.push_inline(InlineKind::Link { href, title });
     }
 
-    fn handle_open_pre(&mut self) {
+    fn handle_open_pre(&mut self, is_self_closing: bool) {
         self.flush_paragraph();
+        if is_self_closing {
+            return;
+        }
         self.in_pre = true;
         self.pre_block = Some(PreBlock {
             language: None,
