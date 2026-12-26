@@ -3472,7 +3472,10 @@ fn blocks_to_paragraphs_with_column_breaks(
                 && column_corridor.is_some_and(|(_, corridor_right)| {
                     column_join::right_column_runs_on_under(&lines, prev, line, corridor_right)
                 });
-            if (open_in_next_column && !runs_on_across_corridor) || read_back_into_left {
+            // Only a lowercase opener needs this break: the merge would take it for the rest of the sentence.
+            // A capital, such as the next cell of a table header, stays open to the merge. ~keep
+            let refused_run_on = open_in_next_column && runs_on_in_next_column(prev, line) && !runs_on_across_corridor;
+            if refused_run_on || read_back_into_left {
                 column_breaks.push(stray_scripts::RowBreak::between(prev, line));
             }
             let crosses_column_corridor = across_corridor && !runs_on_across_corridor;
