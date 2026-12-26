@@ -1527,7 +1527,7 @@ fn reject_wrapped_prose(processed: &[Vec<String>], definition_grid: bool, record
             );
             return None;
         }
-        if is_short_paragraph(&processed) {
+        if is_short_paragraph(processed) {
             tracing::debug!(
                 target: "xberg::table_reconstruct",
                 reason = "short_paragraph",

@@ -139,6 +139,7 @@ fn meets_representation(matched: usize, total: usize) -> bool {
 /// Takes `tokens` out of `pool` when the pool holds at least
 /// `OCR_MERGE_POLICY.min_table_token_representation` of them, so two texts cannot claim the same tokens.
 /// Without verifiable tokens, preserve the original content. ~keep
+#[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 pub(in crate::extractors::pdf) fn take_if_represented(
     tokens: ahash::AHashMap<String, usize>,
     pool: &mut ahash::AHashMap<String, usize>,

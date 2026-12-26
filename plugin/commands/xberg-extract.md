@@ -5,7 +5,7 @@ description: Extract a document locally with Xberg
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
 Content-Hash: blake3:3d695d0525269a1935328e6568418a562cac9ba7a64c6e8121d5136dc93b36e3
-Source-Hash: blake3:b92770c541d93508be81f4e504ec549be3c875f8c5604bf9c16d6572566131a2
+Source-Hash: blake3:8786ae7639eb36e734a4b8e9b800d1af51e02d2bddbbfd0491c84495abd481a7
 Schema-Version: v1
 -->
 

@@ -755,6 +755,7 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     #[tokio::test]
     async fn file_cache_publication_waits_for_request_model_validation() {
         use crate::core::config::ExtractInput;

@@ -32,12 +32,13 @@ mod dehyphenation;
 mod full_scan_table;
 
 mod hocr_receipt;
+#[cfg(any(test, all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))))]
+use hocr_receipt::filter_elements_covered_by_tables;
 #[cfg(any(test, all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
 pub(crate) use hocr_receipt::render_inline_ocr_table_content;
 use hocr_receipt::{
-    build_content_with_inline_tables, capture_retained_hocr_read, document_hocr_receipt,
-    filter_elements_covered_by_tables, flatten_hocr_elements_to_text, inline_hocr_receipt, ocr_table_bbox,
-    publish_hocr_table_rows,
+    build_content_with_inline_tables, capture_retained_hocr_read, document_hocr_receipt, flatten_hocr_elements_to_text,
+    inline_hocr_receipt, ocr_table_bbox, publish_hocr_table_rows,
 };
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use hocr_receipt::{render_inline_ocr_table_content_with_occurrences, serialize_hocr_occurrences};

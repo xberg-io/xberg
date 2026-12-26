@@ -23,6 +23,7 @@ on:
       - "LICENSE"
       - "THIRD_PARTY_LICENSES.md"
       - "crates/xberg-node/package.json"
+      - "crates/xberg/tests/**"
       - "docs-site/src/content/docs/guides/kubernetes.md"
       - "e2e/rust/Cargo.toml"
       - "packages/elixir/lib/xberg/native.ex"

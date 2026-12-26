@@ -62,6 +62,7 @@ impl RecognitionRecovery {
 }
 
 pub(super) struct OrientationRetry {
+    #[cfg(auto_rotate)]
     plugins: Arc<crate::plugins::set::PluginSet>,
     thresholds: OcrQualityThresholds,
     attempts: parking_lot::Mutex<SecurityBudget>,
@@ -76,6 +77,7 @@ pub(super) struct OrientationRetry {
 impl OrientationRetry {
     pub(super) fn new(config: &ExtractionConfig, thresholds: OcrQualityThresholds) -> Self {
         Self {
+            #[cfg(auto_rotate)]
             plugins: Arc::clone(config.plugins()),
             thresholds,
             attempts: parking_lot::Mutex::new(SecurityBudget::from_config(config)),
