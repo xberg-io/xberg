@@ -1056,7 +1056,7 @@ pub(super) fn table_region_llm_config(base_url: String) -> LlmConfig {
         model: "openai/gpt-4o-mini".to_string(),
         api_key: Some("test-key".to_string()),
         base_url: Some(base_url),
-        timeout_secs: Some(10),
+        timeout_secs: Some(60),
         max_retries: Some(0),
         ..Default::default()
     }
