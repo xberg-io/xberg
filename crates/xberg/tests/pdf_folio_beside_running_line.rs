@@ -433,3 +433,23 @@ fn should_keep_a_number_on_a_short_page_whose_running_footer_is_hidden() {
 fn should_keep_a_number_on_a_short_page_whose_running_header_is_hidden() {
     assert_eq!(printed(&short_page_under_a_running_line(true)), (0, 1));
 }
+
+#[test]
+fn should_print_no_bare_number_from_a_running_line_whose_numbering_starts_again() {
+    let pages: Vec<String> = (1..=PAGES)
+        .map(|number| {
+            page(
+                number,
+                Some((568.0, ((number - 1) % 3 + 1).to_string())),
+                Some((243.0, LINE)),
+            )
+        })
+        .collect();
+    let content = extract(&pages, false);
+    assert_eq!(content.matches(LINE).count(), 1, "{content}");
+    let bare: Vec<&str> = content
+        .lines()
+        .filter(|line| line.trim().parse::<u32>().is_ok())
+        .collect();
+    assert_eq!(bare, Vec::<&str>::new(), "{content}");
+}
