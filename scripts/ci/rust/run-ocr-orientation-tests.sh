@@ -52,6 +52,7 @@ for target_case in \
   'ocr_multitable_orientation_2497 implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover_its_output' \
   'ocr_multitable_orientation_2497 implicit_sideways_heading_recovers_exact_source_and_table_bounds' \
   'ocr_multitable_orientation_2497 implicit_rotation_keeps_a_noise_read_when_no_tables_are_recovered' \
+  'ocr_multitable_orientation_2497 a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_tables' \
   'ocr_mixed_tables_2497 automatic_two_tables_and_heading_preserve_every_source_word' \
   'ocr_mixed_tables_2497 automatic_upright_tables_stay_in_source_drawing_regions' \
   'ocr_mixed_tables_2497 independent_source_bounds_refuse_degenerate_subboxes' \
@@ -82,5 +83,5 @@ for control in a_cached_model_is_ready_with_no_hub_request only_a_turned_page_is
   fi
   executed=$((executed + 1))
 done
-test "$executed" -eq 13
+test "$executed" -eq 14
 test "$failed" -eq 0
