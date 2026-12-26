@@ -52,3 +52,14 @@ write("small_picture_alone.pdf", place.replace("/S1", "/S0") + typed, [small])
 # At its full size the read of the page reads the small picture too.
 place = "q 440 0 0 90 72 200 cm /S1 Do Q\n"
 write("scan_and_readable_picture.pdf", "q 612 0 0 792 0 0 cm /S0 Do Q\n" + place + typed, [scan, small])
+# One line is a paragraph of the read of the page, not a table.
+line = g.picture(g.drawn(["Permit 63,907 expires at the end of August."], 640), (60, 130, 440, 40))
+place = "q 440 0 0 40 72 200 cm /S1 Do Q\n"
+write("scan_and_readable_line.pdf", "q 612 0 0 792 0 0 cm /S0 Do Q\n" + place + typed, [scan, line])
+# The small line holds a number that the picture of the page holds too, at another place.
+same = g.picture(g.drawn(["Permit 27,450 expires at the end of August."], 640), (60, 130, 440, 40))
+place = f"q {440 * SCALE:.1f} 0 0 {40 * SCALE:.1f} 72 200 cm /S1 Do Q\n"
+write("scan_and_small_line_same_number.pdf", "q 612 0 0 792 0 0 cm /S0 Do Q\n" + place + typed, [scan, same])
+# The read of the page sets the three lines as a table and the one line as a paragraph.
+place = "q 440 0 0 90 72 200 cm /S1 Do Q\nq 440 0 0 40 72 330 cm /S2 Do Q\n"
+write("scan_and_readable_table_and_line.pdf", "q 612 0 0 792 0 0 cm /S0 Do Q\n" + place + typed, [scan, small, line])

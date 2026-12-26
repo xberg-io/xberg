@@ -64,6 +64,48 @@ async fn a_picture_that_the_read_of_the_page_reads_too_prints_once() {
     }
 }
 
+/// Plain builds a flat document, whose paragraphs carry no box. The place of the words of the page
+/// read still decides: the line that both reads hold at one place prints once.
+#[tokio::test]
+async fn a_line_that_the_read_of_the_page_reads_too_prints_once() {
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let pdf = include_bytes!("fixtures/ocr/picture_beside_page_read_4836/scan_and_readable_line.pdf");
+        let (text, method) = read(pdf, output_format).await;
+        assert_eq!(method, Some(ExtractionMethod::Mixed), "OCR must read the page: {text}");
+        assert_once(&text, &SCAN);
+        assert_once(&text, &TYPED);
+        assert_once(&text, &["Permit", "63,907", "August"]);
+    }
+}
+
+/// A flat document keeps the box of a table. The paragraphs of that page still have no box, and the
+/// line still prints once.
+#[tokio::test]
+async fn a_line_beside_a_table_that_the_read_of_the_page_reads_too_prints_once() {
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let pdf = include_bytes!("fixtures/ocr/picture_beside_page_read_4836/scan_and_readable_table_and_line.pdf");
+        let (text, method) = read(pdf, output_format).await;
+        assert_eq!(method, Some(ExtractionMethod::Mixed), "OCR must read the page: {text}");
+        assert_once(&text, &SCAN);
+        assert_once(&text, &TYPED);
+        assert_once(&text, &SMALL[..4]);
+        assert_once(&text, &["Permit", "63,907", "August", "Invoice", "crates"]);
+    }
+}
+
+/// The number of the small line stands in the picture of the page too, at another place. Both stay.
+#[tokio::test]
+async fn guard_a_number_that_the_page_prints_elsewhere_stays_in_the_small_picture() {
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let pdf = include_bytes!("fixtures/ocr/picture_beside_page_read_4836/scan_and_small_line_same_number.pdf");
+        let (text, method) = read(pdf, output_format).await;
+        assert_eq!(method, Some(ExtractionMethod::Mixed), "OCR must read the page: {text}");
+        assert_once(&text, &TYPED);
+        assert_once(&text, &["Permit", "August", "council approved", "48 hydrants"]);
+        assert_eq!(text.matches("27,450").count(), 2, "both places keep the number: {text}");
+    }
+}
+
 #[tokio::test]
 async fn guard_a_small_picture_alone_keeps_its_numbers() {
     for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
