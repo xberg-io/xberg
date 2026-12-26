@@ -372,10 +372,10 @@ fn restyle_block(lines: &[&str], settings: &RenderSettings, depth: usize, quote_
         // A quote that opens the item starts on the marker line.
         let content = rest.get(width..).unwrap_or_default();
         let content_column = column + width;
-        if content.starts_with('>') {
+        if let Some(quoted) = content.strip_prefix('>') {
             // The quote's first line opens its own fence, if any.
             fence = None;
-            let first = content.split_at(1 + usize::from(content[1..].starts_with(' ')));
+            let first = content.split_at(1 + usize::from(quoted.starts_with(' ')));
             let (markers, inner) = restyle_quote(
                 first,
                 &lines[index..],
