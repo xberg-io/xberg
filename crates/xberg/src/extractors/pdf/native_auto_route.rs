@@ -27,7 +27,6 @@ use super::{
 };
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use crate::types::ExtractionMethod;
 
 struct AutoGate {

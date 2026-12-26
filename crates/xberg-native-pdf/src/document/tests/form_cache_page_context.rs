@@ -288,3 +288,35 @@ fn same_size_form_font_selection_uses_the_local_resource_binding() {
 fn same_size_form_space_font_does_not_reuse_the_callers_glyphs() {
     assert_shadowed_selected_font_survives_form("space", 12, ["B OwnB", "C OwnC"]);
 }
+
+/// The `/BBox` clip places a turned run by the page area it covers: a label reading up the right
+/// edge of a figure lies inside, though its advance laid along x would end past the edge.
+#[test]
+fn form_bbox_clip_keeps_a_turned_run_inside_the_box_and_drops_one_outside() {
+    let paint = "BT /F1 12 Tf 0 1 -1 0 390 20 Tm (GB / second) Tj ET \
+                 BT /F1 12 Tf 0 1 -1 0 430 20 Tm (Outside) Tj ET";
+    let form = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 400 120] \
+         /Resources << /Font << /F1 6 0 R >> >> /Length {} >>\nstream\n{paint}\nendstream",
+        paint.len()
+    );
+    let page = format!(
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_WIDTH} {FIGURE_PAGE_HEIGHT}] \
+         /Contents 4 0 R /Resources << /XObject << /Figure 5 0 R >> >> >>"
+    );
+    let pdf = build_catalog_test_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &[
+            (3, page.as_bytes()),
+            (4, b"<< /Length 10 >>\nstream\n/Figure Do\nendstream"),
+            (5, form.as_bytes()),
+            (
+                6,
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            ),
+        ],
+    );
+    let document = PdfDocument::from_bytes(pdf).expect("open the turned-label page");
+    assert_eq!(span_text(&document, 0), "GB / second");
+}

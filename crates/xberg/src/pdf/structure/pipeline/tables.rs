@@ -1408,8 +1408,10 @@ pub(super) fn filter_segments_by_table_bboxes(
 /// holds them also holds a word printed beside it on its line. A copy no such row places is
 /// carried only while the copies placed in their rows leave a cell holding its words unused: a
 /// column head `0` above a grid whose body cells hold `0`, printed beside heads `1 2 3` that no
-/// row holds, is kept once every body `0` has its cell (#3983). A run with nothing beside it, or
-/// whose words no single row holds, is judged as before and takes no cell. ~keep
+/// row holds, is kept once every body `0` has its cell (#3983). A turned run has no line to place
+/// it by, so it too is carried only while such a cell is left: a turned axis tick `4` below a grid
+/// whose cells all hold their upright `4` is kept (#5156). Any other run with nothing beside it,
+/// or whose words no single row holds, is judged as before and takes no cell. ~keep
 pub(super) fn carried_where_printed(segments: &[SegmentData], tables: &[TableCoverage]) -> Vec<bool> {
     const SAME_LINE_EM: f32 = 0.3;
     let mut by_baseline: Vec<usize> = (0..segments.len()).collect();
@@ -1448,15 +1450,16 @@ pub(super) fn carried_where_printed(segments: &[SegmentData], tables: &[TableCov
                 .map(table_coverage_word)
                 .filter(|word| !word.is_empty())
                 .collect();
-            let placeable = seg.is_unrotated()
-                && normalize_for_table_coverage(text).chars().count() < MIN_CROSS_CELL_RUN_GLYPHS
+            let short_cell_words = normalize_for_table_coverage(text).chars().count() < MIN_CROSS_CELL_RUN_GLYPHS
                 && !crate::pdf::native::math_latex::sentinels::contains_sentinel(text)
                 && !words.is_empty()
                 && words.iter().all(|word| table.words.contains(word));
-            let placed = if placeable {
+            let placed = if !short_cell_words {
+                None
+            } else if seg.is_unrotated() {
                 table.row_places(&words, &alphanumeric_runs(text), &beside(index, table, &words))
             } else {
-                None
+                Some(false)
             };
             if placed == Some(false) {
                 unplaced.push((index, words));

@@ -541,6 +541,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ocr:** a colour page that has to be enlarged for OCR and does not fit the memory limit in colour is enlarged in gray. The small print of a large scanned page was garbled with the default limit (#5151).
 - **ocr:** a slightly tilted scan no longer prints words and table cells twice (#5153).
 - **pdf:** Markdown keeps the figures at the foot of a page when their labels repeat on each page (#5157).
+- **pdf:** the turned axis titles of a chart, and axis ticks that share a value with a table, are kept (#5156).
 - **pdf:** a run of four or more short lines that each end in an end mark keeps each line on its own (#4609).
 - **ocr:** a build without PaddleOCR repairs misread and missing words of a PDF page from the page's text layer when Tesseract reads pages one by one, as a build with PaddleOCR already did: identifiers such as `B0X92Q` keep their spelling and the page number prints (#5145).
 - **ocr:** with `source_region_recovery`, Markdown, HTML, Djot and DocTags output also takes the recovered words of a line, not only those of a heading (#5107).

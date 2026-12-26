@@ -898,6 +898,16 @@ impl XYCutStrategy {
     /// hand them over without keeping a copy for an error path. `column_gutter` is as for
     /// [`Self::partition_region`]. ~keep
     pub fn order_spans(&self, mut spans: Vec<TextSpan>, column_gutter: Option<f32>) -> Vec<OrderedTextSpan> {
+        // The `bbox` of a turned run lies along its own baseline and can reach into the next column.
+        // The cuts need the area it covers on the page. ~keep
+        let mut turned_boxes: Vec<Option<Rect>> = vec![None; spans.len()];
+        for (span, turned_box) in spans.iter_mut().zip(&mut turned_boxes) {
+            let painted = span.page_bbox();
+            if painted != span.bbox {
+                *turned_box = Some(std::mem::replace(&mut span.bbox, painted));
+            }
+        }
+
         // Detects multi-line heading runs and partitions with each
         // wrapped heading standing as a single atomic block. The groups
         // are ORIGINAL-span indices either way, so the move-out below
@@ -919,7 +929,10 @@ impl XYCutStrategy {
 
         for (group_idx, group) in index_groups.iter().enumerate() {
             for &i in group {
-                if let Some(span) = span_slots[i].take() {
+                if let Some(mut span) = span_slots[i].take() {
+                    if let Some(turned_box) = turned_boxes[i] {
+                        span.bbox = turned_box;
+                    }
                     ordered.push(
                         OrderedTextSpan::with_info(span, order_index, ReadingOrderInfo::xycut()).with_group(group_idx),
                     );
@@ -5300,6 +5313,40 @@ mod tests {
 
         assert_eq!(groups, expected);
         assert_eq!(after, before, "the placeholder bbox and text outlived the partition");
+    }
+
+    /// The title of a chart's right axis stands in the left column. Its unturned box reaches over the
+    /// gutter, but it must not print between two lines of the right column (#5156).
+    #[test]
+    fn a_turned_axis_title_stays_in_its_own_column() {
+        let mut spans = Vec::new();
+        for row in 0..20 {
+            let y = 700.0 - row as f32 * 14.0;
+            spans.push(make_body_span(72.0, y, 200.0, 12.0));
+            spans.push(make_body_span(320.0, y, 200.0, 12.0));
+        }
+        let mut title = make_body_span(290.0, 500.0, 94.0, 9.0);
+        title.text = "speedup (4-way SIMD)".to_owned();
+        title.rotation_degrees = 90.0;
+        let unturned_box = title.bbox;
+        spans.push(title);
+
+        let ordered = XYCutStrategy::new().order_spans(spans, Some(300.0));
+
+        let place = ordered
+            .iter()
+            .position(|item| item.span.rotation_degrees != 0.0)
+            .unwrap();
+        assert_eq!(ordered.len(), 41);
+        assert_eq!(ordered[place].span.bbox, unturned_box, "the box is given back");
+        assert!(
+            ordered[place + 1..]
+                .iter()
+                .filter(|item| item.span.bbox.x == 320.0)
+                .count()
+                == 20,
+            "the title is at place {place}, inside or after the right column"
+        );
     }
 
     /// fix-543 unit: the canonical repro shape — left-column 2-line
