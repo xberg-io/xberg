@@ -1055,6 +1055,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### OCR and layout
 
+- **ocr:** a sideways scanned page with two tables keeps both tables when the two reads together hold more words than one captured read may hold, so a scan lying on its side no longer prints only noise (#5189).
+
 - **ocr:** on a scan that lies on its side, a word that stands upright inside or at the edge of a table is kept: it prints directly after the table (#5162).
 - **ocr:** a scanned page with two tables that lies on its side no longer loses its tables to the noise of a second read (#5114). The unbinarized second read adds words to the page, and no turned read could account for them. The check of the turned read now compares it with the page as the first read left it. When the turned read is accepted, a word that it has not read at its place, such as a number that stands upright beside the turned cells, is printed on a line of its own. A page whose turned read is refused keeps the words of its second read (#4679).
 - **ocr:** in Markdown output, a narrow right-hand column of a very tall scan is recovered again. The noise of the second read counted as text and blocked it.
