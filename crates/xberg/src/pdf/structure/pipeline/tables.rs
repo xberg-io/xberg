@@ -992,20 +992,10 @@ impl TableCoverage {
                     .map(|cell| normalize_for_table_coverage(cell))
                     .collect::<String>(),
             );
-            for word in row
-                .iter()
-                .flat_map(|cell| cell.split_whitespace())
-                .map(table_coverage_word)
-                .filter(|word| !word.is_empty())
-            {
+            for word in cell_words(&row) {
                 *word_counts.entry(word).or_default() += 1;
             }
-            let this_row_words: ahash::AHashSet<String> = row
-                .iter()
-                .flat_map(|cell| cell.split_whitespace())
-                .map(table_coverage_word)
-                .filter(|word| !word.is_empty())
-                .collect();
+            let this_row_words: ahash::AHashSet<String> = cell_words(&row).collect();
             words.extend(this_row_words.iter().cloned());
             row_words.push(this_row_words);
         }
@@ -1455,6 +1445,24 @@ pub(super) fn table_coverage(table: &crate::types::Table) -> Option<TableCoverag
                 .collect::<Vec<_>>(),
         )
     })
+}
+
+/// The normalized words of a row's cells. A fraction `a/b` is also its two numbers: the page
+/// prints them as separate runs, and a formula rebuilt from them spells them apart.
+fn cell_words<'a>(row: &'a [&'a str]) -> impl Iterator<Item = String> + 'a {
+    row.iter()
+        .flat_map(|cell| cell.split_whitespace())
+        .map(table_coverage_word)
+        .filter(|word| !word.is_empty())
+        .flat_map(|word| {
+            let is_number =
+                |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ','));
+            let parts = word
+                .split_once('/')
+                .filter(|(numerator, denominator)| is_number(numerator) && is_number(denominator))
+                .map(|(numerator, denominator)| [numerator.to_string(), denominator.to_string()]);
+            std::iter::once(word).chain(parts.into_iter().flatten())
+        })
 }
 
 /// Filter out segments a table both COVERS and CARRIES.
