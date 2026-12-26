@@ -51,21 +51,34 @@ struct Step {
 ///
 /// The words of a run have copies in one row or in rows beside it, all moved by the same distance. The
 /// longest run takes its copies first. A word that is in no run takes a copy
-/// at its own place, and beside a run only one that moved like the run. ~keep
+/// at its own place, and beside a run only one that moved like the run.
+///
+/// The words of a slanted line all have the box of the line, which does not tell beside which value a
+/// sign stands. A sign takes a copy in such a box only between the same words. ~keep
 pub(super) fn copies_of(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Vec<Option<usize>> {
     let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
     for (index, copy) in layer.iter().enumerate() {
         by_key.entry(&copy.key).or_default().push(index);
     }
-    let with_key = |word: &ReadWord<'_>| by_key.get(word.key).map_or(&[][..], Vec::as_slice);
+    let stand_in_one_line = |one: &ReadWord<'_>, other: &ReadWord<'_>| one.line == other.line;
+    let copies_for = |index: usize| -> Vec<usize> {
+        let with_key = by_key.get(read[index].key).into_iter().flatten().copied();
+        with_key
+            .filter(|copy| {
+                is_word(read[index].key)
+                    || !shares_its_box(layer, *copy)
+                    || has_the_same_neighbors(read, layer, index, *copy, stand_in_one_line)
+            })
+            .collect()
+    };
 
     let mut copies = vec![None; read.len()];
     let mut is_taken = vec![false; layer.len()];
-    let steps = steps(read, layer, |word| nearest(word, with_key(word), layer));
+    let steps = steps(read, layer, |index| nearest(&read[index], &copies_for(index), layer));
     let mut ends: Vec<usize> = (0..steps.len()).collect();
     ends.sort_by(|left, right| steps[*right].size.cmp(&steps[*left].size));
     for end in ends {
-        let run: Vec<&Step> = std::iter::successors(Some(&steps[end]), |step| step.before.map(|index| &steps[index]))
+        let run: Vec<&Step> = run_to(end, &steps)
             .take_while(|step| copies[step.word].is_none() && !is_taken[step.copy])
             .collect();
         if run.len() >= MIN_RUN {
@@ -105,9 +118,8 @@ pub(super) fn copies_of(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Vec<Opti
                     }
                 })
         };
-        let own = with_key(word)
-            .iter()
-            .copied()
+        let own = copies_for(index)
+            .into_iter()
             .find(|copy| !is_taken[*copy] && lies_at(layer[*copy], &word.place) && moved_like_the_run_beside_it(*copy));
         if let Some(copy) = own {
             copies[index] = own;
@@ -121,25 +133,14 @@ pub(super) fn copies_of(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Vec<Opti
 /// so it does not tell where one of them stands. A word takes any copy in the box. A sign belongs to the
 /// value beside it, so the words beside its copy must be the words beside it in the read. ~keep
 pub(super) fn copies_in_line_boxes(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Vec<Option<usize>> {
-    let has_the_same_neighbors = |index: usize, copy: usize| {
-        [-1, 1].into_iter().all(|side| {
-            let word = index.checked_add_signed(side).and_then(|other| read.get(other));
-            let Some(word) = word.filter(|word| word.place == read[index].place) else {
-                return true;
-            };
-            let beside = copy.checked_add_signed(side).and_then(|other| layer.get(other));
-            beside.is_some_and(|beside| {
-                beside.key == word.key && layer[copy].on_page.checked_add_signed(side) == Some(beside.on_page)
-            })
-        })
-    };
+    let stand_in_one_line = |one: &ReadWord<'_>, other: &ReadWord<'_>| one.place == other.place;
     let mut is_taken = vec![false; layer.len()];
     let copies = read.iter().enumerate().map(|(index, word)| {
         let own = (0..layer.len()).find(|copy| {
             !is_taken[*copy]
                 && layer[*copy].key == word.key
                 && lies_at(layer[*copy], &word.place)
-                && (is_word(word.key) || has_the_same_neighbors(index, *copy))
+                && (is_word(word.key) || has_the_same_neighbors(read, layer, index, *copy, stand_in_one_line))
         });
         if let Some(copy) = own {
             is_taken[copy] = true;
@@ -149,17 +150,48 @@ pub(super) fn copies_in_line_boxes(read: &[ReadWord<'_>], layer: &[&LayerWord]) 
     copies.collect()
 }
 
-/// The best run that ends in each word of `read` and each of its copies, which `copies_of_word` gives.
-fn steps(
+/// Whether the words beside `read[index]` in its line are the words beside `layer[copy]`.
+fn has_the_same_neighbors(
     read: &[ReadWord<'_>],
     layer: &[&LayerWord],
-    copies_of_word: impl Fn(&ReadWord<'_>) -> Vec<usize>,
-) -> Vec<Step> {
+    index: usize,
+    copy: usize,
+    stand_in_one_line: impl Fn(&ReadWord<'_>, &ReadWord<'_>) -> bool,
+) -> bool {
+    [-1, 1].into_iter().all(|side| {
+        let word = index.checked_add_signed(side).and_then(|other| read.get(other));
+        let Some(word) = word.filter(|word| stand_in_one_line(word, &read[index])) else {
+            return true;
+        };
+        let beside = copy.checked_add_signed(side).and_then(|other| layer.get(other));
+        beside.is_some_and(|beside| {
+            beside.key == word.key && layer[copy].on_page.checked_add_signed(side) == Some(beside.on_page)
+        })
+    })
+}
+
+/// Whether the word before or after `layer[copy]` has the same box, the box of their whole line.
+fn shares_its_box(layer: &[&LayerWord], copy: usize) -> bool {
+    [-1, 1].into_iter().any(|side| {
+        let beside = copy.checked_add_signed(side).and_then(|other| layer.get(other));
+        beside.is_some_and(|beside| beside.place == layer[copy].place)
+    })
+}
+
+/// The steps of the run that ends in `steps[end]`, from its last word to its first.
+fn run_to(end: usize, steps: &[Step]) -> impl Iterator<Item = &Step> {
+    std::iter::successors(Some(&steps[end]), |step| step.before.map(|index| &steps[index]))
+}
+
+/// The best run that ends in each word of `read` and each of its copies, which `copies_for` gives.
+/// A run goes through each copy once: the box of a copy can be so wide that it overlaps the same word
+/// of the read more than once. ~keep
+fn steps(read: &[ReadWord<'_>], layer: &[&LayerWord], copies_for: impl Fn(usize) -> Vec<usize>) -> Vec<Step> {
     let mut steps: Vec<Step> = Vec::new();
     let mut of_word: Vec<Range<usize>> = Vec::with_capacity(read.len());
     for (index, word) in read.iter().enumerate() {
         let first = steps.len();
-        for copy in copies_of_word(word) {
+        for copy in copies_for(index) {
             let pair = (word, layer[copy]);
             let own = usize::from(overlaps(&layer[copy].place, &word.place));
             let mut best = Step {
@@ -177,7 +209,11 @@ fn steps(
                 for before in of_word[other].clone() {
                     let step = &steps[before];
                     let size = (step.size.0 + own, step.size.1 + 1);
-                    if step.size.0 > 0 && size > best.size && follows((&read[other], layer[step.copy]), pair) {
+                    if step.size.0 > 0
+                        && size > best.size
+                        && follows((&read[other], layer[step.copy]), pair)
+                        && run_to(before, &steps).all(|step| step.copy != copy)
+                    {
                         best.size = size;
                         best.before = Some(before);
                     }
@@ -205,11 +241,15 @@ fn nearest(word: &ReadWord<'_>, copies: &[usize], layer: &[&LayerWord]) -> Vec<u
 }
 
 /// Whether the copies of `first` and `second` stand in one row, moved along it by the same distance. A
-/// read box can take in the mark behind its word, so one equal edge is enough. ~keep
+/// read box can take in the mark behind its word, so one equal edge is enough.
+///
+/// The words of a slanted line all have the box of the line, which does not tell where one of them
+/// stands, so two copies with one box are in one row. ~keep
 fn follows_in_row(first: Pair<'_>, second: Pair<'_>) -> bool {
     let way = distance(&first.1.place, &second.1.place, first.1.along);
-    share_a_row(first.1, second.1)
-        && change_along(first, second) <= DRIFT * way.abs() + SLACK_IN_LETTERS * letter(first.1)
+    first.1.place == second.1.place
+        || share_a_row(first.1, second.1)
+            && change_along(first, second) <= DRIFT * way.abs() + SLACK_IN_LETTERS * letter(first.1)
 }
 
 /// Whether the copy of `second`, a word of the next line of the read, moved by the same distance as the

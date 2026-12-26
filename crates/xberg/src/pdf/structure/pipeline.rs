@@ -6884,7 +6884,7 @@ fn build_document_structure_with_native(
         retain_page_furniture_safely(page);
     }
     if strip_repeating_text {
-        deduplicate_paragraphs(&mut all_page_paragraphs, &extracted_table_bboxes_by_page);
+        deduplicate_paragraphs(&mut all_page_paragraphs);
     }
     compact_final_heading_hierarchy(&mut all_page_paragraphs);
     promote_repeated_body_size_bold_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
@@ -8118,7 +8118,7 @@ pub(crate) fn strip_repeating_text_from_pages(
     for page in pages.iter_mut() {
         retain_page_furniture_safely(page);
     }
-    deduplicate_paragraphs(pages, &ahash::AHashMap::new());
+    deduplicate_paragraphs(pages);
 }
 
 /// Filter page furniture paragraphs with a safety valve.
@@ -8588,31 +8588,15 @@ fn has_font_size_variation(paragraphs: &[PdfParagraph]) -> bool {
     false
 }
 
-/// Deduplicate paragraphs with identical text within each page.
+/// Removes a body paragraph that repeats the one before it at the same known position, which is
+/// the same text drawn twice.
 ///
-/// Two-pass approach:
-/// 1. Consecutive duplicates: remove identical body paragraphs at known,
-///    coincident positions (catches repeated rendering artifacts).
-/// 2. Non-consecutive duplicates: remove a body-text paragraph whose text is
-///    also carried by a table detected on the same page (catches table
-///    content rendered as both table and body text). A paragraph that no
-///    detected table's cells carry is never touched by this pass, even if it
-///    repeats another paragraph verbatim -- GH#1623 found a body sentence
-///    deleted for matching an earlier title's words, with no table involved
-///    at all. The comparison also preserves case, so a title-cased heading
-///    cannot match a body fragment that differs only in case. ~keep
-///
-/// Only deduplicates body text — headings, list items, code blocks,
-/// formulas, and captions are preserved even if duplicated.
-fn deduplicate_paragraphs(
-    all_pages: &mut [Vec<PdfParagraph>],
-    table_coverage_by_page: &ahash::AHashMap<usize, Vec<TableCoverage>>,
-) {
-    for (page_index, page) in all_pages.iter_mut().enumerate() {
-        if page.len() < 2 {
-            continue;
-        }
-
+/// A repeat anywhere else stays, whether or not a table on the page holds the same words: what a
+/// table's box covers is suppressed at assembly, and a copy that no table prints is the page's
+/// own text (#1623, #5101). Headings, list items, code blocks, formulas and captions stay even
+/// when drawn twice. ~keep
+fn deduplicate_paragraphs(all_pages: &mut [Vec<PdfParagraph>]) {
+    for page in all_pages {
         let mut i = 0;
         while i + 1 < page.len() {
             let same_artifact_slot = is_dedup_candidate(&page[i])
@@ -8629,44 +8613,6 @@ fn deduplicate_paragraphs(
             } else {
                 i += 1;
             }
-        }
-
-        let Some(page_tables) = table_coverage_by_page
-            .get(&page_index)
-            .filter(|tables| !tables.is_empty())
-        else {
-            continue;
-        };
-
-        let mut seen = ahash::AHashSet::new();
-        let mut to_remove = Vec::new();
-        for (idx, para) in page.iter().enumerate() {
-            if !is_dedup_candidate(para) {
-                continue;
-            }
-            let text = paragraph_text_whitespace_collapsed(para);
-            if text.len() < 15 {
-                continue;
-            }
-            let glyphs = normalize_for_table_coverage(&text);
-            if glyphs.is_empty() || !page_tables.iter().any(|table| table.cell_text.contains(&glyphs)) {
-                continue;
-            }
-            // A copy a table's box covers is the table's to suppress at assembly: letting it stand
-            // for the page's copies would drop the ones the table does not cover along with it.
-            if page_tables
-                .iter()
-                .any(|table| super::assembly::paragraph_is_covered_by_box(para, table.bbox))
-            {
-                continue;
-            }
-            if !seen.insert((para.layout_region_path, text)) {
-                to_remove.push(idx);
-            }
-        }
-
-        for &idx in to_remove.iter().rev() {
-            page.remove(idx);
         }
     }
 }
@@ -8976,7 +8922,7 @@ fn strip_section_label(text: &str) -> &str {
     }
 }
 
-/// Preserve case when comparing rendering artifacts or table duplicates (GH#1623). ~keep
+/// Preserve case when comparing rendering artifacts (GH#1623). ~keep
 fn paragraph_text_whitespace_collapsed(para: &PdfParagraph) -> String {
     paragraph_text_raw(para)
         .split_whitespace()
