@@ -125,7 +125,7 @@ fn assert_cut_short_after_the_first_page(result: &ExtractedDocument) {
         "the result must name page 2 as the first unread page: {:?}",
         result.processing_warnings
     );
-    let pages = result.pages.as_deref().expect("page contents were requested");
+    let pages = &result.pages;
     assert_eq!(pages.len(), PAGE_COUNT, "unread pages stay in place");
     assert!(pages[0].content.contains(HOLD_PAGE_LOOP_MARKER));
     assert!(
@@ -183,7 +183,7 @@ async fn native_pdf_cut_short_after_several_pages_keeps_every_page_it_read() {
         "the result must name page 4 as the first unread page: {:?}",
         result.processing_warnings
     );
-    let pages = result.pages.as_deref().expect("page contents were requested");
+    let pages = &result.pages;
     assert_eq!(pages.len(), PAGE_COUNT, "unread pages stay in place");
     let read_marks = [page_mark(1), page_mark(2), HOLD_PAGE_LOOP_MARKER.to_string()];
     for (page, expected) in pages[..HELD_PAGE].iter().zip(read_marks) {

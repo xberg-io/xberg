@@ -93,7 +93,7 @@ fn assert_independent_source(bytes: &[u8], bad_index: usize) {
 }
 
 fn compare_read_wins(errors: &mut Vec<String>, document: &xberg::ExtractedDocument, bad_index: usize) {
-    let page = &document.pages.as_ref().unwrap()[bad_index];
+    let page = &document.pages[bad_index];
     for content in [&page.content, &document.content] {
         for line in VISIBLE {
             record_equal(
@@ -137,8 +137,8 @@ fn compare_automatic_choice(
     record_equal(
         errors,
         "unselected sibling",
-        automatic.pages.as_ref().unwrap()[1 - bad_index].content.as_str(),
-        native.pages.as_ref().unwrap()[1 - bad_index].content.as_str(),
+        automatic.pages[1 - bad_index].content.as_str(),
+        native.pages[1 - bad_index].content.as_str(),
     );
     let prefix = format!("Page {} retained native text;", bad_index + 1);
     let kept = automatic
@@ -166,7 +166,7 @@ fn contradicted_marker_page_uses_ocr(bad_first: bool) {
         ] {
             assert_public_pages(document, &format, mode);
         }
-        let source = &native.pages.as_ref().unwrap()[bad_index].content;
+        let source = &native.pages[bad_index].content;
         for line in BAD {
             assert_eq!(source.matches(line).count(), 1);
         }

@@ -36,7 +36,7 @@ fn document() -> DerivedResult {
     let result = derive_with_surfaces(builder.build(), false, OutputFormat::Markdown, true);
     assert_eq!(result.content, "power2");
     assert_eq!(result.formatted_content.as_deref(), Some("power<sup>2</sup>\n"));
-    assert_eq!(result.pages.as_ref().unwrap().len(), 1);
+    assert_eq!(result.pages.len(), 1);
     result
 }
 
@@ -355,7 +355,7 @@ async fn mixed_markdown_preserves_generated_style_and_redacts_literal_tag_names(
     assert!(formatted.contains(r"literal \<[REDACTED]\>plain\</[REDACTED]\>"));
     assert!(formatted.contains("[REDACTED] <[REDACTED]>note</[REDACTED]> <[REDACTED]>other</[REDACTED]>"));
     assert_eq!(formatted.matches("sup").count(), 2);
-    assert_eq!(result.pages.as_ref().unwrap()[0].content.matches("sup").count(), 2);
+    assert_eq!(result.pages[0].content.matches("sup").count(), 2);
 }
 
 #[tokio::test]

@@ -96,7 +96,7 @@ async fn pages_of_excerpt(
     assert!(output.errors.is_empty(), "{:?}", output.errors);
     let [document]: [ExtractedDocument; 1] = output.results.try_into().expect("one document");
     let method = document.extraction_method;
-    let pages = document.pages.expect("per-page output requested");
+    let pages = document.pages;
     assert_eq!(pages.len(), expected);
     (pages.into_iter().map(|page| page.content).collect(), method)
 }

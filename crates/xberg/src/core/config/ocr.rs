@@ -1694,11 +1694,11 @@ impl OcrConfig {
     #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
     pub(crate) fn select_public_elements(
         &self,
-        elements: Option<Vec<crate::types::OcrElement>>,
-    ) -> Option<Vec<crate::types::OcrElement>> {
-        let element_config = self.element_config.as_ref()?;
-        let selected = element_config.select_elements(elements.as_deref().unwrap_or_default());
-        (!selected.is_empty()).then_some(selected)
+        elements: Vec<crate::types::OcrElement>,
+    ) -> Vec<crate::types::OcrElement> {
+        self.element_config
+            .as_ref()
+            .map_or_else(Vec::new, |element_config| element_config.select_elements(&elements))
     }
 
     /// Hands an image route's backend the extraction's `output_format`, except that a caller-set
@@ -1712,7 +1712,7 @@ impl OcrConfig {
 
     #[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
     pub(crate) fn apply_public_element_policy(&self, document: &mut crate::types::ExtractedDocument) {
-        document.ocr_elements = self.select_public_elements(document.ocr_elements.take());
+        document.ocr_elements = self.select_public_elements(std::mem::take(&mut document.ocr_elements));
     }
 
     fn validate_quality_thresholds(&self) -> Result<(), XbergError> {

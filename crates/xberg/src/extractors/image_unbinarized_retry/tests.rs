@@ -90,7 +90,7 @@ fn document_owned(lines: &[OwnedLineSpec]) -> ExtractedDocument {
     let content = crate::rendering::render_plain(&internal);
     ExtractedDocument {
         content,
-        ocr_elements: Some(elements),
+        ocr_elements: elements,
         ocr_internal_document: Some(internal),
         ..Default::default()
     }
@@ -99,8 +99,6 @@ fn document_owned(lines: &[OwnedLineSpec]) -> ExtractedDocument {
 fn words_of(document: &ExtractedDocument) -> Vec<&str> {
     document
         .ocr_elements
-        .as_ref()
-        .unwrap()
         .iter()
         .filter(|element| element.level == OcrElementLevel::Word)
         .map(|element| element.text.as_str())
@@ -108,7 +106,7 @@ fn words_of(document: &ExtractedDocument) -> Vec<&str> {
 }
 
 fn with_recognition_confidence(mut document: ExtractedDocument, recognition: f64) -> ExtractedDocument {
-    for element in document.ocr_elements.as_mut().unwrap() {
+    for element in &mut document.ocr_elements {
         if element.level == OcrElementLevel::Word {
             element.confidence.recognition = recognition;
         }
@@ -249,8 +247,6 @@ fn a_framed_scale_fit_adds_a_missing_word_when_no_anchor_remains() {
     assert_eq!(primary.content, "alpha alpha bravo");
     let bravo = primary
         .ocr_elements
-        .as_ref()
-        .unwrap()
         .iter()
         .find(|element| element.level == OcrElementLevel::Word && element.text == "bravo")
         .expect("the missing word is emitted");
@@ -408,7 +404,7 @@ fn a_better_retry_reading_replaces_a_misread_table_cell() {
         )]),
         0.99,
     );
-    for element in primary.ocr_elements.as_mut().unwrap() {
+    for element in &mut primary.ocr_elements {
         if element.level == OcrElementLevel::Word {
             element.confidence.recognition = 0.5;
         }
@@ -426,8 +422,6 @@ fn a_better_retry_reading_replaces_a_misread_table_cell() {
     assert_eq!(
         primary
             .ocr_elements
-            .as_ref()
-            .unwrap()
             .iter()
             .filter(|element| element.level == OcrElementLevel::Word)
             .map(|element| element.text.as_str())
@@ -465,7 +459,7 @@ fn duplicate_second_read_replacements_collapse_to_the_best_word() {
     };
     table.columns = Some(table.cells[0].clone());
     primary.tables = vec![Arc::new(table)];
-    for element in primary.ocr_elements.as_mut().unwrap() {
+    for element in &mut primary.ocr_elements {
         if element.level == OcrElementLevel::Word {
             element.confidence.recognition = 0.4;
         }
@@ -474,7 +468,7 @@ fn duplicate_second_read_replacements_collapse_to_the_best_word() {
         ("In", [10, 10, 70, 40], &[("In", [10, 10, 70, 40])]),
         ("1n", [12, 10, 72, 40], &[("1n", [12, 10, 72, 40])]),
     ]);
-    for element in candidate.ocr_elements.as_mut().unwrap() {
+    for element in &mut candidate.ocr_elements {
         if element.level == OcrElementLevel::Word {
             element.confidence.recognition = if element.text == "In" { 0.99 } else { 0.8 };
         }
@@ -504,7 +498,7 @@ fn a_confident_misread_does_not_replace_a_table_cell_right_word() {
     };
     table.columns = Some(table.cells[0].clone());
     primary.tables = vec![Arc::new(table)];
-    for element in primary.ocr_elements.as_mut().unwrap() {
+    for element in &mut primary.ocr_elements {
         if element.level == OcrElementLevel::Word {
             element.confidence.recognition = 0.7009;
         }
@@ -646,8 +640,8 @@ fn an_expanded_fragmented_second_read_of_single_word_lines_is_noise_without_low_
         })
         .collect();
     let candidate = with_recognition_confidence(document_owned(&lines), 0.9);
-    let primary_lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
-    let candidate_lines = build_lines(candidate.ocr_elements.as_deref().unwrap(), true);
+    let primary_lines = build_lines(&primary.ocr_elements, false);
+    let candidate_lines = build_lines(&candidate.ocr_elements, true);
     assert!(
         candidate_read_is_noise_dominated(&primary_lines, &candidate_lines),
         "24 confident short single-word lines against 6 primary words are noise"
@@ -676,7 +670,7 @@ fn a_real_second_read_word_survives_beside_dropped_noise_fragments() {
         ),
         ("ia", [10, 200, 30, 220], &[("ia", [10, 200, 30, 220])]),
     ]);
-    for element in candidate.ocr_elements.as_mut().unwrap() {
+    for element in &mut candidate.ocr_elements {
         if element.text == "ia" {
             element.confidence.recognition = 0.2;
         }
@@ -705,7 +699,7 @@ fn a_corroborated_retry_word_replaces_a_misread_repeated_word() {
             &[("numbcr", [10, 110, 100, 140]), ("gamma", [110, 110, 200, 140])],
         ),
     ]);
-    for element in primary.ocr_elements.as_mut().unwrap() {
+    for element in &mut primary.ocr_elements {
         if element.level == OcrElementLevel::Word {
             element.confidence.recognition = if element.text == "numbcr" { 0.6 } else { 0.9 };
         }
@@ -727,7 +721,7 @@ fn a_corroborated_retry_word_replaces_a_misread_repeated_word() {
             &[("number", [10, 110, 100, 140]), ("gamma", [110, 110, 200, 140])],
         ),
     ]);
-    for element in candidate.ocr_elements.as_mut().unwrap() {
+    for element in &mut candidate.ocr_elements {
         if element.level == OcrElementLevel::Word && element.text == "number" {
             element.confidence.recognition = 0.75;
         }
@@ -764,7 +758,7 @@ fn a_corroborated_retry_word_does_not_replace_an_unrelated_high_confidence_word(
             &[("monkey", [10, 110, 100, 140]), ("gamma", [110, 110, 200, 140])],
         ),
     ]);
-    for element in primary.ocr_elements.as_mut().unwrap() {
+    for element in &mut primary.ocr_elements {
         if element.level == OcrElementLevel::Word {
             element.confidence.recognition = if element.text == "monkey" { 0.95 } else { 0.9 };
         }
@@ -786,7 +780,7 @@ fn a_corroborated_retry_word_does_not_replace_an_unrelated_high_confidence_word(
             &[("number", [10, 110, 100, 140]), ("gamma", [110, 110, 200, 140])],
         ),
     ]);
-    for element in candidate.ocr_elements.as_mut().unwrap() {
+    for element in &mut candidate.ocr_elements {
         if element.level == OcrElementLevel::Word && element.text == "number" {
             element.confidence.recognition = 0.96;
         }
@@ -817,7 +811,7 @@ fn a_corroborated_retry_word_does_not_replace_a_confident_similar_word_without_a
             &[("numbcr", [10, 110, 100, 140]), ("gamma", [110, 110, 200, 140])],
         ),
     ]);
-    for element in primary.ocr_elements.as_mut().unwrap() {
+    for element in &mut primary.ocr_elements {
         if element.level == OcrElementLevel::Word {
             element.confidence.recognition = if element.text == "numbcr" { 0.95 } else { 0.9 };
         }
@@ -839,7 +833,7 @@ fn a_corroborated_retry_word_does_not_replace_a_confident_similar_word_without_a
             &[("number", [10, 110, 100, 140]), ("gamma", [110, 110, 200, 140])],
         ),
     ]);
-    for element in candidate.ocr_elements.as_mut().unwrap() {
+    for element in &mut candidate.ocr_elements {
         if element.level == OcrElementLevel::Word && element.text == "number" {
             element.confidence.recognition = 0.96;
         }
@@ -870,7 +864,7 @@ fn a_short_low_confidence_retry_word_is_not_added_beside_real_words() {
             ("bravo", [80, 10, 140, 40]),
         ],
     )]);
-    for element in candidate.ocr_elements.as_mut().unwrap() {
+    for element in &mut candidate.ocr_elements {
         if element.level == OcrElementLevel::Word {
             element.confidence.recognition = if element.text == "ia" { 0.2 } else { 0.9 };
         }
@@ -985,7 +979,7 @@ fn a_table_change_updates_only_its_cell_and_markdown_occurrence() {
         crate::table_to_markdown(&second).trim_end()
     );
     primary.tables = vec![Arc::new(first), Arc::new(second)];
-    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let lines = build_lines(&primary.ocr_elements, false);
     let change = LineChange {
         line_index: 0,
         old_text: "Alpha".into(),
@@ -1047,7 +1041,7 @@ fn a_line_change_without_table_provenance_leaves_table_cells_alone() {
     };
     primary.content = crate::table_to_markdown(&table).trim_end().to_owned();
     primary.tables = vec![Arc::new(table)];
-    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let lines = build_lines(&primary.ocr_elements, false);
     let change = LineChange {
         line_index: 0,
         old_text: "Alpha".into(),
@@ -1078,7 +1072,7 @@ fn a_table_change_ignores_a_location_with_another_table_identity() {
     };
     primary.content = crate::table_to_markdown(&table).trim_end().to_owned();
     primary.tables = vec![Arc::new(table)];
-    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let lines = build_lines(&primary.ocr_elements, false);
     let change = LineChange {
         line_index: 0,
         old_text: "Alpha".into(),
@@ -1148,10 +1142,7 @@ fn leaves_the_default_read_unchanged_when_the_second_read_has_no_new_words() {
     let candidate = document(lines);
     assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, original_content);
-    assert_eq!(
-        primary.ocr_elements.as_ref().map(|elements| elements.len()),
-        original_elements.as_ref().map(Vec::len)
-    );
+    assert_eq!(primary.ocr_elements.len(), original_elements.len());
 }
 
 #[test]
@@ -1318,7 +1309,7 @@ fn repeated_prose_paragraph_document(repeats: usize, missing_line: Option<usize>
     let content = crate::rendering::render_plain(&internal);
     ExtractedDocument {
         content,
-        ocr_elements: Some(elements),
+        ocr_elements: elements,
         ocr_internal_document: Some(internal),
         ..Default::default()
     }
@@ -2251,8 +2242,6 @@ fn horizontal_fragments_of_one_second_only_row_keep_a_space_between_them() {
     assert!(!primary.content.contains("lefthalf"), "{:?}", primary.content);
     let merged_line = primary
         .ocr_elements
-        .as_ref()
-        .unwrap()
         .iter()
         .find(|element| element.level == OcrElementLevel::Line && element.text == "left half right half")
         .expect("the joined row is a line element");
@@ -2302,8 +2291,6 @@ fn horizontal_fragments_whose_right_top_sits_above_the_left_still_join() {
     );
     let merged_line = primary
         .ocr_elements
-        .as_ref()
-        .unwrap()
         .iter()
         .find(|element| element.level == OcrElementLevel::Line && element.text == "left half right half")
         .expect("the joined row is a line element");
@@ -2392,7 +2379,7 @@ fn a_changed_row_holds_the_boxes_of_the_words_it_prints() {
 #[test]
 fn of_two_rows_alike_only_the_changed_one_takes_new_word_boxes() {
     let mut primary = with_word_lines(document(&TWO_ALIKE), &TWO_ALIKE);
-    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let lines = build_lines(&primary.ocr_elements, false);
     let mut words = lines[1].words.clone();
     words.insert(
         1,
@@ -2700,7 +2687,7 @@ fn a_changed_line_outside_a_table_is_added_even_when_it_is_matched_to_a_cell() {
         ..table_cell_location(0, 0, 0)
     };
     primary.tables = vec![Arc::new(table)];
-    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let lines = build_lines(&primary.ocr_elements, false);
     let change = LineChange {
         line_index: 0,
         old_text: "Alpha".into(),
@@ -2728,7 +2715,7 @@ fn a_line_only_the_second_read_has_stays_out_of_the_rows_of_a_table() {
     primary.content = format!("intro\n{markdown}");
     primary.ocr_internal_document = None;
     primary.tables = vec![Arc::new(table)];
-    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let lines = build_lines(&primary.ocr_elements, false);
     let new_line = |text: &str, after_line| NewLine {
         candidate_index: 0,
         text: text.to_owned(),
@@ -3130,7 +3117,7 @@ fn a_turned_second_read_whose_lines_mix_two_rows_adds_no_number_again() {
     let mut primary = number_table_read(0.0, None);
     let content = primary.content.clone();
     let second = number_table_read(0.07, None);
-    let rows: Vec<Vec<String>> = build_lines(second.ocr_elements.as_deref().unwrap(), true)
+    let rows: Vec<Vec<String>> = build_lines(&second.ocr_elements, true)
         .iter()
         .map(|line| line.words.iter().map(|word| word.text.clone()).collect())
         .collect();
@@ -3254,7 +3241,7 @@ fn an_unsure_second_number_that_lost_a_digit_is_not_added() {
                 (number, [300, 100, 342, 118]),
             ],
         )]);
-        for word in read.ocr_elements.as_mut().unwrap() {
+        for word in &mut read.ocr_elements {
             if word.text == number {
                 word.confidence.recognition = confidence;
             }
@@ -3297,7 +3284,7 @@ fn a_less_sure_second_number_without_the_first_digits_is_not_added() {
                 (number, [440, 100, 560, 118]),
             ],
         )]);
-        for word in read.ocr_elements.as_mut().unwrap() {
+        for word in &mut read.ocr_elements {
             if word.text == number {
                 word.confidence.recognition = confidence;
             }

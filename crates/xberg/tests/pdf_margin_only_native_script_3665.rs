@@ -82,12 +82,7 @@ fn read(source: &[u8]) -> Vec<String> {
         ..Default::default()
     };
     let document = helpers::extract_bytes_document_blocking(source, "application/pdf", &config).unwrap();
-    document
-        .pages
-        .expect("page output requested")
-        .into_iter()
-        .map(|page| page.content)
-        .collect()
+    document.pages.into_iter().map(|page| page.content).collect()
 }
 
 fn khmer_letters(text: &str) -> usize {

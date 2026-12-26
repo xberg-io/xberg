@@ -56,7 +56,7 @@ fn automatic_english_ocr_keeps_visible_minority_khmer_on_a_fragmented_page() {
         let actual = helpers::extract_bytes_document_blocking(FRAGMENTED, "application/pdf", &config).unwrap();
         assert_khmer_close(&khmer(&actual.content), &expected, &output_format);
         assert!(actual.content.contains("library"));
-        let pages = actual.pages.as_ref().unwrap();
+        let pages = &actual.pages;
         assert_eq!(pages.len(), 1);
         assert_khmer_close(&khmer(&pages[0].content), &expected, &output_format);
         assert!(pages[0].content.contains("library"));
@@ -106,7 +106,7 @@ fn automatic_english_ocr_keeps_clean_khmer_and_rejects_hidden_and_wrong_mapped_k
                 "{:?}",
                 config.output_format
             );
-            let pages = read.pages.as_ref().unwrap();
+            let pages = &read.pages;
             assert_eq!(pages.len(), 1);
             assert_eq!(
                 khmer(&pages[0].content).chars().count(),
@@ -133,7 +133,7 @@ fn mixed_ocr_recovers_ordered_khmer_with_explicit_zero_margins() {
 
     let result = helpers::extract_bytes_document_blocking(pdf, "application/pdf", &config).unwrap();
     assert!(result.metadata.ocr_used);
-    let [page] = result.pages.as_deref().expect("page output requested") else {
+    let [page] = result.pages.as_slice() else {
         panic!("expected one page");
     };
     for content in [&result.content, &page.content] {
@@ -161,7 +161,7 @@ fn mixed_ocr_keeps_khmer_between_english_and_rejects_unrelated_ink() {
             ("mixed-map", MIXED_MAP, 222),
         ] {
             let result = helpers::extract_bytes_document_blocking(pdf, "application/pdf", &config).unwrap();
-            for content in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+            for content in [&result.content, &result.pages[0].content] {
                 assert_eq!(
                     khmer(content).chars().count(),
                     expected,
@@ -255,15 +255,8 @@ mod paddle_enabled_pdf_keeps_khmer_from_its_detached_tesseract_read {
             detached.load(Ordering::Relaxed),
             "expected recovery in the detached Tesseract read"
         );
-        assert_eq!(
-            result.pages.as_ref().unwrap()[0]
-                .ocr_confidence
-                .as_ref()
-                .unwrap()
-                .backend,
-            "tesseract"
-        );
-        for content in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+        assert_eq!(result.pages[0].ocr_confidence.as_ref().unwrap().backend, "tesseract");
+        for content in [&result.content, &result.pages[0].content] {
             assert_eq!(khmer(content).chars().count(), 222);
             let first = content.find(is_khmer).unwrap();
             let last = content.rfind(is_khmer).unwrap();
@@ -296,7 +289,7 @@ fn reporter_page_keeps_khmer_and_garden_club_under_automatic_english_ocr() {
             ..automatic_english()
         };
         let result = helpers::extract_bytes_document_blocking(pdf, "application/pdf", &config).unwrap();
-        let pages = result.pages.as_ref().unwrap();
+        let pages = &result.pages;
         assert_eq!(pages.len(), 1);
         for (surface, content) in [("document", &result.content), ("page", &pages[0].content)] {
             assert_eq!(

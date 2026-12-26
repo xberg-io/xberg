@@ -103,7 +103,7 @@ async fn assert_heading_and_table_survive(config: &ExtractionConfig) {
         "the first table row renders as a Markdown row: {}",
         document.content
     );
-    let [page] = document.pages.as_deref().expect("page output requested") else {
+    let [page] = document.pages.as_slice() else {
         panic!("one page");
     };
     assert_eq!(page.tables.len(), 1);

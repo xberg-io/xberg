@@ -156,15 +156,12 @@ fn add_recursive_json(result: &mut ExtractedDocument, owner: &str, value: serde_
         "additional" => {
             result.metadata.additional.insert("recursive_probe".into(), value);
         }
-        "element" => result
-            .ocr_elements
-            .get_or_insert_with(Vec::new)
-            .push(xberg::types::OcrElement {
-                text: "Backend metadata sample".into(),
-                page_number: 1,
-                backend_metadata: std::collections::HashMap::from([("recursive_probe".into(), value)]),
-                ..Default::default()
-            }),
+        "element" => result.ocr_elements.push(xberg::types::OcrElement {
+            text: "Backend metadata sample".into(),
+            page_number: 1,
+            backend_metadata: std::collections::HashMap::from([("recursive_probe".into(), value)]),
+            ..Default::default()
+        }),
         #[cfg(feature = "office")]
         "docx" => {
             result.metadata.format = Some(xberg::types::FormatMetadata::Docx(Box::new(
@@ -325,8 +322,6 @@ async fn recursive_metadata_json_flat_and_boundary_controls() {
                 } else {
                     &result
                         .ocr_elements
-                        .as_ref()
-                        .unwrap()
                         .iter()
                         .find(|element| element.backend_metadata.contains_key("recursive_probe"))
                         .unwrap()
@@ -614,7 +609,7 @@ async fn upstream_review_image_envelope_survives_single_and_pipeline_handoff() {
         let result = &output.results[0];
         let structure = result.document.as_ref().unwrap();
         assert_eq!(structure.source_format.as_deref(), Some("image"), "pipeline={pipeline}");
-        let images = result.images.as_ref().unwrap();
+        let images = &result.images;
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].data.as_ref(), bytes);
         assert!(

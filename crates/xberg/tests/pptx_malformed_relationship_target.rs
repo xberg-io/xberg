@@ -247,10 +247,7 @@ fn test_well_formed_parent_relative_target_still_resolves() {
     let result = extract_bytes_document_blocking(&buffer, POWERPOINT_MIME_TYPE, &config)
         .expect("well-formed parent-relative image relationship must extract successfully");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("extraction with extract_images=true must populate the images field");
+    let images = &result.images;
 
     assert_eq!(
         images.len(),

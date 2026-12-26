@@ -76,14 +76,8 @@ async fn should_preserve_native_text_when_no_layout_pages_are_selected_gh2255() 
         .unwrap();
     assert_eq!(output.results.len(), 1);
     assert_eq!(output.results[0].content.matches(NATIVE_TEXT).count(), 1);
-    assert_eq!(output.results[0].pages.as_ref().unwrap().len(), 1);
-    assert_eq!(
-        output.results[0].pages.as_ref().unwrap()[0]
-            .content
-            .matches(NATIVE_TEXT)
-            .count(),
-        1
-    );
+    assert_eq!(output.results[0].pages.len(), 1);
+    assert_eq!(output.results[0].pages[0].content.matches(NATIVE_TEXT).count(), 1);
 }
 
 #[tokio::test]
@@ -405,7 +399,7 @@ async fn selected_chart_returns_exact_native_page_text_with_original_detector_cl
     let [result] = output.extraction.results.as_slice() else {
         panic!("expected one actual PDF result")
     };
-    let [page] = result.pages.as_deref().unwrap() else {
+    let [page] = result.pages.as_slice() else {
         panic!("expected one actual PDF page")
     };
     let [selected] = output.regions.as_slice() else {
@@ -511,7 +505,7 @@ async fn region_text_retains_exact_neighbors_when_one_region_cuts_a_native_span(
     let [document] = selected.extraction.results.as_slice() else {
         panic!("one extracted native document");
     };
-    let [page] = document.pages.as_deref().unwrap() else {
+    let [page] = document.pages.as_slice() else {
         panic!("one extracted native page");
     };
     for source in [NATIVE_TEXT, REGION_CUT_TEXT, LOWER_REGION_TEXT] {
@@ -559,10 +553,7 @@ async fn selected_chart_accepts_exact_identity_crop_boxes() {
             serde_json::to_value(&baseline.regions).unwrap()
         );
         assert_eq!(output.extraction.results.len(), 1);
-        assert_eq!(
-            output.extraction.results[0].pages.as_ref().unwrap()[0].content,
-            NATIVE_TEXT
-        );
+        assert_eq!(output.extraction.results[0].pages[0].content, NATIVE_TEXT);
     }
 }
 
@@ -620,10 +611,7 @@ async fn selected_chart_refuses_crop_that_only_equals_media_after_f32_rounding()
     let request = ExtractInput::from_bytes(bytes, "application/pdf", Some("selected.pdf".to_string()));
     let output = extract_selected_chart_with_config(request, config_plain()).await;
     assert_eq!(output.extraction.results.len(), 1);
-    assert_eq!(
-        output.extraction.results[0].pages.as_ref().unwrap()[0].content,
-        NATIVE_TEXT
-    );
+    assert_eq!(output.extraction.results[0].pages[0].content, NATIVE_TEXT);
     assert!(output.regions.is_empty());
 }
 

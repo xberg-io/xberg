@@ -197,7 +197,7 @@ async fn empty_emf_picture_should_not_attempt_raster_ocr_gh2297() {
         "metafiles must bypass raster OCR"
     );
     assert_no_raster_failure(&result);
-    let images = result.images.as_ref().unwrap();
+    let images = &result.images;
     assert_eq!(images.len(), 1);
     assert_eq!(images[0].data.as_ref(), image);
 }
@@ -217,7 +217,7 @@ async fn emf_picture_should_preserve_unicode_text_and_original_bytes_gh2297() {
     );
     assert_no_raster_failure(&result);
     assert_eq!(result.content.matches(text).count(), 1, "{}", result.content);
-    let images = result.images.as_ref().unwrap();
+    let images = &result.images;
     assert_eq!(images[0].data.as_ref(), image);
     assert!(!matches!(
         images[0].ocr_result.as_ref().unwrap().metadata.format.as_ref(),
@@ -423,7 +423,7 @@ async fn assert_container_metafiles(name: &'static str, mime: &str, container: f
             "{:?}",
             result.processing_warnings
         );
-        let images = result.images.as_ref().expect("requested image bytes must be retained");
+        let images = &result.images;
         assert_eq!(images.len(), 1, "{mime}: exactly one embedded picture");
         assert_eq!(images[0].data.as_ref(), image, "{mime}: native image bytes");
         let native = images[0]

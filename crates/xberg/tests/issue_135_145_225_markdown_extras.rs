@@ -52,9 +52,7 @@ async fn issue_145_inline_svg_data_uri_decoded() {
         .await
         .expect("markdown extraction should succeed");
 
-    let images = result
-        .images
-        .expect("SVG data URI should decode into an extracted image");
+    let images = result.images;
     assert_eq!(images.len(), 1, "expected exactly one decoded image: {images:?}");
     assert_eq!(images[0].format.as_ref(), "svg");
 }

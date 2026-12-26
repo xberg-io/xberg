@@ -12,7 +12,7 @@ const TABLE_TEXT: &str = "Cash 100 31,290 Rent 107 77,078 Fuel 114 71,433";
 fn garbled_primary(garble: Option<&str>) -> ExtractedDocument {
     let mut primary = inverted_primary();
     let mut tokens = Vec::new();
-    for (index, word) in primary.ocr_elements.as_mut().unwrap().iter_mut().enumerate() {
+    for (index, word) in primary.ocr_elements.iter_mut().enumerate() {
         word.text = format!("qzx{index}");
         word.confidence.recognition = 0.30;
         tokens.push(word.text.clone());
@@ -82,7 +82,7 @@ fn prose_read(lines: &[&str], confidence: f64) -> ExtractedDocument {
     }
     let count = words.len();
     words.extend(line_elements);
-    read.ocr_elements = Some(words);
+    read.ocr_elements = words;
     read.content = lines.join("\n");
     read.metadata.additional.insert("word_count".into(), count.into());
     read
@@ -98,8 +98,6 @@ fn prose_text() -> String {
 
 fn words_of(read: &mut ExtractedDocument) -> impl Iterator<Item = &mut OcrElement> {
     read.ocr_elements
-        .as_mut()
-        .unwrap()
         .iter_mut()
         .filter(|element| element.level == OcrElementLevel::Word)
 }
@@ -145,7 +143,7 @@ fn table_with_heading() -> ExtractedDocument {
         .unwrap()
         + 2;
     candidate.metadata.additional.insert("word_count".into(), count.into());
-    candidate.ocr_elements.as_mut().unwrap().extend([heading, log]);
+    candidate.ocr_elements.extend([heading, log]);
     candidate
 }
 
@@ -235,7 +233,7 @@ async fn a_merged_page_turned_but_not_down_never_reads_the_half_turn() {
 async fn a_confident_first_read_word_missing_from_the_upright_read_does_not_refuse_it() {
     // On an upside-down page the confident words of the first read are upside-down readings. ~keep
     let mut primary = garbled_primary(None);
-    primary.ocr_elements.as_mut().unwrap()[0].confidence.recognition = 0.99;
+    primary.ocr_elements[0].confidence.recognition = 0.99;
     let result = retry(primary, vec![turned_read(TABLE_TEXT), table_candidate()]).await;
     assert_eq!(result.tables.len(), 1);
 }
@@ -620,7 +618,7 @@ async fn a_table_page_turned_but_not_down_never_reads_the_half_turn() {
 
 /// `primary` with a confident first-read word `Caption` in place of its first word.
 fn with_confident_caption(mut primary: ExtractedDocument) -> ExtractedDocument {
-    let first = primary.ocr_elements.as_mut().unwrap().first_mut().unwrap();
+    let first = primary.ocr_elements.first_mut().unwrap();
     let replaced = std::mem::replace(&mut first.text, "Caption".into());
     first.confidence.recognition = 0.99;
     primary.content = if primary.content.contains(&replaced) {

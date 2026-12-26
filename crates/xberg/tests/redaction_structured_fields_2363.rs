@@ -144,7 +144,7 @@ fn qr_config(format: OutputFormat, redact: bool) -> ExtractionConfig {
 }
 
 fn payload(doc: &ExtractedDocument) -> &str {
-    let images = doc.images.as_ref().expect("actual embedded image");
+    let images = &doc.images;
     assert_eq!(images.len(), 1);
     let codes = &images[0].qr_codes;
     assert_eq!(codes.len(), 1);

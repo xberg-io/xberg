@@ -161,13 +161,7 @@ fn preprocessing(document: &ExtractedDocument) -> ImagePreprocessingMetadata {
         .metadata
         .image_preprocessing
         .clone()
-        .or_else(|| {
-            document
-                .pages
-                .as_deref()
-                .and_then(|pages| pages.first())
-                .and_then(|page| page.image_preprocessing.clone())
-        })
+        .or_else(|| document.pages.first().and_then(|page| page.image_preprocessing.clone()))
         .expect("a page-like raster must take the default preprocessing")
 }
 
@@ -269,7 +263,7 @@ fn low_ppi_table_rows_keep_their_measured_floors() {
                 metadata.scale_factor
             );
             assert_rows_kept(&document, case, *format, *psm, *floor);
-            let pages = document.pages.as_deref().expect("requested page output");
+            let pages = document.pages.as_slice();
             let [page] = pages else {
                 panic!("{}: one source page", case.label)
             };

@@ -4205,7 +4205,7 @@ async fn extract_repeated_line_raster(
 }
 
 fn assert_repeated_line_text(doc: &crate::types::ExtractedDocument, expected_count: usize, psm: &str) {
-    let pages = doc.pages.as_deref().expect("one image page");
+    let pages = &doc.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(
         doc.metadata.additional.get("psm").and_then(serde_json::Value::as_str),

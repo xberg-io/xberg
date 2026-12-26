@@ -93,7 +93,7 @@ async fn verified_source() -> Vec<u8> {
     let baseline = pages(&source, None).await;
     assert_eq!(baseline.metadata.output_format.as_deref(), Some("markdown"));
     assert_eq!(baseline.content.trim(), "Call Jane <u>Doe</u> today");
-    let baseline_pages = baseline.pages.as_ref().expect("actual pages requested");
+    let baseline_pages = &baseline.pages;
     assert_eq!(baseline_pages.len(), 1);
     assert_eq!(baseline_pages[0].page_number, 1);
     assert_eq!(baseline_pages[0].content.trim(), "Call Jane <u>Doe</u> today");
@@ -109,7 +109,7 @@ async fn verified_source() -> Vec<u8> {
 fn assert_selected_page_fallback(result: &ExtractedDocument) {
     assert_eq!(result.metadata.output_format.as_deref(), Some("plain"));
     assert_eq!(result.content, "Call [REDACTED] today");
-    assert_eq!(result.pages.as_ref().unwrap()[0].content, r"Call \[REDACTED\] today");
+    assert_eq!(result.pages[0].content, r"Call \[REDACTED\] today");
     let report = result.redaction_report.as_ref().expect("actual selected findings");
     assert_eq!(report.total_redacted, 2);
     assert_eq!(
@@ -155,7 +155,7 @@ async fn public_docx_page_redacts_a_name_split_by_a_real_underline_run() {
         }),
     )
     .await;
-    let redacted_pages = result.pages.as_ref().expect("redaction retains public pages");
+    let redacted_pages = &result.pages;
     assert_eq!(redacted_pages.len(), 1);
     assert_eq!(redacted_pages[0].page_number, 1);
     let page_bytes = page_docx(&redacted_pages[0].content).await;
@@ -189,7 +189,7 @@ async fn html_pages_cover_split_terms_with_valid_html_and_exact_visible_text_236
     assert_eq!(response.results.len(), 1);
     let result = &response.results[0];
     assert_eq!(result.metadata.output_format.as_deref(), Some("html"));
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     let mut rendered = vec![&result.content];
     if pages[0].content != "Call [REDACTED] today" {
@@ -231,7 +231,7 @@ async fn builtin_custom_html_preserves_the_literal_page_contract_2361() {
     };
     let input = || ExtractInput::from_bytes(source.as_slice().to_vec(), DOCX, None);
     let before = extract(input(), &config).await.unwrap();
-    let pages = before.results[0].pages.as_ref().unwrap();
+    let pages = &before.results[0].pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(
         (pages[0].page_number, pages[0].content.as_str()),
@@ -246,7 +246,7 @@ async fn builtin_custom_html_preserves_the_literal_page_contract_2361() {
     let result = &after.results[0];
     assert_eq!(result.metadata.output_format.as_deref(), Some("html"));
     assert_eq!(result.content, "<pre><span>Call [REDACTED] today</span></pre>");
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(
         (pages[0].page_number, pages[0].content.as_str()),
@@ -280,7 +280,7 @@ async fn html_keeps_an_actual_empty_pdf_page_without_requiring_markup_2361() {
     };
     let input = || ExtractInput::from_bytes(source.as_slice().to_vec(), "application/pdf", None);
     let before = extract(input(), &config).await.unwrap();
-    let pages = before.results[0].pages.as_ref().unwrap();
+    let pages = &before.results[0].pages;
     assert_eq!(pages.iter().map(|page| page.page_number).collect::<Vec<_>>(), [1, 2, 3]);
     assert_eq!(pages[1].content, "");
     config.redaction = Some(RedactionConfig {
@@ -291,7 +291,7 @@ async fn html_keeps_an_actual_empty_pdf_page_without_requiring_markup_2361() {
     assert_eq!(after.results.len(), 1);
     let result = &after.results[0];
     assert_eq!(result.metadata.output_format.as_deref(), Some("html"));
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.iter().map(|page| page.page_number).collect::<Vec<_>>(), [1, 2, 3]);
     assert_eq!(pages[1].content, "");
     assert_eq!(pages[0].content, "<pre><span>First [REDACTED].</span></pre>");

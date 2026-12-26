@@ -828,9 +828,7 @@ fn detach_from_source(document: &mut InternalDocument, source: &std::ops::Range<
         }
     }
     fn detach_document(document: &mut crate::types::ExtractedDocument, source: &std::ops::Range<usize>) {
-        if let Some(images) = document.images.as_mut() {
-            detach_images(images, source);
-        }
+        detach_images(&mut document.images, source);
         for child in document.children.iter_mut() {
             detach_document(&mut child.result, source);
         }
@@ -1196,8 +1194,11 @@ fn apply_extracted_pdf_metadata(
     metadata.subject = extracted.subject;
     metadata.authors = extracted.authors;
     metadata.keywords = extracted.keywords;
-    metadata.created_at = extracted.created_at;
-    metadata.modified_at = extracted.modified_at;
+    crate::pdf::native::metadata::record_pdf_dates(
+        metadata,
+        extracted.created_at.as_deref(),
+        extracted.modified_at.as_deref(),
+    );
     metadata.created_by = extracted.created_by;
     metadata.pages = extracted.page_structure;
     metadata.format = Some(crate::types::FormatMetadata::Pdf(extracted.pdf_specific));
@@ -1400,7 +1401,7 @@ fn clear_blank_flag_of_unread_pages(
     }
     for info in page_structure
         .as_mut()
-        .and_then(|structure| structure.pages.as_mut())
+        .map(|structure| &mut structure.pages)
         .into_iter()
         .flatten()
     {

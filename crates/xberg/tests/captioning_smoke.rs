@@ -71,7 +71,7 @@ async fn run_captioning_against_pdf(model: &str, api_key: String) {
     let result = extract_uri_document(IMAGES_PDF, None, &config)
         .await
         .expect("extraction failed");
-    let images = result.images.as_ref().expect("extractor must populate result.images");
+    let images = &result.images;
     assert!(!images.is_empty(), "result.images is empty for {IMAGES_PDF}");
     let captioned = images
         .iter()
@@ -126,7 +126,7 @@ async fn captioning_post_processor_is_noop_without_images() {
         .expect("processor must succeed on result without images");
     assert!(result.llm_usage.is_empty(), "no images means no usage rows");
 
-    result.images = Some(Vec::new());
+    result.images = Vec::new();
     CaptioningProcessor
         .process(&mut result, &cfg)
         .await
@@ -166,19 +166,19 @@ async fn captioning_post_processor_tolerates_vlm_failure() {
     let mut result = ExtractedDocument::default();
     result.content = String::new();
     result.mime_type = Cow::Borrowed("text/plain");
-    result.images = Some(vec![ExtractedImage {
+    result.images = vec![ExtractedImage {
         data: Bytes::from_static(b"not-a-real-image"),
         format: Cow::Borrowed("png"),
         width: Some(64),
         height: Some(64),
         is_mask: false,
         ..Default::default()
-    }]);
+    }];
     CaptioningProcessor
         .process(&mut result, &cfg)
         .await
         .expect("processor must not propagate per-image VLM failures");
-    let images = result.images.as_ref().expect("images preserved on failure");
+    let images = &result.images;
     assert!(images[0].caption.is_none(), "failed VLM call must leave caption None");
 }
 

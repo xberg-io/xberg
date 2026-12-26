@@ -1,0 +1,25 @@
+{
+	"id": "list_supported_formats",
+	"category": "registry",
+	"description": "List supported formats",
+	"docs": {
+		"topic": "registry",
+		"title": "List supported formats",
+		"description": "List supported formats",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"registry"
+	],
+	"call": "list_supported_formats",
+	"input": {},
+	"assertions": [
+		{
+			"type": "not_error"
+		},
+		{
+			"type": "count_min",
+			"value": 1
+		}
+	]
+}

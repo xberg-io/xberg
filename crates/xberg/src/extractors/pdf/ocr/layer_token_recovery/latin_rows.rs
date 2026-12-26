@@ -44,7 +44,7 @@ pub(in crate::extractors::pdf::ocr) fn recover_latin_rows(
     if (aspect / (frame.media.width / frame.media.height) - 1.0).abs() > MAX_ASPECT_DRIFT {
         return None;
     }
-    let elements = read.ocr_elements.as_deref()?;
+    let elements = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let rows = raster_rows(elements, &frame)?;
     let source = source_rows(pdf, page, &rows)?;
     if !corroborates_latin_body(&source) {

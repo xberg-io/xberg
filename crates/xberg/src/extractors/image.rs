@@ -1825,7 +1825,6 @@ fn usable_word_confidences(result: &crate::types::ExtractedDocument) -> Vec<f64>
     result
         .ocr_elements
         .iter()
-        .flatten()
         .filter(|element| {
             element.level == crate::types::OcrElementLevel::Word
                 && !element.text.trim().is_empty()
@@ -2372,7 +2371,7 @@ fn identifier_slots_are_preserved_after_recovery(
     }
     let mut primary_slots = identifier_slots(&primary.content);
     let mut candidate_slots = identifier_slots(&candidate.content);
-    for recovered in candidate.ocr_elements.iter().flatten().filter(|element| {
+    for recovered in candidate.ocr_elements.iter().filter(|element| {
         element
             .backend_metadata
             .get("recovered_from")
@@ -2388,7 +2387,6 @@ fn identifier_slots_are_preserved_after_recovery(
         let mut primary_matches = primary
             .ocr_elements
             .iter()
-            .flatten()
             .filter(|element| compatible_identifier_recovery(&element.text, &recovered.text));
         let Some(primary_element) = primary_matches.next() else {
             return false;
@@ -2456,7 +2454,7 @@ fn apply_rtl_capture_public_policy(
     mut document: crate::types::ExtractedDocument,
 ) -> crate::types::ExtractedDocument {
     if is_mixed_ltr_recovery_eligible_config(plugins, config) {
-        document.ocr_elements = config.select_public_elements(document.ocr_elements.take());
+        document.ocr_elements = config.select_public_elements(std::mem::take(&mut document.ocr_elements));
     }
     document
 }
@@ -2619,11 +2617,7 @@ fn apply_identifier_recovery_transaction(
     if replace_unique_token(&mut updated.content, source_core, evidence_core) != Ok(true) {
         return false;
     }
-    let Some(element) = updated
-        .ocr_elements
-        .as_mut()
-        .and_then(|elements| elements.get_mut(index))
-    else {
+    let Some(element) = updated.ocr_elements.get_mut(index) else {
         return false;
     };
     if element.text != source {
@@ -2735,7 +2729,7 @@ fn is_rtl_recovery_suspect(element: &crate::types::OcrElement, has_lost_prefix: 
 fn rtl_recovery_suspects(
     selected: &crate::types::ExtractedDocument,
 ) -> Vec<(usize, String, crate::types::OcrBoundingGeometry)> {
-    let elements = selected.ocr_elements.as_deref().unwrap_or_default();
+    let elements = selected.ocr_elements.as_slice();
     let has_lost_prefix = elements.iter().any(|element| {
         is_rtl_identifier_element(element)
             && !element.text.chars().any(|character| character.is_ascii_alphabetic())
@@ -2903,8 +2897,7 @@ async fn recover_selected_rtl_identifiers(
         }
     }
     for (index, source, evidence) in recoveries {
-        let Some(evidence) = unique_compatible_recovery_evidence(&source, evidence.ocr_elements.iter().flatten())
-        else {
+        let Some(evidence) = unique_compatible_recovery_evidence(&source, evidence.ocr_elements.iter()) else {
             continue;
         };
         apply_identifier_recovery_transaction(selected, index, &source, evidence);
@@ -3026,7 +3019,6 @@ fn rtl_retry_candidate_improves(
         for element in result
             .ocr_elements
             .iter()
-            .flatten()
             .filter(|element| is_rtl_identifier_element(element))
         {
             for token in normalized_ocr_tokens(&element.text) {
@@ -3098,7 +3090,7 @@ fn should_retry_sparse_rtl_ocr(
 ) -> bool {
     let tokens = normalized_ocr_tokens(&primary.content);
     let unique_tokens = tokens.iter().collect::<std::collections::HashSet<_>>().len();
-    let suspect_identifier = primary.ocr_elements.iter().flatten().any(|element| {
+    let suspect_identifier = primary.ocr_elements.iter().any(|element| {
         is_rtl_identifier_element(element)
             && !element.text.chars().any(|character| character.is_ascii_alphabetic())
             && element
@@ -3890,7 +3882,8 @@ fn enable_image_ocr_elements(config: &mut crate::core::config::OcrConfig, includ
 
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 fn apply_public_image_ocr_element_policy(document: &mut InternalDocument, config: &crate::core::config::OcrConfig) {
-    document.prebuilt_ocr_elements = config.select_public_elements(document.prebuilt_ocr_elements.take());
+    let elements = config.select_public_elements(document.prebuilt_ocr_elements.take().unwrap_or_default());
+    document.prebuilt_ocr_elements = (!elements.is_empty()).then_some(elements);
 }
 
 /// Prunes a flagged standalone image's symbol-noise lines and records the warning. Returns whether
@@ -4581,9 +4574,9 @@ impl ImageExtractor {
         let ocr_content = ocr_result.content;
         let ocr_metadata = ocr_result.metadata;
         #[cfg(all(feature = "ocr", feature = "pdf"))]
-        let mut ocr_elements = ocr_result.ocr_elements;
+        let mut ocr_elements = Some(ocr_result.ocr_elements).filter(|elements| !elements.is_empty());
         #[cfg(not(all(feature = "ocr", feature = "pdf")))]
-        let ocr_elements = ocr_result.ocr_elements;
+        let ocr_elements = Some(ocr_result.ocr_elements).filter(|elements| !elements.is_empty());
         let ocr_formulas = ocr_result.formulas;
         let ocr_llm_usage = ocr_result.llm_usage;
         #[cfg(all(feature = "ocr", feature = "pdf"))]
@@ -6223,6 +6216,87 @@ mod tests {
         assert!(matches!(error, crate::XbergError::Parsing { .. }));
     }
 
+    /// With OCR on, the metadata read must add no decode of its own: the pixels here cannot be
+    /// decoded, so a full decode before the backend call would fail the extraction.
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn image_extraction_with_ocr_reads_metadata_without_decoding_pixels() {
+        use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+        use std::sync::{Arc, Mutex};
+
+        struct RecordingBackend(Arc<Mutex<Vec<Vec<u8>>>>);
+
+        #[async_trait::async_trait]
+        impl OcrBackend for RecordingBackend {
+            fn backend_type(&self) -> OcrBackendType {
+                OcrBackendType::Custom
+            }
+            fn supports_language(&self, _: &str) -> bool {
+                true
+            }
+            async fn process_image(
+                &self,
+                image: &[u8],
+                _: &crate::core::config::OcrConfig,
+            ) -> crate::Result<crate::types::ExtractedDocument> {
+                self.0.lock().unwrap().push(image.to_vec());
+                Ok(crate::types::ExtractedDocument {
+                    content: "read by the backend".to_string(),
+                    ..Default::default()
+                })
+            }
+        }
+
+        impl Plugin for RecordingBackend {
+            fn name(&self) -> &str {
+                "header-probe-recording-backend"
+            }
+            fn version(&self) -> String {
+                "0.0.0".to_string()
+            }
+            fn initialize(&self) -> crate::Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> crate::Result<()> {
+                Ok(())
+            }
+        }
+
+        // The header declares 10x10 pixels, but the data holds one. ~keep
+        let content = crate::extraction::image_decode::bmp_with_declared_dimensions(10, 10);
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let plugins =
+            crate::plugins::set::PluginSet::with_only_ocr_backend(Arc::new(RecordingBackend(Arc::clone(&reads))));
+        let config = ExtractionConfig {
+            use_cache: false,
+            ocr: Some(crate::core::config::OcrConfig {
+                backend: "header-probe-recording-backend".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .with_plugin_set(plugins);
+
+        // Standalone-image extraction has a large debug async state machine. ~keep
+        let input = content.clone();
+        let document = std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("build the test runtime")
+                    .block_on(ImageExtractor::new().extract_content(&input, "image/bmp", &config))
+            })
+            .expect("spawn the test thread")
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            .expect("no step before OCR decodes the pixels");
+
+        assert!(document.metadata.ocr_used);
+        assert_eq!(*reads.lock().unwrap(), vec![content]);
+    }
+
     #[tokio::test]
     async fn rejects_declared_image_dimensions_over_configured_security_budget() {
         let content = crate::extraction::image_decode::bmp_with_declared_dimensions(100, 100);
@@ -7550,7 +7624,7 @@ mod tests {
                 })
                 .collect();
             crate::types::ExtractedDocument {
-                ocr_elements: Some(ocr_elements),
+                ocr_elements,
                 ..Default::default()
             }
         }
@@ -7763,7 +7837,7 @@ mod tests {
                 &crate::types::ExtractedDocument::default()
             ));
             let mut whitespace_only = result_with_word_confidences(&[0.95, 0.95]);
-            for element in whitespace_only.ocr_elements.iter_mut().flatten() {
+            for element in &mut whitespace_only.ocr_elements {
                 element.text = "  ".to_string();
             }
             assert!(!has_robust_word_confidence_distribution(&whitespace_only));
@@ -7958,11 +8032,11 @@ mod tests {
             let source = "(2-17),";
             let mut selected = crate::types::ExtractedDocument {
                 content: "code (2-17),".to_string(),
-                ocr_elements: Some(vec![crate::types::OcrElement {
+                ocr_elements: vec![crate::types::OcrElement {
                     text: source.to_string(),
                     level: crate::types::OcrElementLevel::Word,
                     ..Default::default()
-                }]),
+                }],
                 tables: vec![std::sync::Arc::new(crate::types::Table {
                     cells: vec![vec!["(2-17),".to_string()]],
                     columns: Some(vec!["(2-17),".to_string()]),
@@ -7996,7 +8070,7 @@ mod tests {
                 &evidence
             ));
             assert_eq!(selected.content, "code (A-17),");
-            assert_eq!(selected.ocr_elements.as_ref().unwrap()[0].text, "(A-17),");
+            assert_eq!(selected.ocr_elements[0].text, "(A-17),");
             assert_eq!(selected.tables[0].cells[0][0], "(A-17),");
             assert_eq!(selected.tables[0].columns.as_ref().unwrap()[0], "(A-17),");
             assert!(crate::table_to_markdown(&selected.tables[0]).contains("(A-17),"));
@@ -8006,7 +8080,7 @@ mod tests {
 
             let mut ambiguous = selected.clone();
             ambiguous.content = "2-17 and 2-17".to_string();
-            ambiguous.ocr_elements.as_mut().unwrap()[0].text = "2-17".to_string();
+            ambiguous.ocr_elements[0].text = "2-17".to_string();
             let before = ambiguous.clone();
             assert!(!apply_identifier_recovery_transaction(
                 &mut ambiguous,
@@ -8015,10 +8089,7 @@ mod tests {
                 &evidence
             ));
             assert_eq!(ambiguous.content, before.content);
-            assert_eq!(
-                ambiguous.ocr_elements.unwrap()[0].text,
-                before.ocr_elements.unwrap()[0].text
-            );
+            assert_eq!(ambiguous.ocr_elements[0].text, before.ocr_elements[0].text);
         }
 
         #[test]
@@ -8044,7 +8115,7 @@ mod tests {
                 level: crate::types::OcrElementLevel::Word,
                 ..Default::default()
             };
-            assert!(public.select_public_elements(Some(vec![low_confidence])).is_none());
+            assert!(public.select_public_elements(vec![low_confidence]).is_empty());
         }
 
         #[tokio::test]
@@ -8069,7 +8140,7 @@ mod tests {
                     *self.0.lock().unwrap() = Some(config.clone());
                     Ok(crate::types::ExtractedDocument {
                         content: std::iter::repeat_n("كلمة", 60).collect::<Vec<_>>().join(" "),
-                        ocr_elements: Some(vec![crate::types::OcrElement {
+                        ocr_elements: vec![crate::types::OcrElement {
                             text: "كلمة".to_string(),
                             confidence: crate::types::OcrConfidence {
                                 recognition: 0.5,
@@ -8077,7 +8148,7 @@ mod tests {
                             },
                             level: crate::types::OcrElementLevel::Word,
                             ..Default::default()
-                        }]),
+                        }],
                         ..Default::default()
                     })
                 }
@@ -8140,7 +8211,7 @@ mod tests {
                     .min_confidence,
                 0.0
             );
-            assert!(result.ocr_elements.is_none());
+            assert!(result.ocr_elements.is_empty());
         }
 
         #[tokio::test]
@@ -8201,7 +8272,7 @@ mod tests {
                     .insert("word_language".to_string(), serde_json::json!(language));
                 let mut result = crate::types::ExtractedDocument {
                     content: content.to_string(),
-                    ocr_elements: Some(vec![word]),
+                    ocr_elements: vec![word],
                     ..Default::default()
                 };
                 result
@@ -8299,12 +8370,12 @@ mod tests {
                 .insert("word_language".to_string(), serde_json::json!("ara"));
             let primary = crate::types::ExtractedDocument {
                 content: "تقرير 880-2026-104".to_string(),
-                ocr_elements: Some(vec![identifier]),
+                ocr_elements: vec![identifier],
                 ..Default::default()
             };
             let fallback = primary.clone();
             let evidence = crate::types::ExtractedDocument {
-                ocr_elements: Some(vec![crate::types::OcrElement {
+                ocr_elements: vec![crate::types::OcrElement {
                     text: "REQ-2026-104".to_string(),
                     confidence: crate::types::OcrConfidence {
                         recognition: 0.9,
@@ -8312,7 +8383,7 @@ mod tests {
                     },
                     level: crate::types::OcrElementLevel::Word,
                     ..Default::default()
-                }]),
+                }],
                 ..Default::default()
             };
             let backend: std::sync::Arc<dyn OcrBackend> = std::sync::Arc::new(SequenceBackend(std::sync::Mutex::new(
@@ -8400,7 +8471,7 @@ mod tests {
                 .insert("word_language".to_string(), serde_json::json!("ara"));
             let mut selected = crate::types::ExtractedDocument {
                 content: "880-2026-104".to_string(),
-                ocr_elements: Some(vec![word]),
+                ocr_elements: vec![word],
                 ..Default::default()
             };
             let mut encoded = std::io::Cursor::new(Vec::new());
@@ -8546,7 +8617,7 @@ mod tests {
                 .insert("word_language".to_string(), serde_json::json!("ara"));
             let mut selected = crate::types::ExtractedDocument {
                 content: "880-2026-104".to_string(),
-                ocr_elements: Some(vec![word]),
+                ocr_elements: vec![word],
                 ..Default::default()
             };
             let mut encoded = std::io::Cursor::new(Vec::new());
@@ -10210,7 +10281,7 @@ mod tests {
         assert_eq!(doc.page_numbers, vec![1, 2, 3]);
 
         let result = crate::core::pipeline::run_pipeline(doc, &config).await.unwrap();
-        let images = result.images.expect("images");
+        let images = result.images;
         assert_eq!(images.len(), 3);
         assert_eq!(
             images.iter().map(|image| image.page_number).collect::<Vec<_>>(),
@@ -10237,7 +10308,7 @@ mod tests {
                 result.content
             );
         }
-        let pages = result.pages.expect("pages");
+        let pages = result.pages;
         assert_eq!(pages.len(), 3);
         for (index, page) in pages.iter().enumerate() {
             assert_eq!(page.page_number, index as u32 + 1);
@@ -10268,7 +10339,7 @@ mod tests {
         assert_eq!(doc.images[0].data.as_ref(), tiff.as_slice());
 
         let result = crate::core::pipeline::run_pipeline(doc, &config).await.unwrap();
-        let images = result.images.expect("images");
+        let images = result.images;
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].page_number, None);
         assert_eq!(images[0].data.as_ref(), tiff.as_slice());
@@ -10347,7 +10418,7 @@ mod tests {
         );
 
         let result = crate::core::pipeline::run_pipeline(doc, &config).await.unwrap();
-        let images = result.images.expect("images");
+        let images = result.images;
         assert_eq!(
             images.iter().map(|image| image.page_number).collect::<Vec<_>>(),
             vec![Some(1), Some(2), Some(3)]
@@ -10942,7 +11013,7 @@ mod tests {
 
                 Ok(ExtractedDocument {
                     content: "hello world".to_string(),
-                    ocr_elements: elements,
+                    ocr_elements: elements.unwrap_or_default(),
                     ..Default::default()
                 })
             }
@@ -10989,13 +11060,10 @@ mod tests {
         );
         assert_eq!(result.extraction_method, Some(crate::types::ExtractionMethod::Ocr));
         assert!(
-            result.ocr_elements.is_none(),
+            result.ocr_elements.is_empty(),
             "elements forced for internal page assembly must remain private unless requested"
         );
-        let pages = result
-            .pages
-            .as_ref()
-            .expect("pages must be populated (regression of #705)");
+        let pages = &result.pages;
         assert!(!pages.is_empty(), "pages[] must not be empty (regression of #705)");
         assert_eq!(pages[0].content.trim(), "hello world");
 
@@ -11100,7 +11168,7 @@ mod tests {
                 }
                 Ok(ExtractedDocument {
                     content,
-                    ocr_elements: Some(elements),
+                    ocr_elements: elements,
                     ..Default::default()
                 })
             }
@@ -11143,10 +11211,7 @@ mod tests {
 
         assert_eq!(result.content.trim(), COHERENT, "top-level content mismatch");
 
-        let pages = result
-            .pages
-            .as_ref()
-            .expect("pages must be populated (regression of #706)");
+        let pages = &result.pages;
         assert!(!pages.is_empty(), "pages must not be empty");
         assert_eq!(
             pages[0].content.trim(),
@@ -11357,7 +11422,7 @@ mod tests {
     }
 
     /// Full-pipeline regression for #732: InternalDocument.images must survive the
-    /// derive.rs conversion so ExtractedDocument.images is Some after run_pipeline.
+    /// derive.rs conversion so ExtractedDocument.images is populated after run_pipeline.
     // Holds a `ProcessorSnapshotLease` for the whole `run_pipeline` call. Without `#[serial]`
     // this raced the `#[serial]`-guarded lifecycle tests in `core::pipeline::tests`, whose
     // mutations are refused while any snapshot lease is live. ~keep
@@ -11434,11 +11499,11 @@ mod tests {
 
         let result = run_pipeline(doc, &config).await.unwrap();
         assert!(
-            result.images.is_some(),
-            "ExtractedDocument.images must be Some after pipeline — regression of #732"
+            !result.images.is_empty(),
+            "ExtractedDocument.images must not be empty after pipeline — regression of #732"
         );
         assert_eq!(
-            result.images.unwrap().len(),
+            result.images.len(),
             1,
             "image count must survive the derive.rs conversion"
         );

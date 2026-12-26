@@ -29,7 +29,7 @@ async fn cached_default_recovers_embedded_line_in_cold_and_warm_reads() {
     );
     let cold = extract(bytes.clone(), &cached).await;
     assert_eq!(cold.content, expected);
-    assert_eq!(cold.pages.as_deref().unwrap()[0].content, expected);
+    assert_eq!(cold.pages[0].content, expected);
     let cold_lookups = lookups.entries();
     let [(key, false)] = cold_lookups.as_slice() else {
         panic!("one cold primary OCR lookup: {cold_lookups:?}");
@@ -51,7 +51,7 @@ async fn cached_default_recovers_embedded_line_in_cold_and_warm_reads() {
     let uri = ExtractInput::from_uri(path.to_string_lossy().into_owned());
     let uri_cold = extract_input(uri.clone(), &cached).await;
     assert_eq!(uri_cold.content, expected);
-    assert_eq!(uri_cold.pages.as_deref().unwrap()[0].content, expected);
+    assert_eq!(uri_cold.pages[0].content, expected);
     expected_lookups.push((key.clone(), true));
     assert_eq!(
         lookups.entries(),
@@ -74,9 +74,7 @@ async fn cached_default_recovers_embedded_line_in_cold_and_warm_reads() {
 
     cached.images.as_mut().unwrap().inject_placeholders = true;
     let reference = extract(panel_pdf(false, false), &cached).await;
-    let nested = |doc: &ExtractedDocument| {
-        serde_json::to_value(doc.images.as_deref().unwrap()[0].ocr_result.as_ref().unwrap()).unwrap()
-    };
+    let nested = |doc: &ExtractedDocument| serde_json::to_value(doc.images[0].ocr_result.as_ref().unwrap()).unwrap();
     assert_eq!(nested(&cold), nested(&reference));
     assert_eq!(nested(&uri_cold), nested(&reference));
     assert!(!reference.content.contains(MISSING));
@@ -84,7 +82,7 @@ async fn cached_default_recovers_embedded_line_in_cold_and_warm_reads() {
     cached.images = None;
     let ordinary = extract(panel_pdf(false, false), &cached).await;
     assert_eq!(ordinary.content, expected);
-    assert_eq!(ordinary.pages.as_deref().unwrap()[0].content, expected);
+    assert_eq!(ordinary.pages[0].content, expected);
 }
 
 fn run_isolated_cache_test(child: &str) {

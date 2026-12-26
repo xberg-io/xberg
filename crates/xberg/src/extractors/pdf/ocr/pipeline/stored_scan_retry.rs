@@ -283,7 +283,7 @@ pub(super) fn place_in_render_frame(
             }
         }
     }
-    for element in result.ocr_elements.iter_mut().flatten() {
+    for element in &mut result.ocr_elements {
         super::undo_ocr_element_geometry(&mut element.geometry, transform);
     }
     crate::ocr_receipt::set_processed_size(&mut result.metadata.additional, scan.render.0, scan.render.1);

@@ -71,10 +71,10 @@ async fn verify_intel_page(pipeline: Option<xberg::OcrPipelineConfig>) {
             panic!("expected one document");
         };
         assert_eq!(document.extraction_method, Some(ExtractionMethod::Mixed), "{format:?}");
-        let pages = document.pages.as_ref().expect("per-page output");
+        let pages = &document.pages;
         assert_eq!(pages.len(), 7, "{format:?}");
         let page = &pages[3];
-        let words = document.ocr_elements.as_ref().expect("selected OCR elements");
+        let words = &document.ocr_elements;
         assert!(
             words.iter().any(|word| {
                 word.page_number == page.page_number

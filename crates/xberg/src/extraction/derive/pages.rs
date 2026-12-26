@@ -543,7 +543,7 @@ pub(super) fn adopt_final_ocr_replacement(
     {
         return None;
     }
-    if let Some(boundaries) = doc.metadata.pages.as_mut().and_then(|pages| pages.boundaries.as_mut()) {
+    if let Some(boundaries) = doc.metadata.pages.as_mut().map(|pages| &mut pages.boundaries) {
         let mut adjusted = boundaries.clone();
         for (original, new) in boundaries.iter().zip(&mut adjusted) {
             if original.byte_start >= original.byte_end || original.byte_end > text.len() {
@@ -694,7 +694,7 @@ fn ocr_edit_on_nonfinal_page_shifts_later_document_boundaries() {
     adopt_final_ocr_replacement(&mut doc, &mut rendered.text, &rendered.spans, &mut pages).unwrap();
     assert_eq!(rendered.text, "View\n\nkeep");
     assert_eq!((&*pages[0].content, &*pages[1].content), ("View", "keep"));
-    let boundaries = doc.metadata.pages.unwrap().boundaries.unwrap();
+    let boundaries = doc.metadata.pages.unwrap().boundaries;
     assert_eq!((boundaries[0].byte_start, boundaries[0].byte_end), (0, 4));
     assert_eq!((boundaries[1].byte_start, boundaries[1].byte_end), (6, 10));
 }
@@ -933,15 +933,17 @@ fn range_text(content: &str, range: Option<(usize, usize)>) -> &str {
 /// text loses its range, and nothing is lost with it. Any other range is omitted: the range of a
 /// page with text that is not in the content, as the text of a page with no elements, and the
 /// range of a page number that has no extracted page. Returns the omitted page numbers, sorted and
-/// without repeats, or `None` when nothing was omitted. When no range is left, the boundaries
-/// become `None`.
+/// without repeats, or `None` when nothing was omitted.
 fn set_plain_page_boundaries(
     metadata: &mut crate::types::Metadata,
     pages: Option<&[PageContent]>,
     ranges: &PlainPageRanges,
 ) -> Option<Vec<u32>> {
     let structure = metadata.pages.as_mut()?;
-    let boundaries = structure.boundaries.as_mut()?;
+    let boundaries = &mut structure.boundaries;
+    if boundaries.is_empty() {
+        return None;
+    }
     let mut omitted = Vec::new();
     boundaries.retain_mut(|boundary| {
         let page = pages
@@ -959,9 +961,6 @@ fn set_plain_page_boundaries(
         }
         false
     });
-    if boundaries.is_empty() {
-        structure.boundaries = None;
-    }
     if omitted.is_empty() {
         return None;
     }
@@ -971,7 +970,10 @@ fn set_plain_page_boundaries(
 }
 
 fn has_page_boundaries(metadata: &crate::types::Metadata) -> bool {
-    metadata.pages.as_ref().is_some_and(|pages| pages.boundaries.is_some())
+    metadata
+        .pages
+        .as_ref()
+        .is_some_and(|pages| !pages.boundaries.is_empty())
 }
 
 /// Locate page bodies in order. Keep the old offsets on a missing match so the caller
@@ -984,9 +986,10 @@ pub(crate) fn reconcile_page_boundaries(
     let Some(structure) = metadata.pages.as_mut() else {
         return false;
     };
-    let Some(boundaries) = structure.boundaries.as_mut() else {
+    let boundaries = &mut structure.boundaries;
+    if boundaries.is_empty() {
         return false;
-    };
+    }
     let Some(pages) = pages.filter(|pages| pages.len() == boundaries.len()) else {
         return false;
     };
@@ -1029,7 +1032,7 @@ pub(crate) fn reconcile_page_boundaries(
             continue;
         }
         if content[..end].rfind(page.content.as_str()) != Some(boundary.byte_start) {
-            structure.boundaries = None;
+            structure.boundaries.clear();
             return false;
         }
         end = boundary.byte_start;
@@ -1047,16 +1050,15 @@ pub(crate) fn drop_unusable_page_boundaries(metadata: &mut crate::types::Metadat
     let Some(structure) = metadata.pages.as_mut() else {
         return false;
     };
-    let usable = structure.boundaries.as_ref().is_none_or(|boundaries| {
-        boundaries
-            .iter()
-            .all(|b| content.get(b.byte_start..b.byte_end).is_some())
-            && overlapping_page_ranges(boundaries, 0).is_empty()
-    });
+    let boundaries = &structure.boundaries;
+    let usable = boundaries
+        .iter()
+        .all(|b| content.get(b.byte_start..b.byte_end).is_some())
+        && overlapping_page_ranges(boundaries, 0).is_empty();
     if usable {
         return false;
     }
-    structure.boundaries = None;
+    structure.boundaries.clear();
     true
 }
 
@@ -1499,7 +1501,10 @@ fn reconcile_located_page_boundaries(
     adopted_ocr: bool,
 ) -> Option<Vec<u32>> {
     let structure = metadata.pages.as_mut()?;
-    let original = structure.boundaries.take()?;
+    let original = std::mem::take(&mut structure.boundaries);
+    if original.is_empty() {
+        return None;
+    }
     let page_positions: std::collections::BTreeMap<_, _> = pages
         .iter()
         .enumerate()
@@ -1530,13 +1535,14 @@ fn reconcile_located_page_boundaries(
         .into_iter()
         .map(|(index, boundary)| (pages[index].clone(), boundary))
         .unzip();
-    structure.boundaries = Some(ordered);
+    structure.boundaries = ordered;
     let reconciled = reconcile_page_boundaries(metadata, content, Some(&located));
     let structure = metadata.pages.as_mut()?;
-    let mut boundaries = structure.boundaries.take().unwrap_or_else(|| {
+    let mut boundaries = std::mem::take(&mut structure.boundaries);
+    // ~keep `reconcile_page_boundaries` empties the ranges when the two scans disagree.
+    if boundaries.is_empty() {
         omitted.extend(located.iter().map(|page| page.page_number));
-        Vec::new()
-    });
+    }
     boundaries.retain(|boundary| {
         let usable = content.get(boundary.byte_start..boundary.byte_end).is_some();
         if !usable {
@@ -1563,7 +1569,7 @@ fn reconcile_located_page_boundaries(
         keep
     });
     boundaries.sort_by_key(|boundary| boundary.page_number);
-    structure.boundaries = (!boundaries.is_empty()).then_some(boundaries);
+    structure.boundaries = boundaries;
     omitted.sort_unstable();
     omitted.dedup();
     Some(omitted)
@@ -1780,17 +1786,15 @@ mod plain_page_rerender_tests {
         doc.metadata.pages = Some(PageStructure {
             total_count: pages.len() as u32,
             unit_type: PageUnitType::Page,
-            boundaries: Some(
-                pages
-                    .iter()
-                    .map(|p| PageBoundary {
-                        byte_start: 0,
-                        byte_end: 999,
-                        page_number: p.page_number,
-                    })
-                    .collect(),
-            ),
-            pages: None,
+            boundaries: pages
+                .iter()
+                .map(|p| PageBoundary {
+                    byte_start: 0,
+                    byte_end: 999,
+                    page_number: p.page_number,
+                })
+                .collect(),
+            pages: Vec::new(),
         });
         doc.ocr_text_pages = pages.iter().map(|p| p.page_number).collect();
         doc.prebuilt_pages = Some(pages);
@@ -1801,7 +1805,7 @@ mod plain_page_rerender_tests {
         doc.metadata
             .pages
             .as_ref()
-            .and_then(|s| s.boundaries.as_ref())
+            .map(|s| &s.boundaries)
             .map(|b| b.iter().map(|b| b.page_number).collect())
             .unwrap_or_default()
     }
@@ -1810,7 +1814,7 @@ mod plain_page_rerender_tests {
         doc.metadata
             .pages
             .as_ref()
-            .and_then(|s| s.boundaries.as_ref())
+            .map(|s| &s.boundaries)
             .map(|b| b.iter().map(|b| (b.page_number, b.byte_start, b.byte_end)).collect())
             .unwrap_or_default()
     }
@@ -1838,7 +1842,8 @@ mod plain_page_rerender_tests {
             .metadata
             .pages
             .as_ref()
-            .and_then(|s| s.boundaries.as_ref())
+            .map(|s| &s.boundaries)
+            .filter(|boundaries| !boundaries.is_empty())
             .expect("boundaries kept");
         assert_eq!(boundaries.len(), pages.len());
         for (page, b) in pages.iter().zip(boundaries) {
@@ -1862,7 +1867,7 @@ mod plain_page_rerender_tests {
             assert_eq!(pages.len(), count);
             assert!(!warned(&doc), "{:?}", doc.processing_warnings);
             assert_ranges(&doc, &content, &pages);
-            let boundaries = doc.metadata.pages.unwrap().boundaries.unwrap();
+            let boundaries = doc.metadata.pages.unwrap().boundaries;
             let actual: Vec<_> = boundaries
                 .iter()
                 .map(|b| (b.page_number, b.byte_start, b.byte_end))
@@ -2027,7 +2032,8 @@ mod plain_page_rerender_tests {
     fn a_markdown_docx_page_keeps_the_range_its_extractor_measured() {
         let doc = office_doc_with(vec![page(1, "one"), page(2, "two")], &[(1, "one"), (2, "two")]);
         let result = super::super::derive_extraction_result(doc, false, OutputFormat::Markdown);
-        let boundaries = result.metadata.pages.and_then(|s| s.boundaries).expect("boundaries");
+        let boundaries = result.metadata.pages.expect("page structure").boundaries;
+        assert!(!boundaries.is_empty(), "boundaries");
         let ranges: Vec<_> = boundaries
             .iter()
             .map(|b| (b.page_number, b.byte_start, b.byte_end))
@@ -2037,16 +2043,14 @@ mod plain_page_rerender_tests {
 
     fn set_boundaries(doc: &mut InternalDocument, ranges: &[(u32, usize, usize)]) {
         let structure = doc.metadata.pages.as_mut().unwrap();
-        structure.boundaries = Some(
-            ranges
-                .iter()
-                .map(|&(page_number, byte_start, byte_end)| PageBoundary {
-                    byte_start,
-                    byte_end,
-                    page_number,
-                })
-                .collect(),
-        );
+        structure.boundaries = ranges
+            .iter()
+            .map(|&(page_number, byte_start, byte_end)| PageBoundary {
+                byte_start,
+                byte_end,
+                page_number,
+            })
+            .collect();
     }
 
     /// A DOCX document with `pages` built by its parser and the page-tagged paragraphs `tagged`.
@@ -2097,7 +2101,7 @@ mod plain_page_rerender_tests {
         );
         doc.source_format = "pptx".to_string();
         derive_plain(&mut doc);
-        let boundaries = doc.metadata.pages.as_ref().and_then(|s| s.boundaries.clone());
+        let boundaries = doc.metadata.pages.as_ref().map(|s| s.boundaries.clone());
         let ranges: Vec<(u32, usize, usize)> = boundaries
             .iter()
             .flatten()
@@ -2181,7 +2185,7 @@ mod plain_page_rerender_tests {
         derive(&mut doc, content);
         assert!(!warned(&doc));
         assert_eq!(boundary_pages(&doc), vec![1, 2]);
-        let boundaries = doc.metadata.pages.unwrap().boundaries.unwrap();
+        let boundaries = doc.metadata.pages.unwrap().boundaries;
         assert_eq!(
             content.get(boundaries[0].byte_start..boundaries[0].byte_end),
             Some("one")
@@ -2310,7 +2314,7 @@ mod plain_page_rerender_tests {
         let mut doc = doc_with(vec![page(1, "one"), page(2, "| x |")], &[]);
         set_boundaries(&mut doc, &[(1, 0, 3), (2, 5, 8)]);
         derive(&mut doc, content);
-        let boundaries = doc.metadata.pages.as_ref().and_then(|s| s.boundaries.as_ref()).unwrap();
+        let boundaries = &doc.metadata.pages.as_ref().unwrap().boundaries;
         let ranges: Vec<_> = boundaries
             .iter()
             .map(|b| (b.page_number, b.byte_start, b.byte_end))
@@ -2395,8 +2399,8 @@ mod plain_page_rerender_tests {
         doc.metadata.pages = Some(PageStructure {
             total_count: 2,
             unit_type: PageUnitType::Page,
-            boundaries: None,
-            pages: None,
+            boundaries: Vec::new(),
+            pages: Vec::new(),
         });
         set_boundaries(&mut doc, &[(1, 0, 13), (2, 13, 26)]);
         doc
@@ -2457,8 +2461,8 @@ mod plain_page_rerender_tests {
         doc.metadata.pages = Some(PageStructure {
             total_count: 2,
             unit_type: PageUnitType::Page,
-            boundaries: None,
-            pages: None,
+            boundaries: Vec::new(),
+            pages: Vec::new(),
         });
         set_boundaries(&mut doc, &[(1, 0, 10), (2, 10, 21)]);
         let (content, pages) = derive_plain(&mut doc);
@@ -2504,7 +2508,7 @@ mod plain_page_rerender_tests {
         derive_plain(&mut doc);
         let structure = doc.metadata.pages.as_ref().expect("page structure");
         assert!(
-            structure.boundaries.is_none(),
+            structure.boundaries.is_empty(),
             "no range is left: {:?}",
             structure.boundaries
         );

@@ -164,7 +164,7 @@ fn should_report_public_recipe_native_quality_and_language_routing() {
     let root = std::path::PathBuf::from(std::env::var_os("XBERG_2439_RECIPE_ROOT").expect("public recipe root"));
     let native: crate::types::ExtractedDocument =
         serde_json::from_slice(&std::fs::read(root.join("candidate-native.json")).unwrap()).unwrap();
-    let pages = native.pages.as_ref().unwrap();
+    let pages = &native.pages;
     assert_eq!(pages.len(), 8);
     let thresholds = OcrQualityThresholds::default();
     let p8 = &pages[7].content;

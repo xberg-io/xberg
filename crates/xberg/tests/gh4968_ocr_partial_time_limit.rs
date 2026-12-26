@@ -91,7 +91,7 @@ impl OcrBackend for FixedOcrBackend {
         document.mime_type = Cow::Borrowed("text/plain");
         // A recognized line makes the page a structured OCR page, so its finish step builds the
         // document through `pdf::structure::pipeline` (the path that waits on the shared pool).
-        document.ocr_elements = Some(vec![OcrElement {
+        document.ocr_elements = vec![OcrElement {
             text: PAGE_TEXT.to_string(),
             geometry: OcrBoundingGeometry::Rectangle {
                 left: 10,
@@ -100,7 +100,7 @@ impl OcrBackend for FixedOcrBackend {
                 height: 18,
             },
             ..Default::default()
-        }]);
+        }];
         Ok(document)
     }
 }
@@ -276,7 +276,7 @@ async fn finished_scan_pages_survive_a_time_limit_while_slow_pages_hold_the_rend
         "finished pages must keep their text: {:?}",
         document.content
     );
-    let pages = document.pages.as_deref().expect("page contents were requested");
+    let pages = &document.pages;
     for page_number in 1..=QUICK_PAGE_COUNT as u32 {
         let page = pages
             .iter()

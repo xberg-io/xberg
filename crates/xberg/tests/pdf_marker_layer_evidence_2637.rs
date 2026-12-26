@@ -253,7 +253,7 @@ fn extract(bytes: &[u8], base: &ExtractionConfig, format: OutputFormat, mode: Mo
 /// The failures of one result: on the covered page and in the whole content, each visible
 /// sentence once, no covered sentence and no marker. ~keep
 fn read_wins(label: &str, document: &ExtractedDocument, covered: usize) -> Vec<String> {
-    let page = &document.pages.as_ref().expect("requested pages")[covered];
+    let page = &document.pages[covered];
     let mut failures = Vec::new();
     for (scope, content) in [("page", &page.content), ("content", &document.content)] {
         for line in VISIBLE {
@@ -285,7 +285,7 @@ fn short_visible_read_wins(covered_first: bool) {
     let mut failures = Vec::new();
     for format in [OutputFormat::Plain, OutputFormat::Markdown] {
         let native = extract(&bytes, &config, format.clone(), Mode::Native);
-        let source = &native.pages.as_ref().unwrap()[covered].content;
+        let source = &native.pages[covered].content;
         let held = covered_lines()
             .iter()
             .filter(|line| source.contains(line.as_str()))
@@ -302,7 +302,7 @@ fn short_visible_read_wins(covered_first: bool) {
             ));
         }
         failures.extend(read_wins(&format!("{format:?} automatic"), &automatic, covered));
-        let sibling = |document: &ExtractedDocument| document.pages.as_ref().unwrap()[1 - covered].content.clone();
+        let sibling = |document: &ExtractedDocument| document.pages[1 - covered].content.clone();
         if sibling(&automatic) != sibling(&native) {
             failures.push(format!("{format:?} automatic: the clean sibling changed"));
         }

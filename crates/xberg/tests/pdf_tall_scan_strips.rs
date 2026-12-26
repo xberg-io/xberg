@@ -98,7 +98,7 @@ fn assert_image_text(document: &ExtractedDocument, used_strips: bool) {
     assert!(document.metadata.ocr_used);
     assert_eq!(strip_warning(document), used_strips);
     assert_eq!(words(&document.content), expected_words);
-    let pages = document.pages.as_ref().expect("one original PDF page");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     assert_eq!(words(&pages[0].content), expected_words);
@@ -218,7 +218,7 @@ fn bilevel_tall_scan_recovers_every_source_line_once_in_order() {
 fn assert_bilevel_text(document: &ExtractedDocument) {
     assert_eq!(document.extraction_method, Some(ExtractionMethod::Ocr));
     assert!(strip_warning(document));
-    let pages = document.pages.as_ref().unwrap();
+    let pages = &document.pages;
     let [page] = pages.as_slice() else {
         panic!("expected one page, got {}", pages.len());
     };
@@ -256,7 +256,7 @@ fn neutral_rgb_tall_scan_recovers_every_source_line_once_in_order() {
 fn mixed_pdf_preserves_the_native_page_and_recovers_the_tall_scan() {
     let document = extract(MIXED, &extraction_config());
     let native = "The native page remains unchanged.\n".repeat(10);
-    let pages = document.pages.as_ref().expect("two original PDF pages");
+    let pages = &document.pages;
     assert_eq!(document.extraction_method, Some(ExtractionMethod::Mixed));
     assert!(document.metadata.ocr_used);
     assert!(strip_warning(&document));
@@ -293,7 +293,7 @@ fn low_per_page_content_limit_keeps_existing_render_fallback() {
         .max_content_size = 32 * 1024 * 1024;
     let document = extract(TALL, &config);
     assert!(!strip_warning(&document));
-    assert_eq!(document.pages.as_ref().expect("original page record").len(), 1);
+    assert_eq!(document.pages.len(), 1);
 }
 
 #[test]
@@ -416,7 +416,7 @@ fn assert_noisy_retry_read_is_a_page_failure(config: &ExtractionConfig) {
     let document = extract(MIXED_JPEG, config);
     let native = "The native page remains unchanged.\n".repeat(10);
     assert_eq!(words(&document.content), words(&native));
-    let pages = document.pages.as_ref().expect("two original PDF pages");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 2);
     assert!(pages[1].content.trim().is_empty(), "{:?}", pages[1].content);
     let failures = document.ocr_page_failures.as_slice();
@@ -459,7 +459,7 @@ fn assert_exact_tall_source_text_with(source: &[u8], config: &ExtractionConfig) 
     let document = extract(source, config);
     assert_image_text(&document, true);
     assert!(document.content.split_whitespace().eq(ORACLE.split_whitespace()));
-    let pages = document.pages.as_ref().unwrap();
+    let pages = &document.pages;
     assert!(pages[0].content.split_whitespace().eq(ORACLE.split_whitespace()));
 }
 

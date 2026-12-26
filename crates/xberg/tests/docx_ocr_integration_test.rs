@@ -40,7 +40,7 @@ fn test_docx_ocr_content_injection() {
 
     let result = extract_uri_document_blocking(&file_path, None, &config).expect("OCR extraction");
 
-    let images = result.images.as_ref().expect("images must be extracted");
+    let images = &result.images;
     assert!(!images.is_empty(), "DOCX should have at least one image");
 
     let has_ocr_content = images.iter().any(|img| {
@@ -133,9 +133,9 @@ fn test_docx_ocr_only_config_returns_no_images() {
     let result = extract_uri_document_blocking(&file_path, None, &config).expect("extraction must succeed");
 
     assert!(
-        result.images.as_ref().map(|v| v.is_empty()).unwrap_or(true),
+        result.images.is_empty(),
         "ocr-only config (images: None) must not retain embedded image bytes; got {} image(s)",
-        result.images.as_ref().map(|v| v.len()).unwrap_or(0)
+        result.images.len()
     );
     assert_eq!(
         result.counts.images, 1,

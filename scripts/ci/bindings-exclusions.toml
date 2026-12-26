@@ -1,0 +1,119 @@
+# Every exclusion in a [crates.<language>] table and every trait bridge's exclude_languages in
+# alef.toml, with the reason it is there. Checked by bindings_surface.py.
+
+[[allow]]
+languages = ["elixir", "ffi", "go", "python", "swift"]
+key = "exclude_functions"
+names = ["register_document_extractor", "register_renderer", "unregister_document_extractor", "unregister_renderer"]
+reason = "The [[crates.trait_bridges]] entry generates this function with the plugin object signature."
+
+[[allow]]
+languages = ["dart", "kotlin_android", "swift"]
+key = "exclude_functions"
+names = ["embed_multi_vector", "embed_multi_vector_async", "rerank", "rerank_async"]
+reason = "The features are off by default in this binding and absent on mobile, so the bridge has no such function."
+
+[[allow]]
+languages = ["dart"]
+key = "exclude_functions"
+names = ["extract_with_layout_pages"]
+reason = "Needs layout-detection, which the mobile builds drop, so the bridge would name a missing function."
+
+[[allow]]
+languages = ["swift"]
+key = "exclude_functions"
+names = ["append_polygon_annotation", "append_polygon_annotations"]
+reason = "alef 1.2.0 emits no Swift shim for a function that returns bytes, so there is no binding to expose."
+
+[[allow]]
+languages = ["swift"]
+key = "exclude_types"
+names = ["PolygonAnnotationInput", "PolygonAnnotationPlacement"]
+reason = "Only used by the append_polygon_annotation functions, which alef does not bind in Swift."
+
+[[allow]]
+languages = ["wasm"]
+key = "exclude_functions"
+names = ["extract_with_external_redaction"]
+reason = "Uses Tokio task-local state; browser callers apply their findings with redact_external."
+
+[[allow]]
+languages = ["wasm"]
+key = "exclude_functions"
+names = ["max_sim_rank", "max_sim_score"]
+reason = "Needs the late-interaction features, which the browser build does not enable."
+
+[[allow]]
+languages = ["wasm"]
+key = "exclude_functions"
+names = ["doctor"]
+reason = "Inspects host backends and model caches, which a browser does not have."
+
+[[allow]]
+languages = ["wasm"]
+key = "exclude_functions"
+names = ["classify_chunks_owned"]
+reason = "Needs liter-llm and tokio, neither of which builds for wasm."
+
+[[allow]]
+languages = ["node"]
+key = "exclude_platforms"
+names = ["darwin-x64"]
+reason = "No x86_64 macOS ONNX Runtime prebuilt exists to vendor into a portable addon."
+
+[[allow]]
+languages = ["node"]
+key = "exclude_platforms"
+names = ["win32-arm64-msvc"]
+reason = "No binding is built for Windows on Arm."
+
+[[allow]]
+languages = ["php"]
+key = "exclude_types"
+names = ["ChunkerType", "OutputFormat", "UriKind", "ChunkType"]
+reason = "The flat PHP class conversion needs From<String>, which these enums lack."
+
+[[allow]]
+languages = ["php"]
+key = "exclude_types"
+names = ["ChunkSizing", "EmbeddingModelType", "NodeContent", "OcrBoundingGeometry"]
+reason = "Data enums whose flat PHP class conversion does not compile for their path, size and tuple fields."
+
+[[allow]]
+languages = ["java"]
+key = "exclude_types"
+names = ["OcrBackendType", "ProcessingStage"]
+reason = "Trait-bridge enums cross the C boundary as JSON strings."
+
+[[allow]]
+languages = ["dart"]
+key = "exclude_types"
+names = ["ChunkClassificationEnrichmentConfig"]
+reason = "flutter_rust_bridge omits this unreferenced mirror, so no Dart type exists for its u64 guard."
+
+[[allow]]
+languages = ["dart"]
+key = "excluded_default_features"
+names = ["embeddings", "reranker", "sparse-embeddings", "late-interaction", "layout-detection"]
+reason = "Wrapper defaults must not re-enable ONNX Runtime features on mobile."
+
+[[allow]]
+languages = ["swift"]
+key = "excluded_default_features"
+names = ["layout-detection", "reranker", "late-interaction"]
+reason = "Mobile uses tract, so native inference features stay opt-in."
+
+[[allow]]
+languages = ["php:callbacks"]
+key = "trait_bridges"
+names = [
+  "DocumentExtractor",
+  "EmbeddingBackend",
+  "OcrBackend",
+  "PostProcessor",
+  "Renderer",
+  "RerankerBackend",
+  "TokenizerBackend",
+  "Validator",
+]
+reason = "PHP keeps the registry functions but cannot attach host callbacks to the Rust trait."

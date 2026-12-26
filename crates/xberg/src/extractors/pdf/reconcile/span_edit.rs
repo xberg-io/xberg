@@ -31,7 +31,7 @@ pub(in crate::extractors::pdf) enum SpanEdit {
 /// The parts of a read that edits can change. An edit for an absent part does nothing.
 pub(in crate::extractors::pdf) struct ReadSurfaces<'a> {
     pub(in crate::extractors::pdf) text: &'a mut String,
-    pub(in crate::extractors::pdf) words: Option<&'a mut Option<Vec<OcrElement>>>,
+    pub(in crate::extractors::pdf) words: Option<&'a mut Vec<OcrElement>>,
     pub(in crate::extractors::pdf) document: Option<&'a mut InternalDocument>,
 }
 
@@ -71,7 +71,7 @@ pub(in crate::extractors::pdf) fn apply(mut read: ReadSurfaces<'_>, edits: Vec<S
             }
             SpanEdit::Words(words) => {
                 if let Some(slot) = read.words.as_deref_mut() {
-                    *slot = Some(words);
+                    *slot = words;
                 }
             }
             SpanEdit::DocumentWords(words) => {

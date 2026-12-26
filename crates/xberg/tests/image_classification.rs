@@ -231,7 +231,7 @@ fn should_give_the_tiles_of_a_pdf_figure_one_cluster_id() {
     let result = helpers::extract_bytes_document_blocking(&two_tile_figure_pdf(), "application/pdf", &config)
         .expect("the PDF extracts");
 
-    let images = result.images.expect("the images stay in the result");
+    let images = result.images;
     let cluster_ids: Vec<Option<u32>> = images.iter().map(|image| image.cluster_id).collect();
     assert_eq!(cluster_ids, [Some(1), Some(1)]);
 }

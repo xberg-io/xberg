@@ -1045,3 +1045,72 @@ fn a_custom_backend_opts_into_the_capability_routes() {
         assert_eq!(psm, declares.then_some(Some(11)), "{name}");
     }
 }
+
+struct ReceiptOcrBackend;
+
+impl Plugin for ReceiptOcrBackend {
+    fn name(&self) -> &str {
+        "receipt-ocr"
+    }
+
+    fn version(&self) -> String {
+        "1.0.0".to_string()
+    }
+
+    fn initialize(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn shutdown(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl OcrBackend for ReceiptOcrBackend {
+    async fn process_image(&self, _image_bytes: &[u8], _config: &OcrConfig) -> Result<ExtractedDocument> {
+        let mut document = ExtractedDocument {
+            content: "Receipted text".to_string(),
+            ..Default::default()
+        };
+        crate::ocr_receipt::set_processed_size(&mut document.metadata.additional, 640, 480);
+        crate::ocr_receipt::set_psm(&mut document.metadata.additional, 11);
+        Ok(document)
+    }
+
+    fn supports_language(&self, _lang: &str) -> bool {
+        true
+    }
+
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+}
+
+#[tokio::test]
+async fn process_page_types_the_receipt_the_backend_published() {
+    let backend: Arc<dyn OcrBackend> = Arc::new(ReceiptOcrBackend);
+
+    let read = backend
+        .process_page(bytes::Bytes::from_static(b"fake image data"), &OcrConfig::default())
+        .await
+        .unwrap();
+
+    assert_eq!(read.document.content, "Receipted text");
+    assert_eq!(read.processed_size, Some((640, 480)));
+    assert_eq!(read.psm, Some(11));
+}
+
+#[tokio::test]
+async fn process_page_leaves_an_unpublished_receipt_empty() {
+    let backend = MockOcrBackend { languages: Vec::new() };
+
+    let read = backend
+        .process_page(bytes::Bytes::from_static(b"fake image data"), &OcrConfig::default())
+        .await
+        .unwrap();
+
+    assert_eq!(read.document.content, "Mocked OCR text");
+    assert_eq!(read.processed_size, None);
+    assert_eq!(read.psm, None);
+}

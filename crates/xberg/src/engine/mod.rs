@@ -37,6 +37,7 @@ pub mod seams;
 /// gates for their own hard dependencies (`pdf`, `presets`). Not part of the
 /// binding surface — see `alef.toml` `[crates.exclude]`.
 #[cfg(feature = "heuristics")]
+#[doc(hidden)]
 pub mod structured;
 
 #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
@@ -679,11 +680,11 @@ mod tests {
         let data = bytes::Bytes::from(vec![0xAB_u8; 4096]);
         let result = ExtractionResult::single(ExtractedDocument {
             content: "with image".to_string(),
-            images: Some(vec![crate::types::ExtractedImage {
+            images: vec![crate::types::ExtractedImage {
                 data: data.clone(),
                 format: "png".into(),
                 ..Default::default()
-            }]),
+            }],
             ..Default::default()
         });
 
@@ -702,7 +703,7 @@ mod tests {
 
         let decoded = extract_impl::decode_cached_result(&encoded).unwrap();
         assert_eq!(decoded.results[0].content, "with image");
-        assert_eq!(decoded.results[0].images.as_ref().unwrap()[0].data, data);
+        assert_eq!(decoded.results[0].images[0].data, data);
     }
 
     #[test]
@@ -716,7 +717,7 @@ mod tests {
         };
         let cached = ExtractionResult::single(ExtractedDocument {
             tables: tables(),
-            pages: Some(vec![crate::types::PageContent {
+            pages: vec![crate::types::PageContent {
                 page_number: 1,
                 content: String::new(),
                 tables: tables(),
@@ -732,12 +733,12 @@ mod tests {
                 native_content: None,
                 geometry: None,
                 viewports: Vec::new(),
-            }]),
-            images: Some(vec![crate::types::ExtractedImage {
+            }],
+            images: vec![crate::types::ExtractedImage {
                 format: "png".into(),
                 ocr_result: Some(Box::new(nested())),
                 ..Default::default()
-            }]),
+            }],
             children: vec![crate::types::ArchiveEntry {
                 path: "a.txt".to_string(),
                 mime_type: "text/plain".to_string(),
@@ -750,11 +751,11 @@ mod tests {
         let decoded = extract_impl::decode_cached_result(&encoded).unwrap();
 
         let result = &decoded.results[0];
-        let image_result = result.images.as_ref().unwrap()[0].ocr_result.as_ref().unwrap();
+        let image_result = result.images[0].ocr_result.as_ref().unwrap();
         let child_result = &result.children.as_slice()[0].result;
         for tables in [
             &result.tables,
-            &result.pages.as_ref().unwrap()[0].tables,
+            &result.pages[0].tables,
             &image_result.tables,
             &child_result.tables,
         ] {

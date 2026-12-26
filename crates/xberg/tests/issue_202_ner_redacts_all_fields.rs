@@ -94,7 +94,7 @@ fn redacted_document() -> ExtractedDocument {
         ..Default::default()
     })];
     document.chunks = vec![chunk(&format!("Chunk mentions {SUBJECT}."))];
-    document.pages = Some(vec![page(&format!("Page mentions {EMPLOYER}."))]);
+    document.pages = vec![page(&format!("Page mentions {EMPLOYER}."))];
     document.form_fields = vec![PdfFormField {
         name: "employee".to_string(),
         full_name: "form.employee".to_string(),
@@ -148,14 +148,14 @@ fn should_redact_ner_person_in_table_cells_and_markdown() {
 #[test]
 fn should_redact_ner_organization_in_page_content() {
     let document = redacted_document();
-    let pages = document.pages.expect("pages present");
+    let pages = document.pages;
     assert_eq!(pages[0].content, "Page mentions [REDACTED].");
 }
 
 #[test]
 fn should_redact_ner_person_in_page_speaker_notes() {
     let document = redacted_document();
-    let pages = document.pages.expect("pages present");
+    let pages = document.pages;
     assert_eq!(pages[0].speaker_notes.as_deref(), Some("Notes about [REDACTED]"));
 }
 

@@ -161,18 +161,13 @@ fn cut_result(result: &mut ExtractedDocument, max: usize) {
             chunk.late_interaction = None;
         }
     }
-    let boundaries = result
-        .metadata
-        .pages
-        .as_mut()
-        .and_then(|pages| pages.boundaries.as_mut());
-    if let Some(boundaries) = boundaries {
+    if let Some(boundaries) = result.metadata.pages.as_mut().map(|pages| &mut pages.boundaries) {
         boundaries.retain(|boundary| boundary.byte_start < end);
         for boundary in boundaries {
             boundary.byte_end = boundary.byte_end.min(end);
         }
     }
-    for page in result.pages.iter_mut().flatten() {
+    for page in result.pages.iter_mut() {
         cut_text(&mut page.content, end);
     }
     result.entities.retain(|entity| entity.end as usize <= end);

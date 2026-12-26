@@ -175,7 +175,7 @@ fn single_page_type0_retained(result: &xberg::ExtractedDocument) -> bool {
 #[test]
 fn a_covered_type0_layer_does_not_outvote_the_short_visible_read() {
     let result = extract(Layer::Covered, true);
-    let page = &result.pages.as_ref().unwrap()[0].content;
+    let page = &result.pages[0].content;
     assert!(page.contains("Quarterly revenue improved"), "{page:?}");
     assert!(!page.contains("committee"), "{page:?}");
     assert!(!notice(&result, MIXED_RETAINED), "{:?}", result.processing_warnings);
@@ -187,7 +187,7 @@ fn a_covered_type0_layer_does_not_outvote_the_short_visible_read() {
 fn a_covered_type0_layer_sharing_a_few_words_with_the_visible_read_goes_to_ocr() {
     for second_page in [false, true] {
         let result = extract(Layer::CoveredSharing, second_page);
-        let page = &result.pages.as_ref().unwrap()[0].content;
+        let page = &result.pages[0].content;
         assert!(
             page.contains("shipping costs fell"),
             "second page {second_page}: {page:?}"
@@ -204,7 +204,7 @@ fn a_covered_type0_layer_sharing_a_few_words_with_the_visible_read_goes_to_ocr()
 #[test]
 fn a_visible_correct_type0_layer_keeps_native_text_after_ink_loss() {
     let result = extract(Layer::Visible, true);
-    let page = &result.pages.as_ref().unwrap()[0].content;
+    let page = &result.pages[0].content;
     assert!(page.contains("committee met on Tuesd"), "{page:?}");
     assert!(notice(&result, MIXED_RETAINED), "{:?}", result.processing_warnings);
     assert_eq!(result.extraction_method, Some(ExtractionMethod::Native));
@@ -213,8 +213,8 @@ fn a_visible_correct_type0_layer_keeps_native_text_after_ink_loss() {
 #[test]
 fn a_covered_single_page_type0_layer_does_not_outvote_the_short_visible_read() {
     let result = extract(Layer::Covered, false);
-    let page = &result.pages.as_ref().unwrap()[0].content;
-    assert_eq!(result.pages.as_ref().unwrap().len(), 1);
+    let page = &result.pages[0].content;
+    assert_eq!(result.pages.len(), 1);
     assert!(page.contains("Quarterly revenue improved"), "{page:?}");
     assert!(!page.contains("committee"), "{page:?}");
     assert!(!single_page_type0_retained(&result), "{:?}", result.processing_warnings);
@@ -223,7 +223,7 @@ fn a_covered_single_page_type0_layer_does_not_outvote_the_short_visible_read() {
 #[test]
 fn a_visible_single_page_type0_layer_keeps_native_text_after_ink_loss() {
     let result = extract(Layer::Visible, false);
-    let page = &result.pages.as_ref().unwrap()[0].content;
+    let page = &result.pages[0].content;
     assert!(page.contains("committee met on Tuesd"), "{page:?}");
     assert!(single_page_type0_retained(&result), "{:?}", result.processing_warnings);
     assert_eq!(result.extraction_method, Some(ExtractionMethod::Native));
@@ -232,7 +232,7 @@ fn a_visible_single_page_type0_layer_keeps_native_text_after_ink_loss() {
 #[test]
 fn a_speckled_type0_layer_keeps_native_text_after_ink_loss() {
     let result = extract(Layer::Speckled(9000), true);
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert!(
         pages[0].content.contains("committee met on Tuesd"),
         "{:?}",
@@ -245,7 +245,7 @@ fn a_speckled_type0_layer_keeps_native_text_after_ink_loss() {
 #[test]
 fn a_speckled_single_page_type0_layer_keeps_native_text_after_ink_loss() {
     let result = extract(Layer::Speckled(9000), false);
-    let page = &result.pages.as_ref().unwrap()[0].content;
+    let page = &result.pages[0].content;
     assert!(page.contains("committee met on Tuesd"), "{page:?}");
     assert!(single_page_type0_retained(&result), "{:?}", result.processing_warnings);
     assert_eq!(result.extraction_method, Some(ExtractionMethod::Native));
@@ -256,7 +256,7 @@ fn a_speckled_single_page_type0_layer_keeps_native_text_after_ink_loss() {
 fn assert_speckled_page_keeps_native_text(squares: usize, output_format: OutputFormat) {
     for second_page in [false, true] {
         let result = extract_as(Layer::Speckled(squares), second_page, output_format.clone());
-        let pages = result.pages.as_ref().unwrap();
+        let pages = &result.pages;
         assert!(
             pages[0].content.contains("committee met on Tuesd"),
             "{squares} squares, second page {second_page}: {:?}",

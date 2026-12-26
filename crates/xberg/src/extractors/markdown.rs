@@ -1721,8 +1721,8 @@ nested:
         let result =
             crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
 
-        assert!(result.images.is_some());
-        let imgs = result.images.unwrap();
+        assert!(!result.images.is_empty());
+        let imgs = result.images;
         assert_eq!(imgs.len(), 1);
         assert_eq!(imgs[0].format.as_ref(), "png");
     }
@@ -1798,7 +1798,7 @@ nested:
         let result =
             crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
 
-        assert!(result.images.is_none());
+        assert!(result.images.is_empty());
     }
 
     #[tokio::test]

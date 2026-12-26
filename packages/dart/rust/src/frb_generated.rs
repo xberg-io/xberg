@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1542223179; // alef:dart-schema-salt original=1212338493
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1720622062; // alef:dart-schema-salt original=-782147959
 
 // Section: executor
 
@@ -826,6 +826,294 @@ fn wire__crate__ValidatorDartImpl_auto_accessor_set_field0_impl(
                         api_that_guard.field0 = api_field0;
                     };
                 })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__alef_default_chunking_config_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "alef_default_chunking_config(dart_style=alefDefaultChunkingConfig)",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::alef_default_chunking_config())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__alef_default_crawl_config_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "alef_default_crawl_config(dart_style=alefDefaultCrawlConfig)",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::alef_default_crawl_config())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__alef_default_embedding_config_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "alef_default_embedding_config(dart_style=alefDefaultEmbeddingConfig)",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::alef_default_embedding_config())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__alef_default_extraction_config_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "alef_default_extraction_config(dart_style=alefDefaultExtractionConfig)",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::alef_default_extraction_config())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__alef_default_image_extraction_config_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "alef_default_image_extraction_config(dart_style=alefDefaultImageExtractionConfig)",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::alef_default_image_extraction_config())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__alef_default_keyword_config_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "alef_default_keyword_config(dart_style=alefDefaultKeywordConfig)",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::alef_default_keyword_config())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__alef_default_late_interaction_config_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "alef_default_late_interaction_config(dart_style=alefDefaultLateInteractionConfig)",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::alef_default_late_interaction_config())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__alef_default_ocr_config_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "alef_default_ocr_config(dart_style=alefDefaultOcrConfig)",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::alef_default_ocr_config())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__alef_default_ocr_element_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "alef_default_ocr_element(dart_style=alefDefaultOcrElement)",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::alef_default_ocr_element())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__alef_default_reranker_config_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "alef_default_reranker_config(dart_style=alefDefaultRerankerConfig)",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::alef_default_reranker_config())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__alef_default_sparse_embedding_config_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "alef_default_sparse_embedding_config(dart_style=alefDefaultSparseEmbeddingConfig)",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::alef_default_sparse_embedding_config())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__alef_default_structured_extraction_config_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "alef_default_structured_extraction_config(dart_style=alefDefaultStructuredExtractionConfig)",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::alef_default_structured_extraction_config())?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -14289,12 +14577,12 @@ const _: fn() = || {
         let _: Vec<String> = ExtractedDocument.detected_languages;
         let _: Vec<crate::LanguageConfidence> = ExtractedDocument.detected_language_confidences;
         let _: Vec<crate::Chunk> = ExtractedDocument.chunks;
-        let _: Option<Vec<crate::ExtractedImage>> = ExtractedDocument.images;
-        let _: Option<Vec<crate::PageContent>> = ExtractedDocument.pages;
+        let _: Vec<crate::ExtractedImage> = ExtractedDocument.images;
+        let _: Vec<crate::PageContent> = ExtractedDocument.pages;
         let _: Vec<crate::PdfPageCoordinateFrame> = ExtractedDocument.pdf_page_coordinate_frames;
         let _: Vec<crate::OcrPageCoordinateFrame> = ExtractedDocument.ocr_page_coordinate_frames;
         let _: Vec<crate::Element> = ExtractedDocument.elements;
-        let _: Option<Vec<crate::OcrElement>> = ExtractedDocument.ocr_elements;
+        let _: Vec<crate::OcrElement> = ExtractedDocument.ocr_elements;
         let _: Option<crate::DocumentStructure> = ExtractedDocument.document;
         let _: Vec<crate::Keyword> = ExtractedDocument.extracted_keywords;
         let _: Option<f64> = ExtractedDocument.quality_score;
@@ -15610,8 +15898,8 @@ const _: fn() = || {
         let PageStructure = None::<crate::PageStructure>.unwrap();
         let _: i64 = PageStructure.total_count;
         let _: crate::PageUnitType = PageStructure.unit_type;
-        let _: Option<Vec<crate::PageBoundary>> = PageStructure.boundaries;
-        let _: Option<Vec<crate::PageInfo>> = PageStructure.pages;
+        let _: Vec<crate::PageBoundary> = PageStructure.boundaries;
+        let _: Vec<crate::PageInfo> = PageStructure.pages;
     }
     {
         let PageViewport = None::<crate::PageViewport>.unwrap();
@@ -19745,12 +20033,12 @@ impl SseDecode for crate::ExtractedDocument {
         let mut var_detectedLanguages = <Vec<String>>::sse_decode(deserializer);
         let mut var_detectedLanguageConfidences = <Vec<crate::LanguageConfidence>>::sse_decode(deserializer);
         let mut var_chunks = <Vec<crate::Chunk>>::sse_decode(deserializer);
-        let mut var_images = <Option<Vec<crate::ExtractedImage>>>::sse_decode(deserializer);
-        let mut var_pages = <Option<Vec<crate::PageContent>>>::sse_decode(deserializer);
+        let mut var_images = <Vec<crate::ExtractedImage>>::sse_decode(deserializer);
+        let mut var_pages = <Vec<crate::PageContent>>::sse_decode(deserializer);
         let mut var_pdfPageCoordinateFrames = <Vec<crate::PdfPageCoordinateFrame>>::sse_decode(deserializer);
         let mut var_ocrPageCoordinateFrames = <Vec<crate::OcrPageCoordinateFrame>>::sse_decode(deserializer);
         let mut var_elements = <Vec<crate::Element>>::sse_decode(deserializer);
-        let mut var_ocrElements = <Option<Vec<crate::OcrElement>>>::sse_decode(deserializer);
+        let mut var_ocrElements = <Vec<crate::OcrElement>>::sse_decode(deserializer);
         let mut var_document = <Option<crate::DocumentStructure>>::sse_decode(deserializer);
         let mut var_extractedKeywords = <Vec<crate::Keyword>>::sse_decode(deserializer);
         let mut var_qualityScore = <Option<f64>>::sse_decode(deserializer);
@@ -25280,17 +25568,6 @@ impl SseDecode for Option<Vec<crate::DocumentRevision>> {
     }
 }
 
-impl SseDecode for Option<Vec<crate::ExtractedImage>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        if (<bool>::sse_decode(deserializer)) {
-            return Some(<Vec<crate::ExtractedImage>>::sse_decode(deserializer));
-        } else {
-            return None;
-        }
-    }
-}
-
 impl SseDecode for Option<Vec<Vec<String>>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -25362,39 +25639,6 @@ impl SseDecode for Option<Vec<crate::OcrElement>> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<Vec<crate::OcrElement>>::sse_decode(deserializer));
-        } else {
-            return None;
-        }
-    }
-}
-
-impl SseDecode for Option<Vec<crate::PageBoundary>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        if (<bool>::sse_decode(deserializer)) {
-            return Some(<Vec<crate::PageBoundary>>::sse_decode(deserializer));
-        } else {
-            return None;
-        }
-    }
-}
-
-impl SseDecode for Option<Vec<crate::PageContent>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        if (<bool>::sse_decode(deserializer)) {
-            return Some(<Vec<crate::PageContent>>::sse_decode(deserializer));
-        } else {
-            return None;
-        }
-    }
-}
-
-impl SseDecode for Option<Vec<crate::PageInfo>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        if (<bool>::sse_decode(deserializer)) {
-            return Some(<Vec<crate::PageInfo>>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -25853,8 +26097,8 @@ impl SseDecode for crate::PageStructure {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_totalCount = <i64>::sse_decode(deserializer);
         let mut var_unitType = <crate::PageUnitType>::sse_decode(deserializer);
-        let mut var_boundaries = <Option<Vec<crate::PageBoundary>>>::sse_decode(deserializer);
-        let mut var_pages = <Option<Vec<crate::PageInfo>>>::sse_decode(deserializer);
+        let mut var_boundaries = <Vec<crate::PageBoundary>>::sse_decode(deserializer);
+        let mut var_pages = <Vec<crate::PageInfo>>::sse_decode(deserializer);
         return crate::PageStructure {
             total_count: var_totalCount,
             unit_type: var_unitType,
@@ -28290,512 +28534,512 @@ fn pde_ffi_dispatcher_primary_impl(
         6 => wire__crate__DrawingSetText_parse_sheet_number_impl(port, ptr, rust_vec_len, data_len),
         7 => wire__crate__DrawingSetText_parse_title_block_impl(port, ptr, rust_vec_len, data_len),
         18 => wire__crate__TokenCounter_new_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__append_polygon_annotation_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__append_polygon_annotations_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__canonical_mime_type_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__append_polygon_annotation_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__append_polygon_annotations_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__canonical_mime_type_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
-        26 => wire__crate__classify_chunks_owned_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__clear_document_extractors_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__clear_embedding_backends_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__clear_engine_caches_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__clear_ocr_backends_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__clear_post_processors_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__clear_renderers_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__clear_reranker_backends_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__clear_tokenizer_backends_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__clear_validators_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__create_acceleration_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__create_annotation_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__create_annotation_point_from_json_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__create_archive_entry_from_json_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__create_archive_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__create_asset_category_from_json_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__create_audio_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__create_auth_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__classify_chunks_owned_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__clear_document_extractors_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__clear_embedding_backends_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__clear_engine_caches_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__clear_ocr_backends_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__clear_post_processors_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__clear_renderers_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__clear_reranker_backends_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__clear_tokenizer_backends_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__clear_validators_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__create_acceleration_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__create_annotation_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__create_annotation_point_from_json_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__create_archive_entry_from_json_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__create_archive_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__create_asset_category_from_json_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__create_audio_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__create_auth_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
-        44 => wire__crate__create_b_box_from_json_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__create_bedrock_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__create_bibtex_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__create_b_box_from_json_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__create_bedrock_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__create_bibtex_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "heuristics")]
-        47 => wire__crate__create_boundary_reason_from_json_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__create_bounding_box_from_json_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__create_browser_backend_from_json_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__create_browser_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__create_browser_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__create_browser_wait_from_json_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__create_cache_stats_from_json_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__create_call_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__create_boundary_reason_from_json_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__create_bounding_box_from_json_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__create_browser_backend_from_json_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__create_browser_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__create_browser_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__create_browser_wait_from_json_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__create_cache_stats_from_json_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__create_call_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
-        55 => wire__crate__create_candle_deepseek_ocr_dtype_from_json_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__create_candle_deepseek_ocr_dtype_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
-        56 => wire__crate__create_candle_device_preference_from_json_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__create_candle_device_preference_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
-        57 => wire__crate__create_candle_trocr_variant_from_json_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__create_caption_alt_text_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__create_captioning_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__create_cell_change_from_json_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__create_chunk_classification_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__create_chunk_classification_definition_from_json_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__create_chunk_from_json_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__create_chunk_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__create_chunk_sizing_from_json_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__create_chunk_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__create_chunker_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__create_chunking_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__create_candle_trocr_variant_from_json_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__create_caption_alt_text_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__create_captioning_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__create_cell_change_from_json_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__create_chunk_classification_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__create_chunk_classification_definition_from_json_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__create_chunk_from_json_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__create_chunk_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__create_chunk_sizing_from_json_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__create_chunk_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__create_chunker_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__create_chunking_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "markdown-footnotes")]
-        69 => wire__crate__create_citation_from_json_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__create_citation_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__create_classification_label_from_json_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__create_code_chunk_info_from_json_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__create_code_content_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__create_code_data_attribute_from_json_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__create_code_data_node_from_json_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__create_code_data_node_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__create_code_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__create_concurrency_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__create_confidence_semantics_from_json_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__create_content_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__create_content_filter_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__create_content_filter_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__create_content_layer_from_json_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__create_contributor_role_from_json_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__create_conversion_options_from_json_impl(port, ptr, rust_vec_len, data_len),
-        86 => wire__crate__create_coordinate_origin_from_json_impl(port, ptr, rust_vec_len, data_len),
-        87 => wire__crate__create_coordinate_unit_from_json_impl(port, ptr, rust_vec_len, data_len),
-        88 => wire__crate__create_core_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
-        89 => wire__crate__create_crawl_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__create_crawl_strategy_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__create_credential_provider_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        92 => wire__crate__create_csv_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__create_csv_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__create_dbf_field_info_from_json_impl(port, ptr, rust_vec_len, data_len),
-        95 => wire__crate__create_dbf_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__create_citation_from_json_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__create_citation_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__create_classification_label_from_json_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__create_code_chunk_info_from_json_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__create_code_content_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__create_code_data_attribute_from_json_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__create_code_data_node_from_json_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__create_code_data_node_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__create_code_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__create_concurrency_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__create_confidence_semantics_from_json_impl(port, ptr, rust_vec_len, data_len),
+        92 => wire__crate__create_content_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        93 => wire__crate__create_content_filter_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__create_content_filter_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__create_content_layer_from_json_impl(port, ptr, rust_vec_len, data_len),
+        96 => wire__crate__create_contributor_role_from_json_impl(port, ptr, rust_vec_len, data_len),
+        97 => wire__crate__create_conversion_options_from_json_impl(port, ptr, rust_vec_len, data_len),
+        98 => wire__crate__create_coordinate_origin_from_json_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__create_coordinate_unit_from_json_impl(port, ptr, rust_vec_len, data_len),
+        100 => wire__crate__create_core_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
+        101 => wire__crate__create_crawl_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        102 => wire__crate__create_crawl_strategy_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        103 => wire__crate__create_credential_provider_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        104 => wire__crate__create_csv_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        105 => wire__crate__create_csv_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        106 => wire__crate__create_dbf_field_info_from_json_impl(port, ptr, rust_vec_len, data_len),
+        107 => wire__crate__create_dbf_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
-        96 => wire__crate__create_deepseek_ocr_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
+        108 => wire__crate__create_deepseek_ocr_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "api")]
-        97 => wire__crate__create_detect_response_from_json_impl(port, ptr, rust_vec_len, data_len),
+        109 => wire__crate__create_detect_response_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
-        98 => wire__crate__create_detection_result_from_json_impl(port, ptr, rust_vec_len, data_len),
+        110 => wire__crate__create_detection_result_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "diff")]
-        99 => wire__crate__create_diff_hunk_from_json_impl(port, ptr, rust_vec_len, data_len),
-        100 => wire__crate__create_diff_line_from_json_impl(port, ptr, rust_vec_len, data_len),
+        111 => wire__crate__create_diff_hunk_from_json_impl(port, ptr, rust_vec_len, data_len),
+        112 => wire__crate__create_diff_line_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "diff")]
-        101 => wire__crate__create_diff_options_from_json_impl(port, ptr, rust_vec_len, data_len),
-        102 => wire__crate__create_doctor_check_from_json_impl(port, ptr, rust_vec_len, data_len),
-        103 => wire__crate__create_doctor_report_from_json_impl(port, ptr, rust_vec_len, data_len),
+        113 => wire__crate__create_diff_options_from_json_impl(port, ptr, rust_vec_len, data_len),
+        114 => wire__crate__create_doctor_check_from_json_impl(port, ptr, rust_vec_len, data_len),
+        115 => wire__crate__create_doctor_report_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "heuristics")]
-        104 => wire__crate__create_document_boundary_from_json_impl(port, ptr, rust_vec_len, data_len),
-        105 => wire__crate__create_document_content_encoding_from_json_impl(port, ptr, rust_vec_len, data_len),
-        106 => wire__crate__create_document_counts_from_json_impl(port, ptr, rust_vec_len, data_len),
-        107 => wire__crate__create_document_extractor_dart_impl_impl(port, ptr, rust_vec_len, data_len),
-        108 => wire__crate__create_document_node_from_json_impl(port, ptr, rust_vec_len, data_len),
-        109 => wire__crate__create_document_relationship_from_json_impl(port, ptr, rust_vec_len, data_len),
-        110 => wire__crate__create_document_revision_from_json_impl(port, ptr, rust_vec_len, data_len),
-        111 => wire__crate__create_document_structure_from_json_impl(port, ptr, rust_vec_len, data_len),
-        112 => wire__crate__create_document_summary_from_json_impl(port, ptr, rust_vec_len, data_len),
-        113 => wire__crate__create_docx_app_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
-        114 => wire__crate__create_docx_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        115 => wire__crate__create_dxf_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        116 => wire__crate__create_element_from_json_impl(port, ptr, rust_vec_len, data_len),
-        117 => wire__crate__create_element_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        118 => wire__crate__create_element_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        119 => wire__crate__create_email_attachment_from_json_impl(port, ptr, rust_vec_len, data_len),
-        120 => wire__crate__create_email_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        121 => wire__crate__create_email_extraction_result_from_json_impl(port, ptr, rust_vec_len, data_len),
-        122 => wire__crate__create_email_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        123 => wire__crate__create_embed_role_from_json_impl(port, ptr, rust_vec_len, data_len),
+        116 => wire__crate__create_document_boundary_from_json_impl(port, ptr, rust_vec_len, data_len),
+        117 => wire__crate__create_document_content_encoding_from_json_impl(port, ptr, rust_vec_len, data_len),
+        118 => wire__crate__create_document_counts_from_json_impl(port, ptr, rust_vec_len, data_len),
+        119 => wire__crate__create_document_extractor_dart_impl_impl(port, ptr, rust_vec_len, data_len),
+        120 => wire__crate__create_document_node_from_json_impl(port, ptr, rust_vec_len, data_len),
+        121 => wire__crate__create_document_relationship_from_json_impl(port, ptr, rust_vec_len, data_len),
+        122 => wire__crate__create_document_revision_from_json_impl(port, ptr, rust_vec_len, data_len),
+        123 => wire__crate__create_document_structure_from_json_impl(port, ptr, rust_vec_len, data_len),
+        124 => wire__crate__create_document_summary_from_json_impl(port, ptr, rust_vec_len, data_len),
+        125 => wire__crate__create_docx_app_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__create_docx_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__create_dxf_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        128 => wire__crate__create_element_from_json_impl(port, ptr, rust_vec_len, data_len),
+        129 => wire__crate__create_element_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        130 => wire__crate__create_element_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        131 => wire__crate__create_email_attachment_from_json_impl(port, ptr, rust_vec_len, data_len),
+        132 => wire__crate__create_email_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        133 => wire__crate__create_email_extraction_result_from_json_impl(port, ptr, rust_vec_len, data_len),
+        134 => wire__crate__create_email_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        135 => wire__crate__create_embed_role_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "diff")]
-        124 => wire__crate__create_embedded_changes_from_json_impl(port, ptr, rust_vec_len, data_len),
+        136 => wire__crate__create_embedded_changes_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "diff")]
-        125 => wire__crate__create_embedded_diff_from_json_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__create_embedded_diff_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "pdf")]
-        126 => wire__crate__create_embedded_file_from_json_impl(port, ptr, rust_vec_len, data_len),
-        127 => wire__crate__create_embedding_backend_dart_impl_impl(port, ptr, rust_vec_len, data_len),
-        128 => wire__crate__create_embedding_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        129 => wire__crate__create_embedding_model_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        138 => wire__crate__create_embedded_file_from_json_impl(port, ptr, rust_vec_len, data_len),
+        139 => wire__crate__create_embedding_backend_dart_impl_impl(port, ptr, rust_vec_len, data_len),
+        140 => wire__crate__create_embedding_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        141 => wire__crate__create_embedding_model_type_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "embedding-presets")]
-        130 => wire__crate__create_embeddings_embedding_backend_from_json_impl(port, ptr, rust_vec_len, data_len),
-        131 => wire__crate__create_entity_category_from_json_impl(port, ptr, rust_vec_len, data_len),
-        132 => wire__crate__create_entity_from_json_impl(port, ptr, rust_vec_len, data_len),
-        133 => wire__crate__create_epub_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        134 => wire__crate__create_excel_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        135 => wire__crate__create_excel_sheet_from_json_impl(port, ptr, rust_vec_len, data_len),
-        136 => wire__crate__create_excel_workbook_from_json_impl(port, ptr, rust_vec_len, data_len),
-        137 => wire__crate__create_execution_provider_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        138 => wire__crate__create_external_redaction_finding_from_json_impl(port, ptr, rust_vec_len, data_len),
-        139 => wire__crate__create_extract_input_from_json_impl(port, ptr, rust_vec_len, data_len),
-        140 => wire__crate__create_extract_input_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        141 => wire__crate__create_extracted_document_from_json_impl(port, ptr, rust_vec_len, data_len),
-        142 => wire__crate__create_extracted_image_from_json_impl(port, ptr, rust_vec_len, data_len),
-        143 => wire__crate__create_extracted_uri_from_json_impl(port, ptr, rust_vec_len, data_len),
-        144 => wire__crate__create_extraction_confidence_from_json_impl(port, ptr, rust_vec_len, data_len),
-        145 => wire__crate__create_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        142 => wire__crate__create_embeddings_embedding_backend_from_json_impl(port, ptr, rust_vec_len, data_len),
+        143 => wire__crate__create_entity_category_from_json_impl(port, ptr, rust_vec_len, data_len),
+        144 => wire__crate__create_entity_from_json_impl(port, ptr, rust_vec_len, data_len),
+        145 => wire__crate__create_epub_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        146 => wire__crate__create_excel_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        147 => wire__crate__create_excel_sheet_from_json_impl(port, ptr, rust_vec_len, data_len),
+        148 => wire__crate__create_excel_workbook_from_json_impl(port, ptr, rust_vec_len, data_len),
+        149 => wire__crate__create_execution_provider_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        150 => wire__crate__create_external_redaction_finding_from_json_impl(port, ptr, rust_vec_len, data_len),
+        151 => wire__crate__create_extract_input_from_json_impl(port, ptr, rust_vec_len, data_len),
+        152 => wire__crate__create_extract_input_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        153 => wire__crate__create_extracted_document_from_json_impl(port, ptr, rust_vec_len, data_len),
+        154 => wire__crate__create_extracted_image_from_json_impl(port, ptr, rust_vec_len, data_len),
+        155 => wire__crate__create_extracted_uri_from_json_impl(port, ptr, rust_vec_len, data_len),
+        156 => wire__crate__create_extraction_confidence_from_json_impl(port, ptr, rust_vec_len, data_len),
+        157 => wire__crate__create_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "diff")]
-        146 => wire__crate__create_extraction_diff_from_json_impl(port, ptr, rust_vec_len, data_len),
-        147 => wire__crate__create_extraction_error_item_from_json_impl(port, ptr, rust_vec_len, data_len),
-        148 => wire__crate__create_extraction_error_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        149 => wire__crate__create_extraction_method_from_json_impl(port, ptr, rust_vec_len, data_len),
-        150 => wire__crate__create_extraction_result_from_json_impl(port, ptr, rust_vec_len, data_len),
-        151 => wire__crate__create_extraction_summary_from_json_impl(port, ptr, rust_vec_len, data_len),
-        152 => wire__crate__create_fiction_book_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        153 => wire__crate__create_file_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        158 => wire__crate__create_extraction_diff_from_json_impl(port, ptr, rust_vec_len, data_len),
+        159 => wire__crate__create_extraction_error_item_from_json_impl(port, ptr, rust_vec_len, data_len),
+        160 => wire__crate__create_extraction_error_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        161 => wire__crate__create_extraction_method_from_json_impl(port, ptr, rust_vec_len, data_len),
+        162 => wire__crate__create_extraction_result_from_json_impl(port, ptr, rust_vec_len, data_len),
+        163 => wire__crate__create_extraction_summary_from_json_impl(port, ptr, rust_vec_len, data_len),
+        164 => wire__crate__create_fiction_book_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        165 => wire__crate__create_file_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "markdown-footnotes")]
-        154 => wire__crate__create_footnote_anchor_from_json_impl(port, ptr, rust_vec_len, data_len),
+        166 => wire__crate__create_footnote_anchor_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "markdown-footnotes")]
-        155 => wire__crate__create_footnote_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        167 => wire__crate__create_footnote_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "markdown-footnotes")]
-        156 => wire__crate__create_footnote_definition_from_json_impl(port, ptr, rust_vec_len, data_len),
-        157 => wire__crate__create_form_field_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        158 => wire__crate__create_format_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        159 => wire__crate__create_formula_from_json_impl(port, ptr, rust_vec_len, data_len),
+        168 => wire__crate__create_footnote_definition_from_json_impl(port, ptr, rust_vec_len, data_len),
+        169 => wire__crate__create_form_field_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        170 => wire__crate__create_format_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        171 => wire__crate__create_formula_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
-        160 => wire__crate__create_formula_model_from_json_impl(port, ptr, rust_vec_len, data_len),
-        161 => wire__crate__create_geo_json_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        162 => wire__crate__create_geo_json_geometry_types_from_json_impl(port, ptr, rust_vec_len, data_len),
-        163 => wire__crate__create_geo_json_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        164 => wire__crate__create_geo_tiff_bounds_from_json_impl(port, ptr, rust_vec_len, data_len),
-        165 => wire__crate__create_geo_tiff_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        172 => wire__crate__create_formula_model_from_json_impl(port, ptr, rust_vec_len, data_len),
+        173 => wire__crate__create_geo_json_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        174 => wire__crate__create_geo_json_geometry_types_from_json_impl(port, ptr, rust_vec_len, data_len),
+        175 => wire__crate__create_geo_json_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        176 => wire__crate__create_geo_tiff_bounds_from_json_impl(port, ptr, rust_vec_len, data_len),
+        177 => wire__crate__create_geo_tiff_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
-        166 => wire__crate__create_glm_ocr_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
+        178 => wire__crate__create_glm_ocr_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
-        167 => wire__crate__create_glm_ocr_layout_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
+        179 => wire__crate__create_glm_ocr_layout_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
-        168 => wire__crate__create_glm_ocr_task_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        169 => wire__crate__create_gml_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        170 => wire__crate__create_gpx_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        171 => wire__crate__create_grid_cell_from_json_impl(port, ptr, rust_vec_len, data_len),
-        172 => wire__crate__create_header_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        173 => wire__crate__create_heading_context_from_json_impl(port, ptr, rust_vec_len, data_len),
-        174 => wire__crate__create_heading_level_from_json_impl(port, ptr, rust_vec_len, data_len),
-        175 => wire__crate__create_hidden_content_from_json_impl(port, ptr, rust_vec_len, data_len),
-        176 => wire__crate__create_hierarchical_block_from_json_impl(port, ptr, rust_vec_len, data_len),
-        177 => wire__crate__create_hierarchical_bounding_box_from_json_impl(port, ptr, rust_vec_len, data_len),
-        178 => wire__crate__create_hierarchy_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        179 => wire__crate__create_host_matcher_from_json_impl(port, ptr, rust_vec_len, data_len),
-        180 => wire__crate__create_html_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        181 => wire__crate__create_html_output_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        182 => wire__crate__create_html_theme_from_json_impl(port, ptr, rust_vec_len, data_len),
-        183 => wire__crate__create_ifc_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        184 => wire__crate__create_iges_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        185 => wire__crate__create_image_classification_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        186 => wire__crate__create_image_dimensions_from_json_impl(port, ptr, rust_vec_len, data_len),
-        187 => wire__crate__create_image_dpi_from_json_impl(port, ptr, rust_vec_len, data_len),
-        188 => wire__crate__create_image_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        189 => wire__crate__create_image_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        190 => wire__crate__create_image_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        191 => wire__crate__create_image_metadata_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        192 => wire__crate__create_image_output_format_from_json_impl(port, ptr, rust_vec_len, data_len),
-        193 => wire__crate__create_image_preprocessing_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        194 => wire__crate__create_image_preprocessing_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        195 => wire__crate__create_image_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        196 => wire__crate__create_jats_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        197 => wire__crate__create_jupyter_cell_rendering_from_json_impl(port, ptr, rust_vec_len, data_len),
-        198 => wire__crate__create_key_value_attribute_from_json_impl(port, ptr, rust_vec_len, data_len),
-        199 => wire__crate__create_keyword_algorithm_from_json_impl(port, ptr, rust_vec_len, data_len),
-        200 => wire__crate__create_keyword_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        201 => wire__crate__create_keyword_from_json_impl(port, ptr, rust_vec_len, data_len),
-        202 => wire__crate__create_language_confidence_from_json_impl(port, ptr, rust_vec_len, data_len),
-        203 => wire__crate__create_language_detection_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        204 => wire__crate__create_late_interaction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        205 => wire__crate__create_late_interaction_match_from_json_impl(port, ptr, rust_vec_len, data_len),
-        206 => wire__crate__create_late_interaction_model_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        207 => wire__crate__create_late_interaction_preset_from_json_impl(port, ptr, rust_vec_len, data_len),
+        180 => wire__crate__create_glm_ocr_task_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        181 => wire__crate__create_gml_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        182 => wire__crate__create_gpx_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        183 => wire__crate__create_grid_cell_from_json_impl(port, ptr, rust_vec_len, data_len),
+        184 => wire__crate__create_header_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        185 => wire__crate__create_heading_context_from_json_impl(port, ptr, rust_vec_len, data_len),
+        186 => wire__crate__create_heading_level_from_json_impl(port, ptr, rust_vec_len, data_len),
+        187 => wire__crate__create_hidden_content_from_json_impl(port, ptr, rust_vec_len, data_len),
+        188 => wire__crate__create_hierarchical_block_from_json_impl(port, ptr, rust_vec_len, data_len),
+        189 => wire__crate__create_hierarchical_bounding_box_from_json_impl(port, ptr, rust_vec_len, data_len),
+        190 => wire__crate__create_hierarchy_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        191 => wire__crate__create_host_matcher_from_json_impl(port, ptr, rust_vec_len, data_len),
+        192 => wire__crate__create_html_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        193 => wire__crate__create_html_output_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        194 => wire__crate__create_html_theme_from_json_impl(port, ptr, rust_vec_len, data_len),
+        195 => wire__crate__create_ifc_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        196 => wire__crate__create_iges_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        197 => wire__crate__create_image_classification_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        198 => wire__crate__create_image_dimensions_from_json_impl(port, ptr, rust_vec_len, data_len),
+        199 => wire__crate__create_image_dpi_from_json_impl(port, ptr, rust_vec_len, data_len),
+        200 => wire__crate__create_image_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        201 => wire__crate__create_image_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        202 => wire__crate__create_image_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        203 => wire__crate__create_image_metadata_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        204 => wire__crate__create_image_output_format_from_json_impl(port, ptr, rust_vec_len, data_len),
+        205 => wire__crate__create_image_preprocessing_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        206 => wire__crate__create_image_preprocessing_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        207 => wire__crate__create_image_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        208 => wire__crate__create_jats_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        209 => wire__crate__create_jupyter_cell_rendering_from_json_impl(port, ptr, rust_vec_len, data_len),
+        210 => wire__crate__create_key_value_attribute_from_json_impl(port, ptr, rust_vec_len, data_len),
+        211 => wire__crate__create_keyword_algorithm_from_json_impl(port, ptr, rust_vec_len, data_len),
+        212 => wire__crate__create_keyword_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        213 => wire__crate__create_keyword_from_json_impl(port, ptr, rust_vec_len, data_len),
+        214 => wire__crate__create_language_confidence_from_json_impl(port, ptr, rust_vec_len, data_len),
+        215 => wire__crate__create_language_detection_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        216 => wire__crate__create_late_interaction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        217 => wire__crate__create_late_interaction_match_from_json_impl(port, ptr, rust_vec_len, data_len),
+        218 => wire__crate__create_late_interaction_model_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        219 => wire__crate__create_late_interaction_preset_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
-        208 => wire__crate__create_layout_class_from_json_impl(port, ptr, rust_vec_len, data_len),
-        209 => wire__crate__create_layout_detection_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        220 => wire__crate__create_layout_class_from_json_impl(port, ptr, rust_vec_len, data_len),
+        221 => wire__crate__create_layout_detection_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
-        210 => wire__crate__create_layout_detection_from_json_impl(port, ptr, rust_vec_len, data_len),
-        211 => wire__crate__create_layout_detection_model_from_json_impl(port, ptr, rust_vec_len, data_len),
-        212 => wire__crate__create_layout_region_from_json_impl(port, ptr, rust_vec_len, data_len),
-        213 => wire__crate__create_layout_strategy_from_json_impl(port, ptr, rust_vec_len, data_len),
-        214 => wire__crate__create_link_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        215 => wire__crate__create_link_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        216 => wire__crate__create_llm_budget_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        217 => wire__crate__create_llm_cache_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        218 => wire__crate__create_llm_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        219 => wire__crate__create_llm_provider_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        220 => wire__crate__create_llm_rate_limit_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        221 => wire__crate__create_llm_usage_from_json_impl(port, ptr, rust_vec_len, data_len),
-        222 => wire__crate__create_map_result_from_json_impl(port, ptr, rust_vec_len, data_len),
-        223 => wire__crate__create_markdown_code_block_from_json_impl(port, ptr, rust_vec_len, data_len),
-        224 => wire__crate__create_markdown_link_from_json_impl(port, ptr, rust_vec_len, data_len),
-        225 => wire__crate__create_measure_data_from_json_impl(port, ptr, rust_vec_len, data_len),
-        226 => wire__crate__create_merge_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
+        222 => wire__crate__create_layout_detection_from_json_impl(port, ptr, rust_vec_len, data_len),
+        223 => wire__crate__create_layout_detection_model_from_json_impl(port, ptr, rust_vec_len, data_len),
+        224 => wire__crate__create_layout_region_from_json_impl(port, ptr, rust_vec_len, data_len),
+        225 => wire__crate__create_layout_strategy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        226 => wire__crate__create_link_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        227 => wire__crate__create_link_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        228 => wire__crate__create_llm_budget_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        229 => wire__crate__create_llm_cache_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        230 => wire__crate__create_llm_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        231 => wire__crate__create_llm_provider_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        232 => wire__crate__create_llm_rate_limit_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        233 => wire__crate__create_llm_usage_from_json_impl(port, ptr, rust_vec_len, data_len),
+        234 => wire__crate__create_map_result_from_json_impl(port, ptr, rust_vec_len, data_len),
+        235 => wire__crate__create_markdown_code_block_from_json_impl(port, ptr, rust_vec_len, data_len),
+        236 => wire__crate__create_markdown_link_from_json_impl(port, ptr, rust_vec_len, data_len),
+        237 => wire__crate__create_measure_data_from_json_impl(port, ptr, rust_vec_len, data_len),
+        238 => wire__crate__create_merge_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "diff")]
-        227 => wire__crate__create_metadata_change_from_json_impl(port, ptr, rust_vec_len, data_len),
-        228 => wire__crate__create_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        229 => wire__crate__create_mime_detection_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
-        230 => wire__crate__create_model_paths_from_json_impl(port, ptr, rust_vec_len, data_len),
-        231 => wire__crate__create_multi_vector_embedding_from_json_impl(port, ptr, rust_vec_len, data_len),
+        239 => wire__crate__create_metadata_change_from_json_impl(port, ptr, rust_vec_len, data_len),
+        240 => wire__crate__create_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        241 => wire__crate__create_mime_detection_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        242 => wire__crate__create_model_paths_from_json_impl(port, ptr, rust_vec_len, data_len),
+        243 => wire__crate__create_multi_vector_embedding_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "heuristics")]
-        232 => wire__crate__create_multidoc_input_from_json_impl(port, ptr, rust_vec_len, data_len),
+        244 => wire__crate__create_multidoc_input_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "heuristics")]
-        233 => wire__crate__create_multidoc_thresholds_from_json_impl(port, ptr, rust_vec_len, data_len),
-        234 => wire__crate__create_ner_backend_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        235 => wire__crate__create_ner_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        236 => wire__crate__create_ngram_range_from_json_impl(port, ptr, rust_vec_len, data_len),
-        237 => wire__crate__create_node_content_from_json_impl(port, ptr, rust_vec_len, data_len),
-        238 => wire__crate__create_ocr_backend_capabilities_from_json_impl(port, ptr, rust_vec_len, data_len),
-        239 => wire__crate__create_ocr_backend_dart_impl_impl(port, ptr, rust_vec_len, data_len),
-        240 => wire__crate__create_ocr_backend_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        241 => wire__crate__create_ocr_bounding_geometry_from_json_impl(port, ptr, rust_vec_len, data_len),
-        242 => wire__crate__create_ocr_confidence_from_json_impl(port, ptr, rust_vec_len, data_len),
-        243 => wire__crate__create_ocr_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        244 => wire__crate__create_ocr_element_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        245 => wire__crate__create_ocr_element_from_json_impl(port, ptr, rust_vec_len, data_len),
-        246 => wire__crate__create_ocr_element_level_from_json_impl(port, ptr, rust_vec_len, data_len),
-        247 => wire__crate__create_ocr_extraction_result_from_json_impl(port, ptr, rust_vec_len, data_len),
-        248 => wire__crate__create_ocr_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        249 => wire__crate__create_ocr_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
-        250 => wire__crate__create_ocr_page_coordinate_frame_from_json_impl(port, ptr, rust_vec_len, data_len),
-        251 => wire__crate__create_ocr_page_failure_from_json_impl(port, ptr, rust_vec_len, data_len),
-        252 => wire__crate__create_ocr_pipeline_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        253 => wire__crate__create_ocr_pipeline_stage_from_json_impl(port, ptr, rust_vec_len, data_len),
-        254 => wire__crate__create_ocr_point_from_json_impl(port, ptr, rust_vec_len, data_len),
-        255 => wire__crate__create_ocr_quality_thresholds_from_json_impl(port, ptr, rust_vec_len, data_len),
-        256 => wire__crate__create_ocr_rotation_from_json_impl(port, ptr, rust_vec_len, data_len),
-        257 => wire__crate__create_ocr_strategy_from_json_impl(port, ptr, rust_vec_len, data_len),
-        258 => wire__crate__create_ocr_table_bounding_box_from_json_impl(port, ptr, rust_vec_len, data_len),
-        259 => wire__crate__create_ocr_table_from_json_impl(port, ptr, rust_vec_len, data_len),
+        245 => wire__crate__create_multidoc_thresholds_from_json_impl(port, ptr, rust_vec_len, data_len),
+        246 => wire__crate__create_ner_backend_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        247 => wire__crate__create_ner_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        248 => wire__crate__create_ngram_range_from_json_impl(port, ptr, rust_vec_len, data_len),
+        249 => wire__crate__create_node_content_from_json_impl(port, ptr, rust_vec_len, data_len),
+        250 => wire__crate__create_ocr_backend_capabilities_from_json_impl(port, ptr, rust_vec_len, data_len),
+        251 => wire__crate__create_ocr_backend_dart_impl_impl(port, ptr, rust_vec_len, data_len),
+        252 => wire__crate__create_ocr_backend_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        253 => wire__crate__create_ocr_bounding_geometry_from_json_impl(port, ptr, rust_vec_len, data_len),
+        254 => wire__crate__create_ocr_confidence_from_json_impl(port, ptr, rust_vec_len, data_len),
+        255 => wire__crate__create_ocr_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        256 => wire__crate__create_ocr_element_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        257 => wire__crate__create_ocr_element_from_json_impl(port, ptr, rust_vec_len, data_len),
+        258 => wire__crate__create_ocr_element_level_from_json_impl(port, ptr, rust_vec_len, data_len),
+        259 => wire__crate__create_ocr_extraction_result_from_json_impl(port, ptr, rust_vec_len, data_len),
+        260 => wire__crate__create_ocr_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        261 => wire__crate__create_ocr_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
+        262 => wire__crate__create_ocr_page_coordinate_frame_from_json_impl(port, ptr, rust_vec_len, data_len),
+        263 => wire__crate__create_ocr_page_failure_from_json_impl(port, ptr, rust_vec_len, data_len),
+        264 => wire__crate__create_ocr_pipeline_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        265 => wire__crate__create_ocr_pipeline_stage_from_json_impl(port, ptr, rust_vec_len, data_len),
+        266 => wire__crate__create_ocr_point_from_json_impl(port, ptr, rust_vec_len, data_len),
+        267 => wire__crate__create_ocr_quality_thresholds_from_json_impl(port, ptr, rust_vec_len, data_len),
+        268 => wire__crate__create_ocr_rotation_from_json_impl(port, ptr, rust_vec_len, data_len),
+        269 => wire__crate__create_ocr_strategy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        270 => wire__crate__create_ocr_table_bounding_box_from_json_impl(port, ptr, rust_vec_len, data_len),
+        271 => wire__crate__create_ocr_table_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "auto-rotate-types")]
-        260 => wire__crate__create_orientation_result_from_json_impl(port, ptr, rust_vec_len, data_len),
-        261 => wire__crate__create_ort_session_options_from_json_impl(port, ptr, rust_vec_len, data_len),
-        262 => wire__crate__create_output_format_from_json_impl(port, ptr, rust_vec_len, data_len),
-        263 => wire__crate__create_paddle_inference_backend_from_json_impl(port, ptr, rust_vec_len, data_len),
-        264 => wire__crate__create_paddle_language_from_json_impl(port, ptr, rust_vec_len, data_len),
-        265 => wire__crate__create_paddle_ocr_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        272 => wire__crate__create_orientation_result_from_json_impl(port, ptr, rust_vec_len, data_len),
+        273 => wire__crate__create_ort_session_options_from_json_impl(port, ptr, rust_vec_len, data_len),
+        274 => wire__crate__create_output_format_from_json_impl(port, ptr, rust_vec_len, data_len),
+        275 => wire__crate__create_paddle_inference_backend_from_json_impl(port, ptr, rust_vec_len, data_len),
+        276 => wire__crate__create_paddle_language_from_json_impl(port, ptr, rust_vec_len, data_len),
+        277 => wire__crate__create_paddle_ocr_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
-        266 => wire__crate__create_paddle_ocr_vl_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
+        278 => wire__crate__create_paddle_ocr_vl_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
-        267 => wire__crate__create_paddle_ocr_vl_task_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        268 => wire__crate__create_page_boundary_from_json_impl(port, ptr, rust_vec_len, data_len),
-        269 => wire__crate__create_page_classification_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        270 => wire__crate__create_page_classification_from_json_impl(port, ptr, rust_vec_len, data_len),
-        271 => wire__crate__create_page_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        272 => wire__crate__create_page_content_from_json_impl(port, ptr, rust_vec_len, data_len),
+        279 => wire__crate__create_paddle_ocr_vl_task_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        280 => wire__crate__create_page_boundary_from_json_impl(port, ptr, rust_vec_len, data_len),
+        281 => wire__crate__create_page_classification_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        282 => wire__crate__create_page_classification_from_json_impl(port, ptr, rust_vec_len, data_len),
+        283 => wire__crate__create_page_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        284 => wire__crate__create_page_content_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
-        273 => wire__crate__create_page_deformation_from_json_impl(port, ptr, rust_vec_len, data_len),
-        274 => wire__crate__create_page_dimensions_from_json_impl(port, ptr, rust_vec_len, data_len),
-        275 => wire__crate__create_page_geometry_from_json_impl(port, ptr, rust_vec_len, data_len),
-        276 => wire__crate__create_page_hierarchy_from_json_impl(port, ptr, rust_vec_len, data_len),
-        277 => wire__crate__create_page_info_from_json_impl(port, ptr, rust_vec_len, data_len),
-        278 => wire__crate__create_page_ocr_confidence_from_json_impl(port, ptr, rust_vec_len, data_len),
-        279 => wire__crate__create_page_orientation_handling_from_json_impl(port, ptr, rust_vec_len, data_len),
+        285 => wire__crate__create_page_deformation_from_json_impl(port, ptr, rust_vec_len, data_len),
+        286 => wire__crate__create_page_dimensions_from_json_impl(port, ptr, rust_vec_len, data_len),
+        287 => wire__crate__create_page_geometry_from_json_impl(port, ptr, rust_vec_len, data_len),
+        288 => wire__crate__create_page_hierarchy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        289 => wire__crate__create_page_info_from_json_impl(port, ptr, rust_vec_len, data_len),
+        290 => wire__crate__create_page_ocr_confidence_from_json_impl(port, ptr, rust_vec_len, data_len),
+        291 => wire__crate__create_page_orientation_handling_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "heuristics")]
-        280 => wire__crate__create_page_signals_from_json_impl(port, ptr, rust_vec_len, data_len),
-        281 => wire__crate__create_page_span_from_json_impl(port, ptr, rust_vec_len, data_len),
-        282 => wire__crate__create_page_structure_from_json_impl(port, ptr, rust_vec_len, data_len),
-        283 => wire__crate__create_page_unit_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        284 => wire__crate__create_page_viewport_from_json_impl(port, ptr, rust_vec_len, data_len),
-        285 => wire__crate__create_parsed_scale_from_json_impl(port, ptr, rust_vec_len, data_len),
-        286 => wire__crate__create_pattern_match_from_json_impl(port, ptr, rust_vec_len, data_len),
-        287 => wire__crate__create_pdf_annotation_from_json_impl(port, ptr, rust_vec_len, data_len),
-        288 => wire__crate__create_pdf_annotation_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        289 => wire__crate__create_pdf_backend_from_json_impl(port, ptr, rust_vec_len, data_len),
-        290 => wire__crate__create_pdf_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        291 => wire__crate__create_pdf_form_field_from_json_impl(port, ptr, rust_vec_len, data_len),
-        292 => wire__crate__create_pdf_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        293 => wire__crate__create_pdf_page_coordinate_frame_from_json_impl(port, ptr, rust_vec_len, data_len),
-        294 => wire__crate__create_pii_category_from_json_impl(port, ptr, rust_vec_len, data_len),
-        295 => wire__crate__create_pixel_dimensions_from_json_impl(port, ptr, rust_vec_len, data_len),
-        296 => wire__crate__create_plan_region_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        297 => wire__crate__create_plan_region_from_json_impl(port, ptr, rust_vec_len, data_len),
+        292 => wire__crate__create_page_signals_from_json_impl(port, ptr, rust_vec_len, data_len),
+        293 => wire__crate__create_page_span_from_json_impl(port, ptr, rust_vec_len, data_len),
+        294 => wire__crate__create_page_structure_from_json_impl(port, ptr, rust_vec_len, data_len),
+        295 => wire__crate__create_page_unit_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        296 => wire__crate__create_page_viewport_from_json_impl(port, ptr, rust_vec_len, data_len),
+        297 => wire__crate__create_parsed_scale_from_json_impl(port, ptr, rust_vec_len, data_len),
+        298 => wire__crate__create_pattern_match_from_json_impl(port, ptr, rust_vec_len, data_len),
+        299 => wire__crate__create_pdf_annotation_from_json_impl(port, ptr, rust_vec_len, data_len),
+        300 => wire__crate__create_pdf_annotation_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        301 => wire__crate__create_pdf_backend_from_json_impl(port, ptr, rust_vec_len, data_len),
+        302 => wire__crate__create_pdf_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        303 => wire__crate__create_pdf_form_field_from_json_impl(port, ptr, rust_vec_len, data_len),
+        304 => wire__crate__create_pdf_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        305 => wire__crate__create_pdf_page_coordinate_frame_from_json_impl(port, ptr, rust_vec_len, data_len),
+        306 => wire__crate__create_pii_category_from_json_impl(port, ptr, rust_vec_len, data_len),
+        307 => wire__crate__create_pixel_dimensions_from_json_impl(port, ptr, rust_vec_len, data_len),
+        308 => wire__crate__create_plan_region_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        309 => wire__crate__create_plan_region_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
-        298 => wire__crate__create_point2_d_from_json_impl(port, ptr, rust_vec_len, data_len),
+        310 => wire__crate__create_point2_d_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "pdf")]
-        299 => wire__crate__create_polygon_annotation_input_from_json_impl(port, ptr, rust_vec_len, data_len),
+        311 => wire__crate__create_polygon_annotation_input_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "pdf")]
-        300 => wire__crate__create_polygon_annotation_placement_from_json_impl(port, ptr, rust_vec_len, data_len),
-        301 => wire__crate__create_post_processor_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        302 => wire__crate__create_post_processor_dart_impl_impl(port, ptr, rust_vec_len, data_len),
-        303 => wire__crate__create_pptx_app_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
-        304 => wire__crate__create_pptx_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        305 => wire__crate__create_preprocessing_options_from_json_impl(port, ptr, rust_vec_len, data_len),
-        306 => wire__crate__create_preprocessing_preset_from_json_impl(port, ptr, rust_vec_len, data_len),
-        307 => wire__crate__create_probe_status_from_json_impl(port, ptr, rust_vec_len, data_len),
-        308 => wire__crate__create_processing_stage_from_json_impl(port, ptr, rust_vec_len, data_len),
-        309 => wire__crate__create_processing_warning_from_json_impl(port, ptr, rust_vec_len, data_len),
-        310 => wire__crate__create_property_change_from_json_impl(port, ptr, rust_vec_len, data_len),
-        311 => wire__crate__create_proxy_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        312 => wire__crate__create_polygon_annotation_placement_from_json_impl(port, ptr, rust_vec_len, data_len),
+        313 => wire__crate__create_post_processor_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        314 => wire__crate__create_post_processor_dart_impl_impl(port, ptr, rust_vec_len, data_len),
+        315 => wire__crate__create_pptx_app_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
+        316 => wire__crate__create_pptx_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        317 => wire__crate__create_preprocessing_options_from_json_impl(port, ptr, rust_vec_len, data_len),
+        318 => wire__crate__create_preprocessing_preset_from_json_impl(port, ptr, rust_vec_len, data_len),
+        319 => wire__crate__create_probe_status_from_json_impl(port, ptr, rust_vec_len, data_len),
+        320 => wire__crate__create_processing_stage_from_json_impl(port, ptr, rust_vec_len, data_len),
+        321 => wire__crate__create_processing_warning_from_json_impl(port, ptr, rust_vec_len, data_len),
+        322 => wire__crate__create_property_change_from_json_impl(port, ptr, rust_vec_len, data_len),
+        323 => wire__crate__create_proxy_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
-        312 => wire__crate__create_psm_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
-        313 => wire__crate__create_pst_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        314 => wire__crate__create_qr_bounding_box_from_json_impl(port, ptr, rust_vec_len, data_len),
-        315 => wire__crate__create_qr_code_from_json_impl(port, ptr, rust_vec_len, data_len),
+        324 => wire__crate__create_psm_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
+        325 => wire__crate__create_pst_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        326 => wire__crate__create_qr_bounding_box_from_json_impl(port, ptr, rust_vec_len, data_len),
+        327 => wire__crate__create_qr_code_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "keywords-rake")]
-        316 => wire__crate__create_rake_params_from_json_impl(port, ptr, rust_vec_len, data_len),
+        328 => wire__crate__create_rake_params_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
-        317 => wire__crate__create_recognized_table_from_json_impl(port, ptr, rust_vec_len, data_len),
-        318 => wire__crate__create_redaction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        319 => wire__crate__create_redaction_finding_from_json_impl(port, ptr, rust_vec_len, data_len),
-        320 => wire__crate__create_redaction_offset_encoding_from_json_impl(port, ptr, rust_vec_len, data_len),
-        321 => wire__crate__create_redaction_pattern_from_json_impl(port, ptr, rust_vec_len, data_len),
-        322 => wire__crate__create_redaction_report_from_json_impl(port, ptr, rust_vec_len, data_len),
-        323 => wire__crate__create_redaction_strategy_from_json_impl(port, ptr, rust_vec_len, data_len),
-        324 => wire__crate__create_redaction_term_from_json_impl(port, ptr, rust_vec_len, data_len),
-        325 => wire__crate__create_reduction_level_from_json_impl(port, ptr, rust_vec_len, data_len),
-        326 => wire__crate__create_region_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        327 => wire__crate__create_relationship_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        328 => wire__crate__create_renderer_capabilities_from_json_impl(port, ptr, rust_vec_len, data_len),
-        329 => wire__crate__create_renderer_dart_impl_impl(port, ptr, rust_vec_len, data_len),
-        330 => wire__crate__create_reranked_document_from_json_impl(port, ptr, rust_vec_len, data_len),
-        331 => wire__crate__create_reranker_backend_dart_impl_impl(port, ptr, rust_vec_len, data_len),
-        332 => wire__crate__create_reranker_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        333 => wire__crate__create_reranker_head_from_json_impl(port, ptr, rust_vec_len, data_len),
-        334 => wire__crate__create_reranker_model_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        335 => wire__crate__create_result_format_from_json_impl(port, ptr, rust_vec_len, data_len),
-        336 => wire__crate__create_revision_anchor_from_json_impl(port, ptr, rust_vec_len, data_len),
-        337 => wire__crate__create_revision_delta_from_json_impl(port, ptr, rust_vec_len, data_len),
-        338 => wire__crate__create_revision_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        339 => wire__crate__create_schema_compliance_from_json_impl(port, ptr, rust_vec_len, data_len),
-        340 => wire__crate__create_security_limits_from_json_impl(port, ptr, rust_vec_len, data_len),
+        329 => wire__crate__create_recognized_table_from_json_impl(port, ptr, rust_vec_len, data_len),
+        330 => wire__crate__create_redaction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        331 => wire__crate__create_redaction_finding_from_json_impl(port, ptr, rust_vec_len, data_len),
+        332 => wire__crate__create_redaction_offset_encoding_from_json_impl(port, ptr, rust_vec_len, data_len),
+        333 => wire__crate__create_redaction_pattern_from_json_impl(port, ptr, rust_vec_len, data_len),
+        334 => wire__crate__create_redaction_report_from_json_impl(port, ptr, rust_vec_len, data_len),
+        335 => wire__crate__create_redaction_strategy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        336 => wire__crate__create_redaction_term_from_json_impl(port, ptr, rust_vec_len, data_len),
+        337 => wire__crate__create_reduction_level_from_json_impl(port, ptr, rust_vec_len, data_len),
+        338 => wire__crate__create_region_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        339 => wire__crate__create_relationship_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        340 => wire__crate__create_renderer_capabilities_from_json_impl(port, ptr, rust_vec_len, data_len),
+        341 => wire__crate__create_renderer_dart_impl_impl(port, ptr, rust_vec_len, data_len),
+        342 => wire__crate__create_reranked_document_from_json_impl(port, ptr, rust_vec_len, data_len),
+        343 => wire__crate__create_reranker_backend_dart_impl_impl(port, ptr, rust_vec_len, data_len),
+        344 => wire__crate__create_reranker_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        345 => wire__crate__create_reranker_head_from_json_impl(port, ptr, rust_vec_len, data_len),
+        346 => wire__crate__create_reranker_model_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        347 => wire__crate__create_result_format_from_json_impl(port, ptr, rust_vec_len, data_len),
+        348 => wire__crate__create_revision_anchor_from_json_impl(port, ptr, rust_vec_len, data_len),
+        349 => wire__crate__create_revision_delta_from_json_impl(port, ptr, rust_vec_len, data_len),
+        350 => wire__crate__create_revision_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        351 => wire__crate__create_schema_compliance_from_json_impl(port, ptr, rust_vec_len, data_len),
+        352 => wire__crate__create_security_limits_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "api-types")]
-        341 => wire__crate__create_server_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        342 => wire__crate__create_shapefile_attributes_from_json_impl(port, ptr, rust_vec_len, data_len),
-        343 => wire__crate__create_shapefile_bounds_from_json_impl(port, ptr, rust_vec_len, data_len),
-        344 => wire__crate__create_shapefile_crs_from_json_impl(port, ptr, rust_vec_len, data_len),
-        345 => wire__crate__create_shapefile_field_from_json_impl(port, ptr, rust_vec_len, data_len),
-        346 => wire__crate__create_shapefile_geometry_from_json_impl(port, ptr, rust_vec_len, data_len),
-        347 => wire__crate__create_shapefile_layer_from_json_impl(port, ptr, rust_vec_len, data_len),
-        348 => wire__crate__create_shapefile_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        349 => wire__crate__create_sheet_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        350 => wire__crate__create_sitemap_url_from_json_impl(port, ptr, rust_vec_len, data_len),
-        351 => wire__crate__create_source_info_from_json_impl(port, ptr, rust_vec_len, data_len),
-        352 => wire__crate__create_sparse_embedding_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        353 => wire__crate__create_sparse_embedding_from_json_impl(port, ptr, rust_vec_len, data_len),
-        354 => wire__crate__create_sparse_embedding_model_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        355 => wire__crate__create_sparse_embedding_preset_from_json_impl(port, ptr, rust_vec_len, data_len),
-        356 => wire__crate__create_spreadsheet_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        357 => wire__crate__create_ssrf_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
-        358 => wire__crate__create_structured_data_from_json_impl(port, ptr, rust_vec_len, data_len),
-        359 => wire__crate__create_structured_data_result_from_json_impl(port, ptr, rust_vec_len, data_len),
-        360 => wire__crate__create_structured_data_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        361 => wire__crate__create_structured_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        362 => wire__crate__create_summarization_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        363 => wire__crate__create_summary_strategy_from_json_impl(port, ptr, rust_vec_len, data_len),
-        364 => wire__crate__create_supported_format_from_json_impl(port, ptr, rust_vec_len, data_len),
+        353 => wire__crate__create_server_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        354 => wire__crate__create_shapefile_attributes_from_json_impl(port, ptr, rust_vec_len, data_len),
+        355 => wire__crate__create_shapefile_bounds_from_json_impl(port, ptr, rust_vec_len, data_len),
+        356 => wire__crate__create_shapefile_crs_from_json_impl(port, ptr, rust_vec_len, data_len),
+        357 => wire__crate__create_shapefile_field_from_json_impl(port, ptr, rust_vec_len, data_len),
+        358 => wire__crate__create_shapefile_geometry_from_json_impl(port, ptr, rust_vec_len, data_len),
+        359 => wire__crate__create_shapefile_layer_from_json_impl(port, ptr, rust_vec_len, data_len),
+        360 => wire__crate__create_shapefile_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        361 => wire__crate__create_sheet_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        362 => wire__crate__create_sitemap_url_from_json_impl(port, ptr, rust_vec_len, data_len),
+        363 => wire__crate__create_source_info_from_json_impl(port, ptr, rust_vec_len, data_len),
+        364 => wire__crate__create_sparse_embedding_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        365 => wire__crate__create_sparse_embedding_from_json_impl(port, ptr, rust_vec_len, data_len),
+        366 => wire__crate__create_sparse_embedding_model_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        367 => wire__crate__create_sparse_embedding_preset_from_json_impl(port, ptr, rust_vec_len, data_len),
+        368 => wire__crate__create_spreadsheet_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        369 => wire__crate__create_ssrf_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        370 => wire__crate__create_structured_data_from_json_impl(port, ptr, rust_vec_len, data_len),
+        371 => wire__crate__create_structured_data_result_from_json_impl(port, ptr, rust_vec_len, data_len),
+        372 => wire__crate__create_structured_data_type_from_json_impl(port, ptr, rust_vec_len, data_len),
+        373 => wire__crate__create_structured_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        374 => wire__crate__create_summarization_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        375 => wire__crate__create_summary_strategy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        376 => wire__crate__create_supported_format_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "svg")]
-        365 => wire__crate__create_svg_options_from_json_impl(port, ptr, rust_vec_len, data_len),
-        366 => wire__crate__create_table_cell_annotation_from_json_impl(port, ptr, rust_vec_len, data_len),
-        367 => wire__crate__create_table_cell_style_from_json_impl(port, ptr, rust_vec_len, data_len),
-        368 => wire__crate__create_table_chunking_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
+        377 => wire__crate__create_svg_options_from_json_impl(port, ptr, rust_vec_len, data_len),
+        378 => wire__crate__create_table_cell_annotation_from_json_impl(port, ptr, rust_vec_len, data_len),
+        379 => wire__crate__create_table_cell_style_from_json_impl(port, ptr, rust_vec_len, data_len),
+        380 => wire__crate__create_table_chunking_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "diff")]
-        369 => wire__crate__create_table_diff_from_json_impl(port, ptr, rust_vec_len, data_len),
-        370 => wire__crate__create_table_from_json_impl(port, ptr, rust_vec_len, data_len),
-        371 => wire__crate__create_table_grid_from_json_impl(port, ptr, rust_vec_len, data_len),
-        372 => wire__crate__create_table_model_from_json_impl(port, ptr, rust_vec_len, data_len),
+        381 => wire__crate__create_table_diff_from_json_impl(port, ptr, rust_vec_len, data_len),
+        382 => wire__crate__create_table_from_json_impl(port, ptr, rust_vec_len, data_len),
+        383 => wire__crate__create_table_grid_from_json_impl(port, ptr, rust_vec_len, data_len),
+        384 => wire__crate__create_table_model_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
-        373 => wire__crate__create_table_overlap_preference_from_json_impl(port, ptr, rust_vec_len, data_len),
-        374 => wire__crate__create_tessdata_model_from_json_impl(port, ptr, rust_vec_len, data_len),
-        375 => wire__crate__create_tesseract_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        376 => wire__crate__create_tesseract_output_format_from_json_impl(port, ptr, rust_vec_len, data_len),
-        377 => wire__crate__create_text_annotation_from_json_impl(port, ptr, rust_vec_len, data_len),
-        378 => wire__crate__create_text_direction_from_json_impl(port, ptr, rust_vec_len, data_len),
-        379 => wire__crate__create_text_layer_image_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
-        380 => wire__crate__create_text_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
-        381 => wire__crate__create_tier_strategy_from_json_impl(port, ptr, rust_vec_len, data_len),
-        382 => wire__crate__create_token_reduction_options_from_json_impl(port, ptr, rust_vec_len, data_len),
-        383 => wire__crate__create_tokenizer_backend_dart_impl_impl(port, ptr, rust_vec_len, data_len),
-        384 => wire__crate__create_transcription_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        385 => wire__crate__create_translation_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        386 => wire__crate__create_translation_from_json_impl(port, ptr, rust_vec_len, data_len),
-        387 => wire__crate__create_tree_sitter_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        388 => wire__crate__create_tree_sitter_process_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        385 => wire__crate__create_table_overlap_preference_from_json_impl(port, ptr, rust_vec_len, data_len),
+        386 => wire__crate__create_tessdata_model_from_json_impl(port, ptr, rust_vec_len, data_len),
+        387 => wire__crate__create_tesseract_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        388 => wire__crate__create_tesseract_output_format_from_json_impl(port, ptr, rust_vec_len, data_len),
+        389 => wire__crate__create_text_annotation_from_json_impl(port, ptr, rust_vec_len, data_len),
+        390 => wire__crate__create_text_direction_from_json_impl(port, ptr, rust_vec_len, data_len),
+        391 => wire__crate__create_text_layer_image_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        392 => wire__crate__create_text_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        393 => wire__crate__create_tier_strategy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        394 => wire__crate__create_token_reduction_options_from_json_impl(port, ptr, rust_vec_len, data_len),
+        395 => wire__crate__create_tokenizer_backend_dart_impl_impl(port, ptr, rust_vec_len, data_len),
+        396 => wire__crate__create_transcription_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        397 => wire__crate__create_translation_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        398 => wire__crate__create_translation_from_json_impl(port, ptr, rust_vec_len, data_len),
+        399 => wire__crate__create_tree_sitter_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        400 => wire__crate__create_tree_sitter_process_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
-        389 => wire__crate__create_trocr_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
-        390 => wire__crate__create_uri_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
-        391 => wire__crate__create_url_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        392 => wire__crate__create_url_extraction_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
-        393 => wire__crate__create_validator_dart_impl_impl(port, ptr, rust_vec_len, data_len),
-        394 => wire__crate__create_vector_color_from_json_impl(port, ptr, rust_vec_len, data_len),
-        395 => wire__crate__create_vector_dash_pattern_from_json_impl(port, ptr, rust_vec_len, data_len),
-        396 => wire__crate__create_vector_line_cap_from_json_impl(port, ptr, rust_vec_len, data_len),
-        397 => wire__crate__create_vector_line_join_from_json_impl(port, ptr, rust_vec_len, data_len),
-        398 => wire__crate__create_vector_path_from_json_impl(port, ptr, rust_vec_len, data_len),
-        399 => wire__crate__create_vector_point_from_json_impl(port, ptr, rust_vec_len, data_len),
-        400 => wire__crate__create_vector_segment_from_json_impl(port, ptr, rust_vec_len, data_len),
-        401 => wire__crate__create_vector_stroke_from_json_impl(port, ptr, rust_vec_len, data_len),
-        402 => wire__crate__create_vector_subpath_from_json_impl(port, ptr, rust_vec_len, data_len),
-        403 => wire__crate__create_vlm_fallback_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        401 => wire__crate__create_trocr_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
+        402 => wire__crate__create_uri_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
+        403 => wire__crate__create_url_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        404 => wire__crate__create_url_extraction_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
+        405 => wire__crate__create_validator_dart_impl_impl(port, ptr, rust_vec_len, data_len),
+        406 => wire__crate__create_vector_color_from_json_impl(port, ptr, rust_vec_len, data_len),
+        407 => wire__crate__create_vector_dash_pattern_from_json_impl(port, ptr, rust_vec_len, data_len),
+        408 => wire__crate__create_vector_line_cap_from_json_impl(port, ptr, rust_vec_len, data_len),
+        409 => wire__crate__create_vector_line_join_from_json_impl(port, ptr, rust_vec_len, data_len),
+        410 => wire__crate__create_vector_path_from_json_impl(port, ptr, rust_vec_len, data_len),
+        411 => wire__crate__create_vector_point_from_json_impl(port, ptr, rust_vec_len, data_len),
+        412 => wire__crate__create_vector_segment_from_json_impl(port, ptr, rust_vec_len, data_len),
+        413 => wire__crate__create_vector_stroke_from_json_impl(port, ptr, rust_vec_len, data_len),
+        414 => wire__crate__create_vector_subpath_from_json_impl(port, ptr, rust_vec_len, data_len),
+        415 => wire__crate__create_vlm_fallback_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
-        404 => wire__crate__create_vlm_region_config_from_json_impl(port, ptr, rust_vec_len, data_len),
-        405 => wire__crate__create_whisper_model_from_json_impl(port, ptr, rust_vec_len, data_len),
-        406 => wire__crate__create_xlsx_app_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
-        407 => wire__crate__create_xml_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        416 => wire__crate__create_vlm_region_config_from_json_impl(port, ptr, rust_vec_len, data_len),
+        417 => wire__crate__create_whisper_model_from_json_impl(port, ptr, rust_vec_len, data_len),
+        418 => wire__crate__create_xlsx_app_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
+        419 => wire__crate__create_xml_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "keywords-yake")]
-        408 => wire__crate__create_yake_params_from_json_impl(port, ptr, rust_vec_len, data_len),
-        409 => wire__crate__create_year_range_from_json_impl(port, ptr, rust_vec_len, data_len),
-        410 => wire__crate__detect_file_mime_type_impl(port, ptr, rust_vec_len, data_len),
-        411 => wire__crate__doctor_impl(port, ptr, rust_vec_len, data_len),
+        420 => wire__crate__create_yake_params_from_json_impl(port, ptr, rust_vec_len, data_len),
+        421 => wire__crate__create_year_range_from_json_impl(port, ptr, rust_vec_len, data_len),
+        422 => wire__crate__detect_file_mime_type_impl(port, ptr, rust_vec_len, data_len),
+        423 => wire__crate__doctor_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
-        412 => wire__crate__embed_texts_impl(port, ptr, rust_vec_len, data_len),
+        424 => wire__crate__embed_texts_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(all(
             feature = "tokio-runtime",
             any(feature = "embeddings", feature = "static-embeddings")
         ))]
-        413 => wire__crate__embed_texts_async_impl(port, ptr, rust_vec_len, data_len),
-        414 => wire__crate__extract_impl(port, ptr, rust_vec_len, data_len),
-        415 => wire__crate__extract_batch_impl(port, ptr, rust_vec_len, data_len),
-        416 => wire__crate__extract_batch_json_impl(port, ptr, rust_vec_len, data_len),
+        425 => wire__crate__embed_texts_async_impl(port, ptr, rust_vec_len, data_len),
+        426 => wire__crate__extract_impl(port, ptr, rust_vec_len, data_len),
+        427 => wire__crate__extract_batch_impl(port, ptr, rust_vec_len, data_len),
+        428 => wire__crate__extract_batch_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "redaction")]
-        417 => wire__crate__extract_with_external_redaction_impl(port, ptr, rust_vec_len, data_len),
+        429 => wire__crate__extract_with_external_redaction_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "markdown-footnotes")]
-        418 => wire__crate__find_unmarked_claims_impl(port, ptr, rust_vec_len, data_len),
-        419 => wire__crate__list_document_extractors_impl(port, ptr, rust_vec_len, data_len),
-        420 => wire__crate__list_embedding_backends_impl(port, ptr, rust_vec_len, data_len),
-        421 => wire__crate__list_ocr_backend_capabilities_impl(port, ptr, rust_vec_len, data_len),
-        422 => wire__crate__list_ocr_backend_capabilities_for_impl(port, ptr, rust_vec_len, data_len),
-        423 => wire__crate__list_ocr_backends_impl(port, ptr, rust_vec_len, data_len),
-        424 => wire__crate__list_post_processors_impl(port, ptr, rust_vec_len, data_len),
-        425 => wire__crate__list_renderers_impl(port, ptr, rust_vec_len, data_len),
-        426 => wire__crate__list_reranker_backends_impl(port, ptr, rust_vec_len, data_len),
-        427 => wire__crate__list_supported_formats_impl(port, ptr, rust_vec_len, data_len),
-        428 => wire__crate__list_tokenizer_backends_impl(port, ptr, rust_vec_len, data_len),
-        429 => wire__crate__list_validators_impl(port, ptr, rust_vec_len, data_len),
+        430 => wire__crate__find_unmarked_claims_impl(port, ptr, rust_vec_len, data_len),
+        431 => wire__crate__list_document_extractors_impl(port, ptr, rust_vec_len, data_len),
+        432 => wire__crate__list_embedding_backends_impl(port, ptr, rust_vec_len, data_len),
+        433 => wire__crate__list_ocr_backend_capabilities_impl(port, ptr, rust_vec_len, data_len),
+        434 => wire__crate__list_ocr_backend_capabilities_for_impl(port, ptr, rust_vec_len, data_len),
+        435 => wire__crate__list_ocr_backends_impl(port, ptr, rust_vec_len, data_len),
+        436 => wire__crate__list_post_processors_impl(port, ptr, rust_vec_len, data_len),
+        437 => wire__crate__list_renderers_impl(port, ptr, rust_vec_len, data_len),
+        438 => wire__crate__list_reranker_backends_impl(port, ptr, rust_vec_len, data_len),
+        439 => wire__crate__list_supported_formats_impl(port, ptr, rust_vec_len, data_len),
+        440 => wire__crate__list_tokenizer_backends_impl(port, ptr, rust_vec_len, data_len),
+        441 => wire__crate__list_validators_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "url-ingestion")]
-        430 => wire__crate__map_url_impl(port, ptr, rust_vec_len, data_len),
+        442 => wire__crate__map_url_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(any(
             any(feature = "late-interaction-presets", feature = "late-interaction"),
             feature = "late-interaction-presets"
         ))]
-        431 => wire__crate__max_sim_rank_impl(port, ptr, rust_vec_len, data_len),
+        443 => wire__crate__max_sim_rank_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(any(
             any(feature = "late-interaction-presets", feature = "late-interaction"),
             feature = "late-interaction-presets"
         ))]
-        432 => wire__crate__max_sim_score_impl(port, ptr, rust_vec_len, data_len),
-        433 => wire__crate__ocr_backend_supports_language_impl(port, ptr, rust_vec_len, data_len),
-        434 => wire__crate__ocr_backend_supports_language_for_impl(port, ptr, rust_vec_len, data_len),
-        435 => wire__crate__ort_session_options_impl(port, ptr, rust_vec_len, data_len),
-        436 => wire__crate__ort_sessions_per_model_impl(port, ptr, rust_vec_len, data_len),
+        444 => wire__crate__max_sim_score_impl(port, ptr, rust_vec_len, data_len),
+        445 => wire__crate__ocr_backend_supports_language_impl(port, ptr, rust_vec_len, data_len),
+        446 => wire__crate__ocr_backend_supports_language_for_impl(port, ptr, rust_vec_len, data_len),
+        447 => wire__crate__ort_session_options_impl(port, ptr, rust_vec_len, data_len),
+        448 => wire__crate__ort_sessions_per_model_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "pdf")]
-        437 => wire__crate__pdf_page_count_impl(port, ptr, rust_vec_len, data_len),
+        449 => wire__crate__pdf_page_count_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "redaction")]
-        438 => wire__crate__redact_external_impl(port, ptr, rust_vec_len, data_len),
-        439 => wire__crate__register_document_extractor_impl(port, ptr, rust_vec_len, data_len),
-        440 => wire__crate__register_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
-        441 => wire__crate__register_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
-        442 => wire__crate__register_post_processor_impl(port, ptr, rust_vec_len, data_len),
-        443 => wire__crate__register_renderer_impl(port, ptr, rust_vec_len, data_len),
-        444 => wire__crate__register_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
-        445 => wire__crate__register_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
-        446 => wire__crate__register_validator_impl(port, ptr, rust_vec_len, data_len),
+        450 => wire__crate__redact_external_impl(port, ptr, rust_vec_len, data_len),
+        451 => wire__crate__register_document_extractor_impl(port, ptr, rust_vec_len, data_len),
+        452 => wire__crate__register_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
+        453 => wire__crate__register_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
+        454 => wire__crate__register_post_processor_impl(port, ptr, rust_vec_len, data_len),
+        455 => wire__crate__register_renderer_impl(port, ptr, rust_vec_len, data_len),
+        456 => wire__crate__register_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
+        457 => wire__crate__register_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
+        458 => wire__crate__register_validator_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
-        447 => wire__crate__set_engine_cache_limit_impl(port, ptr, rust_vec_len, data_len),
-        448 => wire__crate__set_ort_session_options_impl(port, ptr, rust_vec_len, data_len),
-        449 => wire__crate__set_ort_sessions_per_model_impl(port, ptr, rust_vec_len, data_len),
-        450 => wire__crate__table_to_markdown_impl(port, ptr, rust_vec_len, data_len),
-        451 => wire__crate__unregister_document_extractor_impl(port, ptr, rust_vec_len, data_len),
-        452 => wire__crate__unregister_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
-        453 => wire__crate__unregister_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
-        454 => wire__crate__unregister_post_processor_impl(port, ptr, rust_vec_len, data_len),
-        455 => wire__crate__unregister_renderer_impl(port, ptr, rust_vec_len, data_len),
-        456 => wire__crate__unregister_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
-        457 => wire__crate__unregister_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
-        458 => wire__crate__unregister_validator_impl(port, ptr, rust_vec_len, data_len),
+        459 => wire__crate__set_engine_cache_limit_impl(port, ptr, rust_vec_len, data_len),
+        460 => wire__crate__set_ort_session_options_impl(port, ptr, rust_vec_len, data_len),
+        461 => wire__crate__set_ort_sessions_per_model_impl(port, ptr, rust_vec_len, data_len),
+        462 => wire__crate__table_to_markdown_impl(port, ptr, rust_vec_len, data_len),
+        463 => wire__crate__unregister_document_extractor_impl(port, ptr, rust_vec_len, data_len),
+        464 => wire__crate__unregister_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
+        465 => wire__crate__unregister_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
+        466 => wire__crate__unregister_post_processor_impl(port, ptr, rust_vec_len, data_len),
+        467 => wire__crate__unregister_renderer_impl(port, ptr, rust_vec_len, data_len),
+        468 => wire__crate__unregister_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
+        469 => wire__crate__unregister_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
+        470 => wire__crate__unregister_validator_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "markdown-footnotes")]
-        459 => wire__crate__verify_excerpt_impl(port, ptr, rust_vec_len, data_len),
-        460 => wire__crate__xberg_error_error_type_impl(port, ptr, rust_vec_len, data_len),
+        471 => wire__crate__verify_excerpt_impl(port, ptr, rust_vec_len, data_len),
+        472 => wire__crate__xberg_error_error_type_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -28824,6 +29068,18 @@ fn pde_ffi_dispatcher_sync_impl(
         20 => wire__crate__TokenizerBackendDartImpl_auto_accessor_set_field0_impl(ptr, rust_vec_len, data_len),
         21 => wire__crate__ValidatorDartImpl_auto_accessor_get_field0_impl(ptr, rust_vec_len, data_len),
         22 => wire__crate__ValidatorDartImpl_auto_accessor_set_field0_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__alef_default_chunking_config_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__alef_default_crawl_config_impl(ptr, rust_vec_len, data_len),
+        25 => wire__crate__alef_default_embedding_config_impl(ptr, rust_vec_len, data_len),
+        26 => wire__crate__alef_default_extraction_config_impl(ptr, rust_vec_len, data_len),
+        27 => wire__crate__alef_default_image_extraction_config_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__alef_default_keyword_config_impl(ptr, rust_vec_len, data_len),
+        29 => wire__crate__alef_default_late_interaction_config_impl(ptr, rust_vec_len, data_len),
+        30 => wire__crate__alef_default_ocr_config_impl(ptr, rust_vec_len, data_len),
+        31 => wire__crate__alef_default_ocr_element_impl(ptr, rust_vec_len, data_len),
+        32 => wire__crate__alef_default_reranker_config_impl(ptr, rust_vec_len, data_len),
+        33 => wire__crate__alef_default_sparse_embedding_config_impl(ptr, rust_vec_len, data_len),
+        34 => wire__crate__alef_default_structured_extraction_config_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -39153,12 +39409,12 @@ impl SseEncode for crate::ExtractedDocument {
         <Vec<String>>::sse_encode(self.detected_languages, serializer);
         <Vec<crate::LanguageConfidence>>::sse_encode(self.detected_language_confidences, serializer);
         <Vec<crate::Chunk>>::sse_encode(self.chunks, serializer);
-        <Option<Vec<crate::ExtractedImage>>>::sse_encode(self.images, serializer);
-        <Option<Vec<crate::PageContent>>>::sse_encode(self.pages, serializer);
+        <Vec<crate::ExtractedImage>>::sse_encode(self.images, serializer);
+        <Vec<crate::PageContent>>::sse_encode(self.pages, serializer);
         <Vec<crate::PdfPageCoordinateFrame>>::sse_encode(self.pdf_page_coordinate_frames, serializer);
         <Vec<crate::OcrPageCoordinateFrame>>::sse_encode(self.ocr_page_coordinate_frames, serializer);
         <Vec<crate::Element>>::sse_encode(self.elements, serializer);
-        <Option<Vec<crate::OcrElement>>>::sse_encode(self.ocr_elements, serializer);
+        <Vec<crate::OcrElement>>::sse_encode(self.ocr_elements, serializer);
         <Option<crate::DocumentStructure>>::sse_encode(self.document, serializer);
         <Vec<crate::Keyword>>::sse_encode(self.extracted_keywords, serializer);
         <Option<f64>>::sse_encode(self.quality_score, serializer);
@@ -43600,16 +43856,6 @@ impl SseEncode for Option<Vec<crate::DocumentRevision>> {
     }
 }
 
-impl SseEncode for Option<Vec<crate::ExtractedImage>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.is_some(), serializer);
-        if let Some(value) = self {
-            <Vec<crate::ExtractedImage>>::sse_encode(value, serializer);
-        }
-    }
-}
-
 impl SseEncode for Option<Vec<Vec<String>>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -43676,36 +43922,6 @@ impl SseEncode for Option<Vec<crate::OcrElement>> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <Vec<crate::OcrElement>>::sse_encode(value, serializer);
-        }
-    }
-}
-
-impl SseEncode for Option<Vec<crate::PageBoundary>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.is_some(), serializer);
-        if let Some(value) = self {
-            <Vec<crate::PageBoundary>>::sse_encode(value, serializer);
-        }
-    }
-}
-
-impl SseEncode for Option<Vec<crate::PageContent>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.is_some(), serializer);
-        if let Some(value) = self {
-            <Vec<crate::PageContent>>::sse_encode(value, serializer);
-        }
-    }
-}
-
-impl SseEncode for Option<Vec<crate::PageInfo>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.is_some(), serializer);
-        if let Some(value) = self {
-            <Vec<crate::PageInfo>>::sse_encode(value, serializer);
         }
     }
 }
@@ -44055,8 +44271,8 @@ impl SseEncode for crate::PageStructure {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i64>::sse_encode(self.total_count, serializer);
         <crate::PageUnitType>::sse_encode(self.unit_type, serializer);
-        <Option<Vec<crate::PageBoundary>>>::sse_encode(self.boundaries, serializer);
-        <Option<Vec<crate::PageInfo>>>::sse_encode(self.pages, serializer);
+        <Vec<crate::PageBoundary>>::sse_encode(self.boundaries, serializer);
+        <Vec<crate::PageInfo>>::sse_encode(self.pages, serializer);
     }
 }
 

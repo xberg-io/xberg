@@ -917,7 +917,7 @@ mod tests {
         let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default(), true, true);
         let result =
             crate::extraction::derive::derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
-        let pages = result.pages.expect("pages");
+        let pages = result.pages;
         assert!(
             Arc::ptr_eq(&pages[0].tables[0], &result.tables[0]),
             "the page and the document share one grid"
@@ -935,7 +935,8 @@ mod tests {
         let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default(), true, true);
         let result =
             crate::extraction::derive::derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
-        let pages = result.pages.expect("one page per sheet");
+        let pages = result.pages;
+        assert_eq!(pages.len(), 2);
         for (page, name) in pages.iter().zip(["Budget", "Notes"]) {
             assert!(page.content.starts_with(name), "{pages:?}");
             assert!(result.content.contains(&page.content), "{:?}", result.content);
@@ -1926,7 +1927,7 @@ mod tests {
                     [header.clone(), None, None, None],
                     "{suffix}"
                 );
-                let pages = result.pages.as_ref().expect("Excel always has pages");
+                let pages = &result.pages;
                 assert_eq!(
                     pages
                         .iter()
@@ -2523,7 +2524,7 @@ mod tests {
         let document = &output.results[0];
 
         assert!(document.content.contains("Hello"), "{}", document.content);
-        let pages = document.pages.as_ref().expect("chunking implies per-page output");
+        let pages = &document.pages;
         assert_eq!(pages.len(), 1);
         assert!(pages[0].content.contains("Hello"), "{:?}", pages[0].content);
         let chunks = document.chunks.as_slice();
@@ -2623,7 +2624,7 @@ mod tests {
                 let input = crate::ExtractInput::from_bytes(data.clone(), XLSX_MIME, None);
                 let output = crate::extract(input, &config).await.unwrap();
                 let document = &output.results[0];
-                let pages = document.pages.as_ref().unwrap();
+                let pages = &document.pages;
                 let names: Vec<_> = pages.iter().map(|page| page.sheet_name.as_deref().unwrap()).collect();
                 assert_eq!(names, ["Data", "Empty", "Q&A_[x]", "Blank"], "{format:?}");
                 for page in pages {
@@ -2667,7 +2668,7 @@ mod tests {
 
         let input = crate::ExtractInput::from_bytes(data, XLSX_MIME, None);
         let output = crate::extract(input, &config).await.unwrap();
-        let pages = output.results[0].pages.as_ref().expect("pages requested");
+        let pages = &output.results[0].pages;
 
         assert_eq!(pages.len(), 1);
         assert!(pages[0].content.contains("Hello"), "{:?}", pages[0].content);

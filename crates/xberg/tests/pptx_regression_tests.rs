@@ -662,7 +662,7 @@ async fn test_pptx_image_page_numbers_not_reversed() {
             assert!(extraction.content.contains("Slide 1"), "Should extract slide 1 text");
             assert!(extraction.content.contains("Slide 2"), "Should extract slide 2 text");
 
-            let images = extraction.images.as_ref().expect("Images should be present");
+            let images = &extraction.images;
             assert!(!images.is_empty(), "Should extract at least one image");
 
             let image = &images[0];
@@ -712,7 +712,7 @@ async fn test_pptx_image_page_numbers_issue329_user_file() {
 
     match result {
         Ok(extraction) => {
-            let images = extraction.images.as_ref().expect("Images should be extracted");
+            let images = &extraction.images;
 
             if images.is_empty() {
                 println!("No images extracted from user file (may not have embedded images)");

@@ -59,7 +59,7 @@ async fn paddle_plain_page_retains_exact_rows_of_standalone_table() {
         let [doc] = batch.results.as_slice() else {
             panic!("expected one document")
         };
-        let [page] = doc.pages.as_deref().expect("requested page output") else {
+        let [page] = doc.pages.as_slice() else {
             panic!("expected one page")
         };
         let [table] = doc.tables.as_slice() else {
@@ -107,7 +107,7 @@ async fn tesseract_plain_table_keeps_automatic_and_explicit_segmentation() {
         let [doc] = batch.results.as_slice() else {
             panic!("expected one document")
         };
-        let [page] = doc.pages.as_deref().expect("requested page output") else {
+        let [page] = doc.pages.as_slice() else {
             panic!("expected one page")
         };
         assert_eq!(doc.metadata.additional["psm"], expected_psm);

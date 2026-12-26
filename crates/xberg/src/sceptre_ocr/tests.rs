@@ -500,7 +500,7 @@ fn should_join_lines_and_build_layout_document() {
             y1: 43.0,
         })
     );
-    assert!(result.ocr_elements.is_none());
+    assert!(result.ocr_elements.is_empty());
 }
 
 #[cfg(auto_rotate)]

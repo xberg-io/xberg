@@ -224,14 +224,8 @@ fn force_ocr_and_force_ocr_pages_agree_on_page_content_and_order() {
         extract_bytes_document_blocking(&pdf_bytes, "application/pdf", &force_ocr_pages_config)
             .expect("force_ocr_pages extraction must succeed");
 
-    let force_ocr_pages_out = force_ocr_result
-        .pages
-        .as_ref()
-        .expect("force_ocr must produce page contents");
-    let force_ocr_pages_pages_out = force_ocr_pages_result
-        .pages
-        .as_ref()
-        .expect("force_ocr_pages must produce page contents");
+    let force_ocr_pages_out = &force_ocr_result.pages;
+    let force_ocr_pages_pages_out = &force_ocr_pages_result.pages;
 
     assert_eq!(
         force_ocr_pages_out.len(),
@@ -298,8 +292,8 @@ fn force_ocr_batch_render_output_is_stable_across_repeated_runs() {
     let second = extract_bytes_document_blocking(&pdf_bytes, "application/pdf", &config)
         .expect("second force_ocr extraction must succeed");
 
-    let first_pages = first.pages.as_ref().expect("first run must produce page contents");
-    let second_pages = second.pages.as_ref().expect("second run must produce page contents");
+    let first_pages = &first.pages;
+    let second_pages = &second.pages;
 
     assert_eq!(
         first_pages.len(),

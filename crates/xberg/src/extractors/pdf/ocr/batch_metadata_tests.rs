@@ -73,7 +73,7 @@ fn rotated_result(processed: &DynamicImage, source_width: u32) -> ExtractedDocum
     document.push_element(word);
     let mut result = crate::extraction::derive::derive_extraction_result(document.clone(), true, OutputFormat::Plain);
     result.ocr_internal_document = Some(document);
-    result.ocr_elements = Some(vec![OcrElement {
+    result.ocr_elements = vec![OcrElement {
         text: "source".into(),
         level: OcrElementLevel::Word,
         geometry: OcrBoundingGeometry::Rectangle {
@@ -87,7 +87,7 @@ fn rotated_result(processed: &DynamicImage, source_width: u32) -> ExtractedDocum
             detection: None,
         },
         ..Default::default()
-    }]);
+    }];
     for (key, value) in [
         (
             OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,

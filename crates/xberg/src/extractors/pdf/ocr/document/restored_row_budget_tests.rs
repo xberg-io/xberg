@@ -90,6 +90,64 @@ fn a_native_row_with_another_sign_is_written_beside_the_ocr_row() {
 }
 
 #[test]
+fn a_native_number_with_a_decimal_point_or_a_detached_sign_is_not_the_plain_number() {
+    for (row, ocr) in [
+        ("Total .5", "Total 5"),
+        ("Total - 100", "Total 100"),
+        ("- 100", "100"),
+        ("- 100", "+ 100"),
+        ("Total 100", "Total - 100"),
+    ] {
+        let first = layer(row);
+        let (flat, _) = restore(ocr, &first);
+        assert_eq!(flat, format!("{row}\n\n{ocr}"));
+        assert_eq!(restore_flat(ocr, &first), flat);
+    }
+}
+
+#[test]
+fn a_native_number_that_the_ocr_text_holds_with_its_sign_writes_nothing() {
+    for (row, ocr) in [
+        ("Total (.5).", "Total (.5)"),
+        ("Total \u{2212} 100", "Total - 100"),
+        ("- 100", "| - 100 |"),
+        ("Net 100 \u{2212} 20", "Net 100 - 20"),
+        ("Loss (100)", "Loss 100)"),
+        ("Loss ( 100 )", "Loss (100)"),
+        ("pages 10 12", "pages 10 - 12"),
+    ] {
+        let first = layer(row);
+        let (flat, _) = restore(ocr, &first);
+        assert_eq!(flat, ocr, "{row}");
+        assert_eq!(restore_flat(ocr, &first), ocr);
+    }
+}
+
+#[test]
+fn an_ocr_line_that_lost_the_sign_of_a_native_amount_is_replaced_by_the_row() {
+    for (row, ocr) in [
+        ("Net 100 - 20", "Net 100 20"),
+        ("Net 100 \u{2212} 20", "Net 100 20"),
+        ("Loss (100)", "Loss 100"),
+        ("Total (.5).", "Total .5"),
+        ("pages 10 - 12", "pages 10 12"),
+    ] {
+        let (flat, elements) = restore(&format!("{ocr}\nother text"), &layer(row));
+        assert_eq!(flat, format!("{row}\n\nother text"));
+        assert_eq!(elements, [row, "other text"]);
+    }
+}
+
+#[test]
+fn a_native_amount_is_written_beside_a_longer_ocr_line_that_lost_its_sign() {
+    let first = layer("Net 100 - 20");
+    let ocr = "Net 100 20 of the year";
+    let (flat, _) = restore(ocr, &first);
+    assert_eq!(flat, format!("Net 100 - 20\n\n{ocr}"));
+    assert_eq!(restore_flat(ocr, &first), flat);
+}
+
+#[test]
 fn a_native_row_is_written_beside_the_ocr_row_that_misreads_a_word_of_it() {
     let ocr = "The committeex met on Tuesday";
     let first = layer("The committee met on Tuesday");
@@ -101,7 +159,7 @@ fn a_native_row_is_written_beside_the_ocr_row_that_misreads_a_word_of_it() {
 
 #[test]
 fn clause_punctuation_does_not_make_a_word_another_word() {
-    let first = layer("Total, (100).");
+    let first = layer("Total, \"100\".");
     let (flat, _) = restore("Total 100", &first);
     assert_eq!(flat, "Total 100");
     assert_eq!(restore_flat("Total 100", &first), flat);

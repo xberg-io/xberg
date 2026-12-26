@@ -132,7 +132,7 @@ impl OcrBackend for ByBackground {
             .collect();
         Ok(ExtractedDocument {
             content: texts.join(" "),
-            ocr_elements: Some(elements),
+            ocr_elements: elements,
             ..Default::default()
         })
     }
@@ -246,7 +246,7 @@ async fn words_that_only_white_or_black_shows_are_added() {
     let elements = images[0]
         .ocr_result
         .as_ref()
-        .and_then(|read| read.ocr_elements.as_deref())
+        .map(|read| read.ocr_elements.as_slice())
         .unwrap_or_default();
     for added in ["Product", "innovation"] {
         let found = elements
@@ -297,7 +297,7 @@ async fn another_word_at_a_place_of_grey_joins_only_when_it_is_surer() {
         assert_eq!(reads, ["grey", "white", "black"], "{name}");
         assert_eq!(words_of(&texts[0]), expected, "{name}");
         let read = images[0].ocr_result.as_ref().expect("OCR result");
-        let elements = read.ocr_elements.as_deref().unwrap_or_default().iter();
+        let elements = read.ocr_elements.iter();
         let mut words: Vec<&str> = elements
             .filter(|element| element.level == OcrElementLevel::Word)
             .map(|element| element.text.as_str())
