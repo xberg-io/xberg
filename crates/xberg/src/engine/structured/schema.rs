@@ -3,6 +3,7 @@
 //! Validates each batch's vision-LLM JSON response against the schema,
 //! then merges by the configured strategy (object merge, array concat, or
 //! take-first). Produces merged output with per-batch error tracking.
+//! [`MergeMode`] documents what each strategy does with its inputs.
 //!
 //! The merge strategy is the crate's own [`crate::core::config::MergeMode`]; the
 //! caller decides which mode to apply. No preset or policy type crosses this
@@ -172,6 +173,9 @@ fn response_validation_errors(validator: &jsonschema::Validator, response: &serd
 /// - Missing required fields, wrong non-null values and other schema violations
 ///   still reject the batch
 /// - Per-batch validation failures collected in `per_batch_errors` (one entry per error)
+/// - A batch of the wrong JSON type for the merge mode (not an object under
+///   `ObjectMerge`, not an array under `ArrayConcat`) is left out of the merge and
+///   reported in `per_batch_errors`; when no batch is left the outcome is `SchemaInvalid`
 /// - Outcome determined by validation/merge success rate
 pub fn validate_and_merge(
     raw_responses: Vec<serde_json::Value>,
@@ -179,45 +183,45 @@ pub fn validate_and_merge(
     merge_mode: MergeMode,
 ) -> MergedOutput {
     if raw_responses.is_empty() {
-        return MergedOutput {
-            merged: serde_json::Value::Null,
-            outcome: Outcome::Error,
-            error_message: Some("no batches returned".to_string()),
-            per_batch_errors: vec![],
-            confidence: None,
-        };
+        return unmerged(Outcome::Error, "no batches returned".to_string(), vec![]);
     }
 
     let validator = match jsonschema::options().offline().build(schema) {
         Ok(v) => v,
         Err(e) => {
-            return MergedOutput {
-                merged: serde_json::Value::Null,
-                outcome: Outcome::Error,
-                error_message: Some(format!("schema is invalid: {}", e)),
-                per_batch_errors: vec![],
-                confidence: None,
-            };
+            return unmerged(Outcome::Error, format!("schema is invalid: {}", e), vec![]);
         }
     };
 
-    let (strictly_valid_batches, blank_only_batches, per_batch_errors) = validate_responses(raw_responses, &validator);
+    let (strictly_valid_batches, blank_only_batches, mut per_batch_errors) =
+        validate_responses(raw_responses, &validator);
 
     let validated_batches = if !strictly_valid_batches.is_empty() {
         strictly_valid_batches
     } else if !blank_only_batches.is_empty() {
         blank_only_batches
     } else {
-        return MergedOutput {
-            merged: serde_json::Value::Null,
-            outcome: Outcome::SchemaInvalid,
-            error_message: Some("all batches failed schema validation".to_string()),
+        return unmerged(
+            Outcome::SchemaInvalid,
+            "all batches failed schema validation".to_string(),
             per_batch_errors,
-            confidence: None,
-        };
+        );
     };
 
-    let merged = merge_validated(validated_batches, merge_mode);
+    let (merged, mismatches) = merge_validated(validated_batches, merge_mode);
+    per_batch_errors.extend(
+        mismatches
+            .into_iter()
+            .map(|(idx, message)| format!("batch {}: {}", idx, message)),
+    );
+
+    let Some(merged) = merged else {
+        return unmerged(
+            Outcome::SchemaInvalid,
+            "no batch matches the merge mode".to_string(),
+            per_batch_errors,
+        );
+    };
 
     let outcome = if per_batch_errors.is_empty() {
         Outcome::Success
@@ -234,10 +238,24 @@ pub fn validate_and_merge(
     }
 }
 
+/// A result that carries no merged value.
+fn unmerged(outcome: Outcome, message: String, per_batch_errors: Vec<String>) -> MergedOutput {
+    MergedOutput {
+        merged: serde_json::Value::Null,
+        outcome,
+        error_message: Some(message),
+        per_batch_errors,
+        confidence: None,
+    }
+}
+
+/// Batch values paired with their position in the original response list.
+type IndexedBatches = Vec<(usize, serde_json::Value)>;
+
 fn validate_responses(
     raw_responses: Vec<serde_json::Value>,
     validator: &jsonschema::Validator,
-) -> (Vec<serde_json::Value>, Vec<serde_json::Value>, Vec<String>) {
+) -> (IndexedBatches, IndexedBatches, Vec<String>) {
     let mut strictly_valid_batches = Vec::new();
     let mut blank_only_batches = Vec::new();
     let mut per_batch_errors = Vec::new();
@@ -253,7 +271,7 @@ fn validate_responses(
 
         let errors: Vec<_> = validator.iter_errors(&value).collect();
         if errors.is_empty() {
-            strictly_valid_batches.push(value);
+            strictly_valid_batches.push((idx, value));
             continue;
         }
         let blank_only = errors.iter().all(|error| is_blank_object_member(&value, error));
@@ -261,7 +279,7 @@ fn validate_responses(
             per_batch_errors.push(format_batch_validation_error(idx, error));
         }
         if blank_only {
-            blank_only_batches.push(value);
+            blank_only_batches.push((idx, value));
         }
     }
 
@@ -313,9 +331,9 @@ pub(super) fn merge_unvalidated_batches(
     merge_mode: MergeMode,
 ) -> Option<serde_json::Value> {
     let mut candidates = Vec::new();
-    for batch in batches {
+    for (position, batch) in batches.iter_mut().enumerate() {
         match normalize_response(batch.unvalidated_response.clone()) {
-            Ok(candidate) => candidates.push(candidate),
+            Ok(candidate) => candidates.push((position, candidate)),
             Err(message) => {
                 if !batch.errors.iter().any(|error| error.message == message) {
                     batch.errors.push(ValidationError::without_location(message));
@@ -323,39 +341,109 @@ pub(super) fn merge_unvalidated_batches(
             }
         }
     }
-    if candidates.is_empty() {
-        None
-    } else {
-        Some(merge_validated(candidates, merge_mode))
+    let (merged, mismatches) = merge_validated(candidates, merge_mode);
+    for (position, message) in mismatches {
+        batches[position]
+            .errors
+            .push(ValidationError::without_location(message));
     }
+    merged
 }
 
-/// Merge validated batches by merge mode.
-fn merge_validated(batches: Vec<serde_json::Value>, merge_mode: MergeMode) -> serde_json::Value {
+/// Merge batches by merge mode.
+///
+/// Returns the merged value, `None` when no batch could be merged, and one
+/// message for each batch whose JSON type the mode cannot merge.
+fn merge_validated(
+    batches: IndexedBatches,
+    merge_mode: MergeMode,
+) -> (Option<serde_json::Value>, Vec<(usize, String)>) {
     use crate::core::config::MergeMode::*;
 
-    match merge_mode {
-        ObjectMerge => {
-            let mut result = serde_json::Map::new();
-            for batch in batches {
-                if let serde_json::Value::Object(obj) = batch {
-                    for (k, v) in obj {
-                        result.insert(k, v);
+    let (mode_name, expected, accepts): (_, _, fn(&serde_json::Value) -> bool) = match merge_mode {
+        ObjectMerge => ("object_merge", "object", serde_json::Value::is_object),
+        ArrayConcat => ("array_concat", "array", serde_json::Value::is_array),
+        ObjectFirst => return (first_non_empty(batches), Vec::new()),
+    };
+
+    let mut merged: Option<serde_json::Value> = None;
+    let mut mismatches = Vec::new();
+    for (idx, batch) in batches {
+        if !accepts(&batch) {
+            mismatches.push((
+                idx,
+                format!(
+                    "merge mode {mode_name} needs a JSON {expected}, got {}",
+                    json_type_name(&batch)
+                ),
+            ));
+            continue;
+        }
+        match merged.as_mut() {
+            Some(result) => deep_merge(result, batch),
+            None => merged = Some(batch),
+        }
+    }
+    (merged, mismatches)
+}
+
+/// Fill the gaps of `into` from `from`: a `null` takes the later value, objects
+/// merge member by member, arrays concatenate and any other earlier value stays.
+fn deep_merge(into: &mut serde_json::Value, from: serde_json::Value) {
+    use serde_json::Value;
+
+    match (into, from) {
+        (slot, value) if slot.is_null() => *slot = value,
+        (Value::Object(into), Value::Object(from)) => {
+            for (key, value) in from {
+                match into.get_mut(&key) {
+                    Some(slot) => deep_merge(slot, value),
+                    None => {
+                        into.insert(key, value);
                     }
                 }
             }
-            serde_json::Value::Object(result)
         }
-        ArrayConcat => {
-            let mut result = Vec::new();
-            for batch in batches {
-                if let serde_json::Value::Array(arr) = batch {
-                    result.extend(arr);
-                }
-            }
-            serde_json::Value::Array(result)
-        }
-        ObjectFirst => batches.into_iter().next().unwrap_or(serde_json::Value::Null),
+        (Value::Array(into), Value::Array(from)) => into.extend(from),
+        _ => {}
+    }
+}
+
+/// The first batch that holds a value, or the first batch when none does.
+fn first_non_empty(mut batches: IndexedBatches) -> Option<serde_json::Value> {
+    if batches.is_empty() {
+        return None;
+    }
+    let position = batches
+        .iter()
+        .position(|(_, value)| !is_empty_value(value))
+        .unwrap_or(0);
+    Some(batches.swap_remove(position).1)
+}
+
+/// `null`, a blank string, or a container whose members are all empty.
+fn is_empty_value(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+
+    match value {
+        Value::Null => true,
+        Value::String(text) => text.trim().is_empty(),
+        Value::Array(items) => items.iter().all(is_empty_value),
+        Value::Object(members) => members.values().all(is_empty_value),
+        Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
+fn json_type_name(value: &serde_json::Value) -> &'static str {
+    use serde_json::Value;
+
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
     }
 }
 
@@ -772,5 +860,118 @@ mod tests {
 
         let invalid_result = validate_and_merge(vec![serde_json::json!({"id": 42})], &schema, MergeMode::ObjectMerge);
         assert_eq!(invalid_result.outcome, Outcome::SchemaInvalid);
+    }
+
+    #[test]
+    fn object_merge_is_deep_and_keeps_the_earlier_value() {
+        let schema = serde_json::json!({"type": "object"});
+        let batches = vec![
+            serde_json::json!({"a": {"x": 1}, "n": "first", "r": [1]}),
+            serde_json::json!({"a": {"y": 2, "x": 9}, "b": 3, "n": "second", "r": [2]}),
+        ];
+
+        let result = validate_and_merge(batches, &schema, MergeMode::ObjectMerge);
+
+        assert_eq!(result.outcome, Outcome::Success);
+        assert_eq!(
+            result.merged,
+            serde_json::json!({"a": {"x": 1, "y": 2}, "b": 3, "n": "first", "r": [1, 2]})
+        );
+    }
+
+    #[test]
+    fn object_merge_fills_a_null_from_a_later_batch() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {"n": {"type": ["string", "null"]}, "e": {"type": "string"}}
+        });
+        let batches = vec![
+            serde_json::json!({"n": null, "e": ""}),
+            serde_json::json!({"n": "x", "e": "later"}),
+        ];
+
+        let result = validate_and_merge(batches, &schema, MergeMode::ObjectMerge);
+
+        assert_eq!(result.outcome, Outcome::Success);
+        assert_eq!(result.merged, serde_json::json!({"n": "x", "e": ""}));
+    }
+
+    #[test]
+    fn object_first_skips_empty_batches() {
+        let batches = vec![
+            serde_json::json!({}),
+            serde_json::json!({"v": null, "l": ["  "]}),
+            serde_json::json!({"v": "a"}),
+            serde_json::json!({"v": "b"}),
+        ];
+
+        let result = validate_and_merge(batches, &serde_json::json!({}), MergeMode::ObjectFirst);
+
+        assert_eq!(result.outcome, Outcome::Success);
+        assert_eq!(result.merged, serde_json::json!({"v": "a"}));
+    }
+
+    #[test]
+    fn object_first_keeps_the_first_batch_when_all_are_empty() {
+        let batches = vec![serde_json::json!({"v": null}), serde_json::json!({})];
+
+        let result = validate_and_merge(batches, &serde_json::json!({}), MergeMode::ObjectFirst);
+
+        assert_eq!(result.merged, serde_json::json!({"v": null}));
+    }
+
+    #[test]
+    fn a_batch_of_the_wrong_type_for_the_merge_mode_is_reported() {
+        let batches = vec![serde_json::json!({"a": 1}), serde_json::json!([1])];
+
+        let result = validate_and_merge(batches, &serde_json::json!({}), MergeMode::ObjectMerge);
+
+        assert_eq!(result.outcome, Outcome::PartialSuccess);
+        assert_eq!(result.merged, serde_json::json!({"a": 1}));
+        assert_eq!(
+            result.per_batch_errors,
+            vec!["batch 1: merge mode object_merge needs a JSON object, got array".to_string()]
+        );
+    }
+
+    #[test]
+    fn no_batch_of_the_right_type_is_schema_invalid() {
+        let result = validate_and_merge(
+            vec![serde_json::json!({"a": 1})],
+            &serde_json::json!({}),
+            MergeMode::ArrayConcat,
+        );
+
+        assert_eq!(result.outcome, Outcome::SchemaInvalid);
+        assert_eq!(result.merged, serde_json::Value::Null);
+        assert_eq!(
+            result.error_message,
+            Some("no batch matches the merge mode".to_string())
+        );
+        assert_eq!(
+            result.per_batch_errors,
+            vec!["batch 0: merge mode array_concat needs a JSON array, got object".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_wrong_typed_candidate_is_reported_on_its_own_batch() {
+        let report = validate_and_report(
+            vec![serde_json::json!({"a": 1}), serde_json::json!(7)],
+            &serde_json::json!({}),
+            MergeMode::ObjectMerge,
+        );
+        let mut batches = report.batches;
+
+        let candidate = merge_unvalidated_batches(&mut batches, MergeMode::ObjectMerge);
+
+        assert_eq!(candidate, Some(serde_json::json!({"a": 1})));
+        assert!(batches[0].errors.is_empty());
+        assert_eq!(
+            batches[1].errors,
+            vec![ValidationError::without_location(
+                "merge mode object_merge needs a JSON object, got number".to_string()
+            )]
+        );
     }
 }

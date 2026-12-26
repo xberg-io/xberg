@@ -15,12 +15,11 @@ type DataStream<'a> = cfb::Stream<Cursor<&'a [u8]>>;
 const MAX_GROUP_BYTES: i16 = 0x3fa2;
 
 mod chpx;
-mod cp1252;
 mod images;
 mod list_numbers;
 mod papx;
 
-use cp1252::cp1252_to_char;
+use crate::extraction::ole::{cp1252_to_char, read_office_stream as read_stream};
 
 pub(crate) use images::{DocPicture, DocWithImages};
 pub(crate) use papx::MAX_TABLE_DEPTH;
@@ -182,7 +181,8 @@ pub(crate) fn extract_doc_with_images(
     content: &[u8],
     image_limits: Option<&crate::extractors::security::SecurityLimits>,
 ) -> Result<images::DocWithImages> {
-    extract_doc_with_limits(content, image_limits, image_limits.unwrap_or(&Default::default()), true)
+    let defaults = Default::default();
+    extract_doc_with_limits(content, image_limits, image_limits.unwrap_or(&defaults), true, None)
 }
 
 pub(crate) fn extract_doc_with_limits(
@@ -190,8 +190,9 @@ pub(crate) fn extract_doc_with_limits(
     image_limits: Option<&crate::extractors::security::SecurityLimits>,
     limits: &crate::extractors::security::SecurityLimits,
     include_hidden_text: bool,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<images::DocWithImages> {
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits);
+    let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits).with_cancel(cancel);
     let cursor = Cursor::new(content);
     let mut comp = cfb::CompoundFile::open(cursor)
         .map_err(|e| XbergError::parsing(format!("Failed to open DOC as OLE container: {e}")))?;
@@ -225,6 +226,7 @@ pub(crate) fn extract_doc_with_limits(
         &main,
         image_limits,
         &mut processing_warnings,
+        cancel,
     )?;
     Ok(images::DocWithImages {
         text: DocExtractionResult {
@@ -262,6 +264,7 @@ fn extract_main_pictures(
     main: &MainText,
     image_limits: Option<&crate::extractors::security::SecurityLimits>,
     processing_warnings: &mut Vec<ProcessingWarning>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<Vec<DocPicture>> {
     let pictures = if let Some(limits) = image_limits {
         if main.unsupported_pictures {
@@ -277,6 +280,7 @@ fn extract_main_pictures(
             &main.picture_positions,
             limits,
             processing_warnings,
+            cancel,
         )?
     } else {
         Vec::new()
@@ -988,19 +992,6 @@ fn collapse_excess_newlines(text: &str) -> String {
     }
 
     cleaned
-}
-
-/// Read a named stream from the CFB compound file.
-fn read_stream(comp: &mut cfb::CompoundFile<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>> {
-    use std::io::Read;
-    let mut stream = comp
-        .open_stream(name)
-        .map_err(|e| XbergError::parsing(format!("Failed to open stream '{name}': {e}")))?;
-    let mut data = Vec::new();
-    stream
-        .read_to_end(&mut data)
-        .map_err(|e| XbergError::parsing(format!("Failed to read stream '{name}': {e}")))?;
-    Ok(data)
 }
 
 mod metadata;

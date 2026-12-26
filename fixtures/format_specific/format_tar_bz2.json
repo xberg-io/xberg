@@ -1,0 +1,39 @@
+{
+  "id": "format_tar_bz2",
+  "category": "format_specific",
+  "description": "bzip2-compressed TAR extraction from bytes",
+  "docs": {
+    "topic": "format_specific",
+    "title": "bzip2-compressed TAR extraction from bytes",
+    "description": "bzip2-compressed TAR extraction from bytes",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "format_specific",
+    "tar_bz2",
+    "text_extraction"
+  ],
+  "call": "extract",
+  "input": {
+    "kind": "bytes",
+    "bytes": [
+      66, 90, 104, 57, 49, 65, 89, 38, 83, 89, 6, 49, 168, 194, 0, 0, 119, 95, 128, 203, 144, 64, 1, 79,
+      128, 8, 0, 0, 64, 118, 3, 222, 64, 8, 8, 32, 0, 116, 26, 77, 35, 65, 181, 12, 128, 99, 73, 160,
+      197, 38, 143, 81, 234, 52, 0, 0, 62, 237, 196, 8, 32, 83, 18, 8, 34, 110, 164, 193, 60, 103, 32, 16,
+      138, 86, 66, 141, 83, 237, 107, 94, 136, 102, 2, 28, 153, 3, 217, 35, 191, 13, 115, 172, 97, 4, 180, 58,
+      182, 112, 186, 248, 47, 178, 92, 148, 97, 84, 63, 172, 26, 247, 178, 118, 215, 24, 145, 16, 31, 139, 185, 34,
+      156, 40, 72, 3, 24, 212, 97, 0
+    ],
+    "mime_type": "application/x-bzip-compressed-tar"
+  },
+  "assertions": [
+    {
+      "type": "not_error"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "Compressed tar member text."
+    }
+  ]
+}

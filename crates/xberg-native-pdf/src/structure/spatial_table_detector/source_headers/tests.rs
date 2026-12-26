@@ -667,7 +667,7 @@ fn a_numbering_row_above_the_header_bands_does_not_hide_them() {
         ));
     }
     let tables = detected(&lines, &spans);
-    assert_eq!(header_flags(&tables), [true, true, false, false]);
+    assert_eq!(header_flags(&tables), [false, true, true, false, false]);
 }
 
 #[test]

@@ -83,25 +83,10 @@ const MAX_DENSE_POSITIONS_PER_VISIBLE_CELL: u64 = 64;
 /// user-configurable limit.
 const MAX_METADATA_ENTRIES_PER_SHEET: usize = 200;
 
-/// Maximum bytes read from a single auxiliary ZIP member inside an XLSX/XLSM/XLTM
-/// archive (`xl/revisions/revisionHeaders.xml`, `xl/comments*.xml`).
-///
-/// The pinned `zip` crate (`zip-2.4.2/src/read.rs:444`) wraps a decompressed entry as
-/// `Crc32Reader::new(Decompressor::new(..), crc32, ..)` with no `Take` on the
-/// decompressed side -- only the *compressed* stream is bounded, and the CRC is
-/// verified at EOF, i.e. after the whole entry is already in memory. `validate_zip_container`
-/// (above) only inspects the central directory's *declared* entry count, aggregate size, and
-/// compression ratio, so nothing there bounds what a single crafted member actually expands to
-/// when read.
-/// Bounding every `read_to_end` call with `Read::take` (the same pattern as
-/// `docx::MAX_UNCOMPRESSED_FILE_SIZE` and `hwpx::MAX_HWPX_MEMBER_SIZE`) is what actually
-/// caps memory here.
-const MAX_EXCEL_ZIP_MEMBER_SIZE: u64 = 100 * 1024 * 1024;
-
 #[cfg(feature = "office")]
 use crate::extraction::office_metadata::{
     app_properties::{DOC_SECURITY_KEY, decode_doc_security_flags},
-    extract_core_properties, extract_custom_properties, extract_xlsx_app_properties,
+    parse_core_properties, parse_custom_properties, parse_xlsx_app_properties, read_properties,
 };
 #[cfg(feature = "office")]
 use serde_json::Value;
@@ -110,14 +95,16 @@ use serde_json::Value;
 /// under the line-count limit.
 mod package_metadata;
 #[cfg(test)]
+use package_metadata::extract_xlsx_revisions_from_bytes;
+#[cfg(feature = "office")]
+pub(crate) use package_metadata::hidden_sheet_embedding_parts;
+#[cfg(test)]
 use package_metadata::parse_comments_xml;
 #[cfg(feature = "office")]
 use package_metadata::{
     extract_ods_office_metadata_from_bytes, extract_ods_office_metadata_from_file,
     extract_xlsx_office_metadata_from_bytes, extract_xlsx_office_metadata_from_file,
 };
-#[cfg(test)]
-use package_metadata::{extract_xlsx_comments_from_bytes, extract_xlsx_revisions_from_bytes};
 
 mod datetime;
 mod display;
@@ -157,6 +144,11 @@ pub(crate) fn scope_sheet_cancel(token: Option<&crate::cancellation::Cancellatio
     SheetCancelScope(SHEET_CANCEL.with(|slot| slot.replace(token.cloned())))
 }
 
+/// The token [`scope_sheet_cancel`] installed on this thread, for the preflight budgets.
+fn sheet_cancel_token() -> Option<crate::cancellation::CancellationToken> {
+    SHEET_CANCEL.with(|slot| slot.borrow().clone())
+}
+
 fn check_sheet_cancelled() -> Result<()> {
     SHEET_CANCEL.with(|slot| crate::cancellation::check_cancelled(slot.borrow().as_ref()))
 }
@@ -167,6 +159,11 @@ pub(crate) struct SpreadsheetOptions {
     /// Render only what the saved workbook shows: visible sheets, rows and
     /// columns, merged ranges, and saved number formats.
     pub final_view: bool,
+    /// Leave hidden and very-hidden sheets out, with their formulas, hyperlinks and
+    /// comments. Unlike `final_view`, nothing about the visible sheets changes.
+    pub skip_hidden_sheets: bool,
+    /// Leave cell comments out.
+    pub skip_comments: bool,
 }
 use unavailable_formulas::{
     SheetFormulas, format_sheet_formulas, read_sheet_formulas, show_unavailable_formulas, unavailable_formula_value,
@@ -224,7 +221,7 @@ fn process_xlsx_workbook<RS: Read + Seek>(
 
     for (index, name) in sheet_names.iter().enumerate() {
         check_sheet_cancelled()?;
-        let hidden = options.final_view && hidden_sheets.contains(name);
+        let hidden = (options.final_view || options.skip_hidden_sheets) && hidden_sheets.contains(name);
         if let Some(sheet) = skipped.placeholder(index, name, warnings) {
             if !hidden {
                 sheets.push(sheet);
@@ -244,6 +241,9 @@ fn process_xlsx_workbook<RS: Read + Seek>(
         }
         if !hidden && let Some(sheet) = sheet {
             sheets.push(sheet);
+        }
+        if hidden && options.skip_hidden_sheets {
+            continue;
         }
         if let Some(formulas) = formulas {
             extra_metadata.insert(format!("formulas_{name}"), formulas);
@@ -356,7 +356,14 @@ fn classify_xlsx_sheet_shape<RS: Read + Seek>(
     let mut bounds: Option<(u32, u32, u32, u32)> = None;
     let mut cell_count = 0usize;
 
-    while let Ok(Some(cell)) = cell_reader.next_cell_with_formula() {
+    loop {
+        let cell = match cell_reader.next_cell_with_formula() {
+            Ok(Some(cell)) => cell,
+            Ok(None) => break,
+            // The cells not seen may hold content, so the sheet is left to `worksheet_range`, which
+            // reads values without formula metadata and reports a sheet it cannot read. ~keep
+            Err(_) => return Ok(XlsxSheetShape::Dense),
+        };
         if !xlsx_cell_has_content(&cell.value, cell.formula.as_deref(), show_formulas) {
             continue;
         }
@@ -412,7 +419,23 @@ fn collect_xlsx_sheet_cells<RS: Read + Seek>(
     let mut col_max = 0;
     let mut unavailable = 0usize;
 
-    while let Ok(Some(cell)) = cell_reader.next_cell_with_formula() {
+    loop {
+        let cell = match cell_reader.next_cell_with_formula() {
+            Ok(Some(cell)) => cell,
+            Ok(None) => break,
+            Err(error) => {
+                push_warning(
+                    warnings,
+                    "excel",
+                    format!(
+                        "Sheet '{sheet_name}' could not be read past its first {} cells ({error}); the remaining \
+                         cells are missing",
+                        cells.len()
+                    ),
+                );
+                break;
+            }
+        };
         let (row, col) = cell.pos;
         let value = match (&cell.value, cell.formula.as_deref()) {
             (DataRef::Empty, Some(formula)) if show_formulas && !formula.is_empty() => {
@@ -771,7 +794,7 @@ where
 
     for (index, name) in sheet_names.iter().enumerate() {
         check_sheet_cancelled()?;
-        let hidden = options.final_view && hidden_sheets.contains(name);
+        let hidden = (options.final_view || options.skip_hidden_sheets) && hidden_sheets.contains(name);
         if let Some(sheet) = skipped.placeholder(index, name, warnings) {
             if !hidden {
                 sheets.push(sheet);
@@ -812,7 +835,9 @@ where
             }
         }
 
-        if let Some(formulas) = formulas.as_ref().ok().and_then(format_sheet_formulas) {
+        if !(hidden && options.skip_hidden_sheets)
+            && let Some(formulas) = formulas.as_ref().ok().and_then(format_sheet_formulas)
+        {
             extra_metadata.insert(format!("formulas_{name}"), formulas);
         }
     }

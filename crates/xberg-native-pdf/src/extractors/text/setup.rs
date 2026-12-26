@@ -62,7 +62,8 @@ impl<'doc> TextExtractor<'doc> {
             cached_xobject_refs: HashMap::new(),
             xobject_depth: 0,
             xobject_subtree_depth: Some(0),
-            xobject_decode_count: 0,
+            form_content_bytes: 0,
+            form_content_spent: false,
             config,
             merging_config: SpanMergingConfig::default(),
             current_mcid: None,
@@ -71,10 +72,12 @@ impl<'doc> TextExtractor<'doc> {
             tj_span_buffer: None,
             span_sequence_counter: 0,
             word_spaced_spans: Default::default(),
+            stretched_spans: Default::default(),
             pen_seam: None,
             pen_continuations: AHashSet::new(),
             ocr_layer_spans: AHashSet::new(),
             marked_content_stack: Vec::new(),
+            marked_content_floor: 0,
             saw_reversed_chars: false,
             inside_artifact: false,
             excluded_layers: crate::optional_content::ExcludedLayers::new(),
@@ -291,6 +294,7 @@ impl<'doc> TextExtractor<'doc> {
         self.spans.clear();
         self.span_sequence_counter = 0;
         self.word_spaced_spans.clear();
+        self.stretched_spans.clear();
         self.pen_seam = None;
         self.forget_drawn_end();
         self.pen_continuations.clear();

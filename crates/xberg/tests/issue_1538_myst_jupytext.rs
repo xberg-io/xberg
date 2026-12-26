@@ -223,7 +223,7 @@ See {ref}`fig-system`, {ref}`Architecture <fig-system>`, and {cite}`einstein1905
         ["E = mc^2"],
         "math directives must populate the public formula projection"
     );
-    let uris = document.uris.as_ref().expect("semantic URIs");
+    let uris = document.uris.as_slice();
     assert!(
         uris.iter()
             .any(|uri| uri.kind == UriKind::Image && uri.url == "diagram.svg")

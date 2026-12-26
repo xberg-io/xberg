@@ -25,7 +25,11 @@ impl WordFilter {
 
     /// Removes additional common words based on frequency and characteristics.
     pub(crate) fn remove_additional_common_words(&self, text: &str) -> String {
-        let words = self.universal_tokenize(text);
+        let source_words: Vec<Vec<String>> = text
+            .split_whitespace()
+            .map(|word| self.universal_tokenize(word))
+            .collect();
+        let words = source_words.concat();
 
         if words.len() < 4 {
             return text.to_string();
@@ -35,7 +39,8 @@ impl WordFilter {
         let original_count = words.len();
         let has_cjk_content = text.chars().any(|c| c as u32 >= 0x4E00 && (c as u32) <= 0x9FFF);
 
-        let filtered_words = self.filter_words_by_frequency(&words, &word_freq, avg_length);
+        let keeps_by_frequency = |word: &String| self.keeps_by_frequency(word, &word_freq, avg_length);
+        let kept_count = words.iter().filter(|word| keeps_by_frequency(word)).count();
 
         let fallback_threshold = if has_cjk_content {
             original_count / 5
@@ -43,11 +48,10 @@ impl WordFilter {
             original_count / 3
         };
 
-        if filtered_words.len() < fallback_threshold {
-            let fallback_words = self.fallback_filter_words(&words);
-            self.smart_join(&fallback_words, has_cjk_content)
+        if kept_count < fallback_threshold {
+            Self::rejoin(&source_words, |word| self.keeps_by_fallback(word))
         } else {
-            self.smart_join(&filtered_words, has_cjk_content)
+            Self::rejoin(&source_words, keeps_by_frequency)
         }
     }
 
@@ -85,69 +89,58 @@ impl WordFilter {
 
     /// Keeps a word when it is important (and preservation is enabled), infrequent and at
     /// least 80% of the average length, or at least 150% of the average length.
-    fn filter_words_by_frequency(
-        &self,
-        words: &[String],
-        word_freq: &AHashMap<String, i32>,
-        avg_length: f32,
-    ) -> Vec<String> {
-        let mut filtered_words = Vec::with_capacity(words.len());
-        for word in words {
-            let clean_word = if word.chars().all(|c| c.is_alphabetic()) {
-                word.to_lowercase()
-            } else {
-                word.chars()
-                    .filter(|c| c.is_alphabetic())
-                    .collect::<String>()
-                    .to_lowercase()
-            };
+    fn keeps_by_frequency(&self, word: &str, word_freq: &AHashMap<String, i32>, avg_length: f32) -> bool {
+        let clean_word = if word.chars().all(|c| c.is_alphabetic()) {
+            word.to_lowercase()
+        } else {
+            word.chars()
+                .filter(|c| c.is_alphabetic())
+                .collect::<String>()
+                .to_lowercase()
+        };
 
-            if clean_word.is_empty() {
-                filtered_words.push(word.clone());
-            } else {
-                let freq = word_freq.get(&clean_word).unwrap_or(&0);
-                let word_len = clean_word.chars().count() as f32;
-
-                if (self.preserve_important_words && TextAnalyzer::has_important_characteristics(word))
-                    || (*freq <= 2 && word_len >= avg_length * 0.8)
-                    || (word_len >= avg_length * 1.5)
-                {
-                    filtered_words.push(word.clone());
-                }
-            }
+        if clean_word.is_empty() {
+            return true;
         }
-        filtered_words
+
+        let freq = word_freq.get(&clean_word).unwrap_or(&0);
+        let word_len = clean_word.chars().count() as f32;
+
+        (self.preserve_important_words && TextAnalyzer::has_important_characteristics(word))
+            || (*freq <= 2 && word_len >= avg_length * 0.8)
+            || (word_len >= avg_length * 1.5)
     }
 
-    /// Looser fallback filter used when [`Self::filter_words_by_frequency`] drops too much
+    /// Looser fallback filter used when [`Self::keeps_by_frequency`] drops too much
     /// of the text: keeps any word at least 3 characters long, plus important words when
     /// preservation is enabled.
-    fn fallback_filter_words(&self, words: &[String]) -> Vec<String> {
-        let mut fallback_words = Vec::with_capacity(words.len());
-        for word in words {
-            let clean_word = if word.chars().all(|c| c.is_alphabetic()) {
-                word.to_lowercase()
-            } else {
-                word.chars().filter(|c| c.is_alphabetic()).collect::<String>()
-            };
+    fn keeps_by_fallback(&self, word: &str) -> bool {
+        let clean_word = if word.chars().all(|c| c.is_alphabetic()) {
+            word.to_lowercase()
+        } else {
+            word.chars().filter(|c| c.is_alphabetic()).collect::<String>()
+        };
 
-            if clean_word.is_empty()
-                || clean_word.chars().count() >= 3
-                || (self.preserve_important_words && TextAnalyzer::has_important_characteristics(word))
-            {
-                fallback_words.push(word.clone());
-            }
-        }
-        fallback_words
+        clean_word.is_empty()
+            || clean_word.chars().count() >= 3
+            || (self.preserve_important_words && TextAnalyzer::has_important_characteristics(word))
     }
 
-    /// Smart joins tokens based on language type (CJK vs. other).
-    pub(crate) fn smart_join(&self, tokens: &[String], has_cjk_content: bool) -> String {
-        if has_cjk_content {
-            tokens.join("")
-        } else {
-            tokens.join(" ")
-        }
+    /// Puts the kept tokens back together: the tokens of one source word without a space,
+    /// the source words with one.
+    fn rejoin(source_words: &[Vec<String>], keep: impl Fn(&String) -> bool) -> String {
+        source_words
+            .iter()
+            .map(|tokens| {
+                tokens
+                    .iter()
+                    .filter(|token| keep(token))
+                    .map(String::as_str)
+                    .collect::<String>()
+            })
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// Universal tokenizer that handles both CJK and non-CJK text.
@@ -178,6 +171,15 @@ mod tests {
         let filter = WordFilter::new(true);
         let tokens = filter.universal_tokenize("中文");
         assert!(!tokens.is_empty());
+    }
+
+    #[test]
+    fn should_keep_the_spaces_of_the_source_around_cjk_words() {
+        let filter = WordFilter::new(true);
+
+        let result = filter.remove_additional_common_words("documentation 北京大学 implementation specification");
+
+        assert_eq!(result, "documentation 北京大学 implementation specification");
     }
 
     #[test]

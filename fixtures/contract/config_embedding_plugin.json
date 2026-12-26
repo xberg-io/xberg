@@ -59,7 +59,7 @@
 					"name": "test-plugin-backend"
 				},
 				"normalize": true,
-				"max_embed_duration_secs": 30
+				"embed_timeout_secs": 30
 			}
 		}
 	}

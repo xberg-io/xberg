@@ -23,7 +23,7 @@ from xberg import ExtractInput, ExtractionConfig, HtmlOutputConfig, HtmlTheme, e
 
 config = ExtractionConfig(
     output_format="html",
-    html_output=HtmlOutputConfig(theme=HtmlTheme.GitHub),
+    html_output=HtmlOutputConfig(theme=HtmlTheme.GIT_HUB),
 )
 output = await extract(ExtractInput(kind="uri", uri="doc.pdf"), config=config)
 result = output.results[0]
@@ -92,7 +92,7 @@ from xberg import ExtractionConfig, HtmlOutputConfig, HtmlTheme
 config = ExtractionConfig(
     output_format="html",
     html_output=HtmlOutputConfig(
-        theme=HtmlTheme.Dark,
+        theme=HtmlTheme.DARK,
         css="body { padding: 2rem; }",
         class_prefix="kb-",
         embed_css=True,
@@ -185,7 +185,7 @@ from xberg import ExtractionConfig, HtmlOutputConfig, HtmlTheme
 config = ExtractionConfig(
     output_format="html",
     html_output=HtmlOutputConfig(
-        theme=HtmlTheme.GitHub,
+        theme=HtmlTheme.GIT_HUB,
         css_file="custom.css",
     ),
 )
@@ -218,7 +218,7 @@ To use your own style sheet, set the theme to `unstyled` and disable the embedde
 config = ExtractionConfig(
     output_format="html",
     html_output=HtmlOutputConfig(
-        theme=HtmlTheme.Unstyled,
+        theme=HtmlTheme.UNSTYLED,
         embed_css=False,
     ),
 )
@@ -228,34 +228,36 @@ config = ExtractionConfig(
 
 All generated HTML elements include semantic `kb-*` classes for targeted styling.
 
-| Class                       | Element                | Description                   |
-| --------------------------- | ---------------------- | ----------------------------- |
-| `kb-doc`                    | `<div>`                | Root wrapper                  |
-| `kb-content`                | `<main>`               | Content area                  |
-| `kb-doc-title`              | `<h1>`                 | Document title                |
-| `kb-h`, `kb-h1`..`kb-h6`    | `<h1>`..`<h6>`         | Headings                      |
-| `kb-p`                      | `<p>`                  | Paragraphs                    |
-| `kb-list`, `kb-ul`, `kb-ol` | `<ul>`, `<ol>`         | Lists                         |
-| `kb-li`                     | `<li>`                 | List items                    |
-| `kb-blockquote`             | `<blockquote>`         | Block quotes                  |
-| `kb-pre`                    | `<pre>`                | Code blocks                   |
-| `kb-code`                   | `<code>`               | Inline/block code             |
-| `kb-table`                  | `<table>`              | Tables                        |
-| `kb-thead`, `kb-tbody`      | `<thead>`, `<tbody>`   | Table sections                |
-| `kb-th`, `kb-td`, `kb-tr`   | `<th>`, `<td>`, `<tr>` | Table cells/rows              |
-| `kb-figure`                 | `<figure>`             | Image wrapper                 |
-| `kb-img`                    | `<img>`                | Images                        |
-| `kb-page-break`             | `<hr>`                 | Page breaks                   |
-| `kb-footnote`               | `<aside>`              | Footnote definitions          |
-| `kb-footnote-ref`           | `<sup>`                | Footnote references           |
-| `kb-citation`               | `<cite>`               | Citations                     |
-| `kb-link`                   | `<a>`                  | Hyperlinks                    |
-| `kb-metadata`               | `<dl>`                 | Metadata blocks               |
-| `kb-formula`                | `<pre>`                | Math formulas                 |
-| `kb-slide`                  | `<section>`            | Slide sections                |
-| `kb-dt`, `kb-dd`            | `<dt>`, `<dd>`         | Definition terms/descriptions |
-| `kb-admonition`             | `<aside>`              | Admonitions                   |
-| `kb-group`                  | `<div>`                | Grouped content               |
+| Class                       | Element                 | Description                       |
+| --------------------------- | ----------------------- | --------------------------------- |
+| `kb-doc`                    | `<div>`                 | Root wrapper                      |
+| `kb-content`                | `<main>`                | Content area                      |
+| `kb-doc-title`              | `<h1>`                  | Document title                    |
+| `kb-h`, `kb-h1`..`kb-h6`    | `<h1>`..`<h6>`          | Headings                          |
+| `kb-p`                      | `<p>`                   | Paragraphs                        |
+| `kb-list`, `kb-ul`, `kb-ol` | `<ul>`, `<ol>`          | Lists                             |
+| `kb-li`                     | `<li>`                  | List items                        |
+| `kb-blockquote`             | `<blockquote>`          | Block quotes                      |
+| `kb-pre`                    | `<pre>`                 | Code blocks                       |
+| `kb-code`, `kb-lang-*`      | `<code>`                | Inline and block code             |
+| `kb-raw`                    | `<pre>`                 | Escaped source markup             |
+| `kb-table`                  | `<table>`               | Tables                            |
+| `kb-thead`, `kb-tbody`      | `<thead>`, `<tbody>`    | Table sections                    |
+| `kb-th`, `kb-td`, `kb-tr`   | `<th>`, `<td>`, `<tr>`  | Table cells and rows              |
+| `kb-img`                    | `<img>`                 | Images                            |
+| `kb-figure`                 | `<p>`                   | Paragraph holding an image        |
+| `kb-figcaption`             | `<p>`                   | OCR text appended to an image     |
+| `kb-ocr-text`               | `<p>`                   | OCR text                          |
+| `kb-slide`                  | `<hr>`                  | Slide breaks                      |
+| `kb-footnote`               | `<li>`                  | Footnote definitions              |
+| `kb-footnote-ref`           | `<sup>`                 | Footnote references               |
+| `kb-comment`                | `<li>`                  | Comments                          |
+| `kb-citation`               | `<li>`                  | Citations                         |
+| `kb-link`                   | `<a>`                   | Hyperlinks                        |
+| `kb-metadata`               | `<p>`                   | Metadata entries                  |
+| `kb-math`, `kb-formula`     | `<span>`                | Math and display formulas         |
+| `kb-dt`, `kb-dd`            | `<p>`                   | Definition terms and descriptions |
+| `kb-admonition`             | `<div>`, `<blockquote>` | Admonitions                       |
 
 :::tip[Custom prefix]
 If you set `class_prefix` to `"my-"`, all classes become `my-doc`, `my-content`, `my-h1`, and so on.

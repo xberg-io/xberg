@@ -649,6 +649,13 @@ fn bottom_pagination_query_requires_explicit_attachment_and_a_filled_rule() {
         (format!("{bottom} 0 g 70 90 144 0.5 re S EMC"), None, 1),
         (format!("{bottom} q 0 0 20 20 re W* n {rect} Q EMC"), None, 0),
         (format!("{bottom} {rect}"), None, 1),
+        (format!("{bottom} {rect} EMC Q"), None, 1),
+        (format!("q {bottom} {rect} EMC"), None, 1),
+        (
+            format!("q {bottom} q Q {rect} EMC Q"),
+            Some(Rect::new(70.0, 90.0, 144.0, 0.5)),
+            1,
+        ),
         (format!("/OC /Unresolved BDC {bottom} {rect} EMC EMC"), None, 1),
         (format!("/OC BMC {bottom} {rect} EMC EMC"), None, 1),
         (
@@ -669,6 +676,20 @@ fn bottom_pagination_query_requires_explicit_attachment_and_a_filled_rule() {
         for path in &normal_paths {
             assert!(path.artifact_type.is_none(), "{stream}");
         }
+    }
+}
+
+#[test]
+fn bottom_pagination_query_stops_at_the_document_operator_limit() {
+    let content = b"/Artifact << /Type /Pagination /Attached [/Bottom] >> BDC 0 g 70 90 144 0.5 re f* EMC";
+    let source = pagination_separator_test_doc("4 0 R", content, "")
+        .source_bytes
+        .to_vec();
+    for (max_operators, expected) in [(5, 1), (4, 0)] {
+        let limits = crate::ResourceLimits::default().with_max_operators(max_operators);
+        let document = PdfDocument::from_bytes_with_limits(source.clone(), limits).unwrap();
+        let bounds = document.bottom_pagination_separator_bounds(0).unwrap();
+        assert_eq!(bounds.len(), expected, "{max_operators}");
     }
 }
 
@@ -1002,7 +1023,10 @@ fn a_followed_read_stops_at_a_form_that_cannot_be_read() {
 #[test]
 fn a_followed_read_follows_forms_to_a_fixed_depth() {
     let chain = |forms: usize| {
-        let names = ["X1", "X2", "X3", "X4", "X5", "X6"];
+        let names = [
+            "X1", "X2", "X3", "X4", "X5", "X6", "X7", "X8", "X9", "X10", "X11", "X12", "X13", "X14", "X15", "X16",
+            "X17",
+        ];
         let objects: Vec<_> = (0..forms)
             .map(|index| {
                 let body = if index + 1 == forms {
@@ -1015,8 +1039,8 @@ fn a_followed_read_follows_forms_to_a_fixed_depth() {
             .collect();
         page_with_forms("/X1 Do", &objects)
     };
-    assert!(followed(&chain(5)));
-    assert!(!followed(&chain(6)));
+    assert!(followed(&chain(16)));
+    assert!(!followed(&chain(17)));
 }
 
 #[test]
@@ -1334,27 +1358,30 @@ fn bounded_read_passes_a_page_with_a_clip_and_no_painting_form() {
 }
 
 #[test]
-fn a_chain_of_six_forms_is_refused_whatever_the_paint_order() {
-    let names = ["X1", "X2", "X3", "X4", "X5"];
-    let mut objects: Vec<(&str, String)> = (0..5)
+fn a_chain_one_form_past_the_depth_limit_is_refused_whatever_the_paint_order() {
+    let limit = crate::ResourceLimits::default().max_form_depth as usize;
+    let names: Vec<String> = (1..=limit).map(|index| format!("X{index}")).collect();
+    let mut objects: Vec<(&str, String)> = (0..limit)
         .map(|index| {
-            let body = if index == 4 {
-                "0 0 1 1 re f".to_string()
-            } else {
-                format!("/{} Do", names[index + 1])
+            let body = match names.get(index + 1) {
+                Some(next) => format!("/{next} Do"),
+                None => "0 0 1 1 re f".to_string(),
             };
-            (names[index], form_with(&body))
+            (names[index].as_str(), form_with(&body))
         })
         .collect();
     objects.push(("G", form_with("/X1 Do")));
-    assert!(followed(&page_with_forms("/X1 Do", &objects)), "a chain of five");
+    assert!(
+        followed(&page_with_forms("/X1 Do", &objects)),
+        "a chain as long as the limit"
+    );
     assert!(
         !followed(&page_with_forms("/G Do /X1 Do", &objects)),
-        "the six-form chain painted first"
+        "the longer chain painted first"
     );
     assert!(
         !followed(&page_with_forms("/X1 Do /G Do", &objects)),
-        "the five-form chain painted first"
+        "the shorter chain painted first"
     );
 }
 

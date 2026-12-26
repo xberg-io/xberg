@@ -233,6 +233,7 @@ fn styled_html_uses_the_same_certified_source_cells() {
     assert_eq!(result.tables[0].cells, expected);
     assert!(result.content.contains("kb-table"));
     assert_eq!(result.content.matches("<tr").count(), 13);
+    let rows_on_one_line = result.content.replace('\n', "");
     for (index, row) in expected.iter().enumerate() {
         let tag = if index == 0 { "th" } else { "td" };
         let cells = row
@@ -240,7 +241,7 @@ fn styled_html_uses_the_same_certified_source_cells() {
             .map(|cell| format!(r#"<{tag} class="kb-{tag}">{cell}</{tag}>"#))
             .collect::<String>();
         let html = format!(r#"<tr class="kb-tr">{cells}</tr>"#);
-        assert_eq!(result.content.matches(&html).count(), 1, "source row {index}");
+        assert_eq!(rows_on_one_line.matches(&html).count(), 1, "source row {index}");
     }
     let [page] = result.pages.as_deref().unwrap() else {
         panic!("one source page")

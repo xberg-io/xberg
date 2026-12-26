@@ -14,9 +14,7 @@ $$
 
 and $\epsilon_{t}$ represents the error tolerance threshold. This threshold remains constant when comparing various compact FD schemes. Tables (5) and (6) present the values of the bandwidth resolving efficiency (e) for various compact finite difference (FD) schemes, with error tolerances set at $\epsilon_{t}$ = 0.001 and $\epsilon_{t}=0.0001,$ respectively. Tables (5) and (6) highlight that TDCCS exhibits the highest resolving efficiency, effectively capturing a broader range of wavenumbers under the same error tolerance. Specifically, for $\epsilon_{t}$ = 0.001, the resolving efficiency of an eighth-order TDCNCS is 0.5018, while that of TDCCS-TE and TDCCS-LS is 0.7828 and 0.9998, respectively. Similarly, for $\epsilon_{t}$ = 0.0001, the resolving efficiency of an eighth-order TDCNCS is
 
-0.3855, whereas that of TDCCS-TE and TDCCS-LS is 0.5376 and 0.9998, respectively. Additionally, when compared to other potential combinations such as TDCCS-TE-1, TDCCS-TE-2, and TDCCS-TE-3, TDCCS-
-
-TE exhibits favorable resolving efficiency. Therefore, we adopt the TDCCS-TE scheme in this paper.
+0.3855, whereas that of TDCCS-TE and TDCCS-LS is 0.5376 and 0.9998, respectively. Additionally, when compared to other potential combinations such as TDCCS-TE-1, TDCCS-TE-2, and TDCCS-TE-3, TDCCS-TE exhibits favorable resolving efficiency. Therefore, we adopt the TDCCS-TE scheme in this paper.
 
 | Table 5. The with tolerance | shortest well-resolved wave ω f and resolving error ϵ t = 0.001. |  |  |  | efficiency | e of different schemes |  |  |  |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

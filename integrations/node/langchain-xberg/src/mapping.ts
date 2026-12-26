@@ -25,8 +25,6 @@ const METADATA_FIELDS: ReadonlyArray<readonly [string, keyof Metadata]> = [
   ["extraction_duration_ms", "extractionDurationMs"],
 ];
 
-const CONTENT_SEPARATOR = "\n\n";
-
 export interface ChunkMetadataShape {
   chunkIndex: number;
   totalChunks: number;
@@ -103,18 +101,6 @@ export function flattenMetadata(metadata?: Metadata): Record<string, unknown> {
   }
 
   return flat;
-}
-
-export function assembleContent(content: string | undefined, tables: Table[] | undefined): string {
-  const text = content ?? "";
-  if (!tables || tables.length === 0) {
-    return text;
-  }
-  const parts = tables.map((table) => tableToMarkdown(table).trim()).filter((markdown) => markdown.length > 0);
-  if (parts.length === 0) {
-    return text;
-  }
-  return [text, ...parts].join(CONTENT_SEPARATOR);
 }
 
 export function buildMetadata(document: ExtractedDoc, source: string): Record<string, unknown> {
@@ -200,8 +186,7 @@ function pagesToDocuments(document: ExtractedDoc, source: string): Document[] {
     if (page.isBlank != null) {
       metadata.is_blank = page.isBlank;
     }
-    const pageContent = assembleContent(page.content, page.tables);
-    documents.push(new Document({ pageContent, metadata }));
+    documents.push(new Document({ pageContent: page.content, metadata }));
   }
 
   return documents;
@@ -215,8 +200,7 @@ export function documentToDocuments(document: ExtractedDoc, source: string, opti
     return pagesToDocuments(document, source);
   }
   const metadata = buildMetadata(document, source);
-  const pageContent = assembleContent(document.content, document.tables);
-  return [new Document({ pageContent, metadata })];
+  return [new Document({ pageContent: document.content ?? "", metadata })];
 }
 
 export function resultToDocuments(result: ResultEnvelope, sources: string[], options: SplitOptions): Document[] {

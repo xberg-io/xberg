@@ -5,8 +5,8 @@ self-hosted runner remains, because GitHub offers no hosted equivalent on this p
 
 ## Available Runners
 
-| Runner Label    | Architecture | Notes                                                     |
-| --------------- | ------------ | --------------------------------------------------------- |
+| Runner Label    | Architecture | Notes                                                       |
+| --------------- | ------------ | ----------------------------------------------------------- |
 | `runner-gpu-l4` | x86_64 + L4  | NVIDIA L4 GPU. `ci-gpu.yaml` only, `workflow_dispatch` only |
 
 The pool scales to zero, so it costs nothing when idle.

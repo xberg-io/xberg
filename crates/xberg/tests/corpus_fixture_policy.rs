@@ -58,3 +58,18 @@ fn required_fixture_mode_follows_process_environment() {
         assert!(report.contains(source), "{report}");
     }
 }
+
+#[test]
+fn require_or_skip_reports_a_skip_when_the_input_is_optional() {
+    assert!(!helpers::require_or_skip_when(
+        false,
+        "XBERG_REQUIRE_TESSDATA",
+        "khm.traineddata"
+    ));
+}
+
+#[test]
+#[should_panic(expected = "XBERG_REQUIRE_TESSDATA=1 but khm.traineddata is unavailable")]
+fn require_or_skip_panics_when_the_input_is_required() {
+    helpers::require_or_skip_when(true, "XBERG_REQUIRE_TESSDATA", "khm.traineddata");
+}

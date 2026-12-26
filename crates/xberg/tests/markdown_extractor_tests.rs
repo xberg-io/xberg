@@ -47,7 +47,7 @@ async fn test_pandoc_baseline_yaml_fields() {
 
     assert_eq!(result.metadata.title.as_deref(), Some("Test Document"));
     assert_eq!(result.metadata.created_by.as_deref(), Some("John Doe"));
-    assert_eq!(result.metadata.created_at, Some("2024-01-15".to_string()));
+    assert_eq!(result.metadata.created_at, Some("2024-01-15T00:00:00Z".to_string()));
 
     assert!(result.metadata.keywords.is_some());
     let keywords = result.metadata.keywords.as_ref().unwrap();
@@ -262,7 +262,7 @@ async fn test_standard_yaml_metadata_fields() {
 
     assert_eq!(result.metadata.title.as_deref(), Some("Standard Fields Test"));
     assert_eq!(result.metadata.created_by.as_deref(), Some("Test Author"));
-    assert_eq!(result.metadata.created_at, Some("2024-12-06".to_string()));
+    assert_eq!(result.metadata.created_at, Some("2024-12-06T00:00:00Z".to_string()));
 }
 
 /// Test extraction of description field (maps to subject)
@@ -538,7 +538,7 @@ async fn should_render_inline_markup_in_markdown_table_cells() {
             .any(|record| matches!(record.annotation.kind, xberg::types::AnnotationKind::Code)),
         "table code annotation missing: {table:?}"
     );
-    let uris = result.uris.as_deref().expect("table link should be recorded in uris");
+    let uris = result.uris.as_slice();
     assert!(
         uris.iter()
             .any(|uri| uri.url == "https://example.com/guide" && uri.label.as_deref() == Some("the guide")),
@@ -566,7 +566,7 @@ async fn should_record_a_markdown_table_link_in_uris_without_a_paragraph_link() 
         "table link lost: {}",
         result.content
     );
-    let uris = result.uris.as_deref().expect("table link should be recorded in uris");
+    let uris = result.uris.as_slice();
     assert!(
         uris.iter()
             .any(|uri| uri.url == "https://example.com/table-only" && uri.label.as_deref() == Some("the guide")),

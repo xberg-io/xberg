@@ -26,6 +26,42 @@ fn ocr_model_cache_override_for(
     Ok(environment.filter(|path| !path.is_empty()).map(PathBuf::from))
 }
 
+/// The variables that each forbid model downloads: the xberg switch and both Hugging Face spellings.
+#[cfg_attr(
+    any(not(any(model_download, feature = "ocr")), target_arch = "wasm32"),
+    allow(dead_code)
+)]
+const OFFLINE_ENVS: [&str; 3] = ["XBERG_OFFLINE", "HF_HUB_OFFLINE", "HUGGINGFACE_HUB_OFFLINE"];
+
+/// How an error caused by offline mode starts.
+#[cfg_attr(
+    any(not(any(model_download, feature = "ocr")), target_arch = "wasm32"),
+    allow(dead_code)
+)]
+pub(crate) const OFFLINE_MODE_MESSAGE: &str = "offline mode is enabled (XBERG_OFFLINE or HF_HUB_OFFLINE)";
+
+/// Whether model downloads are explicitly disabled for this process.
+#[cfg_attr(
+    any(not(any(model_download, feature = "ocr")), target_arch = "wasm32"),
+    allow(dead_code)
+)]
+pub(crate) fn offline_mode() -> bool {
+    OFFLINE_ENVS
+        .iter()
+        .any(|variable| env_flag_enabled(std::env::var_os(variable).as_deref()))
+}
+
+/// The boolean spellings accepted by the Python Hugging Face clients.
+#[cfg_attr(
+    any(not(any(model_download, feature = "ocr")), target_arch = "wasm32"),
+    allow(dead_code)
+)]
+fn env_flag_enabled(value: Option<&OsStr>) -> bool {
+    value
+        .and_then(OsStr::to_str)
+        .is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "on" | "yes" | "true"))
+}
+
 /// Environment variable naming the read-only model store: an ordered, platform-separated list of
 /// Hugging Face cache roots (the `models--<owner>--<name>/snapshots/...` layout) that are searched
 /// before the writable cache and never written to.
@@ -105,6 +141,47 @@ pub(crate) fn resolve_cache_dir(module: &str) -> PathBuf {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    #[test]
+    fn offline_flag_parser_accepts_only_explicit_truthy_values() {
+        for value in ["1", "true", "TRUE", " yes ", "On"] {
+            assert!(env_flag_enabled(Some(OsStr::new(value))), "{value}");
+        }
+        for value in ["", "0", "false", "off", "anything"] {
+            assert!(!env_flag_enabled(Some(OsStr::new(value))), "{value}");
+        }
+        assert!(!env_flag_enabled(None));
+    }
+
+    #[test]
+    fn offline_mode_reads_each_of_its_variables() {
+        const ROOT: &str = "XBERG_OFFLINE_SWITCH_TEST_EXPECTED";
+        const CHILD: &str = "cache_dir::tests::offline_mode_child";
+        let cases = OFFLINE_ENVS
+            .iter()
+            .map(|variable| (Some(*variable), "true"))
+            .chain([(None, "false")]);
+        for (variable, expected) in cases {
+            crate::utils::test_support::run_child_test(CHILD, ROOT, expected, |command| {
+                for name in OFFLINE_ENVS {
+                    command.env_remove(name);
+                }
+                if let Some(variable) = variable {
+                    command.env(variable, "1");
+                }
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "run in isolated subprocesses by offline_mode_reads_each_of_its_variables"]
+    fn offline_mode_child() {
+        let Some(expected) = crate::utils::test_support::child_test_root("XBERG_OFFLINE_SWITCH_TEST_EXPECTED") else {
+            return;
+        };
+
+        assert_eq!(offline_mode(), expected == Path::new("true"));
+    }
 
     #[test]
     fn model_store_roots_keep_order_and_drop_empty_entries() {

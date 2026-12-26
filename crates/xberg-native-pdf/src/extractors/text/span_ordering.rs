@@ -520,7 +520,11 @@ impl<'doc> TextExtractor<'doc> {
         let added = std::mem::replace(&mut self.spans, own);
         self.deduplicate_overlapping_spans();
         self.merge_adjacent_spans();
-        let joined = span_gaps::split_spans_at_glyph_gaps(std::mem::take(&mut self.spans), &self.word_spaced_spans);
+        let joined = span_gaps::split_spans_at_glyph_gaps(
+            std::mem::take(&mut self.spans),
+            &self.word_spaced_spans,
+            &self.stretched_spans,
+        );
         let mut held: AHashMap<String, Vec<(f32, f32, f32)>> = AHashMap::new();
         for span in &joined {
             held.entry(span.text.clone())
@@ -555,6 +559,8 @@ impl<'doc> TextExtractor<'doc> {
         const MAX_TRACKED_POSITIONS: usize = 32;
         let mut seen_content: AHashMap<String, Vec<(f32, f32, f32)>> = AHashMap::new();
 
+        let mut drawn_cores = redraw::DrawnCores::default();
+
         let mut geometric_skips = 0;
         let mut content_skips = 0;
 
@@ -564,9 +570,10 @@ impl<'doc> TextExtractor<'doc> {
 
             if geometric_duplicate {
                 geometric_skips += 1;
-            } else if content_duplicate {
+            } else if content_duplicate || drawn_cores.absorb(&span, &mut deduplicated) {
                 content_skips += 1;
             } else {
+                drawn_cores.record(&span, deduplicated.len());
                 let at = seen_content.entry(span.text.clone()).or_default();
                 if at.len() == MAX_TRACKED_POSITIONS {
                     at.remove(0);

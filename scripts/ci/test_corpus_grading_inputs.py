@@ -514,6 +514,26 @@ class RstSourceTests(Readings):
         words = CORPUS.words_of(CORPUS.rst_text(source))
         assert "comment" not in words and "still" not in words and "TEXT" in words
 
+    def test_should_count_no_lost_name_that_an_rst_target_source_line_now_holds(self) -> None:
+        words = vocab("latin", 14)
+        text = " ".join(words)
+        source = (
+            f"{text}\n\n.. [Cite] A book\n   from the quillon_.\n\n.. _quillon: https://example.com/page\n"
+        ).encode()
+        rest = " ".join(words[1:])
+        self.stage_files(
+            {
+                "p/moved.rst": (source, f"{text} quillon_ quillon", f"{rest} quillon_ _quillon", None),
+                "p/dropped.rst": (source, f"{text} quillon_ quillon", f"{rest} quillon_", None),
+                "p/held-before.rst": (source, f"{text} quillon _quillon", f"{rest} _quillon", None),
+            }
+        )
+        code, output, data = self.night()
+        assert code == 1, output
+        assert self.counted(data, "p/moved.rst") == [words[0]]
+        assert self.counted(data, "p/dropped.rst") == sorted([words[0], "quillon"])
+        assert self.counted(data, "p/held-before.rst") == sorted([words[0], "quillon"])
+
 
 class ReadingDecidesTests(GRADING.Grading):
     """No rule about the shape of a word vetoes a word that the reading holds."""

@@ -44,14 +44,6 @@ impl OcrBackend for TableSidecarsBackend {
     }
 }
 
-struct BackendRegistration(&'static str);
-
-impl Drop for BackendRegistration {
-    fn drop(&mut self) {
-        crate::plugins::unregister_ocr_backend(self.0).expect("remove owned test backend");
-    }
-}
-
 async fn extract_case(
     name: &'static str,
     result: ExtractedDocument,
@@ -59,14 +51,13 @@ async fn extract_case(
     thresholds: OcrQualityThresholds,
 ) -> InternalDocument {
     let invocations = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(TableSidecarsBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(TableSidecarsBackend {
         name,
         result,
         invocations: invocations.clone(),
-    }))
-    .unwrap();
-    let _registration = BackendRegistration(name);
+    })]);
     let (config, pipeline) = case_config(name, output_format, thresholds);
+    let config = config.with_plugin_set(plugins);
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbImage::from_pixel(16, 16, image::Rgb([255, 255, 255]))
         .write_to(&mut png, image::ImageFormat::Png)
@@ -89,6 +80,7 @@ fn case_config(
             backend: name.into(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -161,7 +153,6 @@ fn assert_marker_count(result: &ExtractedDocument, marker: &str, expected: usize
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn image_pipeline_preserves_cell_only_table_before_markdown_table() {
     let document = extract_case(
         "image-table-sidecars-2226",
@@ -183,7 +174,6 @@ async fn image_pipeline_preserves_cell_only_table_before_markdown_table() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn image_pipeline_renders_cell_only_table_without_prose() {
     let table = sidecar_tables().remove(0);
     let document = extract_case(
@@ -200,7 +190,6 @@ async fn image_pipeline_renders_cell_only_table_without_prose() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn image_pipeline_uses_canonical_geometric_table_order() {
     let mut tables = sidecar_tables();
     tables[0].bounding_box = Some(BoundingBox {
@@ -240,7 +229,6 @@ async fn image_pipeline_uses_canonical_geometric_table_order() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn image_pipeline_preserves_equal_cells_with_distinct_metadata() {
     let mut first = sidecar_tables().remove(0);
     first.bounding_box = Some(BoundingBox {
@@ -307,7 +295,6 @@ fn geometry_backed_result(tables: Vec<Table>) -> ExtractedDocument {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn image_pipeline_retains_canonical_normalized_financial_table() {
     let mut cells = vec![vec![
         "Security".into(),
@@ -353,7 +340,6 @@ async fn image_pipeline_retains_canonical_normalized_financial_table() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn image_pipeline_retains_canonical_stitched_table() {
     let header: Vec<Vec<String>> = vec![vec!["Code".into(), "Count".into()]];
     let data: Vec<Vec<String>> = vec![vec!["STITCHED2226".into(), "17".into()]];
@@ -400,7 +386,6 @@ async fn image_pipeline_retains_canonical_stitched_table() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn image_pipeline_stitches_table_without_inventing_header_metadata() {
     let leading_row: Vec<Vec<String>> = vec![vec!["Code".into(), "Count".into()]];
     let data: Vec<Vec<String>> = vec![vec!["STITCHED2226".into(), "17".into()]];
@@ -459,7 +444,6 @@ fn public_node(content: NodeContent) -> DocumentNode {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn image_pipeline_honors_authoritative_public_nodes() {
     let text = "Authoritative inventory commentary.";
     let annotation = TextAnnotation {
@@ -532,7 +516,6 @@ async fn image_pipeline_honors_authoritative_public_nodes() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn image_pipeline_does_not_restore_rejected_table_payload() {
     let thresholds = OcrQualityThresholds {
         discard_suspected_ocr_noise: true,
@@ -566,7 +549,6 @@ async fn image_pipeline_does_not_restore_rejected_table_payload() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn image_pipeline_does_not_create_nodes_for_empty_tables() {
     let document = extract_case(
         "image-empty-table-2226",
@@ -618,19 +600,17 @@ fn single_page_pdf() -> Vec<u8> {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn pdf_pipeline_preserves_cell_only_sidecars_without_image_canonicalization() {
     let name = "pdf-cell-only-control-2226";
     let invocations = Arc::new(AtomicUsize::new(0));
     let table = sidecar_tables().remove(0);
-    crate::plugins::register_ocr_backend(Arc::new(TableSidecarsBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(TableSidecarsBackend {
         name,
         result: backend_result("", vec![table.clone()]),
         invocations: invocations.clone(),
-    }))
-    .unwrap();
-    let _registration = BackendRegistration(name);
+    })]);
     let (config, pipeline) = case_config(name, OutputFormat::Plain, accepting_thresholds());
+    let config = config.with_plugin_set(plugins);
     let pdf = single_page_pdf();
     let parsed = xberg_native_pdf::PdfDocument::from_bytes(pdf.clone()).expect("valid synthetic PDF");
     assert_eq!(parsed.page_count().unwrap(), 1);

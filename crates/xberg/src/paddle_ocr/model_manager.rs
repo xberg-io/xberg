@@ -22,6 +22,8 @@ use std::path::PathBuf;
 use crate::error::XbergError;
 #[cfg(paddle_ocr)]
 use crate::model_download;
+#[cfg(paddle_ocr)]
+use crate::models::{ModelFamily, ModelManifestEntry};
 
 /// HuggingFace repository containing PaddleOCR ONNX models.
 #[cfg(paddle_ocr)]
@@ -325,22 +327,6 @@ pub struct ModelPaths {
     /// Path to the character dictionary file.
     pub dict_file: PathBuf,
 }
-#[cfg_attr(alef, alef(skip))]
-/// A single downloadable model entry.
-#[cfg(paddle_ocr)]
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct ModelManifestEntry {
-    /// Stable logical path used by manifest consumers; the runtime artifact remains
-    /// in Hugging Face's snapshot layout rather than at this path.
-    pub relative_path: String,
-    /// SHA256 checksum of the model file.
-    pub sha256: String,
-    /// Expected file size in bytes.
-    pub size_bytes: u64,
-    /// HuggingFace source URL for downloading.
-    pub source_url: String,
-}
-
 #[cfg(paddle_ocr)]
 #[cfg_attr(not(any(sceptre_ocr, test)), allow(dead_code))]
 /// Internal stable coordinates for one Paddle artifact in the classic OCR catalog.
@@ -445,6 +431,9 @@ fn catalog_entry(
         role: role.to_string(),
         artifact_kind: artifact_kind.to_string(),
         manifest: ModelManifestEntry {
+            family: ModelFamily::PaddleOcr,
+            repo: HF_REPO_ID.to_string(),
+            revision: HF_REPO_REVISION.to_string(),
             size_bytes: artifact_size(&remote_filename),
             source_url: format!("https://huggingface.co/{HF_REPO_ID}/resolve/{HF_REPO_REVISION}/{remote_filename}"),
             relative_path: remote_filename,
@@ -520,10 +509,8 @@ impl ModelManager {
     ///
     /// * `family` - Script family name (e.g., "english", "chinese", "latin")
     pub(crate) fn ensure_rec_model(&self, family: &str) -> Result<RecModelPaths, XbergError> {
-        let definition = Self::find_rec_definition(family).ok_or_else(|| XbergError::Plugin {
-            message: format!("Unsupported script family: {family}"),
-            plugin_name: "paddle-ocr".to_string(),
-        })?;
+        let definition = Self::find_rec_definition(family)
+            .ok_or_else(|| XbergError::validation(format!("Unsupported script family: {family}")))?;
 
         let (model_file, dict_file) = self.download_rec_model(definition)?;
 
@@ -564,17 +551,14 @@ impl ModelManager {
             Some(&self.cache_dir),
             Some(sha256),
         )
-        .map_err(|e| XbergError::Plugin {
-            message: e,
-            plugin_name: "paddle-ocr".to_string(),
-        })
+        .map_err(|e| XbergError::model_load("paddle-ocr", e.to_string()))
     }
 
     /// Verify SHA256 checksum of a downloaded file.
     #[cfg(test)]
     fn verify_checksum(path: &Path, expected: &str, label: &str) -> Result<(), XbergError> {
         model_download::verify_sha256(path, expected, label).map_err(|e| XbergError::Validation {
-            message: e,
+            message: e.to_string(),
             source: None,
         })
     }
@@ -661,9 +645,10 @@ impl ModelManager {
     ) -> Result<Vec<(String, String, &'static str)>, XbergError> {
         let mut artifacts: Vec<(String, String, &'static str)> = Vec::new();
 
-        let invalid_tier = |tier: &str| XbergError::Plugin {
-            message: format!("Invalid model_tier \"{tier}\". Valid values: \"server\", \"mobile\""),
-            plugin_name: "paddle-ocr".to_string(),
+        let invalid_tier = |tier: &str| {
+            XbergError::validation(format!(
+                "Invalid model_tier \"{tier}\". Valid values: \"server\", \"mobile\""
+            ))
         };
 
         if version == "pp-ocrv6" {
@@ -719,14 +704,9 @@ impl ModelManager {
                 _ => None,
             };
             if let Some(model_key) = model_key {
-                let rec =
-                    V2_REC_MODELS
-                        .iter()
-                        .find(|d| d.model_key == model_key)
-                        .ok_or_else(|| XbergError::Plugin {
-                            message: format!("Unknown v2 rec model key: {model_key}"),
-                            plugin_name: "paddle-ocr".to_string(),
-                        })?;
+                let rec = V2_REC_MODELS.iter().find(|d| d.model_key == model_key).ok_or_else(|| {
+                    XbergError::inference("paddle-ocr", format!("Unknown v2 rec model key: {model_key}"))
+                })?;
                 artifacts.push((
                     format!("rec ({model_key})"),
                     rec.remote_model.to_string(),
@@ -738,10 +718,8 @@ impl ModelManager {
                     rec.dict_sha256,
                 ));
             } else {
-                let rec = Self::find_rec_definition(family).ok_or_else(|| XbergError::Plugin {
-                    message: format!("Unsupported script family: {family}"),
-                    plugin_name: "paddle-ocr".to_string(),
-                })?;
+                let rec = Self::find_rec_definition(family)
+                    .ok_or_else(|| XbergError::validation(format!("Unsupported script family: {family}")))?;
                 artifacts.push((
                     format!("rec ({family})"),
                     format!("rec/{family}/model.onnx"),
@@ -942,13 +920,11 @@ impl ModelManager {
     ///
     /// Returns the exact ONNX file in the Hugging Face snapshot.
     pub(crate) fn ensure_v2_det_model(&self, tier: &str) -> Result<PathBuf, XbergError> {
-        let definition = V2_DET_MODELS
-            .iter()
-            .find(|d| d.tier == tier)
-            .ok_or_else(|| XbergError::Plugin {
-                message: format!("Invalid model_tier \"{tier}\". Valid values: \"server\", \"mobile\""),
-                plugin_name: "paddle-ocr".to_string(),
-            })?;
+        let definition = V2_DET_MODELS.iter().find(|d| d.tier == tier).ok_or_else(|| {
+            XbergError::validation(format!(
+                "Invalid model_tier \"{tier}\". Valid values: \"server\", \"mobile\""
+            ))
+        })?;
 
         self.hf_download(definition.remote_filename, definition.sha256_checksum)
     }
@@ -1001,10 +977,7 @@ impl ModelManager {
         let definition = V2_REC_MODELS
             .iter()
             .find(|d| d.model_key == model_key)
-            .ok_or_else(|| XbergError::Plugin {
-                message: format!("Unknown v2 rec model key: {model_key}"),
-                plugin_name: "paddle-ocr".to_string(),
-            })?;
+            .ok_or_else(|| XbergError::inference("paddle-ocr", format!("Unknown v2 rec model key: {model_key}")))?;
 
         let model_file = self.hf_download(definition.remote_model, definition.model_sha256)?;
         let dict_file = self.hf_download(definition.remote_dict, definition.dict_sha256)?;
@@ -1021,13 +994,12 @@ impl ModelManager {
     /// The v6 detector is script-agnostic; `tier` is one of `medium`/`small`/`tiny`.
     pub(crate) fn ensure_v6_det_model(&self, tier: &str) -> Result<PathBuf, XbergError> {
         let tier = effective_v6_tier(tier);
-        let definition = V6_DET_MODELS
-            .iter()
-            .find(|d| d.tier == tier)
-            .ok_or_else(|| XbergError::Plugin {
-                message: format!("Invalid PP-OCRv6 tier \"{tier}\". Valid values: \"medium\", \"small\", \"tiny\""),
-                plugin_name: "paddle-ocr".to_string(),
-            })?;
+        let definition = V6_DET_MODELS.iter().find(|d| d.tier == tier).ok_or_else(|| {
+            XbergError::inference(
+                "paddle-ocr",
+                format!("Invalid PP-OCRv6 tier \"{tier}\". Valid values: \"medium\", \"small\", \"tiny\""),
+            )
+        })?;
 
         self.hf_download(definition.remote_filename, definition.sha256_checksum)
     }
@@ -1035,13 +1007,12 @@ impl ModelManager {
     /// Ensures the PP-OCRv6 unified recognition model for the given tier is cached locally.
     fn ensure_v6_rec_model(&self, tier: &str) -> Result<ResolvedRecModel, XbergError> {
         let tier = effective_v6_tier(tier);
-        let definition = V6_REC_MODELS
-            .iter()
-            .find(|d| d.tier == tier)
-            .ok_or_else(|| XbergError::Plugin {
-                message: format!("Invalid PP-OCRv6 tier \"{tier}\". Valid values: \"medium\", \"small\", \"tiny\""),
-                plugin_name: "paddle-ocr".to_string(),
-            })?;
+        let definition = V6_REC_MODELS.iter().find(|d| d.tier == tier).ok_or_else(|| {
+            XbergError::inference(
+                "paddle-ocr",
+                format!("Invalid PP-OCRv6 tier \"{tier}\". Valid values: \"medium\", \"small\", \"tiny\""),
+            )
+        })?;
 
         let model_file = self.hf_download(definition.remote_model, definition.model_sha256)?;
         let dict_file = self.hf_download(definition.remote_dict, definition.dict_sha256)?;
@@ -1321,7 +1292,7 @@ mod tests {
         let manager = ModelManager::new(temp_dir.path().to_path_buf());
 
         let result = manager.ensure_rec_model("nonexistent");
-        assert!(result.is_err());
+        assert!(matches!(result, Err(XbergError::Validation { .. })));
     }
 
     #[test]
@@ -1490,21 +1461,6 @@ mod tests {
     }
 
     #[test]
-    fn test_manifest_entry_serialization() {
-        let entry = ModelManifestEntry {
-            relative_path: "test/model.onnx".to_string(),
-            sha256: "abc123".to_string(),
-            size_bytes: 1024,
-            source_url: "https://example.com/model.onnx".to_string(),
-        };
-
-        let json = serde_json::to_string(&entry).unwrap();
-        assert!(json.contains("test/model.onnx"));
-        assert!(json.contains("abc123"));
-        assert!(json.contains("1024"));
-    }
-
-    #[test]
     fn test_effective_v6_tier_mapping() {
         assert_eq!(effective_v6_tier("medium"), "medium");
         assert_eq!(effective_v6_tier("small"), "small");
@@ -1611,15 +1567,17 @@ mod check_cached_tests {
     fn invalid_tier_and_family_error_like_the_runtime() {
         let temp = TempDir::new().unwrap();
         let manager = ModelManager::new(temp.path().to_path_buf());
-        assert!(
-            manager
-                .check_models_cached("pp-ocrv5", "english", "huge", false, true)
-                .is_err()
-        );
-        assert!(
-            manager
-                .check_models_cached("pp-ocrv5", "klingon", "server", false, true)
-                .is_err()
-        );
+        assert!(matches!(
+            manager.check_models_cached("pp-ocrv5", "english", "huge", false, true),
+            Err(XbergError::Validation { .. })
+        ));
+        assert!(matches!(
+            manager.check_models_cached("pp-ocrv5", "klingon", "server", false, true),
+            Err(XbergError::Validation { .. })
+        ));
+        assert!(matches!(
+            manager.ensure_v2_det_model("huge"),
+            Err(XbergError::Validation { .. })
+        ));
     }
 }

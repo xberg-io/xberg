@@ -20,7 +20,6 @@ const VALUES: [&str; 5] = ["120", "80", "150", "60", "100"];
 /// `ids.pdf` behind a clean, fully decodable first page: only the second page needs OCR, so the
 /// document takes the mixed native and OCR route, whose page decision compares each OCR page with
 /// the layer it keeps.
-#[cfg(any(feature = "paddle-ocr-ort", feature = "paddle-ocr-tract"))]
 const MIXED_PDF: &[u8] = include_bytes!("fixtures/ocr_layer_tokens_2952/mixed.pdf");
 
 async fn page_text(tessdata: &std::path::Path, format: OutputFormat) -> String {
@@ -35,13 +34,24 @@ async fn pages_of(
     format: OutputFormat,
     expected_method: ExtractionMethod,
 ) -> Vec<String> {
+    // Exercise the same structured OCR read for Plain and Markdown. ~keep
+    let (method, pages) = extract_pages(pdf, tessdata, format, true).await;
+    assert_eq!(method, Some(expected_method));
+    pages
+}
+
+async fn extract_pages(
+    pdf: &[u8],
+    tessdata: &std::path::Path,
+    format: OutputFormat,
+    include_document_structure: bool,
+) -> (Option<ExtractionMethod>, Vec<String>) {
     let model = xberg_tesseract::bundled_eng_traineddata().expect("bundled English model");
     std::fs::write(tessdata.join("eng.traineddata"), model).unwrap();
     let config = ExtractionConfig {
         use_cache: false,
         output_format: format,
-        // Exercise the same structured OCR read for Plain and Markdown. ~keep
-        include_document_structure: true,
+        include_document_structure,
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -66,9 +76,9 @@ async fn pages_of(
         "the undecodable header must send the page to OCR: {:?}",
         document.extraction_method
     );
-    assert_eq!(document.extraction_method, Some(expected_method));
     let pages = document.pages.expect("per-page output requested");
-    pages.into_iter().map(|page| page.content).collect()
+    let contents = pages.into_iter().map(|page| page.content).collect();
+    (document.extraction_method, contents)
 }
 
 fn token_counts(text: &str) -> BTreeMap<String, usize> {
@@ -151,8 +161,6 @@ async fn the_structured_markdown_page_keeps_the_same_layer_tokens_in_reading_ord
     assert!(last_chart < at("7"), "the footer stays after the chart:\n{text}");
 }
 
-// The implicit fallback routes mixed OCR through the per-page stage that consumes the decision layer. ~keep
-#[cfg(any(feature = "paddle-ocr-ort", feature = "paddle-ocr-tract"))]
 #[tokio::test]
 async fn the_mixed_route_keeps_the_layer_tokens_of_its_ocr_page() {
     let directory = tempfile::tempdir().unwrap();
@@ -166,4 +174,43 @@ async fn the_mixed_route_keeps_the_layer_tokens_of_its_ocr_page() {
     assert_eq!(pages.len(), 2);
     assert!(pages[0].contains("Quarterly regional summary"), "{}", pages[0]);
     assert_layer_tokens_recovered(&pages[1]);
+}
+
+/// The identifiers that OCR alone misreads (`BOX92Q`, `2Z0185`, `K2Q5wo`), and the page number it
+/// drops: the text layer's spelling, with no OCR variant accepted.
+fn assert_layer_spelling(text: &str) {
+    assert_layer_tokens_recovered(text);
+    let counts = token_counts(text);
+    for token in ["B0X92Q", "ZZ0185", "K2Q5W0", "7"] {
+        assert_eq!(counts.get(token), Some(&1), "`{token}` in:\n{text}");
+    }
+}
+
+// Without a document structure the automatic route reads the failing pages one by one, which is
+// what the command line does. ~keep
+async fn assert_page_route_recovers_the_layer(pdf: &[u8], format: OutputFormat, ocr_page: usize, page_count: usize) {
+    let directory = tempfile::tempdir().unwrap();
+    let (_, pages) = extract_pages(pdf, directory.path(), format, false).await;
+    assert_eq!(pages.len(), page_count);
+    assert_layer_spelling(&pages[ocr_page]);
+}
+
+#[tokio::test]
+async fn the_plain_page_route_takes_the_layer_spelling() {
+    assert_page_route_recovers_the_layer(IDS_PDF, OutputFormat::Plain, 0, 1).await;
+}
+
+#[tokio::test]
+async fn the_markdown_page_route_takes_the_layer_spelling() {
+    assert_page_route_recovers_the_layer(IDS_PDF, OutputFormat::Markdown, 0, 1).await;
+}
+
+#[tokio::test]
+async fn the_plain_mixed_route_takes_the_layer_spelling() {
+    assert_page_route_recovers_the_layer(MIXED_PDF, OutputFormat::Plain, 1, 2).await;
+}
+
+#[tokio::test]
+async fn the_markdown_mixed_route_takes_the_layer_spelling() {
+    assert_page_route_recovers_the_layer(MIXED_PDF, OutputFormat::Markdown, 1, 2).await;
 }

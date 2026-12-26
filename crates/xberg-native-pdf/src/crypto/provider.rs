@@ -1,14 +1,8 @@
 //! The [`CryptoProvider`] trait family.
 //!
 //! These traits decouple PDF encryption and signature paths from any
-//! one cryptography crate, so deployments that need a FIPS 140-3
-//! validated module (`aws-lc-rs` with the `fips` feature) or a
-//! sovereign-jurisdiction provider (GOST R 34.11/34.10, Chinese
-//! SM2/SM3/SM4) can swap in a different backend without touching the
-//! parsing or signature-construction code.
-//!
-//! See `docs/CRYPTO_PROVIDERS.md` for the
-//! end-to-end story.
+//! one cryptography crate. The one implementation is
+//! [`super::rust_provider::RustCryptoProvider`].
 //!
 //! # Trait shape
 //!
@@ -175,14 +169,9 @@ pub trait Signer: Send {
 
 /// The root trait that ties everything together.
 ///
-/// Implementations live in:
-///
-/// - [`super::rust_provider::RustCryptoProvider`] — default,
-///   uses `sha2`/`sha1`/`md-5`/`aes`/`rsa`/`p256`/`p384`. Permits
-///   legacy.
-/// - `super::aws_lc_provider::AwsLcProvider` (behind
-///   `--features fips`) — FIPS 140-3 validated. Refuses
-///   legacy.
+/// The implementation is [`super::rust_provider::RustCryptoProvider`],
+/// which uses `sha2`/`sha1`/`md-5`/`aes`/`rsa`/`p256`/`p384` and permits
+/// legacy algorithms.
 pub trait CryptoProvider: Send + Sync + 'static {
     /// Human-readable provider name for logs / SBOM annotations.
     fn name(&self) -> &'static str;
@@ -207,10 +196,8 @@ pub trait CryptoProvider: Send + Sync + 'static {
     /// Returns the signature verification implementation.
     fn verifier(&self) -> &dyn SignatureVerifier;
 
-    /// Fill `out` with cryptographically strong random bytes. Both
-    /// providers source this from the OS RNG; `RustCryptoProvider`
-    /// uses `getrandom`, `AwsLcProvider` uses
-    /// `aws_lc_rs::rand::SystemRandom`.
+    /// Fill `out` with cryptographically strong random bytes from the OS
+    /// RNG; `RustCryptoProvider` uses `getrandom`.
     fn random_bytes(&self, out: &mut [u8]) -> Result<()>;
 
     /// Build a [`Signer`] from the provided [`SigningKeyMaterial`].
@@ -229,7 +216,7 @@ pub trait CryptoProvider: Send + Sync + 'static {
 #[derive(Debug)]
 pub enum SigningKeyMaterial<'a> {
     /// PKCS#8 DER-encoded private key bytes. Software providers
-    /// (`RustCryptoProvider`, `AwsLcProvider`) parse this directly.
+    /// (`RustCryptoProvider`) parse this directly.
     Pkcs8Der {
         /// Algorithm hint so the provider knows which scheme + hash
         /// to bind into the resulting signer.

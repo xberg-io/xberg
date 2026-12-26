@@ -4,9 +4,7 @@ import { ExtractInputKind, extract } from "@xberg-io/xberg";
 const config = {
   ocr: {
     backend: "tesseract",
-    tesseractConfig: {
-      preprocessing: { targetDpi: 300 },
-    },
+    preprocessing: { targetDpi: 300 },
   },
 };
 

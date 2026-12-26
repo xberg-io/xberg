@@ -79,10 +79,7 @@ async fn yaml_chunks_survive_a_failing_tokenizer_backend() {
     unregister_tokenizer_backend(BACKEND).unwrap();
 
     for (name, result) in [("section", section), ("scalar", scalar)] {
-        let chunks = result
-            .chunks
-            .as_ref()
-            .unwrap_or_else(|| panic!("{name}: chunks dropped"));
+        let chunks = &result.chunks;
         assert!(!chunks.is_empty(), "{name}");
         assert!(chunks.iter().all(|c| c.metadata.token_count.is_none()), "{name}");
         assert!(

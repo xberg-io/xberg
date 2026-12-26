@@ -18,15 +18,15 @@ Shared concerns use the **same flag name with the same semantics** in every libr
 
 ## Standard flags
 
-| Flag | Meaning | Default | Notes |
-|------|---------|---------|-------|
-| *(none)* `tracing` | Structured tracing is **always-on**, never a feature. | — | `tracing` is a non-optional dependency. Do not gate span emission. Un-gate any legacy optional `tracing` feature. |
-| `otel` | Opt-in OpenTelemetry / OTLP export layer, on top of always-on tracing. | off | Pulls `tracing-opentelemetry` + the `opentelemetry*` stack. This is the only observability feature. Reconcile any always-on OTLP deps behind it. |
-| `mcp` | Embedded Model Context Protocol server (stdio transport). | off | |
-| `mcp-http` | MCP Streamable HTTP transport; implies `mcp`. | off | `mcp-http = ["mcp", ...]`. |
-| `mimalloc` | Select the mimalloc global allocator. | off | Mutually exclusive with `jemalloc`; see the allocator rule below. |
-| `jemalloc` | Select the jemalloc global allocator. | off | Mutually exclusive with `mimalloc`. |
-| `cuda` / `metal` / `mkl` / `accelerate` | Device / BLAS acceleration backends where a crate exposes them. | off | Same names wherever acceleration is offered. |
+| Flag                                    | Meaning                                                                | Default | Notes                                                                                                                                            |
+| --------------------------------------- | ---------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| _(none)_ `tracing`                      | Structured tracing is **always-on**, never a feature.                  | —       | `tracing` is a non-optional dependency. Do not gate span emission. Un-gate any legacy optional `tracing` feature.                                |
+| `otel`                                  | Opt-in OpenTelemetry / OTLP export layer, on top of always-on tracing. | off     | Pulls `tracing-opentelemetry` + the `opentelemetry*` stack. This is the only observability feature. Reconcile any always-on OTLP deps behind it. |
+| `mcp`                                   | Embedded Model Context Protocol server (stdio transport).              | off     |                                                                                                                                                  |
+| `mcp-http`                              | MCP Streamable HTTP transport; implies `mcp`.                          | off     | `mcp-http = ["mcp", ...]`.                                                                                                                       |
+| `mimalloc`                              | Select the mimalloc global allocator.                                  | off     | Mutually exclusive with `jemalloc`; see the allocator rule below.                                                                                |
+| `jemalloc`                              | Select the jemalloc global allocator.                                  | off     | Mutually exclusive with `mimalloc`.                                                                                                              |
+| `cuda` / `metal` / `mkl` / `accelerate` | Device / BLAS acceleration backends where a crate exposes them.        | off     | Same names wherever acceleration is offered.                                                                                                     |
 
 ## Rules
 
@@ -97,20 +97,20 @@ Config value, not feature: `PdfConfig.backend` (`core/config/pdf.rs`) parses exa
 
 ### Aggregate Sets
 
-| Feature | Description |
-| --- | --- |
-| `formats` | Document formats **only**: pdf, excel, office, notebook, hwp, hwpx, iwork, email, html, xml, archives, mdx, svg, heic, wordperfect. No api/mcp/otel, no chunking, no OCR, no ML |
-| `analysis` | language-detection, chunking, quality, keywords, markdown-footnotes, diff |
-| `services` | api, mcp, otel |
-| `full` | `formats` + `analysis` + `services` + url-ingestion + every OCR backend + every ML feature |
-| `formats-no-heic` | `formats` minus `heic`, for the xberg-cli default and `binstall` profiles |
-| `full-no-candle` | `full` minus candle, for targets with no aarch64 `fullfp16` and the Swift cross-builds |
-| `no-ort-target` | Pure-Rust base: every capability that does not depend on ONNX Runtime (includes `heic`) |
-| `wasm-target` | `no-ort-target` + excel-wasm + ocr-wasm + layout-tract + auto-rotate-tract + ner-candle-wasm (no tree-sitter — grammar pack exceeds the CDN 50 MB cap) |
-| `android-target` | `no-ort-target` + the native-Linux/tract set (see above); for the x86_64-linux-android emulator |
-| `windows-target` | Curated Windows host set: everything `full` has |
-| `windows-gnu-target` | `windows-target` minus everything reaching ORT — pyke ships no gnu-ABI prebuilt |
-| `mobile` | formats + analysis + ocr + tree-sitter + api-types + tokio-runtime |
+| Feature              | Description                                                                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `formats`            | Document formats **only**: pdf, excel, office, notebook, hwp, hwpx, iwork, email, html, xml, archives, mdx, svg, heic, wordperfect. No api/mcp/otel, no chunking, no OCR, no ML |
+| `analysis`           | language-detection, chunking, quality, keywords, markdown-footnotes, diff                                                                                                       |
+| `services`           | api, mcp, otel                                                                                                                                                                  |
+| `full`               | `formats` + `analysis` + `services` + url-ingestion + every OCR backend + every ML feature                                                                                      |
+| `formats-no-heic`    | `formats` minus `heic`, for the xberg-cli default and `binstall` profiles                                                                                                       |
+| `full-no-candle`     | `full` minus candle, for targets with no aarch64 `fullfp16` and the Swift cross-builds                                                                                          |
+| `no-ort-target`      | Pure-Rust base: every capability that does not depend on ONNX Runtime (includes `heic`)                                                                                         |
+| `wasm-target`        | `no-ort-target` + excel-wasm + ocr-wasm + layout-tract + auto-rotate-tract + ner-candle-wasm (no tree-sitter — grammar pack exceeds the CDN 50 MB cap)                          |
+| `android-target`     | `no-ort-target` + the native-Linux/tract set (see above); for the x86_64-linux-android emulator                                                                                 |
+| `windows-target`     | Curated Windows host set: everything `full` has                                                                                                                                 |
+| `windows-gnu-target` | `windows-target` minus everything reaching ORT — pyke ships no gnu-ABI prebuilt                                                                                                 |
+| `mobile`             | formats + analysis + ocr + tree-sitter + api-types + tokio-runtime                                                                                                              |
 
 Member lists change often. Read `crates/xberg/Cargo.toml` before relying on any of these
 descriptions for a specific feature.
@@ -126,12 +126,12 @@ while their members are still compared, so the rule cannot manufacture a false p
 
 Guarded pairs, with the deltas each subset is allowed:
 
-| Superset | Subset | May lack |
-| --- | --- | --- |
-| `full` | `windows-target` | nothing |
-| `formats` | `formats-no-heic` | `heic` |
-| `full` | `full-no-candle` | candle |
-| `full` | `windows-gnu-target` | candle + ORT-dependent |
+| Superset  | Subset               | May lack               |
+| --------- | -------------------- | ---------------------- |
+| `full`    | `windows-target`     | nothing                |
+| `formats` | `formats-no-heic`    | `heic`                 |
+| `full`    | `full-no-candle`     | candle                 |
+| `full`    | `windows-gnu-target` | candle + ORT-dependent |
 
 `android-target` and `no-ort-target` are **deliberately unguarded** (`UNGUARDED` in the
 script): they substitute the tract stack or drop ORT outright, so encoding their deltas would

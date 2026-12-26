@@ -362,7 +362,7 @@ async fn a_page_of_placed_text_alone_is_not_blank_and_its_chunk_names_it() {
     let pages = document.pages.as_ref().expect("pages");
     assert_eq!(pages[0].content.trim(), LABEL);
     assert_eq!(pages[0].is_blank, Some(false));
-    let chunks = document.chunks.as_ref().expect("chunks");
+    let chunks = &document.chunks;
     let chunk = chunks
         .iter()
         .find(|chunk| chunk.content.contains(LABEL))

@@ -7,20 +7,32 @@
 
 mod bytes;
 pub(crate) mod cache_context;
+pub(crate) mod cache_key;
 pub(crate) mod cacheability;
+mod deadline;
 mod document_slot;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use document_slot::inherit_slot;
 mod file;
-mod helpers;
 mod lenient;
+mod mime_resolution;
+mod supplement;
+#[cfg(feature = "url-ingestion")]
+pub(crate) use bytes::extract_bytes_supplemented;
+#[cfg_attr(not(feature = "url-ingestion"), allow(unused_imports))]
+pub(crate) use supplement::DocumentSupplement;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) mod time_limit;
 
 #[allow(unused_imports)]
-pub(crate) use bytes::{extract_bytes, extract_bytes_with_layout_pages, extract_shared_bytes_with_layout_pages};
-#[allow(unused_imports)]
+pub(crate) use bytes::{
+    extract_bytes, extract_bytes_with_layout_pages, extract_bytes_with_source, extract_shared_bytes_with_layout_pages,
+};
+#[cfg(test)]
 pub(crate) use file::extract_file;
+#[cfg(all(test, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+pub(crate) use file::extract_file_cached;
+pub(crate) use file::{PendingEntry, extract_file_deferring_write};
 
 /// Whether any OCR feature is compiled into this build.
 ///
@@ -73,8 +85,9 @@ mod shared_route_tests;
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod tests {
+    use super::mime_resolution::{MimeSource, resolve_mime};
     use super::*;
-    use crate::core::config::ExtractionConfig;
+    use crate::core::config::{ExtractionConfig, MimeDetectionPolicy};
     use serial_test::serial;
     use std::fs::File;
     use std::io::Write;
@@ -83,6 +96,164 @@ mod tests {
 
     fn assert_text_content(actual: &str, expected: &str) {
         assert_eq!(actual.trim_end_matches('\n'), expected);
+    }
+
+    enum Expected {
+        Mime(&'static str),
+        Unsupported(&'static str),
+    }
+
+    fn assert_resolution(actual: crate::Result<String>, expected: &Expected, row: &str) {
+        match (actual, expected) {
+            (Ok(mime), Expected::Mime(expected)) => assert_eq!(mime, *expected, "{row}"),
+            (Err(crate::XbergError::UnsupportedFormat(mime)), Expected::Unsupported(expected)) => {
+                assert_eq!(mime, *expected, "{row}")
+            }
+            (actual, _) => panic!("{row}: unexpected resolution {actual:?}"),
+        }
+    }
+
+    /// The MIME type each route resolves for the same hint and content. The routes differ on
+    /// purpose where only a path has an extension to read.
+    #[tokio::test]
+    async fn should_resolve_the_mime_type_of_bytes_and_path_inputs() {
+        const GENERIC: Option<&str> = Some("application/octet-stream");
+        const TEXT: &[u8] = b"hello world";
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+        let default = ExtractionConfig::default();
+        let with_policy = |mime_detection_policy| ExtractionConfig {
+            mime_detection_policy,
+            ..Default::default()
+        };
+        let trust_extension = with_policy(MimeDetectionPolicy::TrustExtension);
+        let content_only = with_policy(MimeDetectionPolicy::ContentOnly);
+        #[cfg_attr(not(feature = "tree-sitter"), allow(unused_mut))]
+        let mut rows = vec![
+            (
+                "explicit type",
+                "a.txt",
+                Some("text/plain"),
+                TEXT,
+                &default,
+                Expected::Mime("text/plain"),
+                Expected::Mime("text/plain"),
+            ),
+            (
+                "explicit unknown type",
+                "a.txt",
+                Some("application/unknown"),
+                TEXT,
+                &default,
+                Expected::Unsupported("application/unknown"),
+                Expected::Unsupported("application/unknown"),
+            ),
+            (
+                "explicit type with case, padding and parameter",
+                "a.txt",
+                Some(" Text/Plain; charset=utf-8 "),
+                TEXT,
+                &default,
+                Expected::Mime("text/plain"),
+                Expected::Mime("text/plain"),
+            ),
+            (
+                "generic hint, text file",
+                "a.txt",
+                GENERIC,
+                TEXT,
+                &default,
+                Expected::Mime("text/plain"),
+                Expected::Mime("text/plain"),
+            ),
+            (
+                "generic hint, markdown file",
+                "a.md",
+                GENERIC,
+                TEXT,
+                &default,
+                Expected::Mime("text/plain"),
+                Expected::Mime("text/markdown"),
+            ),
+            (
+                "generic hint, PNG signature",
+                "a.bin",
+                GENERIC,
+                PNG,
+                &default,
+                Expected::Mime("image/png"),
+                Expected::Mime("image/png"),
+            ),
+            (
+                "no hint, text file",
+                "a.txt",
+                None,
+                TEXT,
+                &default,
+                Expected::Mime("text/plain"),
+                Expected::Mime("text/plain"),
+            ),
+            (
+                "preferred content, PNG signature in a text file",
+                "a.txt",
+                GENERIC,
+                PNG,
+                &default,
+                Expected::Mime("image/png"),
+                Expected::Mime("image/png"),
+            ),
+            (
+                "trusted extension, PNG signature in a text file",
+                "a.txt",
+                GENERIC,
+                PNG,
+                &trust_extension,
+                Expected::Mime("image/png"),
+                Expected::Mime("text/plain"),
+            ),
+            (
+                "content only, markdown file",
+                "a.md",
+                None,
+                TEXT,
+                &content_only,
+                Expected::Mime("text/plain"),
+                Expected::Mime("text/plain"),
+            ),
+            (
+                "content only, explicit type",
+                "a.bin",
+                Some("text/markdown"),
+                PNG,
+                &content_only,
+                Expected::Mime("text/markdown"),
+                Expected::Mime("text/markdown"),
+            ),
+        ];
+        #[cfg(feature = "tree-sitter")]
+        let tree_sitter = ExtractionConfig {
+            tree_sitter: Some(Default::default()),
+            ..Default::default()
+        };
+        #[cfg(feature = "tree-sitter")]
+        rows.push((
+            "generic hint, script in a text file",
+            "a.txt",
+            GENERIC,
+            b"#!/usr/bin/env python3\nprint(1)\n",
+            &tree_sitter,
+            Expected::Mime("text/x-source-code"),
+            Expected::Mime("text/x-source-code"),
+        ));
+
+        let directory = tempdir().unwrap();
+        for (row, file_name, hint, content, config, from_bytes, from_path) in rows {
+            let actual = resolve_mime(MimeSource::Bytes(content), hint, config).await;
+            assert_resolution(actual, &from_bytes, row);
+            let path = directory.path().join(file_name);
+            std::fs::write(&path, content).unwrap();
+            let actual = resolve_mime(MimeSource::Path(&path), hint, config).await;
+            assert_resolution(actual, &from_path, row);
+        }
     }
 
     #[tokio::test]
@@ -558,15 +729,16 @@ mod slot_reentrancy_tests {
         if crate::utils::test_support::child_test_root(CASE).is_none() {
             return;
         }
+        crate::configure_runtime(&ConcurrencyConfig {
+            max_threads: Some(1),
+            max_concurrent_ocr: None,
+        })
+        .expect("one document slot");
         crate::extractors::ensure_initialized().unwrap();
         register_document_extractor(Arc::new(NestedExtractor)).unwrap();
         let _registered = Registered;
         let config = ExtractionConfig {
             use_cache: false,
-            concurrency: Some(ConcurrencyConfig {
-                max_threads: Some(1),
-                ..Default::default()
-            }),
             ..Default::default()
         };
 

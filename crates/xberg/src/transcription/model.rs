@@ -16,10 +16,11 @@
 //!
 //! Small, Medium, and LargeV3 export a single merged decoder file
 //! (`onnx/decoder_model_merged.onnx`) used for both the initial and KV-cache
-//! passes. LargeV3 additionally carries its weights in an external
-//! `onnx/decoder_model_merged.onnx_data` shard (its decoder exceeds the 2 GiB
-//! protobuf limit); Small and Medium are self-contained. Tiny and Base ship
-//! separate `decoder_model.onnx` / `decoder_with_past_model.onnx` files.
+//! passes. LargeV3 additionally keeps the weights of both its encoder and its
+//! decoder in external `onnx/encoder_model.onnx_data` and
+//! `onnx/decoder_model_merged.onnx_data` shards; the other sizes are
+//! self-contained. Tiny and Base ship separate `decoder_model.onnx` /
+//! `decoder_with_past_model.onnx` files.
 
 #[cfg(feature = "transcription")]
 use std::path::{Path, PathBuf};
@@ -49,6 +50,10 @@ pub struct WhisperModelPaths {
     pub n_mels: u32,
 }
 
+/// `<sha256>  <repository>/<path>` for every file of every model at its pinned revision.
+#[cfg(feature = "transcription")]
+const WHISPER_SHA256_MANIFEST: &str = include_str!("whisper.sha256sum");
+
 /// Errors that can occur while resolving Whisper model paths.
 #[cfg(feature = "transcription")]
 #[derive(Debug, thiserror::Error)]
@@ -70,10 +75,9 @@ pub enum WhisperModelError {
     #[error("cache directory unavailable: {0}")]
     Cache(String),
 
-    /// Hash verification was requested, but the resolver has no checked-in
-    /// checksum manifest for the pinned Whisper snapshots.
-    #[error("hash verification is unavailable because Whisper checksums are not bundled")]
-    HashVerificationUnavailable,
+    /// Hash verification was requested and a file does not match its pinned SHA-256.
+    #[error("Whisper model hash verification failed: {0}")]
+    HashMismatch(String),
 }
 
 /// Map a [`WhisperModel`] to its Hugging Face Hub repository identifier.
@@ -125,9 +129,9 @@ fn is_sharded(model: WhisperModel) -> bool {
     )
 }
 
-/// Returns `true` when the merged decoder carries its weights in a separate
-/// external `.onnx_data` shard. Only LargeV3's decoder exceeds the 2 GB
-/// protobuf limit; Small and Medium ship a self-contained merged decoder.
+/// Returns `true` when the encoder and the merged decoder each keep their weights in a
+/// separate external `.onnx_data` shard, which ONNX Runtime reads from beside the graph.
+/// Only LargeV3 is exported that way; the other sizes ship self-contained graphs.
 #[cfg(feature = "transcription")]
 fn has_external_data_shard(model: WhisperModel) -> bool {
     matches!(model, WhisperModel::LargeV3)
@@ -142,10 +146,11 @@ fn has_external_data_shard(model: WhisperModel) -> bool {
 #[cfg(feature = "transcription")]
 fn model_files(model: WhisperModel) -> Vec<(&'static str, &'static str)> {
     if is_sharded(model) {
-        let mut files = vec![
-            ("onnx/encoder_model.onnx", "encoder.onnx"),
-            ("onnx/decoder_model_merged.onnx", "decoder.onnx"),
-        ];
+        let mut files = vec![("onnx/encoder_model.onnx", "encoder.onnx")];
+        if has_external_data_shard(model) {
+            files.push(("onnx/encoder_model.onnx_data", "encoder.onnx_data"));
+        }
+        files.push(("onnx/decoder_model_merged.onnx", "decoder.onnx"));
         if has_external_data_shard(model) {
             files.push(("onnx/decoder_model_merged.onnx_data", "decoder.onnx_data"));
         }
@@ -163,6 +168,30 @@ fn model_files(model: WhisperModel) -> Vec<(&'static str, &'static str)> {
     }
 }
 
+/// The pinned SHA-256 of `remote_path` in the repository of `model`.
+#[cfg(feature = "transcription")]
+pub(crate) fn pinned_sha256(model: WhisperModel, remote_path: &str) -> Option<String> {
+    let listed_as = format!("{}/{remote_path}", hf_repo(model));
+    crate::model_download::parse_sha256_manifest(WHISPER_SHA256_MANIFEST)
+        .ok()?
+        .into_iter()
+        .find_map(|(path, sha256)| (path == listed_as).then_some(sha256))
+}
+
+/// Repository-relative paths of the files `model` is loaded from.
+#[cfg(feature = "transcription")]
+pub(crate) fn remote_paths(model: WhisperModel) -> impl Iterator<Item = &'static str> {
+    model_files(model).into_iter().map(|(remote_path, _)| remote_path)
+}
+
+#[cfg(feature = "transcription")]
+fn download_error(error: crate::model_download::ModelDownloadError) -> WhisperModelError {
+    match error {
+        crate::model_download::ModelDownloadError::Checksum(_) => WhisperModelError::HashMismatch(error.to_string()),
+        _ => WhisperModelError::Download(error.to_string()),
+    }
+}
+
 /// Resolve a Whisper model to on-disk ONNX paths, downloading from HF Hub if needed.
 ///
 /// # Behaviour
@@ -172,12 +201,17 @@ fn model_files(model: WhisperModel) -> Vec<(&'static str, &'static str)> {
 /// 2. If `allow_network` is `false`, inspect only existing cache entries.
 /// 3. If any required file is absent in cache-only mode, return
 ///    [`WhisperModelError::ModelMissing`].
-/// 4. Return the hf-hub snapshot paths directly without copying model bytes.
+/// 4. If `verify_hash` is `true`, check every file against its pinned SHA-256,
+///    in cache-only mode as well. A download also replaces a cached file that
+///    does not match.
+/// 5. Return the hf-hub snapshot paths directly without copying model bytes.
 ///
 /// # Errors
 ///
-/// Returns [`WhisperModelError`] on I/O failures, download failures, or when the
-/// model is unavailable and `allow_network` is `false`.
+/// Returns [`WhisperModelError`] on I/O failures, download failures, when the
+/// model is unavailable and `allow_network` is `false`, or
+/// [`WhisperModelError::HashMismatch`] when `verify_hash` is `true` and a file
+/// does not match its pinned SHA-256.
 #[cfg(feature = "transcription")]
 #[cfg_attr(alef, alef(skip))]
 pub fn ensure_whisper_model(
@@ -186,20 +220,49 @@ pub fn ensure_whisper_model(
     allow_network: bool,
     verify_hash: bool,
 ) -> Result<WhisperModelPaths, WhisperModelError> {
-    if verify_hash {
-        return Err(WhisperModelError::HashVerificationUnavailable);
-    }
-
     let revision = hf_revision(model);
     let mut resolved = std::collections::HashMap::new();
     for (remote_path, local_name) in model_files(model) {
+        let expected = verify_hash
+            .then(|| {
+                pinned_sha256(model, remote_path)
+                    .ok_or_else(|| WhisperModelError::HashMismatch(format!("no pinned SHA-256 for {remote_path}")))
+            })
+            .transpose()?;
         let path = if allow_network {
-            crate::model_download::hf_resolve_file(hf_repo(model), remote_path, Some(revision), cache_dir, None)
-                .map_err(WhisperModelError::Download)?
+            match crate::model_download::hf_resolve_file(
+                hf_repo(model),
+                remote_path,
+                Some(revision),
+                cache_dir,
+                expected.as_deref(),
+            ) {
+                Ok(path) => path,
+                Err(error) => {
+                    // Offline mode refuses to replace a wrong cached file; report the mismatch, not the refusal.
+                    if matches!(error, crate::model_download::ModelDownloadError::Offline(_))
+                        && let Some(expected) = expected.as_deref()
+                        && let Some(cached) = crate::model_download::hf_cached_file(
+                            hf_repo(model),
+                            remote_path,
+                            Some(revision),
+                            cache_dir,
+                        )
+                        .map_err(download_error)?
+                    {
+                        crate::model_download::verify_sha256(&cached, expected, remote_path).map_err(download_error)?;
+                    }
+                    return Err(download_error(error));
+                }
+            }
         } else {
-            crate::model_download::hf_cached_file(hf_repo(model), remote_path, Some(revision), cache_dir)
-                .map_err(WhisperModelError::Download)?
-                .ok_or_else(|| WhisperModelError::ModelMissing(format!("{}@{revision}", hf_repo(model))))?
+            let path = crate::model_download::hf_cached_file(hf_repo(model), remote_path, Some(revision), cache_dir)
+                .map_err(download_error)?
+                .ok_or_else(|| WhisperModelError::ModelMissing(format!("{}@{revision}", hf_repo(model))))?;
+            if let Some(expected) = expected {
+                crate::model_download::verify_sha256(&path, &expected, remote_path).map_err(download_error)?;
+            }
+            path
         };
         resolved.insert(local_name, path);
     }
@@ -269,20 +332,39 @@ mod tests {
 
     #[cfg(feature = "transcription")]
     #[test]
-    fn only_large_v3_uses_external_data_shard() {
-        assert!(!has_external_data_shard(WhisperModel::Small));
-        assert!(!has_external_data_shard(WhisperModel::Medium));
-        assert!(has_external_data_shard(WhisperModel::LargeV3));
-        assert!(
-            !model_files(WhisperModel::Small)
-                .iter()
-                .any(|(remote, _)| remote.ends_with(".onnx_data"))
-        );
-        assert!(
-            model_files(WhisperModel::LargeV3)
-                .iter()
-                .any(|(remote, _)| remote.ends_with(".onnx_data"))
-        );
+    fn model_files_lists_every_file_of_every_model() {
+        let split = vec![
+            "onnx/encoder_model.onnx",
+            "onnx/decoder_model.onnx",
+            "onnx/decoder_with_past_model.onnx",
+            "tokenizer.json",
+            "config.json",
+        ];
+        let merged = vec![
+            "onnx/encoder_model.onnx",
+            "onnx/decoder_model_merged.onnx",
+            "tokenizer.json",
+            "config.json",
+        ];
+        let sharded = vec![
+            "onnx/encoder_model.onnx",
+            "onnx/encoder_model.onnx_data",
+            "onnx/decoder_model_merged.onnx",
+            "onnx/decoder_model_merged.onnx_data",
+            "tokenizer.json",
+            "config.json",
+        ];
+
+        for (model, expected) in [
+            (WhisperModel::Tiny, &split),
+            (WhisperModel::Base, &split),
+            (WhisperModel::Small, &merged),
+            (WhisperModel::Medium, &merged),
+            (WhisperModel::LargeV3, &sharded),
+        ] {
+            let listed: Vec<_> = model_files(model).into_iter().map(|(remote, _)| remote).collect();
+            assert_eq!(&listed, expected, "{model:?}");
+        }
     }
 
     #[cfg(feature = "transcription")]
@@ -311,14 +393,95 @@ mod tests {
     }
 
     #[cfg(feature = "transcription")]
+    fn cache_wrong_tiny_files(cache: &Path) {
+        let snapshot = cache
+            .join("models--onnx-community--whisper-tiny/snapshots")
+            .join(hf_revision(WhisperModel::Tiny));
+        for remote_path in remote_paths(WhisperModel::Tiny) {
+            let path = snapshot.join(remote_path);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("snapshot directory");
+            std::fs::write(path, b"wrong bytes").expect("cached file");
+        }
+    }
+
+    #[cfg(feature = "transcription")]
+    const OFFLINE_CACHE_ROOT: &str = "XBERG_TEST_WHISPER_OFFLINE_CACHE";
+
+    #[cfg(feature = "transcription")]
     #[test]
-    fn verify_hash_requests_fail_fast() {
+    fn verify_hash_reports_a_mismatch_when_offline_mode_forbids_the_repair() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let result = ensure_whisper_model(WhisperModel::Tiny, Some(tmp.path()), false, true);
-        assert!(
-            matches!(result, Err(WhisperModelError::HashVerificationUnavailable)),
-            "expected HashVerificationUnavailable, got: {result:?}",
+        cache_wrong_tiny_files(tmp.path());
+
+        crate::utils::test_support::run_child_test(
+            "transcription::model::tests::offline_verify_hash_child",
+            OFFLINE_CACHE_ROOT,
+            tmp.path(),
+            |command| {
+                command.env("HF_HUB_OFFLINE", "1").env_remove("XBERG_MODEL_PATH");
+            },
         );
+    }
+
+    #[cfg(feature = "transcription")]
+    #[test]
+    #[ignore = "run in an isolated subprocess by verify_hash_reports_a_mismatch_when_offline_mode_forbids_the_repair"]
+    fn offline_verify_hash_child() {
+        let Some(cache) = crate::utils::test_support::child_test_root(OFFLINE_CACHE_ROOT) else {
+            return;
+        };
+
+        let wrong = ensure_whisper_model(WhisperModel::Tiny, Some(&cache), true, true);
+        let absent = ensure_whisper_model(WhisperModel::Base, Some(&cache), true, true);
+
+        assert!(
+            matches!(wrong, Err(WhisperModelError::HashMismatch(_))),
+            "expected HashMismatch, got: {wrong:?}",
+        );
+        assert!(
+            matches!(absent, Err(WhisperModelError::Download(_))),
+            "expected Download, got: {absent:?}",
+        );
+    }
+
+    #[cfg(feature = "transcription")]
+    #[test]
+    fn verify_hash_rejects_cached_files_with_other_bytes() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        cache_wrong_tiny_files(tmp.path());
+
+        ensure_whisper_model(WhisperModel::Tiny, Some(tmp.path()), false, false)
+            .expect("the files resolve from the cache when they are not verified");
+        let result = ensure_whisper_model(WhisperModel::Tiny, Some(tmp.path()), false, true);
+
+        assert!(
+            matches!(result, Err(WhisperModelError::HashMismatch(_))),
+            "expected HashMismatch, got: {result:?}",
+        );
+    }
+
+    #[cfg(feature = "transcription")]
+    #[test]
+    fn checksum_manifest_lists_exactly_the_model_files() {
+        let mut expected: Vec<String> = [
+            WhisperModel::Tiny,
+            WhisperModel::Base,
+            WhisperModel::Small,
+            WhisperModel::Medium,
+            WhisperModel::LargeV3,
+        ]
+        .into_iter()
+        .flat_map(|model| remote_paths(model).map(move |path| format!("{}/{path}", hf_repo(model))))
+        .collect();
+        expected.sort();
+        let mut listed: Vec<String> = crate::model_download::parse_sha256_manifest(WHISPER_SHA256_MANIFEST)
+            .expect("the manifest parses")
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        listed.sort();
+
+        assert_eq!(listed, expected);
     }
 
     #[cfg(feature = "transcription")]

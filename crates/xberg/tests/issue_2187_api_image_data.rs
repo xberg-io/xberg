@@ -128,7 +128,7 @@ async fn should_omit_image_data_only_when_requested_in_sync_json() {
     let app = create_router(ExtractionConfig::default());
     let mut cases = 0;
     for include in [None, Some(true), Some(false)] {
-        let value = response_json(app.clone(), json_request("/extract", include), StatusCode::OK).await;
+        let value = response_json(app.clone(), json_request("/v2/extract", include), StatusCode::OK).await;
         assert_images(&value, include);
         cases += 1;
     }
@@ -154,7 +154,7 @@ async fn should_omit_image_data_only_when_requested_in_multipart() {
         body.push_str("--boundary--\r\n");
         let request = Request::builder()
             .method("POST")
-            .uri("/extract")
+            .uri("/v2/extract")
             .header("content-type", "multipart/form-data; boundary=boundary")
             .body(Body::from(body))
             .expect("multipart request");
@@ -174,7 +174,7 @@ async fn should_keep_image_omission_with_async_job_results() {
     for include in [None, Some(true), Some(false)] {
         let queued = response_json(
             app.clone(),
-            json_request("/extract-async", include),
+            json_request("/v2/extract-async", include),
             StatusCode::ACCEPTED,
         )
         .await;
@@ -182,7 +182,7 @@ async fn should_keep_image_omission_with_async_job_results() {
         let completed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
                 let request = Request::builder()
-                    .uri(format!("/jobs/{id}"))
+                    .uri(format!("/v2/jobs/{id}"))
                     .body(Body::empty())
                     .expect("poll request");
                 let value = response_json(app.clone(), request, StatusCode::OK).await;
@@ -211,7 +211,7 @@ async fn should_reject_non_boolean_image_data_options() {
         body["include_image_data"] = invalid;
         let request = Request::builder()
             .method("POST")
-            .uri("/extract")
+            .uri("/v2/extract")
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .expect("invalid option request");
@@ -230,7 +230,7 @@ async fn should_reject_non_boolean_image_data_options() {
 async fn should_omit_image_data_from_toon_responses() {
     let _guard = FixtureGuard::register();
     let app = create_router(ExtractionConfig::default());
-    let mut request = json_request("/extract", Some(false));
+    let mut request = json_request("/v2/extract", Some(false));
     request
         .headers_mut()
         .insert("accept", "application/toon".parse().expect("accept header"));
@@ -248,11 +248,11 @@ async fn should_omit_image_data_from_toon_responses() {
 async fn should_document_conditional_image_data_omission_in_openapi() {
     let app = create_router(ExtractionConfig::default());
     let request = Request::builder()
-        .uri("/openapi.json")
+        .uri("/v2/openapi.json")
         .body(Body::empty())
         .expect("schema request");
     let value = response_json(app, request, StatusCode::OK).await;
-    for path in ["/extract", "/extract-async"] {
+    for path in ["/v2/extract", "/v2/extract-async"] {
         let description = value["paths"][path]["post"]["description"]
             .as_str()
             .expect("endpoint documentation");
@@ -289,7 +289,7 @@ async fn should_reject_invalid_multipart_image_data_options() {
         );
         let request = Request::builder()
             .method("POST")
-            .uri("/extract")
+            .uri("/v2/extract")
             .header("content-type", "multipart/form-data; boundary=boundary")
             .body(Body::from(body))
             .expect("invalid multipart option");
@@ -303,11 +303,6 @@ async fn should_reject_invalid_multipart_image_data_options() {
     }
 }
 
-/// Router with authentication pinned off, so the test does not depend on `XBERG_API_TOKEN`.
 fn create_router(config: ExtractionConfig) -> axum::Router {
-    xberg::api::create_router_with_auth(
-        config,
-        xberg::api::ApiSizeLimits::default(),
-        xberg::api::ApiAuth::new(None, false),
-    )
+    xberg::api::router(config, xberg::ServerConfig::default()).expect("valid server configuration")
 }

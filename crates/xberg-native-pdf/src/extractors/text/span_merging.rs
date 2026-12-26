@@ -5,11 +5,40 @@
 //! A child module's `impl` is the same inherent impl and sees the parent's private
 //! items unchanged. ~keep
 
+use self::ink_rows::InkRows;
+use self::tally::{FoldTally, WORD_CHARS_OF_A_WORD, counted_chars};
 use super::turned_runs::{
-    FoldMarks, PEN_TOLERANCE_EM, RunAnchor, SAME_LINE_TOLERANCE_PT, move_span_origin, turned_runs,
+    AnchorsAlong, FoldMarks, PEN_TOLERANCE_EM, RunAnchor, SAME_LINE_TOLERANCE_PT, move_span_origin, turned_runs,
 };
 use super::*;
 use crate::text::complex_script_detector::is_han_or_kana;
+
+mod ink_rows;
+mod tally;
+
+/// The measured seam between two adjacent spans.
+#[derive(Clone, Copy)]
+struct PairGap {
+    gap: f32,
+    /// `gap`, corrected for fallback glyph widths.
+    space_gap: f32,
+    font_size_ref: f32,
+    same_line: bool,
+    has_split_boundary: bool,
+    preceding_is_expanded_ligature: bool,
+    preceding_is_ocr_layer: bool,
+    span_is_ocr_layer: bool,
+    /// The word-gap threshold of the span's line, when its gaps are bimodal.
+    line_threshold: Option<f32>,
+}
+
+/// The shape of the accumulated span before the next one is appended.
+struct PreMerge {
+    chars: usize,
+    blank: bool,
+    bytes: usize,
+    end_x: f32,
+}
 
 impl<'doc> TextExtractor<'doc> {
     /// This matches the behavior of industry-standard PDF tools.
@@ -116,16 +145,12 @@ impl<'doc> TextExtractor<'doc> {
             marks.push(mark);
         }
         let mut folded = self.fold_line_spans(local, &marks);
+        let anchors_along = AnchorsAlong::new(&anchors);
         for span in &mut folded {
             // The fold never moves the start of the span it extends, so each joined span starts at
             // the frame position of its first run span: the anchor nearest to it. ~keep
-            let anchor = anchors
-                .iter()
-                .min_by(|left, right| {
-                    (left.along - span.bbox.x)
-                        .abs()
-                        .total_cmp(&(right.along - span.bbox.x).abs())
-                })
+            let anchor = anchors_along
+                .nearest(span.bbox.x)
                 .expect("a run holds at least two spans");
             move_span_origin(span, anchor.x, anchor.y);
             span.rotation_degrees = anchor.rotation_degrees;
@@ -161,6 +186,7 @@ impl<'doc> TextExtractor<'doc> {
         let ink_rows = InkRows::new(&ink_boxes);
         let mut merged = Vec::with_capacity(old_len);
         let mut current_span: Option<TextSpan> = None;
+        let mut tally = FoldTally::default();
         // Whether the last run folded into `current_span` is a ligature that the decoder expanded to
         // letters. The flag on the span itself is cleared at a merge, so the fold keeps the tail here. ~keep
         let mut tail_is_expanded_ligature = false;
@@ -173,6 +199,7 @@ impl<'doc> TextExtractor<'doc> {
             let span_is_ocr_layer = marks[span_idx].ocr_layer;
             let preceding_is_ocr_layer = std::mem::replace(&mut tail_is_ocr_layer, span_is_ocr_layer);
             if current_span.is_none() {
+                tally = FoldTally::of(&span);
                 current_span = Some(span);
                 continue;
             }
@@ -182,6 +209,7 @@ impl<'doc> TextExtractor<'doc> {
             let mut current = match current_span.take() {
                 Some(s) => s,
                 None => {
+                    tally = FoldTally::of(&span);
                     current_span = Some(span);
                     continue;
                 }
@@ -189,6 +217,7 @@ impl<'doc> TextExtractor<'doc> {
 
             if !Self::tags_can_join(current.artifact_type.as_ref(), span.artifact_type.as_ref()) {
                 merged.push(current);
+                tally = FoldTally::of(&span);
                 current_span = Some(span);
                 continue;
             }
@@ -256,7 +285,7 @@ impl<'doc> TextExtractor<'doc> {
             // the scan that the stock font sets a hair apart are still two words. The layer's own word
             // break decides which pairs are two words, here and at the gap test below. ~keep
             let ocr_layer_pair =
-                preceding_is_ocr_layer && span_is_ocr_layer && breaks_ocr_layer_word(&current.text, &span.text);
+                preceding_is_ocr_layer && span_is_ocr_layer && breaks_ocr_layer_word(&current.text, &tally, &span.text);
             let reliable_widths = continues_pen
                 || self
                     .fonts
@@ -308,90 +337,8 @@ impl<'doc> TextExtractor<'doc> {
             // are kept separate. ~keep
             let same_mcid = current.mcid == span.mcid;
 
-            // Cross-font word glue: same-baseline spans in different
-            // fonts/weights, tight gap (<0.25em), both sides alphabetic,
-            // and one side is a single character. Targets the drop-cap /
-            // single-letter-small-caps typography pattern where per-
-            // letter emphasis runs would corrupt proper nouns.
-            //
-            // CJK ideographs satisfy
-            // `is_alphabetic()` per Unicode, so a CJK→Latin (or Latin→CJK)
-            // transition between adjacent characters in different fonts —
-            // the standard mixed-script PDF layout pattern — was triggering
-            // cross-font glue and concatenating "神鹰集团" + "Z" into
-            // "神鹰集团Z" with no separator. Word-F1 against pdftotext
-            // ground truth (which inserts a space at every CJK↔non-CJK
-            // boundary) then loses both the trailing CJK token and the
-            // leading Latin/digit token. Skip cross-font glue when the
-            // boundary crosses CJK / non-CJK scripts.
-            //
-            // EXCLUDES fullwidth ASCII (U+FF01..FF5E) and CJK Symbols
-            // Punctuation (U+3000..303F) — those operator-style glyphs sit
-            // inline with adjacent Latin/digit in CJK technical writing
-            // (e.g. "60000≤Q＜80000"). Treating them as a CJK
-            // boundary would split the compound token. ~keep
-            let is_cjk_char = |c: char| {
-                is_han_or_kana(c)
-                    || matches!(
-                        c as u32,
-                        0xAC00..=0xD7AF    // Hangul Syllables ~keep
-                        | 0xFF66..=0xFF9F  // Halfwidth Katakana ~keep
-                    )
-            };
-            let prev_tail_char = current.text.chars().last();
-            let curr_head_char = span.text.chars().next();
-            let crosses_cjk_boundary = match (prev_tail_char, curr_head_char) {
-                (Some(p), Some(c)) => is_cjk_char(p) != is_cjk_char(c),
-                _ => false,
-            };
-            // Drop-caps / single-letter emphasis sit TIGHT against their word
-            // (gap ~0, often overlapping). A gap in word-space territory
-            // (≥~0.15em) across a font change is a genuine token boundary —
-            // typically a word followed by a single-letter math variable in a
-            // math-italic run (`solution` → `U`). Gluing those drops the space
-            // poppler/PDFium keep. The 0.12em ceiling is the valley between
-            // drop-cap kerning (~0) and a word space (≥~0.2em). (Previously
-            // 0.25em, which is itself a full word space: an
-            // advance-fold made per-glyph advance accurate enough that these
-            // ~0.24em gaps — formerly inflated above 0.25em by the advance
-            // undershoot — dropped under the ceiling and began gluing.) ~keep
-            let cross_font_word_glue = !is_same_font
-                && same_line
-                && gap > -1.0
-                && gap < font_size_ref * 0.12
-                && !current.text.is_empty()
-                && !span.text.is_empty()
-                && !crosses_cjk_boundary
-                && prev_tail_char.is_some_and(|c| c.is_alphabetic())
-                && curr_head_char.is_some_and(|c| c.is_alphabetic())
-                && (current.text.chars().count() == 1 || span.text.chars().count() == 1);
-
-            // Small-caps / drop-cap glue: same base font and same
-            // weight/italic flags but different font_size, adjacent
-            // on the same baseline, both alphabetic. PDFs simulate
-            // small-caps by rendering the capital initial at body
-            // font size and the remaining letters at a reduced
-            // size in the same font, emitted as separate Tj runs
-            // with zero gap between them. The strict `is_same_font`
-            // gate rejects the merge because of the size mismatch,
-            // and the single-character drop-cap glue above doesn't
-            // help when both runs are multi-character (an initial
-            // run of several full-size capitals followed by a
-            // reduced-size remainder). Spec basis: PDF §9.3.1
-            // treats font_size as a graphics-state parameter that
-            // may change between Tj operators; nothing in §9.4
-            // makes such a change a word boundary. ~keep
-            let small_caps_glue = !is_same_font
-                && current.font_name == span.font_name
-                && current.font_weight == span.font_weight
-                && current.is_italic == span.is_italic
-                && same_line
-                && gap.abs() < 1.0
-                && !current.text.is_empty()
-                && !span.text.is_empty()
-                && !crosses_cjk_boundary
-                && prev_tail_char.is_some_and(|c| c.is_alphabetic())
-                && curr_head_char.is_some_and(|c| c.is_alphabetic());
+            let (cross_font_word_glue, small_caps_glue) =
+                Self::glue_kinds(&current, &span, &tally, same_line, is_same_font, gap, font_size_ref);
 
             let has_small_caps_size_step =
                 (current.font_size - span.font_size).abs() > 0.1 * current.font_size.max(span.font_size);
@@ -428,8 +375,12 @@ impl<'doc> TextExtractor<'doc> {
             // span`, so each contribution's widths must land at the same
             // position its chars occupy. (Captured before any branch mutates
             // `current.text` / `current.bbox`.) ~keep
-            let current_chars_before = current.text.chars().count();
-            let span_char_count = span.text.chars().count();
+            let before = PreMerge {
+                chars: tally.chars,
+                blank: !tally.has_ink,
+                bytes: current.text.len(),
+                end_x: current_end_x,
+            };
 
             if cross_font_word_glue || (small_caps_glue && has_small_caps_size_step && same_mcid) {
                 // Mid-word font/weight change (including a small-capitals
@@ -445,7 +396,6 @@ impl<'doc> TextExtractor<'doc> {
                 // If either is true, never insert an additional space - just concatenate directly
                 // This prevents double-space issue when TJ processor creates space spans ~keep
                 let next_is_whitespace_only = span.text.chars().all(|c| c.is_whitespace());
-                let next_is_offset_semantic_space = span.offset_semantic && next_is_whitespace_only;
 
                 if next_is_whitespace_only {
                     tracing::trace!(target: LOG_TARGET,
@@ -456,298 +406,23 @@ impl<'doc> TextExtractor<'doc> {
                     );
                     append_span_text_with_provenance(&mut current, &span);
                 } else {
-                    let tj_offset_triggered_override = has_split_boundary;
-                    let mut space_decision = should_insert_space(
-                        &current.text,
-                        &span.text,
-                        space_gap,
-                        current.font_size,
-                        &current.font_name,
-                        &self.fonts,
-                        tj_offset_triggered_override,
-                        &self.merging_config,
-                        Some(&current.bbox),
-                        Some(&span.bbox),
-                        current.font_size,
-                        span.font_size,
-                        preceding_is_expanded_ligature || span.is_expanded_ligature(),
-                    );
-
-                    // Narrow-word-gap rescue. The fixed intra-word
-                    // kerning guard suppresses genuine word gaps on condensed/
-                    // tracked lines with no space glyph (bold headings, running
-                    // footers). When this line's own gap distribution is clearly
-                    // bimodal and this gap sits in the inter-word cluster, honor
-                    // the boundary. Only ever ADDS a space (never removes one),
-                    // and ONLY when the suppression came from the purely-
-                    // geometric intra-word kerning guard — never the semantic
-                    // no-space rules (complex-script/Brahmic, CJK, ligature),
-                    // else Bengali/Devanagari syllables shatter into fragments.
-                    // RTL is excluded too — the ReversedChars guard below owns
-                    // that decision.
-                    // Two guards keep the narrow-gap rescue off dense math, whose
-                    // sub/superscript gaps are the same ~0.10 em magnitude as a
-                    // condensed footer's word gap:
-                    //   * same-baseline: never rescue directly across a
-                    //     super/subscript baseline shift, and
-                    //   * empty-gap: never rescue when another glyph's ink sits
-                    //     inside the gap — a subscript drawn between a variable
-                    //     and the next symbol (`λᵢ r…`) inflates the `λ`→`r` gap
-                    //     though both share the baseline; the ink in the gap marks
-                    //     it as not-a-word-boundary. A genuine footer word gap is
-                    //     empty. (`λᵢ` must not become `λ i`.) ~keep
-                    let same_baseline =
-                        (current.bbox.y - span.bbox.y).abs() < current.font_size.max(span.font_size).max(1.0) * 0.04;
-                    if space_decision.source == SpaceSource::IntraWordKerning
-                        && !self.saw_reversed_chars
-                        && same_baseline
-                        && !gap_has_intervening_glyph(&ink_boxes, &current.bbox, &span.bbox)
-                    {
-                        // Split only when the PER-LINE bimodal threshold fires.
-                        // A uniform per-pair advance floor (the way pdfminer/
-                        // poppler decide word boundaries) would catch a few more
-                        // footer instances this adaptive test misses, but a fixed
-                        // magnitude cannot tell a 0.10 em condensed word gap from
-                        // 0.10 em loose intra-word tracking, so it also splits
-                        // real words on loosely-set/scanned lines
-                        // (`walking` → `wa lking`) — exactly the over-splitting
-                        // pdfminer exhibits. The per-line bimodal only fires when
-                        // the intra-word cluster is genuinely tight, so it never
-                        // over-splits, at the cost of the handful of footer
-                        // instances whose gap distribution is not cleanly bimodal. ~keep
-                        if let Some(thr) = line_thresholds.get(span_idx).copied().flatten()
-                            && gap > thr
-                        {
-                            space_decision = SpaceDecision::insert(SpaceSource::GeometricGap, 0.9);
-                        }
-                    }
-
-                    // OCR text layer (render mode 3): the producer shows each recognised word as its
-                    // own string at the position of its box on the scan, and its glyph widths are a
-                    // stock font's, not the scan's, so the gap between two such strings carries no
-                    // kerning signal. Acrobat Paper Capture leaves gaps of 0.03 to 0.18 em between
-                    // separately shown words (scanned.pdf), under the 0.14 em space threshold. A
-                    // following string at least `OCR_LAYER_MIN_WORD_GAP_EM` clear of the previous one
-                    // is a new word. A layer that shows each glyph on its own keeps its one-letter
-                    // strings joined. ~keep
-                    if !space_decision.insert_space
-                        && matches!(
-                            space_decision.source,
-                            SpaceSource::IntraWordKerning | SpaceSource::NoSpace
-                        )
-                        && preceding_is_ocr_layer
-                        && span_is_ocr_layer
-                        && same_line
-                        && gap >= OCR_LAYER_MIN_WORD_GAP_EM * font_size_ref
-                        && breaks_ocr_layer_word(&current.text, &span.text)
-                    {
-                        space_decision = SpaceDecision::insert(SpaceSource::GeometricGap, 0.85);
-                    }
-
-                    // ReversedChars Arabic word-shatter guard (ISO 32000-1
-                    // §14.8.2.3.3). On a page that draws RTL glyphs individually
-                    // under /ReversedChars, real word boundaries are marked with
-                    // explicit space glyphs (preserved above as whitespace-only
-                    // spans). A GEOMETRIC space between two cursively-adjacent
-                    // Arabic letters is therefore a positioning artifact, not a
-                    // word break — suppress it so words stay whole (إسبريسو, not
-                    // إس بر يسو). Only fires on ReversedChars pages, so ordinary
-                    // geometric-spaced Arabic producers are unaffected. ~keep
-                    if self.saw_reversed_chars && space_decision.insert_space {
-                        use crate::text::rtl_detector::is_arabic_letter;
-                        let prev_ar = current
-                            .text
-                            .chars()
-                            .next_back()
-                            .is_some_and(|c| is_arabic_letter(c as u32));
-                        let next_ar = span.text.chars().next().is_some_and(|c| is_arabic_letter(c as u32));
-                        if prev_ar && next_ar {
-                            space_decision.insert_space = false;
-                        }
-                    }
-
-                    tracing::trace!(target: LOG_TARGET,
-                        "Span merge decision: gap={:.2}pt, decision={:?}, source={:?}, confidence={:.2}, offset_semantic={}",
+                    let pair = PairGap {
                         gap,
-                        space_decision.insert_space,
-                        space_decision.source,
-                        space_decision.confidence,
-                        span.offset_semantic
-                    );
-
-                    if space_decision.insert_space {
-                        // Space insertion triggered by unified decision
-                        // But SKIP if this span is already a TJ-offset space (would create double space)
-                        // ~keep
-                        if next_is_offset_semantic_space {
-                            tracing::trace!(target: LOG_TARGET, "Suppressing space insertion: next span is already TJ-offset space");
-                            append_span_text_with_provenance(&mut current, &span);
-                        } else {
-                            let would_create_double_space = current.text.ends_with(' ') && span.text.starts_with(' ');
-
-                            if would_create_double_space {
-                                tracing::trace!(target: LOG_TARGET,
-                                    "Preventing double-space: current ends with space, next starts with space"
-                                );
-                                append_span_text_with_provenance(&mut current, &span);
-                            } else {
-                                tracing::trace!(target: LOG_TARGET, "Space via {:?}", space_decision.source);
-                                let offset = current.text.len();
-                                current.text.push(' ');
-                                current.mark_inferred_space(offset);
-                                append_span_text_with_provenance(&mut current, &span);
-                            }
-                        }
-                    } else {
-                        tracing::trace!(target: LOG_TARGET, "No space insertion: decision source={:?}", space_decision.source);
-                        append_span_text_with_provenance(&mut current, &span);
-                    }
+                        space_gap,
+                        font_size_ref,
+                        same_line,
+                        has_split_boundary,
+                        preceding_is_expanded_ligature,
+                        preceding_is_ocr_layer,
+                        span_is_ocr_layer,
+                        line_threshold: line_thresholds.get(span_idx).copied().flatten(),
+                    };
+                    self.append_with_word_space(&mut current, &span, &tally, &ink_rows, &pair);
                 }
             }
 
             if should_merge || cross_font_word_glue {
-                // A merged span is logical-draw RTL if any of its glyph runs was
-                // drawn right-to-left (see `detect_rtl_draw_direction`). ~keep
-                current.rtl_draw_logical |= span.rtl_draw_logical;
-                // A merged run is sheared if any of its glyph runs was. ~keep
-                current.sheared |= span.sheared;
-                // The merged run is no longer one glyph. ~keep
-                current.ligature_glyph = false;
-                let new_width = (span.bbox.x + span.bbox.width) - current.bbox.x;
-                let new_height = current.bbox.height.max(span.bbox.height);
-                let merged_ink = merged_ink_x_range(&current, &span, current_chars_before);
-
-                current.bbox.width = new_width;
-                current.bbox.height = new_height;
-                current.set_ink_x_range(merged_ink);
-
-                // Keep `char_widths` in POSITIONAL lockstep with the merged
-                // text. The downstream width-based splitters
-                // `is_column_spanning_decimal` and `char_widths_boundary_split`
-                // (document.rs) fire when `char_widths.len() < char_count`, and
-                // `TextSpan::to_chars` pairs each glyph's accurate
-                // `char_x_offsets` origin with `char_widths[i]` — so every
-                // width entry must sit at the same index as its char, not
-                // merely make the lengths match. A trailing `resize` after a
-                // width-less contribution (e.g. a TJ-offset space span merging
-                // FIRST) shifted every later width one slot left, pairing each
-                // glyph with its neighbor's advance and opening phantom
-                // intra-word gaps that the word-gap clusterer split on
-                // (`module` → `m|odu|le`). Maintain the merged
-                // vector as `current + [separator] + span`, normalizing each
-                // contribution at its own position instead. ~keep
-                let pad = if current.font_size > 0.0 {
-                    current.font_size * 0.25
-                } else {
-                    1.0
-                };
-                // 1. Normalize the accumulated widths to the pre-merge char
-                //    count. A width-less contribution is split uniformly
-                //    across its bbox (matching `to_chars`' uniform fallback);
-                //    a partially-populated one keeps the legacy tail-pad. ~keep
-                if current.char_widths.is_empty() && current_chars_before > 0 {
-                    let old_width = (current_end_x - current.bbox.x).max(0.0);
-                    current
-                        .char_widths
-                        .resize(current_chars_before, old_width / current_chars_before as f32);
-                } else if current.char_widths.len() != current_chars_before {
-                    current.char_widths.resize(current_chars_before, pad);
-                }
-                // 2. Inserted separator ('.' or ' ') widths land at the
-                //    separator's own position: the real geometric gap the
-                //    separator stands in for, with the legacy pad as the
-                //    fallback for overlapping/degenerate layouts. ~keep
-                let merged_char_count = current.text.chars().count();
-                let separator_count = merged_char_count.saturating_sub(current_chars_before + span_char_count);
-                if separator_count > 0 {
-                    let sep_gap = span.bbox.x - current_end_x;
-                    let sep_width = if sep_gap.is_finite() && sep_gap > 0.0 {
-                        sep_gap / separator_count as f32
-                    } else {
-                        pad
-                    };
-                    current
-                        .char_widths
-                        .resize(current_chars_before + separator_count, sep_width);
-                }
-                if span.char_widths.is_empty() && span_char_count > 0 {
-                    let per_char = (span.bbox.width / span_char_count as f32).max(0.0);
-                    current
-                        .char_widths
-                        .extend(std::iter::repeat_n(per_char, span_char_count));
-                } else {
-                    current.char_widths.extend_from_slice(&span.char_widths);
-                    current.char_widths.resize(merged_char_count, pad);
-                }
-                debug_assert_eq!(
-                    current.char_widths.len(),
-                    merged_char_count,
-                    "char_widths must stay in lockstep with merged text"
-                );
-                // The style runs ride along in the same lockstep and decide nothing. ~keep
-                if let Some(runs) = current.style.as_mut() {
-                    let carried = span.style.as_ref().is_some_and(|other| {
-                        runs.append(
-                            current_chars_before,
-                            merged_char_count.saturating_sub(span_char_count),
-                            span_char_count,
-                            other,
-                        )
-                    });
-                    if !carried {
-                        current.style = None;
-                    }
-                }
-
-                // Preserve the merged-in glyph's TRUE origin for scrambled-RTL
-                // producers (e.g. /ReversedChars + per-glyph /ActualText Arabic,
-                // ISO 32000-1 §14.8.2.3.3 / §14.9.4). Such producers reposition
-                // glyphs out of advance-order, so the appended raw advances collapse
-                // the merged span to advance-flow and `to_chars()` loses each glyph's
-                // true x — the RTL visual-order sort (`merge_rtl_line_to_visual_span`)
-                // then mis-places zero-width marks (القهوة → قالهوة). After the
-                // char_widths are in lockstep with the (possibly space-inserted) text,
-                // stretch the advance leading into the merged-in span's LAST glyph so
-                // `to_chars()` reconstructs it at `span.bbox.x`. Gated to Arabic so
-                // Latin/CJK output stays byte-identical. ~keep
-                let touches_arabic = |t: &str| {
-                    t.chars().any(|c| {
-                        ('\u{0600}'..='\u{06FF}').contains(&c)
-                            || ('\u{0750}'..='\u{077F}').contains(&c)
-                            || ('\u{08A0}'..='\u{08FF}').contains(&c)
-                    })
-                };
-                let n = current.char_widths.len();
-                let span_chars = span.text.chars().count();
-                if n >= 2
-                    && span_chars >= 1
-                    && span_chars < n
-                    && (touches_arabic(&current.text) || touches_arabic(&span.text))
-                {
-                    // Index of the merged-in span's FIRST glyph in the (possibly
-                    // space-inserted) merged text, and its target relative x. ~keep
-                    let first_idx = n - span_chars;
-                    let prefix: f32 = current.char_widths[..first_idx].iter().sum();
-                    let want = span.bbox.x - current.bbox.x;
-                    let adjust = want - prefix;
-                    if adjust.abs() > 0.01 {
-                        current.char_widths[first_idx - 1] += adjust;
-                    }
-                }
-
-                // After a cross-font glue, adopt the longer run's font
-                // metadata. The single-letter side was typographic
-                // decoration, not semantic emphasis, so the dominant-run
-                // style should win. ~keep
-                if cross_font_word_glue {
-                    let span_chars = span.text.chars().count();
-                    let current_chars_before = current.text.chars().count() - span_chars;
-                    if span_chars > current_chars_before {
-                        current.font_name = span.font_name.clone();
-                        current.font_weight = span.font_weight;
-                        current.is_italic = span.is_italic;
-                    }
-                }
+                Self::absorb_merged_span(&mut current, &span, &mut tally, &before, cross_font_word_glue);
 
                 tracing::trace!(target: LOG_TARGET,
                     "Merged span: appended '{}' (gap={:.1}pt, now {} chars)",
@@ -775,6 +450,7 @@ impl<'doc> TextExtractor<'doc> {
                     }
                 }
                 merged.push(current);
+                tally = FoldTally::of(&span);
                 current_span = Some(span);
             }
         }
@@ -786,6 +462,413 @@ impl<'doc> TextExtractor<'doc> {
         tracing::debug!(target: LOG_TARGET, "Merged adjacent spans: {} -> {} spans", old_len, merged.len());
 
         merged
+    }
+
+    /// Whether two runs of different fonts or sizes are pieces of one word, as a drop cap and as
+    /// small capitals.
+    fn glue_kinds(
+        current: &TextSpan,
+        span: &TextSpan,
+        tally: &FoldTally,
+        same_line: bool,
+        is_same_font: bool,
+        gap: f32,
+        font_size_ref: f32,
+    ) -> (bool, bool) {
+        // Cross-font word glue: same-baseline spans in different
+        // fonts/weights, tight gap (<0.25em), both sides alphabetic,
+        // and one side is a single character. Targets the drop-cap /
+        // single-letter-small-caps typography pattern where per-
+        // letter emphasis runs would corrupt proper nouns.
+        //
+        // CJK ideographs satisfy
+        // `is_alphabetic()` per Unicode, so a CJK→Latin (or Latin→CJK)
+        // transition between adjacent characters in different fonts —
+        // the standard mixed-script PDF layout pattern — was triggering
+        // cross-font glue and concatenating "神鹰集团" + "Z" into
+        // "神鹰集团Z" with no separator. Word-F1 against pdftotext
+        // ground truth (which inserts a space at every CJK↔non-CJK
+        // boundary) then loses both the trailing CJK token and the
+        // leading Latin/digit token. Skip cross-font glue when the
+        // boundary crosses CJK / non-CJK scripts.
+        //
+        // EXCLUDES fullwidth ASCII (U+FF01..FF5E) and CJK Symbols
+        // Punctuation (U+3000..303F) — those operator-style glyphs sit
+        // inline with adjacent Latin/digit in CJK technical writing
+        // (e.g. "60000≤Q＜80000"). Treating them as a CJK
+        // boundary would split the compound token. ~keep
+        let is_cjk_char = |c: char| {
+            is_han_or_kana(c)
+                || matches!(
+                    c as u32,
+                    0xAC00..=0xD7AF    // Hangul Syllables ~keep
+                    | 0xFF66..=0xFF9F  // Halfwidth Katakana ~keep
+                )
+        };
+        let prev_tail_char = current.text.chars().last();
+        let curr_head_char = span.text.chars().next();
+        let crosses_cjk_boundary = match (prev_tail_char, curr_head_char) {
+            (Some(p), Some(c)) => is_cjk_char(p) != is_cjk_char(c),
+            _ => false,
+        };
+        // Drop-caps / single-letter emphasis sit TIGHT against their word
+        // (gap ~0, often overlapping). A gap in word-space territory
+        // (≥~0.15em) across a font change is a genuine token boundary —
+        // typically a word followed by a single-letter math variable in a
+        // math-italic run (`solution` → `U`). Gluing those drops the space
+        // poppler/PDFium keep. The 0.12em ceiling is the valley between
+        // drop-cap kerning (~0) and a word space (≥~0.2em). (Previously
+        // 0.25em, which is itself a full word space: an
+        // advance-fold made per-glyph advance accurate enough that these
+        // ~0.24em gaps — formerly inflated above 0.25em by the advance
+        // undershoot — dropped under the ceiling and began gluing.) ~keep
+        let cross_font_word_glue = !is_same_font
+            && same_line
+            && gap > -1.0
+            && gap < font_size_ref * 0.12
+            && !current.text.is_empty()
+            && !span.text.is_empty()
+            && !crosses_cjk_boundary
+            && prev_tail_char.is_some_and(|c| c.is_alphabetic())
+            && curr_head_char.is_some_and(|c| c.is_alphabetic())
+            && (tally.chars == 1 || span.text.chars().nth(1).is_none());
+
+        // Small-caps / drop-cap glue: same base font and same
+        // weight/italic flags but different font_size, adjacent
+        // on the same baseline, both alphabetic. PDFs simulate
+        // small-caps by rendering the capital initial at body
+        // font size and the remaining letters at a reduced
+        // size in the same font, emitted as separate Tj runs
+        // with zero gap between them. The strict `is_same_font`
+        // gate rejects the merge because of the size mismatch,
+        // and the single-character drop-cap glue above doesn't
+        // help when both runs are multi-character (an initial
+        // run of several full-size capitals followed by a
+        // reduced-size remainder). Spec basis: PDF §9.3.1
+        // treats font_size as a graphics-state parameter that
+        // may change between Tj operators; nothing in §9.4
+        // makes such a change a word boundary. ~keep
+        let small_caps_glue = !is_same_font
+            && current.font_name == span.font_name
+            && current.font_weight == span.font_weight
+            && current.is_italic == span.is_italic
+            && same_line
+            && gap.abs() < 1.0
+            && !current.text.is_empty()
+            && !span.text.is_empty()
+            && !crosses_cjk_boundary
+            && prev_tail_char.is_some_and(|c| c.is_alphabetic())
+            && curr_head_char.is_some_and(|c| c.is_alphabetic());
+
+        (cross_font_word_glue, small_caps_glue)
+    }
+
+    /// Appends `span` to `current`, with a space between them when the word-gap judgement asks for one.
+    fn append_with_word_space(
+        &self,
+        current: &mut TextSpan,
+        span: &TextSpan,
+        tally: &FoldTally,
+        ink_rows: &InkRows,
+        pair: &PairGap,
+    ) {
+        let PairGap {
+            gap,
+            space_gap,
+            font_size_ref,
+            same_line,
+            has_split_boundary,
+            preceding_is_expanded_ligature,
+            preceding_is_ocr_layer,
+            span_is_ocr_layer,
+            line_threshold,
+        } = *pair;
+        let next_is_whitespace_only = span.text.chars().all(|c| c.is_whitespace());
+        let next_is_offset_semantic_space = span.offset_semantic && next_is_whitespace_only;
+        let tj_offset_triggered_override = has_split_boundary;
+        let mut space_decision = should_insert_space(
+            &current.text,
+            &span.text,
+            space_gap,
+            current.font_size,
+            &current.font_name,
+            &self.fonts,
+            tj_offset_triggered_override,
+            &self.merging_config,
+            Some(&current.bbox),
+            Some(&span.bbox),
+            current.font_size,
+            span.font_size,
+            preceding_is_expanded_ligature || span.is_expanded_ligature(),
+        );
+
+        // Narrow-word-gap rescue. The fixed intra-word
+        // kerning guard suppresses genuine word gaps on condensed/
+        // tracked lines with no space glyph (bold headings, running
+        // footers). When this line's own gap distribution is clearly
+        // bimodal and this gap sits in the inter-word cluster, honor
+        // the boundary. Only ever ADDS a space (never removes one),
+        // and ONLY when the suppression came from the purely-
+        // geometric intra-word kerning guard — never the semantic
+        // no-space rules (complex-script/Brahmic, CJK, ligature),
+        // else Bengali/Devanagari syllables shatter into fragments.
+        // RTL is excluded too — the ReversedChars guard below owns
+        // that decision.
+        // Two guards keep the narrow-gap rescue off dense math, whose
+        // sub/superscript gaps are the same ~0.10 em magnitude as a
+        // condensed footer's word gap:
+        //   * same-baseline: never rescue directly across a
+        //     super/subscript baseline shift, and
+        //   * empty-gap: never rescue when another glyph's ink sits
+        //     inside the gap — a subscript drawn between a variable
+        //     and the next symbol (`λᵢ r…`) inflates the `λ`→`r` gap
+        //     though both share the baseline; the ink in the gap marks
+        //     it as not-a-word-boundary. A genuine footer word gap is
+        //     empty. (`λᵢ` must not become `λ i`.) ~keep
+        let same_baseline =
+            (current.bbox.y - span.bbox.y).abs() < current.font_size.max(span.font_size).max(1.0) * 0.04;
+        if space_decision.source == SpaceSource::IntraWordKerning
+            && !self.saw_reversed_chars
+            && same_baseline
+            && !ink_rows.has_glyph_in_gap(&current.bbox, &span.bbox)
+        {
+            // Split only when the PER-LINE bimodal threshold fires.
+            // A uniform per-pair advance floor (the way pdfminer/
+            // poppler decide word boundaries) would catch a few more
+            // footer instances this adaptive test misses, but a fixed
+            // magnitude cannot tell a 0.10 em condensed word gap from
+            // 0.10 em loose intra-word tracking, so it also splits
+            // real words on loosely-set/scanned lines
+            // (`walking` → `wa lking`) — exactly the over-splitting
+            // pdfminer exhibits. The per-line bimodal only fires when
+            // the intra-word cluster is genuinely tight, so it never
+            // over-splits, at the cost of the handful of footer
+            // instances whose gap distribution is not cleanly bimodal. ~keep
+            if let Some(thr) = line_threshold
+                && gap > thr
+            {
+                space_decision = SpaceDecision::insert(SpaceSource::GeometricGap, 0.9);
+            }
+        }
+
+        // OCR text layer (render mode 3): the producer shows each recognised word as its
+        // own string at the position of its box on the scan, and its glyph widths are a
+        // stock font's, not the scan's, so the gap between two such strings carries no
+        // kerning signal. Acrobat Paper Capture leaves gaps of 0.03 to 0.18 em between
+        // separately shown words (scanned.pdf), under the 0.14 em space threshold. A
+        // following string at least `OCR_LAYER_MIN_WORD_GAP_EM` clear of the previous one
+        // is a new word. A layer that shows each glyph on its own keeps its one-letter
+        // strings joined. ~keep
+        if !space_decision.insert_space
+            && matches!(
+                space_decision.source,
+                SpaceSource::IntraWordKerning | SpaceSource::NoSpace
+            )
+            && preceding_is_ocr_layer
+            && span_is_ocr_layer
+            && same_line
+            && gap >= OCR_LAYER_MIN_WORD_GAP_EM * font_size_ref
+            && breaks_ocr_layer_word(&current.text, tally, &span.text)
+        {
+            space_decision = SpaceDecision::insert(SpaceSource::GeometricGap, 0.85);
+        }
+
+        // ReversedChars Arabic word-shatter guard (ISO 32000-1
+        // §14.8.2.3.3). On a page that draws RTL glyphs individually
+        // under /ReversedChars, real word boundaries are marked with
+        // explicit space glyphs (preserved above as whitespace-only
+        // spans). A GEOMETRIC space between two cursively-adjacent
+        // Arabic letters is therefore a positioning artifact, not a
+        // word break — suppress it so words stay whole (إسبريسو, not
+        // إس بر يسو). Only fires on ReversedChars pages, so ordinary
+        // geometric-spaced Arabic producers are unaffected. ~keep
+        if self.saw_reversed_chars && space_decision.insert_space {
+            use crate::text::rtl_detector::is_arabic_letter;
+            let prev_ar = current
+                .text
+                .chars()
+                .next_back()
+                .is_some_and(|c| is_arabic_letter(c as u32));
+            let next_ar = span.text.chars().next().is_some_and(|c| is_arabic_letter(c as u32));
+            if prev_ar && next_ar {
+                space_decision.insert_space = false;
+            }
+        }
+
+        tracing::trace!(target: LOG_TARGET,
+            "Span merge decision: gap={:.2}pt, decision={:?}, source={:?}, confidence={:.2}, offset_semantic={}",
+            gap,
+            space_decision.insert_space,
+            space_decision.source,
+            space_decision.confidence,
+            span.offset_semantic
+        );
+
+        if space_decision.insert_space {
+            // Space insertion triggered by unified decision
+            // But SKIP if this span is already a TJ-offset space (would create double space)
+            // ~keep
+            if next_is_offset_semantic_space {
+                tracing::trace!(target: LOG_TARGET, "Suppressing space insertion: next span is already TJ-offset space");
+                append_span_text_with_provenance(current, span);
+            } else {
+                let would_create_double_space = current.text.ends_with(' ') && span.text.starts_with(' ');
+
+                if would_create_double_space {
+                    tracing::trace!(target: LOG_TARGET,
+                        "Preventing double-space: current ends with space, next starts with space"
+                    );
+                    append_span_text_with_provenance(current, span);
+                } else {
+                    tracing::trace!(target: LOG_TARGET, "Space via {:?}", space_decision.source);
+                    let offset = current.text.len();
+                    current.text.push(' ');
+                    current.mark_inferred_space(offset);
+                    append_span_text_with_provenance(current, span);
+                }
+            }
+        } else {
+            tracing::trace!(target: LOG_TARGET, "No space insertion: decision source={:?}", space_decision.source);
+            append_span_text_with_provenance(current, span);
+        }
+    }
+
+    /// Extends the box, the widths, the style runs and the tally of `current` over `span`, whose text
+    /// has been appended to it.
+    fn absorb_merged_span(
+        current: &mut TextSpan,
+        span: &TextSpan,
+        tally: &mut FoldTally,
+        before: &PreMerge,
+        cross_font_word_glue: bool,
+    ) {
+        let span_char_count = counted_chars(&span.text);
+        // Every merge branch above only appends to the text. ~keep
+        tally.append(&current.text[before.bytes..]);
+        // A merged span is logical-draw RTL if any of its glyph runs was
+        // drawn right-to-left (see `detect_rtl_draw_direction`). ~keep
+        current.rtl_draw_logical |= span.rtl_draw_logical;
+        // A merged run is sheared if any of its glyph runs was. ~keep
+        current.sheared |= span.sheared;
+        // The merged run is no longer one glyph. ~keep
+        current.ligature_glyph = false;
+        let new_width = (span.bbox.x + span.bbox.width) - current.bbox.x;
+        let new_height = current.bbox.height.max(span.bbox.height);
+        let merged_ink = merged_ink_x_range(current, span, before.blank);
+
+        current.bbox.width = new_width;
+        current.bbox.height = new_height;
+        current.set_ink_x_range(merged_ink);
+
+        // Keep `char_widths` in POSITIONAL lockstep with the merged
+        // text. The downstream width-based splitters
+        // `is_column_spanning_decimal` and `char_widths_boundary_split`
+        // (document.rs) fire when `char_widths.len() < char_count`, and
+        // `TextSpan::to_chars` pairs each glyph's accurate
+        // `char_x_offsets` origin with `char_widths[i]` — so every
+        // width entry must sit at the same index as its char, not
+        // merely make the lengths match. A trailing `resize` after a
+        // width-less contribution (e.g. a TJ-offset space span merging
+        // FIRST) shifted every later width one slot left, pairing each
+        // glyph with its neighbor's advance and opening phantom
+        // intra-word gaps that the word-gap clusterer split on
+        // (`module` → `m|odu|le`). Maintain the merged
+        // vector as `current + [separator] + span`, normalizing each
+        // contribution at its own position instead. ~keep
+        let pad = if current.font_size > 0.0 {
+            current.font_size * 0.25
+        } else {
+            1.0
+        };
+        // 1. Normalize the accumulated widths to the pre-merge char
+        //    count. A width-less contribution is split uniformly
+        //    across its bbox (matching `to_chars`' uniform fallback);
+        //    a partially-populated one keeps the legacy tail-pad. ~keep
+        if current.char_widths.is_empty() && before.chars > 0 {
+            let old_width = (before.end_x - current.bbox.x).max(0.0);
+            current
+                .char_widths
+                .resize(before.chars, old_width / before.chars as f32);
+        } else if current.char_widths.len() != before.chars {
+            current.char_widths.resize(before.chars, pad);
+        }
+        // 2. Inserted separator ('.' or ' ') widths land at the
+        //    separator's own position: the real geometric gap the
+        //    separator stands in for, with the legacy pad as the
+        //    fallback for overlapping/degenerate layouts. ~keep
+        let merged_char_count = tally.chars;
+        let separator_count = merged_char_count.saturating_sub(before.chars + span_char_count);
+        if separator_count > 0 {
+            let sep_gap = span.bbox.x - before.end_x;
+            let sep_width = if sep_gap.is_finite() && sep_gap > 0.0 {
+                sep_gap / separator_count as f32
+            } else {
+                pad
+            };
+            current.char_widths.resize(before.chars + separator_count, sep_width);
+        }
+        if span.char_widths.is_empty() && span_char_count > 0 {
+            let per_char = (span.bbox.width / span_char_count as f32).max(0.0);
+            current
+                .char_widths
+                .extend(std::iter::repeat_n(per_char, span_char_count));
+        } else {
+            current.char_widths.extend_from_slice(&span.char_widths);
+            current.char_widths.resize(merged_char_count, pad);
+        }
+        debug_assert_eq!(
+            current.char_widths.len(),
+            merged_char_count,
+            "char_widths must stay in lockstep with merged text"
+        );
+        // The style runs ride along in the same lockstep and decide nothing. ~keep
+        if let Some(runs) = current.style.as_mut() {
+            let carried = span.style.as_ref().is_some_and(|other| {
+                runs.append(
+                    before.chars,
+                    merged_char_count.saturating_sub(span_char_count),
+                    span_char_count,
+                    other,
+                )
+            });
+            if !carried {
+                current.style = None;
+            }
+        }
+
+        // Preserve the merged-in glyph's TRUE origin for scrambled-RTL
+        // producers (e.g. /ReversedChars + per-glyph /ActualText Arabic,
+        // ISO 32000-1 §14.8.2.3.3 / §14.9.4). Such producers reposition
+        // glyphs out of advance-order, so the appended raw advances collapse
+        // the merged span to advance-flow and `to_chars()` loses each glyph's
+        // true x — the RTL visual-order sort (`merge_rtl_line_to_visual_span`)
+        // then mis-places zero-width marks (القهوة → قالهوة). After the
+        // char_widths are in lockstep with the (possibly space-inserted) text,
+        // stretch the advance leading into the merged-in span's LAST glyph so
+        // `to_chars()` reconstructs it at `span.bbox.x`. Gated to Arabic so
+        // Latin/CJK output stays byte-identical. ~keep
+        let n = current.char_widths.len();
+        if n >= 2 && span_char_count >= 1 && span_char_count < n && tally.has_arabic {
+            // Index of the merged-in span's FIRST glyph in the (possibly
+            // space-inserted) merged text, and its target relative x. ~keep
+            let first_idx = n - span_char_count;
+            let prefix = tally.width_before(&current.char_widths, first_idx);
+            let want = span.bbox.x - current.bbox.x;
+            let adjust = want - prefix;
+            if adjust.abs() > 0.01 {
+                current.char_widths[first_idx - 1] += adjust;
+            }
+        }
+
+        // After a cross-font glue, adopt the longer run's font
+        // metadata. The single-letter side was typographic
+        // decoration, not semantic emphasis, so the dominant-run
+        // style should win. ~keep
+        if cross_font_word_glue && span_char_count > merged_char_count - span_char_count {
+            current.font_name = span.font_name.clone();
+            current.font_weight = span.font_weight;
+            current.is_italic = span.is_italic;
+        }
     }
 
     /// Sort extracted characters by reading order (top-to-bottom, left-to-right).
@@ -853,104 +936,11 @@ fn append_span_text_with_provenance(target: &mut TextSpan, suffix: &TextSpan) {
 /// smallest measured word gap stays clear of both. ~keep
 pub(super) const OCR_LAYER_MIN_WORD_GAP_EM: f32 = 0.015;
 
-/// Vertical size of one [`InkRows`] bucket, in points: about half a body line, so a gap query
-/// reads only the few buckets its band overlaps.
-const INK_ROW_BUCKET_PT: f32 = 4.0;
-
-/// Gap a script must at least partly fill before it counts, in points, as for the rescue branch.
-const MIN_SCRIPT_GAP_PT: f32 = 0.5;
-
-/// Fraction of the gap the script's ink must cover.
-const MIN_SCRIPT_GAP_COVERAGE: f32 = 0.35;
-
-/// A script is clearly shorter than the runs it sits between.
-const MAX_SCRIPT_HEIGHT_RATIO: f32 = 0.9;
-
-/// Buckets one [`InkRows`] box or query band may span. A taller box (a hostile `1e9 Tf` run) goes
-/// to the linear oversized list, and a taller band scans every stored box once, so neither loops
-/// over a saturated bucket range.
-const MAX_INK_ROW_BUCKETS: u64 = 64;
-
-/// Drawn glyph-run boxes bucketed by vertical position, so the merge fold can ask whether a
-/// sub/superscript sits in a gap without scanning every run on the page for every pair.
-struct InkRows {
-    rows: AHashMap<i64, Vec<Rect>>,
-    oversized: Vec<Rect>,
-}
-
-impl InkRows {
-    fn new(boxes: &[Rect]) -> Self {
-        let mut rows: AHashMap<i64, Vec<Rect>> = AHashMap::new();
-        let mut oversized = Vec::new();
-        for ink in boxes {
-            if let Some((first, last)) = Self::bucket_range(ink.y, ink.y + ink.height) {
-                if last.abs_diff(first) >= MAX_INK_ROW_BUCKETS {
-                    oversized.push(*ink);
-                    continue;
-                }
-                for bucket in first..=last {
-                    rows.entry(bucket).or_default().push(*ink);
-                }
-            }
-        }
-        Self { rows, oversized }
-    }
-
-    fn bucket_range(bottom: f32, top: f32) -> Option<(i64, i64)> {
-        if !bottom.is_finite() || !top.is_finite() {
-            return None;
-        }
-        let (low, high) = (bottom.min(top), bottom.max(top));
-        Some((
-            (low / INK_ROW_BUCKET_PT).floor() as i64,
-            (high / INK_ROW_BUCKET_PT).floor() as i64,
-        ))
-    }
-
-    /// True when a glyph run shorter than `left` and `right`, centred inside their vertical
-    /// band, covers a good part of the horizontal gap between them: a script drawn between two
-    /// base-line runs. A run on a neighbouring line can clip the band under tight leading, but
-    /// its centre lies outside it.
-    fn has_script_in_gap(&self, left: &Rect, right: &Rect) -> bool {
-        let gap_start = left.x + left.width;
-        let gap_end = right.x;
-        let gap_width = gap_end - gap_start;
-        if gap_width.is_nan() || gap_width <= MIN_SCRIPT_GAP_PT {
-            return false;
-        }
-        let band_bottom = left.y.min(right.y);
-        let band_top = (left.y + left.height).max(right.y + right.height);
-        let max_script_height = left.height.max(right.height) * MAX_SCRIPT_HEIGHT_RATIO;
-        let Some((first, last)) = Self::bucket_range(band_bottom, band_top) else {
-            return false;
-        };
-        let is_script = |ink: &Rect| {
-            let overlap = (ink.x + ink.width).min(gap_end) - ink.x.max(gap_start);
-            let centre = ink.y + ink.height * 0.5;
-            overlap > gap_width * MIN_SCRIPT_GAP_COVERAGE
-                && ink.height < max_script_height
-                && centre > band_bottom
-                && centre < band_top
-        };
-        if self.oversized.iter().any(is_script) {
-            return true;
-        }
-        if last.abs_diff(first) >= MAX_INK_ROW_BUCKETS {
-            return self.rows.values().flatten().any(is_script);
-        }
-        (first..=last)
-            .filter_map(|bucket| self.rows.get(&bucket))
-            .flatten()
-            .any(is_script)
-    }
-}
-
 /// The ink range of `current` merged with `span`, read while both still have their own bboxes.
-/// `current_chars` is how many characters `current` held before the merge appended to its text. The
-/// union of the two ranges, or one side's when the other holds only whitespace; `None` when a side
-/// that shows text has no range. ~keep
-pub(super) fn merged_ink_x_range(current: &TextSpan, span: &TextSpan, current_chars: usize) -> Option<(f32, f32)> {
-    let current_blank = current.text.chars().take(current_chars).all(char::is_whitespace);
+/// `current_blank` says whether `current` held only whitespace before the merge appended to its
+/// text. The result is the union of the two ranges, or one side's when the other holds only
+/// whitespace; `None` when a side that shows text has no range. ~keep
+pub(super) fn merged_ink_x_range(current: &TextSpan, span: &TextSpan, current_blank: bool) -> Option<(f32, f32)> {
     let span_blank = span.text.chars().all(char::is_whitespace);
     match (current.ink_x_range(), span.ink_x_range()) {
         (Some((current_start, current_end)), Some((span_start, span_end))) => {
@@ -966,19 +956,22 @@ pub(super) fn merged_ink_x_range(current: &TextSpan, span: &TextSpan, current_ch
 /// least two letters or digits next to the seam, and the seam joins Latin, Greek or Cyrillic text,
 /// digits or closing and opening punctuation, never an e-mail or URL part. Scripts written without
 /// spaces or with joining marks keep the merge's own decision. The merge asks this one question twice:
-/// whether the standard metrics may measure the gap, and whether a gap of 0.015 em or more is a space. ~keep
-fn breaks_ocr_layer_word(preceding: &str, following: &str) -> bool {
-    let tail = preceding.rsplit(char::is_whitespace).next().unwrap_or("");
+/// whether the standard metrics may measure the gap, and whether a gap of 0.015 em or more is a space.
+/// The preceding side is read from `tally` and its last character only, since it grows with each merge. ~keep
+fn breaks_ocr_layer_word(preceding: &str, tally: &FoldTally, following: &str) -> bool {
     let head = following.split(char::is_whitespace).next().unwrap_or("");
     let word_chars = |token: &str| token.chars().filter(|c| c.is_alphanumeric()).count();
     let spaced_script = |c: char| c.is_ascii_digit() || (c.is_alphabetic() && u32::from(c) < 0x0530);
-    let (Some(last), Some(first)) = (tail.chars().next_back(), head.chars().next()) else {
+    let (Some(last), Some(first)) = (preceding.chars().next_back(), head.chars().next()) else {
         return false;
     };
-    word_chars(tail) >= 2
-        && word_chars(head) >= 2
+    tally.tail_word_chars >= WORD_CHARS_OF_A_WORD
+        && word_chars(head) >= WORD_CHARS_OF_A_WORD
         && (spaced_script(last) || matches!(last, '.' | ',' | ';' | ':' | ')'))
         && (spaced_script(first) || first == '(')
-        && !tail.contains(['@', '/'])
+        && !tally.tail_is_address
         && !head.contains(['@', '/'])
 }
+
+#[cfg(test)]
+mod tests;

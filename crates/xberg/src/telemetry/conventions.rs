@@ -11,6 +11,7 @@
 //! - `xberg.extractor.*` — extractor plugin attributes
 //! - `xberg.pipeline.*` — post-processing pipeline attributes
 //! - `xberg.cache.*` — extraction cache attributes
+//! - `xberg.registry.*` — extractor registry attributes
 //! - `xberg.batch.*` — batch extraction attributes
 //! - `xberg.ocr.*` — OCR backend attributes
 //! - `xberg.model.*` — ML model inference attributes
@@ -53,6 +54,12 @@ pub const CACHE_HIT: &str = "xberg.cache.hit";
 /// Cache key (content hash + config fingerprint).
 pub const CACHE_KEY: &str = "xberg.cache.key";
 
+/// Size in bytes of the data written to the cache.
+pub const CACHE_SIZE_BYTES: &str = "xberg.cache.size_bytes";
+
+/// Whether the registry found an extractor for the MIME type (`true` / `false`).
+pub const REGISTRY_FOUND: &str = "xberg.registry.found";
+
 /// Number of items in a batch extraction request.
 pub const BATCH_SIZE: &str = "xberg.batch.size";
 
@@ -71,13 +78,14 @@ pub const MODEL_NAME: &str = "xberg.model.name";
 /// Model inference wall-clock duration in milliseconds.
 pub const MODEL_INFERENCE_MS: &str = "xberg.model.inference_ms";
 
-/// The `XbergError` variant name (e.g. `Parsing`, `Timeout`, `UnsupportedFormat`).
+/// The error type identifier, as returned by `XbergError::error_type`
+/// (e.g. `parsing`, `timeout`, `unsupported_format`).
 pub const ERROR_TYPE: &str = "xberg.error.type";
 
 /// Sanitize a file path to return only the filename (no directory).
 ///
 /// Prevents PII from appearing in traces.
-#[cfg(any(feature = "otel", feature = "tower-service"))]
+#[cfg(feature = "otel")]
 pub(crate) fn sanitize_filename(path: &std::path::Path) -> &str {
     path.file_name().and_then(|n| n.to_str()).unwrap_or("unknown")
 }
@@ -160,7 +168,7 @@ pub mod metrics {
     pub const CONCURRENT_EXTRACTIONS: &str = "xberg.extraction.concurrent";
 }
 
-#[cfg(all(test, any(feature = "otel", feature = "tower-service")))]
+#[cfg(all(test, feature = "otel"))]
 mod tests {
     use super::*;
     use std::path::Path;

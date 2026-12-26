@@ -65,7 +65,7 @@ impl PdfDocument {
     /// Whether the content of the page, or a form that it names, holds a `/PlacedPDF` tag.
     fn page_holds_placed_tag(&self, page_index: usize) -> Result<bool> {
         let content = self.get_page_content_data(page_index)?;
-        if TextExtractor::has_placed_tag(&content) {
+        if TextExtractor::has_placed_tag(&content, self.limits().max_operators, self.limits().interrupt()) {
             return Ok(true);
         }
         let resources = self.get_page_resources_shared(page_index)?;
@@ -73,15 +73,12 @@ impl PdfDocument {
     }
 
     fn new_shown_reader(&self) -> Option<Box<PdfDocument>> {
-        let reader = PdfDocument::from_bytes(self.source_bytes.clone()).ok()?;
+        let reader = PdfDocument::from_bytes_with_limits(self.source_bytes.clone(), self.limits().clone()).ok()?;
         reader.ensure_encryption_initialized().ok()?;
         *crate::cache::MutexExt::lock_or_recover(&reader.encryption_handler) =
             crate::cache::MutexExt::lock_or_recover(&self.encryption_handler).clone();
         reader.set_keep_white_text(self.keep_white_text.load(Ordering::Relaxed));
         reader.placed_text_by_visibility.store(true, Ordering::Relaxed);
-        if let Some(flag) = self.stop_flag.get() {
-            reader.set_stop_flag(std::sync::Arc::clone(flag));
-        }
         Some(Box::new(reader))
     }
 }

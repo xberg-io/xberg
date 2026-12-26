@@ -2,31 +2,25 @@
 //!
 //! # Lock Strategy
 //!
-//! This module uses `Arc<parking_lot::RwLock<T>>` for thread-safe state management.
-//! Read-heavy operations (membership checks on every `get`/`is_processing` call) acquire
-//! a shared read lock; mutations (insert/remove) acquire an exclusive write lock.
-//!
-//! `parking_lot::RwLock` is preferred over `std::sync::RwLock` because it is not
-//! susceptible to lock poisoning, making the API infallible and avoiding
-//! `XbergError::LockPoisoned` error paths for these fields.
+//! Entries are published by renaming a temp file over the target, so readers need no lock.
 
 use crate::error::{Result, XbergError};
 use crate::telemetry::conventions;
+#[cfg(test)]
 use ahash::AHashSet;
+#[cfg(test)]
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use super::cleanup::smart_cleanup_cache;
+use super::cleanup::cleanup_if_due;
 use super::namespace::validate_namespace;
 use super::version::versioned_cache_key;
-
-/// Minimum seconds between automatic cleanup runs (5 minutes).
-const CLEANUP_INTERVAL_SECS: u64 = 300;
 
 /// Aggregate statistics for a xberg cache directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,11 +48,11 @@ pub(super) struct CacheScanResult {
     pub(super) stats: CacheStats,
     pub(super) entries: Vec<CacheEntry>,
 }
-/// Thread-safe, filesystem-backed cache with automatic LRU-style eviction.
+/// Thread-safe, filesystem-backed cache that evicts by write time.
 ///
-/// `GenericCache` stores opaque blobs keyed by a content-hash string. It tracks
-/// in-flight deletions to prevent read-during-delete races and periodically runs
-/// a background cleanup that enforces the configured age and size limits.
+/// `GenericCache` stores opaque blobs keyed by a content-hash string and periodically
+/// runs a background cleanup that enforces the configured age and size limits, oldest
+/// entries first.
 #[cfg_attr(alef, alef(skip))]
 pub struct GenericCache {
     cache_dir: PathBuf,
@@ -69,8 +63,6 @@ pub struct GenericCache {
     min_free_space_mb: f64,
     #[cfg(test)]
     processing_locks: Arc<RwLock<AHashSet<String>>>,
-    /// Tracks cache keys being deleted to prevent read-during-delete race conditions
-    deleting_files: Arc<RwLock<AHashSet<PathBuf>>>,
 }
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -92,12 +84,25 @@ fn write_atomically(path: &Path, data: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// [`write_atomically`], recreating the parent directory when it is gone: cleanup removes empty
+/// namespace directories, possibly between a writer creating one and writing into it. ~keep
+pub(super) fn write_entry(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    match (write_atomically(path, data), path.parent()) {
+        (Err(e), Some(parent)) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(parent)?;
+            write_atomically(path, data)
+        }
+        (result, _) => result,
+    }
+}
+
 /// TTL recorded in a sidecar (bytes 16-23), `None` when the sidecar predates TTLs.
 fn meta_ttl_secs(bytes: &[u8]) -> Option<u64> {
     (bytes.len() >= 24).then(|| u64::from_le_bytes(bytes[16..24].try_into().unwrap()))
 }
 
 impl GenericCache {
+    #[cfg(test)]
     pub(crate) fn new(
         cache_type: String,
         cache_dir: Option<String>,
@@ -105,8 +110,29 @@ impl GenericCache {
         max_cache_size_mb: f64,
         min_free_space_mb: f64,
     ) -> Result<Self> {
-        let cache_dir_path = if let Some(dir) = cache_dir {
-            PathBuf::from(dir).join(&cache_type)
+        Self::under(
+            cache_type,
+            cache_dir.as_deref().map(Path::new),
+            max_age_days,
+            max_cache_size_mb,
+            min_free_space_mb,
+        )
+    }
+
+    /// The extraction result cache under `base`, or under the Xberg cache base.
+    pub(crate) fn extraction(base: Option<&Path>) -> Result<Self> {
+        Self::under("extraction".to_string(), base, 30.0, 2000.0, 500.0)
+    }
+
+    fn under(
+        cache_type: String,
+        base: Option<&Path>,
+        max_age_days: f64,
+        max_cache_size_mb: f64,
+        min_free_space_mb: f64,
+    ) -> Result<Self> {
+        let cache_dir_path = if let Some(dir) = base {
+            dir.join(&cache_type)
         } else {
             crate::cache_dir::resolve_cache_dir(&cache_type)
         };
@@ -123,7 +149,6 @@ impl GenericCache {
             min_free_space_mb,
             #[cfg(test)]
             processing_locks: Arc::new(RwLock::new(AHashSet::new())),
-            deleting_files: Arc::new(RwLock::new(AHashSet::new())),
         })
     }
 
@@ -139,17 +164,6 @@ impl GenericCache {
     #[cfg(test)]
     fn write_processing_locks(&self) -> parking_lot::RwLockWriteGuard<'_, AHashSet<String>> {
         self.processing_locks.write()
-    }
-
-    /// Acquire a shared read guard on `deleting_files`.
-    fn read_deleting_files(&self) -> parking_lot::RwLockReadGuard<'_, AHashSet<PathBuf>> {
-        self.deleting_files.read()
-    }
-
-    /// Acquire an exclusive write guard on `deleting_files`.
-    #[cfg(test)]
-    fn write_deleting_files(&self) -> parking_lot::RwLockWriteGuard<'_, AHashSet<PathBuf>> {
-        self.deleting_files.write()
     }
 
     /// Resolve the directory for a cache key, optionally within a namespace subdirectory.
@@ -314,7 +328,7 @@ impl GenericCache {
     fn record_lookup(versioned_key: &str, hit: bool) {
         #[cfg(feature = "otel")]
         {
-            tracing::Span::current().record("cache.hit", hit);
+            tracing::Span::current().record(conventions::CACHE_HIT, hit);
 
             let metrics = crate::telemetry::metrics::get_metrics();
             if hit {
@@ -335,8 +349,8 @@ impl GenericCache {
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self),
         fields(
-            cache.hit = tracing::field::Empty,
-            cache.key = %cache_key,
+            { conventions::CACHE_HIT } = tracing::field::Empty,
+            { conventions::CACHE_KEY } = %cache_key,
         )
     ))]
     pub(crate) fn get(
@@ -350,14 +364,6 @@ impl GenericCache {
 
         let versioned_key = versioned_cache_key(cache_key);
         let cache_path = self.get_cache_path(&versioned_key, namespace);
-
-        {
-            let deleting = self.read_deleting_files();
-            if deleting.contains(&cache_path) {
-                Self::record_lookup(&versioned_key, false);
-                return Ok(None);
-            }
-        }
 
         if !self.is_valid(&cache_path, source_file, ttl_override_secs) {
             Self::record_lookup(&versioned_key, false);
@@ -398,8 +404,8 @@ impl GenericCache {
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, data),
         fields(
-            cache.key = %cache_key,
-            cache.size_bytes = data.len(),
+            { conventions::CACHE_KEY } = %cache_key,
+            { conventions::CACHE_SIZE_BYTES } = data.len(),
         )
     ))]
     pub(crate) fn set(
@@ -428,7 +434,7 @@ impl GenericCache {
 
         let cache_path = self.get_cache_path(&versioned_key, namespace);
 
-        write_atomically(&cache_path, &data).map_err(|e| {
+        write_entry(&cache_path, &data).map_err(|e| {
             tracing::warn!(
                 { conventions::OPERATION } = conventions::operations::CACHE_WRITE,
                 { conventions::CACHE_KEY } = versioned_key.as_str(),
@@ -447,11 +453,12 @@ impl GenericCache {
             "Cache write"
         );
 
-        if self.should_run_cleanup() {
-            // The marker is touched first so concurrent writers do not each start a scan.
-            self.touch_cleanup_marker();
-            self.run_cleanup_in_background();
-        }
+        cleanup_if_due(
+            &self.cache_dir,
+            self.max_age_days,
+            self.max_cache_size_mb,
+            self.min_free_space_mb,
+        );
 
         Ok(())
     }
@@ -460,74 +467,6 @@ impl GenericCache {
     #[cfg(test)]
     pub(crate) fn set_default(&self, cache_key: &str, data: Vec<u8>, source_file: Option<&str>) -> Result<()> {
         self.set(cache_key, data, source_file, None, None)
-    }
-
-    /// Check if cleanup should run based on filesystem marker timestamp.
-    ///
-    /// Multi-worker safe: uses filesystem mtime instead of in-memory counter.
-    /// Enforce the age and size limits off the writer's thread: the scan walks the whole directory.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn run_cleanup_in_background(&self) {
-        let cache_dir = self.cache_dir.clone();
-        let (max_age_days, max_cache_size_mb, min_free_space_mb) =
-            (self.max_age_days, self.max_cache_size_mb, self.min_free_space_mb);
-        let spawned = std::thread::Builder::new()
-            .name("xberg-cache-cleanup".to_string())
-            .spawn(move || Self::cleanup_dir(&cache_dir, max_age_days, max_cache_size_mb, min_free_space_mb));
-        if let Err(e) = spawned {
-            tracing::warn!(
-                { conventions::OPERATION } = conventions::operations::CACHE_WRITE,
-                error = %e,
-                "Could not start the cache cleanup thread; the cache may exceed its configured size and age limits"
-            );
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn run_cleanup_in_background(&self) {
-        Self::cleanup_dir(
-            &self.cache_dir,
-            self.max_age_days,
-            self.max_cache_size_mb,
-            self.min_free_space_mb,
-        );
-    }
-
-    fn cleanup_dir(cache_dir: &Path, max_age_days: f64, max_cache_size_mb: f64, min_free_space_mb: f64) {
-        if let Some(cache_path_str) = cache_dir.to_str()
-            && let Err(e) = smart_cleanup_cache(cache_path_str, max_age_days, max_cache_size_mb, min_free_space_mb)
-        {
-            // Swallowing this hides an unbounded cache from the operator.
-            tracing::warn!(
-                { conventions::OPERATION } = conventions::operations::CACHE_WRITE,
-                error = %e,
-                "Cache cleanup failed; the cache may exceed its configured size and age limits"
-            );
-        }
-    }
-
-    fn should_run_cleanup(&self) -> bool {
-        let marker = self.cache_dir.join(".last_cleanup");
-        match fs::metadata(&marker) {
-            Ok(meta) => {
-                if let Ok(modified) = meta.modified() {
-                    let age = SystemTime::now().duration_since(modified).unwrap_or_default();
-                    age.as_secs() > CLEANUP_INTERVAL_SECS
-                } else {
-                    true
-                }
-            }
-            Err(_) => true,
-        }
-    }
-
-    /// Touch the cleanup marker file to record last cleanup time.
-    fn touch_cleanup_marker(&self) {
-        let marker = self.cache_dir.join(".last_cleanup");
-        if let Err(e) = fs::write(&marker, []) {
-            // Without the marker every `set` re-runs the cleanup scan.
-            tracing::debug!("Failed to touch the cache cleanup marker: {}", e);
-        }
     }
 
     #[cfg(test)]
@@ -544,18 +483,6 @@ impl GenericCache {
     #[cfg(test)]
     pub(crate) fn mark_complete(&self, cache_key: &str) -> Result<()> {
         self.write_processing_locks().remove(cache_key);
-        Ok(())
-    }
-
-    #[cfg(test)]
-    fn mark_for_deletion(&self, path: &Path) -> Result<()> {
-        self.write_deleting_files().insert(path.to_path_buf());
-        Ok(())
-    }
-
-    #[cfg(test)]
-    fn unmark_deletion(&self, path: &Path) -> Result<()> {
-        self.write_deleting_files().remove(&path.to_path_buf());
         Ok(())
     }
 
@@ -611,23 +538,13 @@ impl GenericCache {
 
             let size_mb = metadata.len() as f64 / (1024.0 * 1024.0);
 
-            if let Err(e) = self.mark_for_deletion(&path) {
-                tracing::debug!("Failed to mark file for deletion: {} (continuing anyway)", e);
-            }
-
             match fs::remove_file(&path) {
                 Ok(_) => {
                     removed_count += 1;
                     removed_size += size_mb;
-                    if let Err(e) = self.unmark_deletion(&path) {
-                        tracing::debug!("Failed to unmark deleted file: {} (non-critical)", e);
-                    }
                 }
                 Err(e) => {
                     tracing::debug!("Failed to remove {:?}: {}", path, e);
-                    if let Err(e) = self.unmark_deletion(&path) {
-                        tracing::debug!("Failed to unmark file after deletion error: {} (non-critical)", e);
-                    }
                 }
             }
         }
@@ -670,11 +587,7 @@ impl GenericCache {
     /// Get cache stats, optionally filtered to a specific namespace.
     #[cfg(test)]
     pub(crate) fn get_stats_filtered(&self, namespace: Option<&str>) -> Result<CacheStats> {
-        let dir = self.resolve_dir(namespace);
-        let dir_str = dir
-            .to_str()
-            .ok_or_else(|| XbergError::validation("Cache directory path contains invalid UTF-8".to_string()))?;
-        super::cleanup::get_cache_metadata(dir_str)
+        Ok(super::cleanup::scan_cache_directory(&self.resolve_dir(namespace))?.stats)
     }
 
     #[cfg(test)]

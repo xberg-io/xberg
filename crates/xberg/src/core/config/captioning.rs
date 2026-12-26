@@ -43,6 +43,12 @@ pub struct CaptioningConfig {
     #[cfg_attr(feature = "alef-meta", alef(since = "1.3.1"))]
     #[serde(default)]
     pub alt_text: CaptionAltTextMode,
+    /// Maximum images captioned per document, one VLM call each. The first eligible images are
+    /// captioned and a `captioning` warning records the rest. `None` is unlimited; `Some(0)` is
+    /// rejected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub max_images: Option<usize>,
 }
 
 /// Gives every optional field the value serde fills in when it is omitted. Generated
@@ -54,6 +60,7 @@ impl Default for CaptioningConfig {
             prompt: None,
             min_image_area: CaptioningConfig::default_min_image_area(),
             alt_text: CaptionAltTextMode::default(),
+            max_images: None,
         }
     }
 }

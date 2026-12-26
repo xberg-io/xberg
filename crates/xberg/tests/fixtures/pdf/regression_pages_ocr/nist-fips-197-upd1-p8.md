@@ -1,15 +1,17 @@
 # List of Tables List of Figures
 
-| Table 1 | Hexadecimal representation of 4-bit sequences . . . . . . . . . . . . . . | 5 |
+|  |  |  |
 | --- | --- | --- |
+| Table 1 | Hexadecimal representation of 4-bit sequences . . . . . . . . . . . . . . | 5 |
 | Table 2 | Indices for bytes and bits . . . . . . . . . . . . . . . . . . . . . . . . . . | 6 |
 | Table 3 | Key-Block-Round Combinations . . . . . . . . . . . . . . . . . . . . . . . 11 |  |
 | Table 4 | SBOX(): substitution values for the byte xy (in hexadecimal format) . . . | 14 |
 | Table 5 | Round constants . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . | 17 |
 | Table 6 | INVSBOX(): substitution values for the byte xy (in hexadecimal format) | 23 |
 
-| Figure 1 |  | State array input and output . . . . . . . . . . . . . . . . . . . . . . . . | 7 |
+|  |  |  |  |
 | --- | --- | --- | --- |
+| Figure 1 |  | State array input and output . . . . . . . . . . . . . . . . . . . . . . . . | 7 |
 | Figure 2 |  | Illustration of SUBBYTES() . . . . . . . . . . . . . . . . . . . . . . . . | 13 |
 | Figure 3 |  | Illustration of SHIFTROWS() . . . . . . . . . . . . . . . . . . . . . . . | 15 |
 | Figure 4 |  | Illustration of MIXCOLUMNS() . . . . . . . . . . . . . . . . . . . . . . | 16 |
@@ -22,8 +24,9 @@
 |  | where l ranges over the multiples of 8 between 0 and 48 . . . . . . . . . . . . . . 21 |  |  |
 | Figure 9 |  | Illustration of INVSHIFTROWS() . . . . . . . . . . . . . . . . . . . . . | 23 |
 
-| List of Algorithms |  |  |
+|  |  |  |
 | --- | --- | --- |
+|  | List of Algorithms |  |
 | Algorithm 1 | Pseudocode for CIPHER() . . . . . . . . . . . . . . . . . . . . . . . | 12 |
 | Algorithm 2 | Pseudocode for KEYEXPANSION() . . . . . . . . . . . . . . . . . . | 18 |
 | Algorithm 3 | Pseudocode for INVCIPHER() . . . . . . . . . . . . . . . . . . . . . | 22 |

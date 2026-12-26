@@ -9,7 +9,8 @@ use async_trait::async_trait;
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::plugins::{Plugin, PostProcessor, ProcessingStage, register_post_processor};
+use crate::plugins::processor::replace_builtin_post_processor;
+use crate::plugins::{Plugin, PostProcessor, ProcessingStage};
 use crate::types::ExtractedDocument;
 
 /// Post-processor that translates content (and optionally formatted content and chunks)
@@ -67,9 +68,11 @@ impl PostProcessor for TranslationProcessor {
 }
 
 /// Register the default translation post-processor with the global registry.
+///
+/// Replaces any post-processor registered under the same name.
 #[cfg_attr(alef, alef(skip))]
 pub fn register() -> Result<()> {
-    register_post_processor(Arc::new(TranslationProcessor))
+    replace_builtin_post_processor(Arc::new(TranslationProcessor))
 }
 
 #[cfg(test)]
@@ -81,6 +84,7 @@ mod tests {
     fn config_with_translation() -> ExtractionConfig {
         ExtractionConfig {
             translation: Some(TranslationConfig {
+                max_segment_chars: 16_000,
                 target_lang: "de".to_string(),
                 source_lang: None,
                 preserve_markup: false,

@@ -6,7 +6,7 @@ use crate::core::config::LlmConfig;
 use crate::core::config::layout::{FormulaModel, LayoutDetectionConfig};
 use crate::layout::{BBox, DetectionResult, LayoutClass, LayoutDetection};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, NATIVE_MATH_FORMULA_ATTRIBUTE};
-use crate::types::{BoundingBox, Formula};
+use crate::types::{BoundingBox, Formula, LlmUsage};
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -101,7 +101,7 @@ async fn recognize(
     pages: &[image::RgbImage],
     detections: &[DetectionResult],
     llm: &LlmConfig,
-) {
+) -> Vec<LlmUsage> {
     let layout = LayoutDetectionConfig {
         formula_model: Some(FormulaModel::Vlm),
         ..Default::default()
@@ -115,9 +115,11 @@ async fn recognize(
         reopen: Default::default(),
         cancel_token: None,
     };
-    super::recognize_pdf_formula_regions(doc, formulas, pages, detections, &context)
+    let mut usage = Vec::new();
+    super::recognize_pdf_formula_regions(doc, formulas, pages, detections, &context, &mut usage)
         .await
         .expect("recognition is not cancelled");
+    usage
 }
 
 /// A refused answer turns its own element back into a paragraph even when an accepted formula is
@@ -383,9 +385,17 @@ async fn a_formula_is_read_by_the_vlm_exactly_when_a_vlm_config_is_set() {
             .push(element(ElementKind::Formula, "x 2 + y 2", REGION_PTS));
         let pages = [image::RgbImage::new(612, 792)];
         let detections = [formula_regions(&[REGION])];
-        super::recognize_pdf_formula_regions(Some(&mut doc), &mut Vec::new(), &pages, &detections, &context)
-            .await
-            .expect("recognition is not cancelled");
+        let mut usage = Vec::new();
+        super::recognize_pdf_formula_regions(
+            Some(&mut doc),
+            &mut Vec::new(),
+            &pages,
+            &detections,
+            &context,
+            &mut usage,
+        )
+        .await
+        .expect("recognition is not cancelled");
 
         let elements: Vec<(ElementKind, &str)> = doc.elements.iter().map(|e| (e.kind, e.text.as_str())).collect();
         assert_eq!(elements, [(ElementKind::Formula, read)]);
@@ -474,7 +484,7 @@ async fn a_documents_formula_regions_go_as_one_batch_and_each_answer_reaches_its
         ..vlm_config(server.uri())
     };
     // Without a global default, a callsite another thread reached first stays cached as never.
-    crate::pdf::render::install_pdf_render_diagnostics();
+    let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
     let log = tempfile::NamedTempFile::new().expect("a log file");
     let subscriber = tracing_subscriber::fmt()
         .with_env_filter("warn,xberg::region_vlm=info")
@@ -542,5 +552,215 @@ async fn a_failed_vlm_formula_request_is_not_cached() {
         })
         .await;
         assert_eq!(published, publishable, "status {status}");
+    }
+}
+
+fn usage_entries(usage: &[LlmUsage]) -> Vec<(&str, Option<&str>, Option<u64>)> {
+    usage
+        .iter()
+        .map(|usage| {
+            (
+                usage.source.as_str(),
+                usage.finish_reason.as_deref(),
+                usage.total_tokens,
+            )
+        })
+        .collect()
+}
+
+/// Each formula request leaves one usage entry, an answer refused as cut off or a reply with no
+/// content included.
+#[tokio::test]
+async fn every_formula_request_records_its_usage_even_when_the_answer_is_cut_off() {
+    for (content, finish_reason, kind) in [
+        (Some("x^{2}"), "stop", ElementKind::Formula),
+        (Some("x^{2}"), "length", ElementKind::Paragraph),
+        (None, "stop", ElementKind::Paragraph),
+    ] {
+        let mut answer = chat_answer("", finish_reason);
+        answer["choices"][0]["message"]["content"] = serde_json::json!(content);
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(&server)
+            .await;
+        let mut doc = InternalDocument::default();
+        doc.elements.push(element(ElementKind::Formula, "x 2", REGION_PTS));
+        let lower = BoundingBox {
+            y0: 352.0,
+            y1: 392.0,
+            ..REGION_PTS
+        };
+        doc.elements.push(element(ElementKind::Formula, "x 2", lower));
+        let detection = formula_regions(&[REGION, (100.0, 400.0, 300.0, 440.0)]);
+        let llm = vlm_config(server.uri());
+
+        let usage = recognize(
+            Some(&mut doc),
+            &mut Vec::new(),
+            &[image::RgbImage::new(612, 792)],
+            &[detection],
+            &llm,
+        )
+        .await;
+
+        let entry = ("vlm_formula", Some(finish_reason), Some(20));
+        assert_eq!(usage_entries(&usage), [entry, entry]);
+        let kinds: Vec<ElementKind> = doc.elements.iter().map(|element| element.kind).collect();
+        assert_eq!(kinds, [kind, kind]);
+    }
+}
+
+/// The native path appends formula usage to what the document already carries.
+#[tokio::test]
+async fn native_formula_recognition_appends_its_usage_to_the_documents() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("x^{2}", "stop")))
+        .mount(&server)
+        .await;
+    let config = crate::core::config::ExtractionConfig {
+        layout: Some(LayoutDetectionConfig {
+            formula_model: Some(FormulaModel::Vlm),
+            ..Default::default()
+        }),
+        ocr: Some(crate::core::config::OcrConfig {
+            vlm_config: Some(vlm_config(server.uri())),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut doc = InternalDocument {
+        llm_usage: Some(vec![LlmUsage {
+            source: "vlm_ocr".to_string(),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    doc.elements.push(element(ElementKind::Formula, "x 2", REGION_PTS));
+    let pages = [std::sync::Arc::new(image::RgbImage::new(612, 792))];
+    let detections = [formula_regions(&[REGION])];
+
+    super::native_finalize::recognize_native_formulas(
+        &mut doc,
+        &config,
+        &bytes::Bytes::from(letter_pdf(1)),
+        Some((&pages[..], &detections[..])),
+        &mut None,
+        None,
+    )
+    .await
+    .expect("recognition is not cancelled");
+
+    let usage = doc.llm_usage.expect("llm usage");
+    assert_eq!(
+        usage_entries(&usage),
+        [("vlm_ocr", None, None), ("vlm_formula", Some("stop"), Some(20))]
+    );
+}
+
+/// Returns a page of prose with no usage of its own.
+struct ProseBackend;
+
+const PROSE_BACKEND: &str = "formula-usage-prose-backend";
+
+impl crate::plugins::Plugin for ProseBackend {
+    fn name(&self) -> &str {
+        PROSE_BACKEND
+    }
+
+    fn version(&self) -> String {
+        "1.0.0".to_string()
+    }
+
+    fn initialize(&self) -> crate::Result<()> {
+        Ok(())
+    }
+
+    fn shutdown(&self) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::plugins::OcrBackend for ProseBackend {
+    fn backend_type(&self) -> crate::plugins::OcrBackendType {
+        crate::plugins::OcrBackendType::Custom
+    }
+
+    fn supports_language(&self, _: &str) -> bool {
+        true
+    }
+
+    async fn process_image(
+        &self,
+        _: &[u8],
+        _: &crate::core::config::OcrConfig,
+    ) -> crate::Result<crate::types::ExtractedDocument> {
+        Ok(crate::types::ExtractedDocument {
+            content: "One line of plain prose on the page.".to_string(),
+            mime_type: std::borrow::Cow::Borrowed("text/plain"),
+            ..Default::default()
+        })
+    }
+}
+
+/// The whole-document OCR read returns the usage of its formula requests, on the single-backend
+/// route and on an explicit pipeline.
+#[tokio::test]
+async fn a_whole_document_ocr_read_returns_the_usage_of_its_formula_requests() {
+    use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig, OcrPipelineStage};
+
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(ProseBackend)]);
+    let pipeline = OcrPipelineConfig {
+        stages: vec![OcrPipelineStage {
+            backend: PROSE_BACKEND.to_string(),
+            ..Default::default()
+        }],
+        quality_thresholds: Default::default(),
+    };
+    for pipeline in [None, Some(pipeline)] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("x^{2}", "stop")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let config = ExtractionConfig {
+            use_cache: false,
+            layout: Some(LayoutDetectionConfig {
+                formula_model: Some(FormulaModel::Vlm),
+                ..Default::default()
+            }),
+            ocr: Some(OcrConfig {
+                backend: PROSE_BACKEND.to_string(),
+                pipeline,
+                vlm_config: Some(vlm_config(server.uri())),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .with_plugin_set(plugins.clone());
+
+        let read = super::run_ocr_with_layout_pages(
+            &bytes::Bytes::from(letter_pdf(1)),
+            &config,
+            None,
+            super::PageOcrLayoutContext {
+                pages: None,
+                hints: None,
+                rendered_layout_pages: vec![true],
+            },
+            Some(vec![std::sync::Arc::new(image::RgbImage::new(612, 792))]),
+            Some(vec![formula_regions(&[REGION])]),
+            None,
+        )
+        .await
+        .unwrap_or_else(|failed| panic!("OCR failed: {}", failed.error));
+
+        assert_eq!(
+            usage_entries(&read.llm_usage),
+            [("vlm_formula", Some("stop"), Some(20))]
+        );
     }
 }

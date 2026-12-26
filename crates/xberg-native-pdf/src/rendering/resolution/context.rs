@@ -137,12 +137,6 @@ pub(crate) struct IccTransformCache {
     /// hit and the cost we're guarding against is the `content_hash`
     /// call needed to PROBE the cache, not the build itself.
     pub(crate) lookup_count: std::cell::Cell<usize>,
-    /// Test-support counter: every CMYK→CMYK retarget cache miss
-    /// (i.e. every actual `CmykRetargetTransform::new` call) increments
-    /// this counter. Used by the M2 perf-bound probe to pin "the
-    /// retarget transform builds exactly once per unique profile
-    /// pair, even across many paints".
-    pub(crate) cmyk_retarget_build_count: std::cell::Cell<usize>,
 }
 
 impl IccTransformCache {
@@ -155,7 +149,6 @@ impl IccTransformCache {
             document: RefCell::new(None),
             build_count: std::cell::Cell::new(0),
             lookup_count: std::cell::Cell::new(0),
-            cmyk_retarget_build_count: std::cell::Cell::new(0),
         }
     }
 
@@ -234,8 +227,6 @@ impl IccTransformCache {
         }
         let built = CmykRetargetTransform::new(Arc::clone(src_profile), Arc::clone(dst_profile), intent).map(Arc::new);
         self.cmyk_retarget_entries.borrow_mut().insert(key, built.clone());
-        self.cmyk_retarget_build_count
-            .set(self.cmyk_retarget_build_count.get() + 1);
         built
     }
 
@@ -268,7 +259,6 @@ impl IccTransformCache {
         self.document.borrow_mut().take();
         self.build_count.set(0);
         self.lookup_count.set(0);
-        self.cmyk_retarget_build_count.set(0);
     }
 
     /// Number of cache misses observed in the cache's lifetime since
@@ -286,13 +276,6 @@ impl IccTransformCache {
     /// the only correct steady-state is "one call per paint".
     pub(crate) fn lookup_count(&self) -> usize {
         self.lookup_count.get()
-    }
-
-    /// Number of CMYK→CMYK retarget cache misses observed since the
-    /// last `clear()`. Test-only. M2 probe pins "exactly one build
-    /// per unique (src, dst, intent) tuple, even across many paints".
-    pub(crate) fn cmyk_retarget_build_count(&self) -> usize {
-        self.cmyk_retarget_build_count.get()
     }
 }
 

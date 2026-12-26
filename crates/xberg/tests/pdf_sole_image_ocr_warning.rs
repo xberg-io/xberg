@@ -125,7 +125,7 @@ mod automatic_paddle {
             "uniform raster must not trigger the automatic Paddle stage: {:?}",
             result.processing_warnings
         );
-        assert!(result.ocr_page_failures.as_ref().is_none_or(Vec::is_empty));
+        assert!(result.ocr_page_failures.is_empty());
     }
 
     #[tokio::test]
@@ -179,7 +179,7 @@ mod automatic_paddle {
                 warning.source == "ocr_pipeline"
                     && warning
                         .message
-                        .starts_with("OCR fallback backend 'paddleocr' failed and was skipped:")
+                        .starts_with("OCR fallback backend 'paddle-ocr' failed and was skipped:")
                     && warning.message.contains("offline mode")
             }),
             "an attempted Paddle stage must report its missing offline model: {:?}",

@@ -5,7 +5,7 @@
 
 #![cfg(feature = "email")]
 
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 
 mod helpers;
 use helpers::extract_bytes_document;
@@ -13,7 +13,10 @@ use helpers::extract_bytes_document;
 /// Test basic EML extraction with subject, from, to, and body.
 #[tokio::test]
 async fn test_eml_basic_extraction() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let eml_content = b"From: sender@example.com\r\n\
 To: recipient@example.com\r\n\
@@ -387,7 +390,10 @@ async fn test_msg_basic_extraction() {
         return;
     }
 
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let data = std::fs::read(helpers::get_test_file_path("email/test_email.msg")).unwrap();
     let result = extract_bytes_document(&data, "application/vnd.ms-outlook", &config)
         .await

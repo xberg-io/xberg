@@ -1,8 +1,7 @@
 //! Rust-only engine extension seams.
 //!
-//! Cache and progress are injectable through [`EngineBuilder`](super::EngineBuilder).
-//! The remaining trait exposes standalone Rust primitives for LLM calls; it is
-//! not Engine configuration.
+//! Cache, progress and the LLM transport are injectable through
+//! [`EngineBuilder`](super::EngineBuilder).
 //!
 //! These are deliberately **not** part of the language-binding surface: the
 //! whole `engine` module is a bare `pub mod engine;` in `lib.rs` whose files are
@@ -12,11 +11,13 @@
 //!
 
 mod cache;
+mod disk_cache;
 mod progress;
 
-#[cfg(feature = "liter-llm")]
+#[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
 mod llm_client;
-pub use cache::{CacheBackend, NoopCache};
+pub use cache::{CacheBackend, CacheKey, NoopCache};
+pub use disk_cache::DiskCache;
 // ~keep Liveness is configuration-dependent: the only consumers are compiled out on
 // narrow feature legs, so `-D dead-code` fires there and nowhere else. A hand-kept
 // union-of-consumers `cfg` is what drifted here and failed the 1.3.0 publish (GH#1951).
@@ -30,5 +31,8 @@ pub(crate) use progress::inherit_progress;
 pub(crate) use progress::scope_progress;
 pub use progress::{NoopProgressSink, ProgressEvent, ProgressSink};
 
-#[cfg(feature = "liter-llm")]
-pub use llm_client::{LiterLlmClient, LlmClient};
+#[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
+pub use llm_client::{
+    ChatPart, ChatRequest, ChatResponse, ChatResponseFormat, EmbedRequest, EmbedResponse, LiterLlmClient, LlmClient,
+    RerankRequest, RerankResponse,
+};

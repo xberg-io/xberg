@@ -26,18 +26,34 @@ boost install.
   SHA-512; the SourceForge download matched), and that archive extracts to the
   same tree as this `.tar.gz`.
 
-## libwpd 0.10.3
+## libwpd 0.10.3+git95274434
 
-- Archive: `vendor/libwpd-0.10.3.tar.gz`
-- Source: `https://downloads.sourceforge.net/project/libwpd/libwpd/libwpd-0.10.3/libwpd-0.10.3.tar.gz`
-  (mirror: `https://netcologne.dl.sourceforge.net/project/libwpd/libwpd/libwpd-0.10.3/libwpd-0.10.3.tar.gz`)
-- SHA-256: `ca3575282acff8c952c12160433ad7e73e803ff3f070b8442c7ffa1f3a19f9ae`
-- Verified against this pin (encoded as a constant in `build.rs`) before
-  extraction, both when this archive was vendored and again on every build.
+- Archive: `vendor/libwpd-0.10.3+git95274434.tar.gz`
+- Source: <https://sourceforge.net/p/libwpd/code/ci/9527443461576d59797249197fbb9f2b96888f1c/tree/>
+- SHA-256: `c3a57bdbf915bb8c7f8409316f61bf9370e7b8cb7cfa479bd17eb4749915dabc`
+- **Unreleased snapshot** of upstream `master` at commit
+  `9527443461576d59797249197fbb9f2b96888f1c` (2026-12-01). Its `NEWS` describes
+  0.10.4, but upstream has not tagged or published that release. Replace this
+  archive with the 0.10.4 release tarball once it exists.
+- Produced from a clone of `https://git.code.sf.net/p/libwpd/code`:
+
+  ```sh
+  git archive --format=tar --prefix=libwpd-0.10.3+git95274434/ \
+      9527443461576d59797249197fbb9f2b96888f1c | gzip -n -9 > libwpd-0.10.3+git95274434.tar.gz
+  ```
+
+  The compressed bytes depend on the gzip implementation; compare the
+  uncompressed tar when reproducing.
+- Verified against the SHA-256 pin (a constant in `build.rs`) on every build.
 - Vendored under the MPL-2.0 arm of its dual MPL-2.0/LGPL-2.1 licensing, same
   as librevenge. `COPYING.MPL` and `COPYING.LGPL` are carried over unmodified.
-- The archive is the upstream release tarball, byte for byte; `build.rs`
-  compiles `src/lib/` and includes `inc/`.
+
+`build.rs` patches the extracted copy of this snapshot, never the archive (see
+`build_wpd_patches.rs`): a `<cstddef>` include in `WPXTable.h`, an integer cast
+in `WP6GeneralTextPacket.cpp`, and the WP 4.2 and WP 1.x detection in
+`WP1Heuristics.cpp`, `WP42Heuristics.cpp` and `libwpd_internal.cpp`, which
+otherwise rejects documents that 0.10.3 read, and a limit of 64 nested
+sub-documents in `WPXContentListener.cpp` and `WP6StylesListener.cpp`.
 
 ## boost (header subset)
 

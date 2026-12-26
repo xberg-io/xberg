@@ -21,9 +21,10 @@ const PARTIAL: &[u8] = include_bytes!("fixtures/ocr_photo_title_2312/partial.png
 const NUMERIC: &[u8] = include_bytes!("fixtures/ocr_photo_title_2312/numeric.png");
 
 /// The configuration under which every title-placement assertion below reads the full, unpruned
-/// OCR body around the title.
+/// OCR body around the title, as plain text. The Markdown reads set their format explicitly.
 fn png_config() -> ExtractionConfig {
     let mut config = pruned_config();
+    config.output_format = OutputFormat::Plain;
     config.ocr.as_mut().unwrap().quality_thresholds = Some(OcrQualityThresholds {
         prune_symbol_noise_lines: false,
         ..OcrQualityThresholds::default()
@@ -301,10 +302,9 @@ async fn check_photo_title_cache_paths(uncached: ExtractionConfig) {
         .with_cache_backend(cache.clone())
         .build();
     let config = ExtractionConfig {
-        use_cache: ExtractionConfig::default().use_cache,
+        use_cache: true,
         ..uncached.clone()
     };
-    assert!(config.use_cache, "exercise the default cache policy");
     let cold = read_engine(&engine, PHOTO, &config).await;
     if config.output_format == OutputFormat::Markdown {
         remove_markdown_title(&mut cold.clone());
@@ -380,16 +380,16 @@ struct CountedCache {
 
 #[async_trait::async_trait]
 impl xberg::engine::seams::CacheBackend for CountedCache {
-    async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
-        let value = self.entries.lock().unwrap().get(key).cloned();
+    async fn get(&self, key: &xberg::engine::seams::CacheKey<'_>) -> xberg::Result<Option<bytes::Bytes>> {
+        let value = self.entries.lock().unwrap().get(key.digest).cloned();
         if value.is_some() {
             self.hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
         Ok(value.map(bytes::Bytes::from))
     }
 
-    async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
-        self.entries.lock().unwrap().insert(key.into(), value);
+    async fn put(&self, key: &xberg::engine::seams::CacheKey<'_>, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
+        self.entries.lock().unwrap().insert(key.digest.into(), value);
         self.writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
@@ -434,7 +434,10 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for OcrCacheLookups {
 
 async fn read_engine(engine: &xberg::engine::Engine, bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
     let input = ExtractInput::from_bytes(bytes.to_vec(), "image/png", None);
-    let mut batch = engine.extract(input, config).await.expect("extract the synthetic PNG");
+    let mut batch = engine
+        .extract(input, config, &Default::default())
+        .await
+        .expect("extract the synthetic PNG");
     assert!(batch.errors.is_empty(), "{:?}", batch.errors);
     assert_eq!(batch.results.len(), 1);
     batch.results.remove(0)

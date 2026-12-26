@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, NoReturn, Protocol, runtime_checkable
 
 from anyio import Path as AsyncPath
 from surrealdb import RecordID, Value
@@ -302,7 +302,12 @@ def _check_insert_result(result: Value, *, context: str) -> None:
     raise IngestionError(context, errors[0])
 
 
-def _raise_from_server_error(error: ServerError, *, context: str) -> None:
+def _latest_per_source(documents: list[tuple[ExtractedDocument, str]]) -> list[tuple[ExtractedDocument, str]]:
+    """Keep the last ``(document, source)`` pair of each source, as the source index is unique."""
+    return list({source: (document, source) for document, source in documents}.values())
+
+
+def _raise_from_server_error(error: ServerError, *, context: str) -> NoReturn:
     """Translate a SurrealDB ``ServerError`` into a package-specific exception.
 
     SurrealDB 2.0 raises a structured ``ServerError`` when a statement returns
@@ -355,6 +360,20 @@ async def _execute_insert(
         _raise_from_server_error(error, context=context)
     else:
         _check_insert_result(result, context=context)
+
+
+async def _execute(
+    client: AsyncSurrealQueryable,
+    query: str,
+    variables: dict[str, Value],
+    *,
+    context: str,
+) -> Value:
+    """Run a query and translate a ``ServerError`` into a package exception."""
+    try:
+        return await client.query(query, variables)
+    except ServerError as error:
+        _raise_from_server_error(error, context=context)
 
 
 async def _collect_files(directory: str | Path, glob: str) -> list[Path]:
@@ -419,6 +438,38 @@ class BaseIngester(ABC):
         """Raise if setup_schema() has not been called."""
         if not self._schema_ready:
             raise SchemaNotInitializedError
+
+    async def _remove_replaced(self, documents: list[tuple[ExtractedDocument, str]]) -> None:
+        """Delete the stored documents whose source now has different content.
+
+        ``INSERT IGNORE`` skips a row that collides on the unique source index, so
+        the old row has to go before the new one can be stored.
+
+        Args:
+            documents: ``(document, source)`` pairs about to be stored, one per source.
+
+        """
+        hashes = {source: _content_hash(document.content) for document, source in documents}
+        rows = await _execute(
+            self._client,
+            f"SELECT id, source, content_hash FROM {self._table} WHERE source IN $sources",  # noqa: S608
+            {"sources": list(hashes)},
+            context="document lookup",
+        )
+        if not isinstance(rows, list):
+            return
+        stale = [row["id"] for row in rows if isinstance(row, dict) and row["content_hash"] != hashes[row["source"]]]
+        if stale:
+            await self._delete_documents(stale)
+
+    async def _delete_documents(self, ids: list[RecordID]) -> None:
+        """Delete document rows by record ID."""
+        await _execute(
+            self._client,
+            f"DELETE {self._table} WHERE id IN $ids",
+            {"ids": ids},
+            context="document removal",
+        )
 
     @abstractmethod
     async def _ingest_batch(self, documents: list[tuple[ExtractedDocument, str]]) -> None:

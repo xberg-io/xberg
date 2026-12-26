@@ -203,12 +203,39 @@ impl<'doc> TextExtractor<'doc> {
         area
     }
 
+    /// Charge one walk of a Form to the page's content budget. `false` when it does not fit, which
+    /// is reported once and ends Form walking for the page.
+    fn charge_form_content(&mut self, doc: &crate::document::PdfDocument, len: usize) -> bool {
+        // Keeps the number of walks bounded when the Forms are tiny. ~keep
+        const MIN_FORM_CHARGE: usize = 4_096;
+        let limit = doc.limits().max_form_content_bytes;
+        if limit == 0 {
+            return true;
+        }
+        let cost = len.max(MIN_FORM_CHARGE);
+        if cost <= limit.saturating_sub(self.form_content_bytes) {
+            self.form_content_bytes += cost;
+            return true;
+        }
+        self.form_content_spent = true;
+        let message =
+            format!("Form XObject content limit of {limit} bytes reached; the text of further forms is omitted");
+        crate::diagnostics::diag_warn!(target: LOG_TARGET, "{}", message);
+        doc.push_structured_warning(crate::extractors::warnings::Warning {
+            category: crate::extractors::warnings::WarningCategory::OperatorCapExceeded,
+            page: crate::extractors::warnings::current_page(),
+            message,
+            spec_section: None,
+        });
+        false
+    }
+
     pub(super) fn process_xobject(&mut self, name: &str) -> Result<()> {
-        if self.xobject_depth >= Self::MAX_XOBJECT_DEPTH {
+        if self.xobject_depth >= self.max_form_depth() {
             self.xobject_subtree_depth = None;
             return Ok(());
         }
-        if self.xobject_decode_count >= Self::MAX_XOBJECT_DECODES {
+        if self.form_content_spent {
             self.xobject_subtree_depth = None;
             return Ok(());
         }
@@ -232,7 +259,7 @@ impl<'doc> TextExtractor<'doc> {
         // HashSet without floating-point equality hazards.
         // Infinite-recursion cycles are still prevented because a truly recursive
         // call re-enters with the *same* XObject ref AND the same CTM at that
-        // nesting depth; the depth limiter (MAX_XOBJECT_DEPTH) provides a
+        // nesting depth; the depth limiter (`max_form_depth`) provides a
         // second backstop. ~keep
         let current_ctm = self.state_stack.current().ctm;
         let ctm_key = Self::quantize_ctm(current_ctm);
@@ -306,12 +333,13 @@ impl<'doc> TextExtractor<'doc> {
             && self.current_mcid.is_none()
             && !self.placed_paint.track;
         if span_cache_open {
+            let max_form_depth = self.max_form_depth();
             let cached_spans = doc
                 .xobject_spans_cache
                 .lock_or_recover()
                 .get(&spans_cache_key)
                 .filter(|cached| {
-                    cached.required_depth <= Self::MAX_XOBJECT_DEPTH - self.xobject_depth
+                    cached.required_depth <= max_form_depth - self.xobject_depth
                         && cached.matches_inherited_fonts(&self.fonts)
                         && cached.matches_descendant_placements(caller_ctm_bits, &self.processed_xobjects)
                 })
@@ -383,7 +411,6 @@ impl<'doc> TextExtractor<'doc> {
                     // page has any active fonts; if not, skip. ~keep
                 }
 
-                self.xobject_decode_count += 1;
                 // Share the decoded stream: a document that invokes a heavy Form once per
                 // placement would otherwise deep-copy it on every hit (18.6 MB per call in
                 // the benchmark that motivated this), and the parse only reads it. ~keep
@@ -394,7 +421,7 @@ impl<'doc> TextExtractor<'doc> {
                     match doc.decode_stream_with_encryption(&xobject, xobject_ref) {
                         Ok(data) => doc.share_decoded_form_stream(xobject_ref, data),
                         Err(error) => {
-                            tracing::warn!(target: LOG_TARGET,
+                            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                                 error_code = error.telemetry_code(),
                                 error_offset = ?error.telemetry_offset(),
                                 "failed to decode Form XObject stream; skipping"
@@ -411,6 +438,11 @@ impl<'doc> TextExtractor<'doc> {
                         stream_data.len()
                     );
                     doc.xobject_text_free_cache.lock_or_recover().insert(xobject_ref);
+                    return Ok(());
+                }
+
+                if !self.charge_form_content(doc, stream_data.len()) {
+                    self.xobject_subtree_depth = None;
                     return Ok(());
                 }
 
@@ -449,7 +481,7 @@ impl<'doc> TextExtractor<'doc> {
                     };
 
                     if let Err(error) = doc.load_fonts(&xobj_res, self) {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             target: crate::LOG_TARGET_ROOT,
                             operation = "load_form_fonts",
                             error_code = error.telemetry_code(),
@@ -474,9 +506,12 @@ impl<'doc> TextExtractor<'doc> {
                 // marks `extract_text` correctly dropped. ~keep
                 let chars_before = self.chars.len();
 
-                // Save graphics state (implicit q per ISO 32000-1 §8.10.1) ~keep
-                self.state_stack.save();
-                self.placed_paint.save();
+                // Save graphics state (implicit q per ISO 32000-1 §8.10.1). The form's own
+                // `q`, `Q` and marked content must not change its caller's. ~keep
+                let state_frame = self.state_stack.enter_isolated();
+                let marked_depth = self.marked_content_stack.len();
+                let enclosing_marked_floor = std::mem::replace(&mut self.marked_content_floor, marked_depth);
+                let paint_frame = self.placed_paint.enter_isolated();
                 // The read of shown text must not give the text of a form whose layer is off. The form is
                 // still read: its glyphs take part in the verdict of their group. ~keep
                 self.placed_paint.state.off |= doc.judges_placed_visibility(false)
@@ -503,7 +538,7 @@ impl<'doc> TextExtractor<'doc> {
                 self.mcid_scope_stack
                     .push(crate::structure::McidScope::Form(xobject_ref));
 
-                let has_placed_tag = Self::has_placed_tag(&stream_data);
+                let has_placed_tag = Self::has_placed_tag(&stream_data, self.max_operators(), self.interrupt());
                 let tracked = self.placed_paint.track;
                 self.placed_paint.track |=
                     has_placed_tag && self.document.is_some_and(|d| d.judges_placed_visibility(true));
@@ -532,6 +567,13 @@ impl<'doc> TextExtractor<'doc> {
                 self.xobject_depth += 1;
                 let parse_result = self.run_content_stream(&stream_data);
                 self.xobject_depth -= 1;
+                // A run the form left open belongs to the form's state and scope. ~keep
+                self.flush_tj_span_buffer()?;
+                self.marked_content_stack.truncate(marked_depth);
+                self.marked_content_floor = enclosing_marked_floor;
+                self.update_artifact_state();
+                self.update_layer_state();
+                self.current_mcid = self.enclosing_mcid();
                 let required_depth = self.xobject_subtree_depth.map(|depth| depth + 1);
                 self.xobject_subtree_depth = parent_subtree_depth
                     .zip(required_depth)
@@ -544,7 +586,10 @@ impl<'doc> TextExtractor<'doc> {
                 // restored even on errors. ~keep
                 self.mcid_scope_stack.pop();
                 if let Err(error) = parse_result {
-                    tracing::warn!(
+                    if matches!(error, Error::Cancelled) {
+                        return Err(error);
+                    }
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "parse_form_content",
                         error_code = error.telemetry_code(),
@@ -590,7 +635,9 @@ impl<'doc> TextExtractor<'doc> {
                                 let cy = b.y + b.height * 0.5;
                                 cx >= min_x - TOL && cx <= max_x + TOL && cy >= min_y - TOL && cy <= max_y + TOL
                             };
-                            let inside = |s: &TextSpan| inside_bbox(&s.bbox);
+                            // A turned run's `bbox` lies along its own baseline, so only `page_bbox`
+                            // says where it is on the page. ~keep
+                            let inside = |s: &TextSpan| inside_bbox(&s.page_bbox());
                             // Fast path: when every span this form painted is
                             // already inside its /BBox (the conformant majority —
                             // and where this clip is a no-op anyway), skip the
@@ -679,9 +726,10 @@ impl<'doc> TextExtractor<'doc> {
                 }
 
                 // Restore graphics state (implicit Q per ISO 32000-1 §8.10.1) ~keep
-                self.state_stack.restore();
-                self.placed_paint.restore();
+                self.state_stack.leave_isolated(state_frame);
+                self.placed_paint.leave_isolated(paint_frame);
                 self.placed_paint.track = tracked;
+                self.forget_drawn_end();
                 if let Some(fonts) = saved_fonts {
                     self.fonts = fonts;
                 }

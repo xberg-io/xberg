@@ -7,7 +7,7 @@ use crate::types::ErrorKind;
 use std::time::Duration;
 
 use super::super::SubprocessAdapter;
-use super::super::support::{MeasuredCommandOutcome, error_to_error_kind};
+use super::super::support::{MeasuredCommandOutcome, error_to_error_kind, nonzero_exit_error};
 
 #[test]
 fn test_error_to_error_kind_mapping() {
@@ -92,4 +92,35 @@ fn signaled_subprocess_error_reports_signal() {
 fn test_error_to_error_kind_harness_spawn_failure_stays_harness_error() {
     let msg = "Failed to spawn subprocess 'docling-cli' with args []: No such file or directory".to_string();
     assert_eq!(error_to_error_kind(&Error::Benchmark(msg)), ErrorKind::HarnessError);
+}
+
+/// The three stderr shapes of a failed extraction (a Python wrapper's marker, a bare crash
+/// message and no stderr at all) are all the framework's failure.
+#[test]
+fn error_kind_of_a_nonzero_exit_is_framework_error_for_every_stderr_shape() {
+    for message in [
+        "Subprocess failed with exit status: 1\nstderr: Error extracting with Docling: boom",
+        "Subprocess failed with exit status: 1\nstderr: Exception in thread \"main\" java.lang.OutOfMemoryError",
+        "Subprocess failed with exit status: 1",
+    ] {
+        assert_eq!(
+            error_to_error_kind(&nonzero_exit_error(Some(1), message.to_string())),
+            ErrorKind::FrameworkError,
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn error_kind_of_a_nonzero_exit_keeps_timeouts_setup_and_harness_faults_apart() {
+    let kind = |code, message: &str| error_to_error_kind(&nonzero_exit_error(code, message.to_string()));
+    assert_eq!(kind(Some(124), "failed"), ErrorKind::Timeout);
+    assert_eq!(kind(Some(125), "failed"), ErrorKind::HarnessError);
+    assert_eq!(kind(Some(127), "failed"), ErrorKind::HarnessError);
+    assert_eq!(kind(Some(64), "failed"), ErrorKind::HarnessError);
+    assert_eq!(kind(None, "signal: 11 (SIGSEGV)"), ErrorKind::FrameworkError);
+    assert_eq!(
+        kind(Some(1), "stderr: ImportError: no module"),
+        ErrorKind::ConfigSetupError
+    );
 }

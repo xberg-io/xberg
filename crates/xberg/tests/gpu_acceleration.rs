@@ -304,11 +304,12 @@ mod embeddings_cuda {
         };
 
         let result = xberg::embed_texts(
-            vec![
+            &[
                 "Hello, world!".to_string(),
                 "GPU-accelerated embeddings test".to_string(),
             ],
             &config,
+            xberg::EmbedRole::Raw,
         );
         assert!(result.is_ok(), "Embedding CUDA failed: {:?}", result.err());
         assert_cuda_requested(&captured);
@@ -331,7 +332,11 @@ mod embeddings_cuda {
             ..Default::default()
         };
 
-        let result = xberg::embed_texts(vec!["Document intelligence with GPU acceleration".to_string()], &config);
+        let result = xberg::embed_texts(
+            &["Document intelligence with GPU acceleration".to_string()],
+            &config,
+            xberg::EmbedRole::Raw,
+        );
         assert!(result.is_ok(), "Embedding CUDA balanced failed: {:?}", result.err());
         assert_cuda_requested(&captured);
 

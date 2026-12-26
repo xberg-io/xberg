@@ -119,6 +119,7 @@ fn standalone_pipeline_keeps_table_bounds_in_recognition_pixels() {
         backend: "tesseract".into(),
         priority: 100,
         language: None,
+        preprocessing: None,
         tesseract_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,

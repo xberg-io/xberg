@@ -1,6 +1,5 @@
 use super::super::document::processed_ocr_layout_dimensions;
 use super::undo_ocr_element_geometry;
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::types::{BoundingBox, ExtractedDocument};
 
 /// Map the downscaled raw OCR geometry back to the PDF render frame after undoing rotation.
@@ -24,12 +23,7 @@ pub(super) fn normalize(result: &mut ExtractedDocument, render: (u32, u32), axes
         f64::from(render.0) / f64::from(processed.0),
         f64::from(render.1) / f64::from(processed.1),
     );
-    for (key, size) in [
-        (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, render.0),
-        (OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, render.1),
-    ] {
-        result.metadata.additional.insert(key.into(), size.into());
-    }
+    crate::ocr_receipt::set_processed_size(&mut result.metadata.additional, render.0, render.1);
     true
 }
 

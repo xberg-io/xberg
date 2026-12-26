@@ -28,74 +28,65 @@ sync with the generated snippet tree automatically — no per-language import li
 
 Each input can override the batch's `use_layout_for_markdown` setting. An
 omitted option inherits the batch setting, and explicit `false` disables it for
-that input. In REST `/extract` requests and MCP `extract_batch` calls, set the
-option alongside `uri` in each input object. In the CLI, set it alongside other
-per-file overrides in the `--file-configs` JSON map.
+that input. The option is a field of `ExtractInput`: in REST `/v2/extract`
+requests and MCP `extract_batch` calls, set it alongside `uri` in each input
+object. In the CLI, set it alongside other per-file overrides in the
+`--file-configs` JSON map.
 
-Swift takes the inputs as a JSON array:
+The `extract_batch_json` function of a binding takes the same input objects as a
+JSON array:
 
-```swift
-import Xberg
-
-let inputs = """
+```json
 [
-  {"input":{"kind":"uri","uri":"invoice.pdf"},"use_layout_for_markdown":true},
-  {"input":{"kind":"uri","uri":"notes.pdf"},"use_layout_for_markdown":false}
+  {"kind": "uri", "uri": "invoice.pdf", "use_layout_for_markdown": true},
+  {"kind": "uri", "uri": "notes.pdf", "use_layout_for_markdown": false}
 ]
-"""
-let result = try await extractBatchWithInputOptionsJson(inputs, "{}")
 ```
 
 ## Read the first pages of a PDF
 
 Set `pdf_page_limit` on an input to extract its first N physical pages. Blank
-pages count toward the limit. The same input options work with bytes and URIs.
-In REST `/extract` requests and MCP `extract_batch` calls, set `pdf_page_limit`
-on the input object. For `xberg batch`, set it in that input's entry in the
+pages count toward the limit. The same field works with bytes and URIs. In REST
+`/v2/extract` requests and MCP `extract_batch` calls, set `pdf_page_limit` on the
+input object. For `xberg batch`, set it in that input's entry in the
 `--file-configs` JSON map.
 
 ```python
-from xberg import (
-    ExtractInput, ExtractInputWithOptions, ExtractionConfig,
-    extract_batch_with_input_options,
-)
+from xberg import ExtractInput, ExtractionConfig, extract_batch
 
-pdf = ExtractInput(kind="uri", uri="report.pdf")
-preview = ExtractInputWithOptions(input=pdf, pdf_page_limit=2)
-full = ExtractInputWithOptions(input=pdf)
-config = ExtractionConfig()
-single = await extract_batch_with_input_options([preview], config)
-batch = await extract_batch_with_input_options([preview, full], config)
+preview = ExtractInput(kind="uri", uri="report.pdf", pdf_page_limit=2)
+full = ExtractInput(kind="uri", uri="report.pdf")
+batch = await extract_batch([preview, full], ExtractionConfig())
 ```
 
-In Dart, pass a single input to `XbergBridge.extractWithInputOptions`. The optional
-`config` is a named argument. Pass the page limit as an `int`.
+In Rust, set the field and call `extract` or `extract_batch`:
+
+```rust
+let mut preview = ExtractInput::from_uri("report.pdf");
+preview.pdf_page_limit = Some(2);
+let output = extract(preview, &ExtractionConfig::default()).await?;
+```
+
+In Dart:
 
 <DartPageLimit />
 
-In Node.js and TypeScript, pass `pdfPageLimit: 2` in the input options object.
+In Node.js and TypeScript, pass `pdfPageLimit: 2` in the input object.
 
-The WebAssembly binding takes a JavaScript `bigint` for this field. Set `options.pdfPageLimit = 2n` on a
-`WasmExtractInputWithOptions` instance to request the first two pages.
+The WebAssembly binding takes a JavaScript `bigint` for this field: set
+`pdfPageLimit = 2n` on a `WasmExtractInput`.
 
-In Java and Kotlin (Android), pass the input options to `Xberg.extractBatchWithInputOptionsJson`.
-Both bindings retain the two-field `ExtractInputWithOptions` API.
+In Java:
 
 ```java
 var config = ExtractionConfig.builder().build();
-var result = Xberg.extractBatchWithInputOptionsJson("""
-    [{"input":{"kind":"uri","uri":"file:///data/report.pdf"},"pdf_page_limit":2}]
+var result = Xberg.extractBatchJson("""
+    [{"kind":"uri","uri":"file:///data/report.pdf","pdf_page_limit":2}]
     """, config);
 ```
 
-In Go, use `ExtractBatchWithPageLimits` for a batch with page limits. Each
-`ExtractInputWithPageLimit` embeds the existing `ExtractInputWithOptions` and
-accepts an optional `PdfPageLimit` pointer. Omit the pointer to read the full PDF.
-
-In C, pass `pdf_page_limit` in the input options JSON. When reading an options
-handle, call `xberg_extract_input_with_options_has_pdf_page_limit` first. A
-return value of `1` means the getter `xberg_extract_input_with_options_pdf_page_limit`
-has a value, `0` means the limit was omitted, and `-1` indicates an invalid handle.
+In Go, set `PdfPageLimit` on an `ExtractInput` and call `ExtractBatch`. Leave it
+unset to read the full PDF. In C, pass `pdf_page_limit` in the input JSON.
 
 When a PDF has more pages than requested, the result includes one
 `pdf_page_limit` processing warning with the extracted and skipped ranges and the

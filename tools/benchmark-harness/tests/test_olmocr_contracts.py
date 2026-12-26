@@ -30,7 +30,7 @@ def _config():
         "use_layout_for_markdown": True,
         "layout": {"strategy": "always", "formula_model": "latex_ocr", "acceleration": {"provider": "cpu"}},
         "concurrency": {"max_threads": 1},
-        "ocr": {"tesseract_config": {"language": "eng", "use_cache": False}},
+        "ocr": {"language": "eng", "backend_options": {"use_cache": False}},
     }
 
 
@@ -103,10 +103,10 @@ class ContractsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "latex_ocr"):
             _contracts().validate_config(config)
 
-    def test_nested_ocr_cache_cannot_be_implicit(self):
+    def test_ocr_cache_cannot_be_implicit(self):
         """Both cache levels must be explicitly disabled."""
         config = _config()
-        config["ocr"]["tesseract_config"].pop("use_cache")
+        config["ocr"]["backend_options"].pop("use_cache")
         with self.assertRaisesRegex(ValueError, "OCR cache"):
             _contracts().validate_config(config)
 

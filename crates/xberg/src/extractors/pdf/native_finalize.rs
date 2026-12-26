@@ -25,6 +25,7 @@ use crate::core::config::ExtractionConfig;
 use crate::types::ExtractionMethod;
 use crate::types::PdfPageCoordinateFrame;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::metadata_keys;
 use crate::types::{ExtractedImage, Metadata, PageContent};
 
 pub(super) fn push_link_annotation_uris(doc: &mut InternalDocument) {
@@ -272,7 +273,7 @@ pub(super) fn merge_document_warnings(
     #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
     doc.processing_warnings.append(sources.pdf_extraction_warnings);
 
-    drain_render_warnings(doc);
+    drain_render_warnings(doc, config);
 
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
     push_layout_warnings(
@@ -312,7 +313,7 @@ pub(super) fn apply_document_metadata(
     };
     apply_extracted_pdf_metadata(&mut doc.metadata, inputs.pdf_metadata, extract_pdf_metadata);
     doc.metadata.additional.insert(
-        std::borrow::Cow::Borrowed("extraction_method"),
+        std::borrow::Cow::Borrowed(metadata_keys::EXTRACTION_METHOD),
         serde_json::Value::String(inputs.extraction_method.as_str().to_string()),
     );
     // #1575: restore the OCR-pipeline keys taken above, now that the fresh `Metadata`
@@ -342,9 +343,10 @@ pub(super) fn apply_document_metadata(
     // `PdfMetadata` is an alef-listed type (no new public fields), so this
     // rides in `additional` instead. ~keep
     if extract_pdf_metadata && let Some(labels) = inputs.pdf_page_labels {
-        doc.metadata
-            .additional
-            .insert(std::borrow::Cow::Borrowed("page_labels"), serde_json::json!(labels));
+        doc.metadata.additional.insert(
+            std::borrow::Cow::Borrowed(metadata_keys::PAGE_LABELS),
+            serde_json::json!(labels),
+        );
     }
 }
 
@@ -410,9 +412,13 @@ pub(super) fn apply_ocr_to_page_contents(
 }
 
 #[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
-pub(super) async fn attach_embedded_files(doc: &mut InternalDocument, content: &[u8], config: &ExtractionConfig) {
+pub(super) async fn attach_embedded_files(
+    doc: &mut InternalDocument,
+    attachments: crate::pdf::embedded_files::AttachmentSources,
+    config: &ExtractionConfig,
+) {
     let (embedded_children, embedded_warnings) =
-        crate::pdf::embedded_files::extract_and_process_embedded_files(content, config).await;
+        crate::pdf::embedded_files::process_embedded_files(attachments, config).await;
     if !embedded_children.is_empty() {
         match doc.children {
             Some(ref mut existing) => existing.extend(embedded_children),
@@ -464,11 +470,26 @@ pub(super) async fn recognize_native_formulas(
                 .map(|mixed| (mixed.images.as_slice(), mixed.detections.as_slice())),
             &mixed_layout,
         );
-        let recognized = recognize_pdf_formula_page_inputs(Some(&mut *doc), &mut side_channel, &inputs, &context).await;
+        let mut llm_usage = Vec::new();
+        let recognized =
+            recognize_pdf_formula_page_inputs(Some(&mut *doc), &mut side_channel, &inputs, &context, &mut llm_usage)
+                .await;
         doc.formulas = side_channel;
+        record_llm_usage(doc, llm_usage);
         crate::core::diagnostics::dedup_extend_warnings(&mut doc.processing_warnings, recognized?);
     }
     Ok(())
+}
+
+/// Appends the usage of VLM requests made after OCR to the document's.
+#[cfg(any(
+    all(feature = "formula-recognition", feature = "layout-detection"),
+    all(feature = "liter-llm", feature = "layout-detection")
+))]
+fn record_llm_usage(doc: &mut InternalDocument, usage: Vec<crate::types::LlmUsage>) {
+    if !usage.is_empty() {
+        doc.llm_usage.get_or_insert_with(Vec::new).extend(usage);
+    }
 }
 
 /// Returns whether region answers were injected, so the caller reconciles the prebuilt pages
@@ -489,6 +510,7 @@ pub(super) async fn inject_vlm_region_results(
         )
     {
         let reads = region_vlm::extract_vlm_regions(layout_images, hints, detections, &plan).await;
+        record_llm_usage(doc, reads.usage);
         if let Some(warning) = plan
             .budget
             .and_then(|budget| super::ocr::region_refusal_warning(&reads.refused_pages, budget.limit()))
@@ -580,12 +602,20 @@ pub(super) fn strip_native_lost_glyphs(
 
 pub(super) fn attach_prebuilt_pages(
     doc: &mut InternalDocument,
+    config: &ExtractionConfig,
     mut final_pages: Option<Vec<PageContent>>,
     pdf_page_coordinate_frames: Vec<PdfPageCoordinateFrame>,
     extraction_method: ExtractionMethod,
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] ocr_text_pages: &[u32],
 ) {
-    if let Some(ref mut pages) = final_pages {
+    let hierarchy_disabled = config
+        .pdf_options
+        .as_ref()
+        .and_then(|options| options.hierarchy.as_ref())
+        .is_some_and(|hierarchy| !hierarchy.enabled);
+    if let Some(ref mut pages) = final_pages
+        && !hierarchy_disabled
+    {
         assign_hierarchy_to_pages(pages, doc);
     }
 
@@ -607,29 +637,14 @@ pub(super) fn attach_prebuilt_pages(
     attach_ocr_text_page_marks(doc, ocr_text_pages.to_vec());
 }
 
-fn drain_render_warnings(doc: &mut InternalDocument) {
-    // #340: drain any xberg_native_pdf glyph-drop warnings captured while this
-    // document's pages were rendered by *this* task (OCR rasterization
-    // and any other call routed through `render_page_capturing_glyph_drops`
-    // in `crate::pdf::render` that runs inline on it;
-    // `with_task_render_warnings` keeps them with the task). The drain is unconditionally cheap and correct even when
-    // nothing was ever captured: `install_pdf_render_diagnostics` is
-    // opt-in and only an embedding application calls it (a library must
-    // not seize the process-global `log` backend on its own — see
-    // `pdf::render` for why), so this buffer stays empty for every caller
-    // that has not opted in and this loop is a no-op `Vec::is_empty`
-    // check. Deduped because a multi-page document can hit the identical
-    // xberg_native_pdf cause on many pages.
-    //
-    // Layout-detection rasterization runs inside `tokio::task::spawn_blocking`
-    // on a different OS thread, so this drain never sees those warnings —
-    // `layout_runner::run_layout_for_pdf_pages_async` drains them itself
-    // from inside that closure and threads them back through its return
-    // value instead (#353); they are merged below via
-    // `markdown_layout_glyph_drop_warnings` (markdown path) and were
-    // already folded into `ocr_fallback_warnings` above (OCR path). ~keep
-    for pdf_render_warning in crate::pdf::render::take_xberg_native_pdf_render_warnings() {
-        crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, pdf_render_warning);
+/// Add what the page renders of this document reported. The layout pass returns its warnings with
+/// its result instead, and [`push_layout_warnings`] adds those of the Markdown path.
+fn drain_render_warnings(doc: &mut InternalDocument, config: &ExtractionConfig) {
+    let Some(sink) = &config.runtime.render_warnings else {
+        return;
+    };
+    for warning in sink.take() {
+        crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
     }
 }
 
@@ -646,16 +661,13 @@ fn push_layout_warnings(
         crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
     }
 
-    // #353: merge `xberg_native_pdf` glyph-drop warnings captured while the
-    // markdown layout pass rendered its pages off-thread inside
-    // `spawn_blocking` (see the drain comment above).
     for warning in markdown_layout_glyph_drop_warnings {
         crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
     }
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn page_contents_from_texts(page_texts: &[String]) -> Vec<PageContent> {
+pub(super) fn page_contents_from_texts(page_texts: &[String]) -> Vec<PageContent> {
     page_texts
         .iter()
         .enumerate()
@@ -670,14 +682,14 @@ fn page_contents_from_texts(page_texts: &[String]) -> Vec<PageContent> {
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             }
         })
         .collect()
@@ -722,14 +734,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 
@@ -753,7 +765,14 @@ mod tests {
         let mut doc = InternalDocument::new("pdf");
         doc.tables = vec![table(1, "native"), table(2, "ocr-canonical")];
 
-        attach_prebuilt_pages(&mut doc, Some(mixed_pages()), Vec::new(), ExtractionMethod::Mixed, &[2]);
+        attach_prebuilt_pages(
+            &mut doc,
+            &ExtractionConfig::default(),
+            Some(mixed_pages()),
+            Vec::new(),
+            ExtractionMethod::Mixed,
+            &[2],
+        );
 
         let pages = doc.prebuilt_pages.as_deref().expect("pages");
         assert_eq!(listed(pages), [vec!["native".to_string()], vec!["ocr".to_string()]]);

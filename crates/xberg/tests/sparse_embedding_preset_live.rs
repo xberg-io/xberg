@@ -33,7 +33,7 @@ fn opensearch_v3_distill_sparse_embeds() {
         },
         ..Default::default()
     };
-    let out = xberg::embed_sparse(vec!["the quick brown fox jumps over the lazy dog".to_string()], &config)
+    let out = xberg::embed_sparse(&["the quick brown fox jumps over the lazy dog".to_string()], &config)
         .expect("sparse embed must succeed");
 
     assert_eq!(out.len(), 1, "one sparse vector per input");

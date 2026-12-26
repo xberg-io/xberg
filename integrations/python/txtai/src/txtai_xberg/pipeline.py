@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, TypedDict, TypeVar
 
 from xberg import ExtractInput, ExtractionErrorItem, extract_batch
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Coroutine
 
     from xberg import (
         Chunk,
@@ -21,6 +22,17 @@ if TYPE_CHECKING:
 _BATCH_CHUNK_SIZE = 32
 
 _T = TypeVar("_T")
+
+
+def _run_sync(coroutine: Coroutine[Any, Any, _T]) -> _T:
+    """Run ``coroutine`` to completion, in a worker thread when a loop is already running."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coroutine)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coroutine).result()
 
 
 class ExtractionFailedError(RuntimeError):
@@ -57,10 +69,11 @@ class ExtractionDocument(TypedDict):
     metadata: DocumentMetadata
 
 
-# A txtai ``Embeddings.index`` document: ``(id, text, tags)``. ``tags`` carries
-# the segment's metadata as a mapping, which txtai stores and — with
-# ``content=True`` — exposes as filterable columns. ~keep
-IndexDocument = tuple[str, str, dict[str, Any]]
+# A txtai ``Embeddings.index`` document: ``(id, data, tags)``. txtai takes field
+# data as a mapping in ``data`` (``text`` is what gets indexed; with
+# ``content=True`` every key is queryable through SQL), while ``tags`` is an
+# optional string that a mapping cannot be bound to, so it stays ``None``. ~keep
+IndexDocument = tuple[str, dict[str, Any], None]
 
 
 class XbergPipeline:
@@ -82,7 +95,7 @@ class XbergPipeline:
 
     To index into a ``txtai.Embeddings``, use :meth:`to_documents`. When the
     configured ``ExtractionConfig`` enables ``chunking``, it emits one
-    ``(id, text, tags)`` document per Xberg chunk — segments sized for
+    ``(id, data, tags)`` document per Xberg chunk — segments sized for
     embedding — instead of one document per file.
     """
 
@@ -101,9 +114,9 @@ class XbergPipeline:
 
                     config = ExtractionConfig(
                         output_format="markdown",
-                        ocr=OcrConfig(language="eng"),
+                        ocr=OcrConfig(language=["eng"]),
                         ocr_mode="force",
-                        chunking=ChunkingConfig(max_characters=1000, overlap=200),
+                        chunking=ChunkingConfig(max_size=1000, overlap=200),
                         max_concurrent_extractions=8,
                     )
                     pipeline = XbergPipeline(config=config)
@@ -114,9 +127,8 @@ class XbergPipeline:
     def __call__(self, documents: str | list[str]) -> ExtractionDocument | list[ExtractionDocument]:
         """Extract text and metadata from one or more documents (synchronous).
 
-        Bridges Xberg's async API to a synchronous call via :func:`asyncio.run`,
-        so it must not be invoked from within a running event loop — use
-        :meth:`acall` from async code instead.
+        Bridges Xberg's async API to a synchronous call. Inside a running event
+        loop it blocks that loop, so prefer :meth:`acall` from async code.
 
         Args:
             documents: A single file path, or a list of file paths.
@@ -129,7 +141,7 @@ class XbergPipeline:
             ExtractionFailedError: If Xberg reports any per-input errors.
 
         """
-        return asyncio.run(self.acall(documents))
+        return _run_sync(self.acall(documents))
 
     async def acall(self, documents: str | list[str]) -> ExtractionDocument | list[ExtractionDocument]:
         """Extract text and metadata from one or more documents (asynchronous).
@@ -161,7 +173,7 @@ class XbergPipeline:
             documents: A single file path, or a list of file paths.
 
         Returns:
-            A flat list of ``(id, text, tags)`` tuples ready to hand straight to
+            A flat list of ``(id, data, tags)`` tuples ready to hand straight to
             ``Embeddings.index``. When the configured ``ExtractionConfig`` enables
             chunking, each Xberg chunk becomes one document; otherwise each file
             becomes a single document.
@@ -170,7 +182,7 @@ class XbergPipeline:
             ExtractionFailedError: If Xberg reports any per-input errors.
 
         """
-        return asyncio.run(self.ato_documents(documents))
+        return _run_sync(self.ato_documents(documents))
 
     async def ato_documents(self, documents: str | list[str]) -> list[IndexDocument]:
         """Extract and flatten into ``txtai.Embeddings.index``-ready documents.
@@ -178,13 +190,13 @@ class XbergPipeline:
         The async counterpart to :meth:`to_documents`. Prefer Xberg's native
         chunking (``ExtractionConfig(chunking=...)``) so segments arrive sized
         for the embedding model, with heading and page context preserved in each
-        document's ``tags``.
+        document's ``data``.
 
         Args:
             documents: A single file path, or a list of file paths.
 
         Returns:
-            A flat list of ``(id, text, tags)`` tuples across every input.
+            A flat list of ``(id, data, tags)`` tuples across every input.
 
         Raises:
             ExtractionFailedError: If Xberg reports any per-input errors.
@@ -242,19 +254,21 @@ class XbergPipeline:
     def _to_index_documents(cls, source: str, document: ExtractedDocument) -> list[IndexDocument]:
         chunks = document.chunks
         if not chunks:
-            tags: dict[str, Any] = {
+            data: dict[str, Any] = {
+                "text": document.content,
                 "source": source,
                 "mime_type": document.mime_type,
                 "title": document.metadata.title,
                 "page_count": document.counts.pages,
             }
-            return [(source, document.content, tags)]
+            return [(source, data, None)]
         return [cls._chunk_to_index_document(source, document, chunk) for chunk in chunks]
 
     @staticmethod
     def _chunk_to_index_document(source: str, document: ExtractedDocument, chunk: Chunk) -> IndexDocument:
         meta = chunk.metadata
-        tags: dict[str, Any] = {
+        data: dict[str, Any] = {
+            "text": chunk.content,
             "source": source,
             "mime_type": document.mime_type,
             "title": document.metadata.title,
@@ -265,4 +279,4 @@ class XbergPipeline:
             "last_page": meta.last_page,
             "token_count": meta.token_count,
         }
-        return (f"{source}#{meta.chunk_index}", chunk.content, tags)
+        return (f"{source}#{meta.chunk_index}", data, None)

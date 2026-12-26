@@ -4,6 +4,7 @@
 use super::super::extract_api::page_span_interpretations;
 use super::super::*;
 use super::common::*;
+use crate::limits::ResourceLimits;
 
 const HIDDEN: &str = "Quartz target sentence";
 
@@ -452,13 +453,43 @@ fn a_later_page_reads_the_paint_for_a_tag_that_an_earlier_page_found_in_a_form()
     }
 }
 
+/// An interrupt that the paint pass sees shows no more placed text. It fires at one question only, so
+/// that no later check fails the read; one of the questions is the one of the paint pass.
 #[test]
-fn a_stopped_read_shows_no_placed_text() {
+fn an_interrupted_paint_pass_shows_no_placed_text() {
     let pdf = build_pages_pdf(&[("[0 0 600 800]", &placed(&target_at(100)))], &[], "", "");
-    for (stopped, printed) in [(false, 1), (true, 0)] {
-        let doc = open(pdf.clone());
-        doc.set_stop_flag(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(stopped)));
-        assert_count(&doc.extract_text(0).unwrap(), HIDDEN, printed);
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let read = |stop_at: usize| {
+        let calls = std::sync::Arc::clone(&calls);
+        calls.store(0, Ordering::Relaxed);
+        let limits =
+            ResourceLimits::default().with_interrupt(move || calls.fetch_add(1, Ordering::Relaxed) + 1 == stop_at);
+        let doc = PdfDocument::from_bytes_with_limits(pdf.clone(), limits).expect("parse pdf");
+        doc.placed_text_by_visibility.store(true, Ordering::Relaxed);
+        doc.extract_text(0)
+    };
+    assert_count(&read(usize::MAX).unwrap(), HIDDEN, 1);
+    let questions = calls.load(Ordering::Relaxed);
+    assert!(
+        (1..=questions).any(|stop_at| read(stop_at).is_ok_and(|text| !text.contains(HIDDEN))),
+        "no question of {questions} stops the paint pass alone"
+    );
+}
+
+/// A `Q` too many in a form does not end the clip of the page, and a `q` left open in it does not
+/// keep its clip.
+#[test]
+fn the_q_and_clip_of_a_form_stay_in_the_form() {
+    let extra = format!(
+        "{}q 400 400 10 10 re W n\n/Fm Do\n{}Q\n",
+        body(),
+        placed(&target_at(100))
+    );
+    let open_clip = format!("{}/Fm Do\n{}", body(), placed(&target_at(100)));
+    for (stream, form, count) in [(&extra, "Q\n", 0), (&open_clip, "q 400 400 10 10 re W n q\n", 1)] {
+        let forms = [("Fm", "[0 0 600 800]", form)];
+        let pdf = build_pages_pdf(&[("[0 0 600 800]", stream)], &forms, "", "");
+        assert_count(&text_of(pdf), HIDDEN, count);
     }
 }
 
@@ -1107,17 +1138,18 @@ fn placed_text_of_an_opened_encrypted_document_is_added() {
     );
 }
 
-/// The second reader stops with the first.
+/// The second reader stops with the first: it takes the limits, and so the interrupt.
 #[test]
-fn the_second_reader_takes_the_stop_flag() {
+fn the_second_reader_takes_the_interrupt() {
     let pdf = build_pages_pdf(&[("[0 0 600 800]", &placed(&target_at(100)))], &[], "", "");
-    let doc = PdfDocument::from_bytes(pdf).expect("parse pdf");
     let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    doc.set_stop_flag(std::sync::Arc::clone(&flag));
+    let seen = std::sync::Arc::clone(&flag);
+    let limits = ResourceLimits::default().with_interrupt(move || seen.load(Ordering::Relaxed));
+    let doc = PdfDocument::from_bytes_with_limits(pdf, limits).expect("parse pdf");
     doc.shown_placed_spans(0).unwrap();
     flag.store(true, Ordering::Relaxed);
     let reader = doc.shown_reader.get().and_then(Option::as_ref).expect("second reader");
-    assert!(reader.stopped_by_caller());
+    assert!(reader.limits().check_interrupt().is_err());
 }
 
 /// A form whose layer is off paints nothing, so a fill in it hides no text. Object 5 is that layer. ~keep

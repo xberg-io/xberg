@@ -11,7 +11,7 @@ fn should_keep_config_json_quality_thresholds_when_ocr_flags_are_also_given() {
     let mut config =
         config_from_json(r#"{"ocr":{"quality_thresholds":{"max_ocr_output_fragmented_word_ratio":0.99}}}"#);
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend: Some("tesseract".to_string()),
         ocr_language: Some("eng".to_string()),
         ..default_overrides()
@@ -19,7 +19,7 @@ fn should_keep_config_json_quality_thresholds_when_ocr_flags_are_also_given() {
 
     overrides.apply(&mut config);
 
-    let ocr = config.ocr.expect("--ocr true must leave an OCR config in place");
+    let ocr = config.ocr.expect("--ocr must leave an OCR config in place");
     assert_eq!(ocr.backend, "tesseract");
     assert_eq!(ocr.language, vec!["eng".to_string()]);
     let thresholds = ocr
@@ -33,14 +33,14 @@ fn should_keep_config_json_quality_thresholds_when_ocr_flags_are_also_given() {
 fn should_keep_config_json_tessdata_path_when_ocr_flags_are_also_given() {
     let mut config = config_from_json(r#"{"ocr":{"tessdata_path":"/opt/tessdata"}}"#);
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend: Some("tesseract".to_string()),
         ..default_overrides()
     };
 
     overrides.apply(&mut config);
 
-    let ocr = config.ocr.expect("--ocr true must leave an OCR config in place");
+    let ocr = config.ocr.expect("--ocr must leave an OCR config in place");
     assert_eq!(
         ocr.tessdata_path,
         Some(std::path::PathBuf::from("/opt/tessdata")),
@@ -55,11 +55,7 @@ fn should_keep_config_json_tessdata_path_when_ocr_flags_are_also_given() {
 fn ocr_config_with_every_non_flag_field_set() -> OcrConfig {
     OcrConfig {
         backend: "tesseract".to_string(),
-        tesseract_config: Some(xberg::TesseractConfig {
-            language: vec!["eng".to_string()],
-            use_cache: false,
-            ..Default::default()
-        }),
+        tesseract_config: Some(xberg::TesseractConfig::default()),
         quality_thresholds: Some(xberg::OcrQualityThresholds {
             max_ocr_output_fragmented_word_ratio: 0.99,
             ..Default::default()
@@ -69,6 +65,7 @@ fn ocr_config_with_every_non_flag_field_set() -> OcrConfig {
                 backend: "tesseract".to_string(),
                 priority: 100,
                 language: Some(vec!["eng".to_string()]),
+                preprocessing: None,
                 tesseract_config: None,
                 paddle_ocr_settings: None,
                 vlm_config: None,
@@ -97,7 +94,7 @@ fn should_keep_every_non_flag_ocr_field_when_ocr_flags_are_also_given() {
         ..Default::default()
     };
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend: Some("tesseract".to_string()),
         ocr_language: Some("deu".to_string()),
         ..default_overrides()
@@ -105,17 +102,13 @@ fn should_keep_every_non_flag_ocr_field_when_ocr_flags_are_also_given() {
 
     overrides.apply(&mut config);
 
-    let ocr = config.ocr.expect("--ocr true must leave an OCR config in place");
+    let ocr = config.ocr.expect("--ocr must leave an OCR config in place");
     assert_eq!(ocr.language, vec!["deu".to_string()]);
 
     let tesseract = ocr.tesseract_config.clone().expect("tesseract_config must survive");
     assert_eq!(
-        tesseract.language,
-        vec!["deu".to_string()],
-        "--ocr-language must propagate into the preserved nested Tesseract config"
-    );
-    assert!(
-        !tesseract.use_cache,
+        serde_json::to_value(&tesseract).unwrap(),
+        serde_json::to_value(xberg::TesseractConfig::default()).unwrap(),
         "fields no CLI flag names must stay exactly as configured"
     );
 
@@ -150,14 +143,14 @@ fn should_keep_every_non_flag_ocr_field_when_ocr_flags_are_also_given() {
 fn should_let_ocr_backend_flag_win_over_config_json_backend() {
     let mut config = config_from_json(r#"{"ocr":{"backend":"sceptre"}}"#);
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend: Some("tesseract".to_string()),
         ..default_overrides()
     };
 
     overrides.apply(&mut config);
 
-    let ocr = config.ocr.expect("--ocr true must leave an OCR config in place");
+    let ocr = config.ocr.expect("--ocr must leave an OCR config in place");
     assert_eq!(ocr.backend, "tesseract");
 }
 
@@ -167,14 +160,14 @@ fn should_let_ocr_backend_flag_win_over_config_json_backend() {
 fn should_let_ocr_language_flag_win_over_config_json_language() {
     let mut config = config_from_json(r#"{"ocr":{"language":["fra"]}}"#);
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_language: Some("deu".to_string()),
         ..default_overrides()
     };
 
     overrides.apply(&mut config);
 
-    let ocr = config.ocr.expect("--ocr true must leave an OCR config in place");
+    let ocr = config.ocr.expect("--ocr must leave an OCR config in place");
     assert_eq!(ocr.language, vec!["deu".to_string()]);
 }
 
@@ -183,14 +176,14 @@ fn should_let_ocr_language_flag_win_over_config_json_language() {
 fn should_keep_config_json_auto_rotate_when_no_auto_rotate_flag_is_given() {
     let mut config = config_from_json(r#"{"ocr":{"auto_rotate":true}}"#);
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend: Some("tesseract".to_string()),
         ..default_overrides()
     };
 
     overrides.apply(&mut config);
 
-    let ocr = config.ocr.expect("--ocr true must leave an OCR config in place");
+    let ocr = config.ocr.expect("--ocr must leave an OCR config in place");
     assert!(
         ocr.auto_rotate == Some(true),
         "auto_rotate came from --config-json, and no --ocr-auto-rotate flag was given"
@@ -202,12 +195,12 @@ fn should_keep_config_json_auto_rotate_when_no_auto_rotate_flag_is_given() {
 fn should_keep_config_json_language_when_only_the_ocr_flag_is_given() {
     let mut config = config_from_json(r#"{"ocr":{"language":["deu","fra"]}}"#);
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ..default_overrides()
     };
 
     overrides.apply(&mut config);
 
-    let ocr = config.ocr.expect("--ocr true must leave an OCR config in place");
+    let ocr = config.ocr.expect("--ocr must leave an OCR config in place");
     assert_eq!(ocr.language, vec!["deu".to_string(), "fra".to_string()]);
 }

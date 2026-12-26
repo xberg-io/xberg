@@ -2,6 +2,7 @@ use thiserror::Error;
 
 /// Errors returned when extracting a WordPerfect document.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum WpdError {
     /// The input buffer was empty or a null pointer reached the shim.
     #[error("invalid arguments passed to libwpd shim")]
@@ -37,6 +38,10 @@ pub enum WpdError {
     /// WordPerfect extraction is not available on this platform.
     #[error("WordPerfect extraction is not supported on this platform")]
     UnsupportedPlatform,
+
+    /// The document holds more events or text than the caller allowed.
+    #[error("WordPerfect document exceeds the extraction limits")]
+    LimitExceeded,
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -50,6 +55,7 @@ impl WpdError {
             3 => WpdError::ParseError,
             4 => WpdError::OutOfMemory,
             6 => WpdError::Encrypted,
+            7 => WpdError::LimitExceeded,
             _ => WpdError::Internal,
         }
     }

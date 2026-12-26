@@ -91,9 +91,7 @@ def run_extract(binary: Path, pdf_path: Path, cache_dir: Path) -> dict | None:
         "json",
         "--no-config-discovery",
         "--no-cache",
-        "true",
         "--ocr-no-cache",
-        "true",
     ]
     try:
         proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=EXTRACT_TIMEOUT_SECONDS)

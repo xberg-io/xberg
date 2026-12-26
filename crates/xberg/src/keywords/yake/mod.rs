@@ -87,6 +87,7 @@ struct Candidate<'s> {
 #[derive(Debug, Clone)]
 struct YakeConfig {
     ngrams: usize,
+    min_ngrams: usize,
     punctuation_table: [u8; 256],
     window_size: usize,
     strict_capital: bool,
@@ -100,6 +101,7 @@ impl Default for YakeConfig {
     fn default() -> Self {
         Self {
             ngrams: 3,
+            min_ngrams: 1,
             punctuation_table: build_punctuation_table(DEFAULT_PUNCTUATION),
             window_size: 1,
             strict_capital: true,
@@ -129,7 +131,13 @@ impl<'a> Yake<'a> {
         let mut ngrams: Candidates = self.ngram_selection(self.config.ngrams, &sentences);
         self.candidate_weighting(&features, &context, &mut ngrams);
 
-        let mut results: Vec<ResultItem> = ngrams.into_values().map(Into::into).collect();
+        // Filtered before the cut to `n`, so a shorter candidate cannot take a place from a
+        // candidate that qualifies.
+        let mut results: Vec<ResultItem> = ngrams
+            .into_values()
+            .filter(|candidate| candidate.lc_terms.len() >= self.config.min_ngrams)
+            .map(Into::into)
+            .collect();
         results.sort_by(|a, b| crate::utils::cmp_asc_nan_last(a.score, b.score));
 
         if self.config.remove_duplicates {
@@ -403,6 +411,7 @@ pub(crate) fn extract_keywords_yake(text: &str, config: &KeywordConfig) -> Resul
 
     let yake_config = YakeConfig {
         ngrams: config.ngram_range.max,
+        min_ngrams: config.ngram_range.min,
         window_size: params.window_size,
         ..YakeConfig::default()
     };
@@ -416,10 +425,6 @@ pub(crate) fn extract_keywords_yake(text: &str, config: &KeywordConfig) -> Resul
 
     let mut keywords: Vec<Keyword> = results
         .into_iter()
-        .filter(|item| {
-            let word_count = item.keyword.split_whitespace().count();
-            word_count >= config.ngram_range.min
-        })
         .map(|item| {
             let normalized_score = if item.score > 0.0 {
                 (1.0_f64 / (1.0 + item.score)).clamp(0.0, 1.0)
@@ -566,6 +571,21 @@ mod tests {
                 "Should only extract unigrams"
             );
         }
+    }
+
+    #[test]
+    fn should_return_a_phrase_when_single_words_rank_above_every_phrase() {
+        let text = "Zebra! Zebra! Zebra! Zebra! Zebra! Zebra! Zebra! Zebra! Brown fence.";
+        let single = KeywordConfig::yake().with_max_keywords(1);
+
+        let best = extract_keywords_yake(text, &single).unwrap();
+        let phrases = extract_keywords_yake(text, &single.clone().with_ngram_range(2, 3)).unwrap();
+
+        assert_eq!(best[0].text, "zebra");
+        assert_eq!(
+            phrases.iter().map(|k| k.text.as_str()).collect::<Vec<_>>(),
+            ["brown fence"]
+        );
     }
 
     #[test]

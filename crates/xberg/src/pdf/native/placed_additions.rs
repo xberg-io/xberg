@@ -33,7 +33,7 @@ pub(crate) fn read(doc: &PdfDocument, config: &ExtractionConfig) -> Result<Place
         return Ok(placed);
     }
     let margins = PageMarginFractions::from_extraction_config(Some(config));
-    let token = config.cancel_token.as_ref();
+    let token = config.runtime.cancel_token.as_ref();
     let page_count = doc
         .page_count()
         .map_err(|error| PdfError::TextExtractionFailed(format!("Failed to get page count: {error}")))?;
@@ -283,10 +283,10 @@ mod tests {
         let pdf = PdfDocument::from_bytes(pdf.into_bytes()).expect("open PDF");
         pdf.extract_text(0).expect("text");
         let config = ExtractionConfig {
-            cancel_token: Some(crate::cancellation::CancellationToken::new()),
+            runtime: crate::core::config::ExtractionRuntime::with_token(crate::cancellation::CancellationToken::new()),
             ..Default::default()
         };
-        let token = config.cancel_token.as_ref().expect("token");
+        let token = config.runtime.cancel_token.as_ref().expect("token");
 
         assert_eq!(read(&pdf, &config).expect("read").additions.len(), 1);
         token.request_stop();
@@ -308,7 +308,7 @@ mod tests {
         let cancelled = crate::cancellation::CancellationToken::new();
         cancelled.cancel();
         let config = ExtractionConfig {
-            cancel_token: Some(cancelled),
+            runtime: crate::core::config::ExtractionRuntime::with_token(cancelled),
             ..Default::default()
         };
         assert!(matches!(read(&pdf, &config), Err(PdfError::Cancelled)));

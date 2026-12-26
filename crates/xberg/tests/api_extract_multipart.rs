@@ -1,4 +1,4 @@
-//! Integration test for the `/extract` API handler using multipart uploads.
+//! Integration test for the `/v2/extract` API handler using multipart uploads.
 
 #![cfg(feature = "api")]
 
@@ -33,7 +33,7 @@ Hello world\r\n\
 
     let request = Request::builder()
         .method("POST")
-        .uri("/extract")
+        .uri("/v2/extract")
         .header("content-type", format!("multipart/form-data; boundary={boundary}"))
         .header("content-length", body_bytes.len())
         .body(Body::from(body_bytes))
@@ -75,7 +75,11 @@ Hello world\r\n\
     assert_eq!(envelope.summary.errors, 0);
 }
 
-/// Router with authentication pinned off, so the test does not depend on `XBERG_API_TOKEN`.
 fn create_router_with_limits(config: ExtractionConfig, limits: ApiSizeLimits) -> axum::Router {
-    xberg::api::create_router_with_auth(config, limits, xberg::api::ApiAuth::new(None, false))
+    let server = xberg::ServerConfig {
+        max_request_body_bytes: limits.max_request_body_bytes,
+        max_multipart_field_bytes: limits.max_multipart_field_bytes,
+        ..Default::default()
+    };
+    xberg::api::router(config, server).expect("valid server configuration")
 }

@@ -114,6 +114,11 @@ fn assert_serialized_paint(bytes: &[u8], expected: &[u8], encoding: PaintEncodin
 }
 
 fn config() -> (tempfile::TempDir, ExtractionConfig) {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     let models = tempfile::tempdir().unwrap();
     let english = xberg_tesseract::bundled_eng_traineddata().unwrap();
     assert_eq!(
@@ -124,8 +129,7 @@ fn config() -> (tempfile::TempDir, ExtractionConfig) {
     let config = serde_json::from_value(serde_json::json!({
         "use_cache": false,
         "ocr": {"backend": "tesseract", "language": ["eng"], "tessdata_path": models.path()},
-        "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1}
+        "pages": {"extract_pages": true}
     }))
     .unwrap();
     (models, config)

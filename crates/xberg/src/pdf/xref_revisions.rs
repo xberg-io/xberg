@@ -16,8 +16,6 @@
 //!   from the PDF date format into ISO-8601 when feasible.
 //! - `kind` — [`RevisionKind::Insertion`] is used as a placeholder; PDF incremental
 //!   updates carry no typed change classification analogous to DOCX w:ins/w:del.
-//!   ([`RevisionKind`] is not `#[non_exhaustive]`, so adding a new `Snapshot` variant
-//!   would be a breaking change — deferred until the enum is marked non_exhaustive.)
 //! - `anchor` — `None`; whole-file revisions have no natural paragraph-level anchor.
 //! - `delta` — [`RevisionDelta::default()`]; per-revision content extraction requires
 //!   re-parsing the document at each historical xref state and is deferred.
@@ -481,8 +479,7 @@ fn parse_decimal_after(content: &[u8], after: usize) -> Option<usize> {
 /// - `author`: from `/Info/Author` in the document's object graph.
 /// - `timestamp`: from `/Info/ModDate` or `/Info/CreationDate`, ISO-8601 when parseable.
 /// - `kind`: [`RevisionKind::Insertion`] as placeholder (PDF revisions carry no typed
-///   change classification; [`RevisionKind`] is not `#[non_exhaustive]` so we cannot
-///   add `Snapshot` without a breaking change).
+///   change classification).
 /// - `anchor`: `None` — whole-file revisions have no paragraph-level anchor.
 /// - `delta`: [`RevisionDelta::default()`] — per-revision content extraction deferred.
 pub(crate) fn extract_pdf_xref_revisions<G: ObjectGraph>(

@@ -59,7 +59,7 @@ fn a_measured_polygon_keeps_its_vertices_and_scale() {
     };
     let document =
         extract_bytes_document_blocking(&measured_polygon_fixture(), PDF_MIME, &config).expect("the fixture extracts");
-    let annotations = document.annotations.expect("annotations are extracted");
+    let annotations = document.annotations;
     assert_eq!(annotations.len(), 1);
     let annotation = &annotations[0];
     assert_eq!(annotation.annotation_type, PdfAnnotationType::Polygon);
@@ -181,7 +181,7 @@ fn the_writer_appends_a_batch_in_page_order_that_extraction_reads_back() {
         ..ExtractionConfig::default()
     };
     let document = extract_bytes_document_blocking(&written, PDF_MIME, &config).expect("the written PDF extracts");
-    let annotations = document.annotations.expect("annotations are extracted");
+    let annotations = document.annotations;
     let listed = annotations
         .iter()
         .map(|annotation| (annotation.page_number, annotation.content.as_deref()))
@@ -260,7 +260,7 @@ fn the_writer_appends_a_measured_polygon_that_extraction_reads_back() {
         ..ExtractionConfig::default()
     };
     let document = extract_bytes_document_blocking(&written, PDF_MIME, &config).expect("the written PDF extracts");
-    let annotations = document.annotations.expect("annotations are extracted");
+    let annotations = document.annotations;
     assert_eq!(annotations.len(), 1);
     let annotation = &annotations[0];
     assert_eq!(annotation.content.as_deref(), Some("Written room"));

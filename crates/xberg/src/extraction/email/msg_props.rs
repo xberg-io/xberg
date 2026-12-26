@@ -1,16 +1,15 @@
 use super::msg::direct_child_storage_paths;
 use super::*;
+use crate::extraction::ole::OleReader;
 
-/// Read a raw CFB stream by path; returns `None` for missing or empty streams.
+/// Read a raw CFB stream by path; returns `None` for missing or empty streams, and for one that
+/// no longer fits the reader's budget.
 pub(super) fn read_msg_stream<F: std::io::Read + std::io::Seek>(
     comp: &mut cfb::CompoundFile<F>,
+    ole: &mut OleReader,
     path: &str,
 ) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let mut stream = comp.open_stream(path).ok()?;
-    let mut buf = Vec::new();
-    stream.read_to_end(&mut buf).ok()?;
-    if buf.is_empty() { None } else { Some(buf) }
+    ole.read_stream(comp, path).ok().filter(|data| !data.is_empty())
 }
 
 /// Read a PT_LONG (0x0003) integer property from a message-level
@@ -24,15 +23,12 @@ pub(super) fn read_msg_stream<F: std::io::Read + std::io::Seek>(
 /// recipient-level properties, whose header is always 8 bytes.
 pub(super) fn read_msg_int_prop<F: std::io::Read + std::io::Seek>(
     comp: &mut cfb::CompoundFile<F>,
+    ole: &mut OleReader,
     message_root: &str,
     prop_id: u16,
 ) -> Option<u32> {
-    use std::io::Read;
-
     let props_path = format!("{message_root}/__properties_version1.0");
-    let mut stream = comp.open_stream(&props_path).ok()?;
-    let mut buf = Vec::new();
-    stream.read_to_end(&mut buf).ok()?;
+    let buf = ole.read_stream(comp, &props_path).ok()?;
 
     const TOP_LEVEL_HEADER_SIZE: usize = 32;
     const EMBEDDED_MESSAGE_HEADER_SIZE: usize = 24;
@@ -61,17 +57,14 @@ pub(super) fn read_msg_int_prop<F: std::io::Read + std::io::Seek>(
 /// the top-level message or an embedded message.
 pub(super) fn read_msg_attach_or_recip_int_prop<F: std::io::Read + std::io::Seek>(
     comp: &mut cfb::CompoundFile<F>,
+    ole: &mut OleReader,
     base: &str,
     prop_id: u16,
 ) -> Option<u32> {
-    use std::io::Read;
-
     const ATTACH_OR_RECIP_HEADER_SIZE: usize = 8;
 
     let props_path = format!("{base}/__properties_version1.0");
-    let mut stream = comp.open_stream(&props_path).ok()?;
-    let mut buf = Vec::new();
-    stream.read_to_end(&mut buf).ok()?;
+    let buf = ole.read_stream(comp, &props_path).ok()?;
 
     let mut offset = ATTACH_OR_RECIP_HEADER_SIZE;
     while offset + 16 <= buf.len() {
@@ -92,16 +85,17 @@ pub(super) fn read_msg_attach_or_recip_int_prop<F: std::io::Read + std::io::Seek
 /// Pass `None` to fall back to windows-1252 (safe default for legacy MSG files).
 pub(super) fn read_msg_string_prop<F: std::io::Read + std::io::Seek>(
     comp: &mut cfb::CompoundFile<F>,
+    ole: &mut OleReader,
     base: &str,
     prop_id: u16,
     codepage: Option<u32>,
 ) -> Option<String> {
     let unicode_path = format!("{base}/__substg1.0_{prop_id:04X}001F");
-    if let Some(buf) = read_msg_stream(comp, &unicode_path) {
+    if let Some(buf) = read_msg_stream(comp, ole, &unicode_path) {
         return Some(decode_utf16le_bytes(&buf));
     }
     let ansi_path = format!("{base}/__substg1.0_{prop_id:04X}001E");
-    read_msg_stream(comp, &ansi_path).map(|buf| {
+    read_msg_stream(comp, ole, &ansi_path).map(|buf| {
         let encoding = codepage
             .map(encoding_for_windows_codepage)
             .unwrap_or(encoding_rs::WINDOWS_1252);
@@ -116,26 +110,56 @@ pub(super) fn read_msg_string_prop<F: std::io::Read + std::io::Seek>(
 /// before falling back to the standard binary stream. ~keep
 pub(super) fn read_msg_html_prop<F: std::io::Read + std::io::Seek>(
     comp: &mut cfb::CompoundFile<F>,
+    ole: &mut OleReader,
     base: &str,
     codepage: Option<u32>,
 ) -> Option<String> {
-    read_msg_string_prop(comp, base, PID_TAG_HTML, codepage).or_else(|| {
+    read_msg_string_prop(comp, ole, base, PID_TAG_HTML, codepage).or_else(|| {
         let path = format!("{base}/__substg1.0_{PID_TAG_HTML:04X}0102");
-        let buf = read_msg_stream(comp, &path)?;
-        let decoded = if let Some(codepage) = codepage {
-            let (text, _, _) = encoding_for_windows_codepage(codepage).decode(&buf);
-            text.trim_end_matches('\0').to_string()
-        } else {
-            match utf8_validation::from_utf8(&buf) {
-                Ok(text) => text.trim_start_matches('\u{FEFF}').trim_end_matches('\0').to_string(),
-                Err(_) => {
-                    let encoding = encoding_rs::WINDOWS_1252;
-                    let (text, _, _) = encoding.decode(&buf);
-                    text.trim_end_matches('\0').to_string()
-                }
-            }
-        };
-        Some(decoded)
+        let buf = read_msg_stream(comp, ole, &path)?;
+        Some(decode_html_bytes(&buf, codepage))
+    })
+}
+
+/// Decode a binary HTML body: by the message's code page, else by the charset its `<meta>` tag
+/// declares, else as UTF-8 when valid and windows-1252 when not.
+pub(crate) fn decode_html_bytes(buf: &[u8], codepage: Option<u32>) -> String {
+    let declared = codepage
+        .map(encoding_for_windows_codepage)
+        .or_else(|| meta_charset(buf));
+    let decoded = match declared {
+        Some(encoding) => encoding.decode(buf).0,
+        None => match utf8_validation::from_utf8(buf) {
+            Ok(text) => Cow::Borrowed(text.trim_start_matches('\u{FEFF}')),
+            Err(_) => encoding_rs::WINDOWS_1252.decode(buf).0,
+        },
+    };
+    decoded.trim_end_matches('\0').to_string()
+}
+
+/// The encoding named by a `charset=` in a `<meta>` tag near the start of the document.
+fn meta_charset(html: &[u8]) -> Option<&'static encoding_rs::Encoding> {
+    const SCANNED: usize = 4096;
+    let head = html[..html.len().min(SCANNED)].to_ascii_lowercase();
+    let label = memchr::memmem::find_iter(&head, b"<meta").find_map(|start| {
+        let tag = &head[start..];
+        let tag = &tag[..tag.iter().position(|&byte| byte == b'>').unwrap_or(tag.len())];
+        let value = &tag[memchr::memmem::find(tag, b"charset=")? + b"charset=".len()..];
+        let value = value
+            .strip_prefix(b"\"")
+            .or_else(|| value.strip_prefix(b"'"))
+            .unwrap_or(value);
+        let end = value
+            .iter()
+            .position(|&byte| !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':' | b'.')))
+            .unwrap_or(value.len());
+        encoding_rs::Encoding::for_label(&value[..end])
+    })?;
+    // A tag that was read as ASCII cannot be in UTF-16.
+    Some(if label.is_ascii_compatible() {
+        label
+    } else {
+        encoding_rs::UTF_8
     })
 }
 
@@ -151,20 +175,17 @@ pub(super) fn decode_utf16le_bytes(data: &[u8]) -> String {
 }
 
 /// Read a PT_SYSTIME (FILETIME) property from the __properties_version1.0 stream
-/// and convert it to an ISO 8601 date string.
+/// and convert it to an RFC 3339 timestamp.
 ///
 /// FILETIME is a 64-bit value representing 100-nanosecond intervals since 1601-01-01.
 pub(super) fn read_msg_filetime_prop<F: std::io::Read + std::io::Seek>(
     comp: &mut cfb::CompoundFile<F>,
+    ole: &mut OleReader,
     base: &str,
     prop_id: u16,
 ) -> Option<String> {
-    use std::io::Read;
-
     let props_path = format!("{base}/__properties_version1.0");
-    let mut stream = comp.open_stream(&props_path).ok()?;
-    let mut buf = Vec::new();
-    stream.read_to_end(&mut buf).ok()?;
+    let buf = ole.read_stream(comp, &props_path).ok()?;
 
     const TOP_LEVEL_HEADER_SIZE: usize = 32;
     const EMBEDDED_MESSAGE_HEADER_SIZE: usize = 24;
@@ -181,46 +202,11 @@ pub(super) fn read_msg_filetime_prop<F: std::io::Read + std::io::Seek>(
 
         if pid == prop_id && ptype == 0x0040 {
             let filetime = u64::from_le_bytes(buf[offset + 8..offset + 16].try_into().ok()?);
-            return filetime_to_iso8601(filetime);
+            return crate::utils::datetime::filetime_to_rfc3339(filetime);
         }
         offset += 16;
     }
     None
-}
-
-/// Convert a Windows FILETIME (100-ns intervals since 1601-01-01) to ISO 8601.
-pub(super) fn filetime_to_iso8601(filetime: u64) -> Option<String> {
-    const EPOCH_DIFF: u64 = 116_444_736_000_000_000;
-    if filetime < EPOCH_DIFF {
-        return None;
-    }
-    let hundred_ns = filetime - EPOCH_DIFF;
-    let secs = (hundred_ns / 10_000_000) as i64;
-    let nanos = ((hundred_ns % 10_000_000) * 100) as u32;
-
-    let days_since_epoch = secs / 86400;
-    let time_of_day = secs % 86400;
-    let (hour, min, sec) = (time_of_day / 3600, (time_of_day % 3600) / 60, time_of_day % 60);
-
-    let z = days_since_epoch + 719468;
-    let era = (if z >= 0 { z } else { z - 146096 }) / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-
-    if nanos == 0 {
-        Some(format!("{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}+00:00"))
-    } else {
-        let frac = nanos / 1_000_000;
-        Some(format!(
-            "{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}.{frac:03}+00:00"
-        ))
-    }
 }
 
 /// Read recipients from MSG __recip_version1.0_#XXXXXXXX substorages.
@@ -228,6 +214,7 @@ pub(super) fn filetime_to_iso8601(filetime: u64) -> Option<String> {
 /// Returns (to, cc, bcc) vectors. Each entry is formatted as `"Name" <email>` or just `email`.
 pub(super) fn read_msg_recipients<F: std::io::Read + std::io::Seek>(
     comp: &mut cfb::CompoundFile<F>,
+    ole: &mut OleReader,
     message_root: &str,
     codepage: Option<u32>,
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
@@ -238,9 +225,9 @@ pub(super) fn read_msg_recipients<F: std::io::Read + std::io::Seek>(
     let mut bcc_emails = Vec::new();
 
     for path in &recip_paths {
-        let display_name = read_msg_string_prop(comp, path, 0x3001, codepage);
-        let email_addr = read_msg_string_prop(comp, path, 0x39FE, codepage)
-            .or_else(|| read_msg_string_prop(comp, path, 0x3003, codepage))
+        let display_name = read_msg_string_prop(comp, ole, path, 0x3001, codepage);
+        let email_addr = read_msg_string_prop(comp, ole, path, 0x39FE, codepage)
+            .or_else(|| read_msg_string_prop(comp, ole, path, 0x3003, codepage))
             .filter(|s| !s.is_empty());
 
         let formatted = match (&display_name, &email_addr) {
@@ -252,7 +239,7 @@ pub(super) fn read_msg_recipients<F: std::io::Read + std::io::Seek>(
             _ => continue,
         };
 
-        let recip_type = read_msg_recip_type(comp, path);
+        let recip_type = read_msg_recip_type(comp, ole, path);
         match recip_type {
             1 => to_emails.push(formatted),
             2 => cc_emails.push(formatted),
@@ -268,19 +255,13 @@ pub(super) fn read_msg_recipients<F: std::io::Read + std::io::Seek>(
 /// Returns 1 (To), 2 (CC), 3 (BCC), or 0 if not found.
 pub(super) fn read_msg_recip_type<F: std::io::Read + std::io::Seek>(
     comp: &mut cfb::CompoundFile<F>,
+    ole: &mut OleReader,
     base: &str,
 ) -> u32 {
-    use std::io::Read;
-
     let props_path = format!("{base}/__properties_version1.0");
-    let mut stream = match comp.open_stream(&props_path) {
-        Ok(s) => s,
-        Err(_) => return 0,
-    };
-    let mut buf = Vec::new();
-    if stream.read_to_end(&mut buf).is_err() {
+    let Ok(buf) = ole.read_stream(comp, &props_path) else {
         return 0;
-    }
+    };
 
     let mut offset = 8;
     while offset + 16 <= buf.len() {

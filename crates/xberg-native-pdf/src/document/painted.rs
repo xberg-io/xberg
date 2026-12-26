@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 
 use super::{MutexExt, PdfDocument};
 use crate::content::Operator;
+use crate::content::walk::{ContentVisitor, ContentWalk, FormEntry, OpenForms, UnmatchedRestore};
 use crate::geometry::Rect;
 use crate::object::{Object, ObjectRef};
 
@@ -18,8 +19,6 @@ use crate::object::{Object, ObjectRef};
 const MAX_AUDIT_OPERATORS: usize = 1_000_000;
 /// Decoded Form bytes one page audit reads.
 const MAX_AUDIT_FORM_BYTES: usize = 64 * 1024 * 1024;
-/// Deepest Form nesting the audit follows; a deeper paint is not resolved.
-const MAX_AUDIT_FORM_DEPTH: usize = 16;
 /// Pages whose painted regions stay memoized during the page passes. A page is interpreted a few
 /// times in a row (per script geometry, per filter set), not again pages later.
 pub(super) const PAINTED_REGIONS_CACHE_PAGES: usize = 8;
@@ -44,25 +43,79 @@ struct ColourModel {
 struct PaintAudit {
     operators: usize,
     form_bytes: usize,
-    /// The Forms being audited, outermost first.
-    forms: Vec<ObjectRef>,
+    /// The Forms being audited.
+    forms: OpenForms,
     /// Verdicts of Forms with their own `/Resources`, by the colour model they were painted under:
     /// a logo placed on every row is audited once.
     verdicts: HashMap<(ObjectRef, bool, bool), bool>,
 }
 
+/// One content stream of a page audit. Its state is the colour model.
+struct PaintStream<'a> {
+    document: &'a PdfDocument,
+    resources: Option<&'a Object>,
+    xobjects: Option<&'a Object>,
+    audit: &'a mut PaintAudit,
+}
+
+impl ContentVisitor for PaintStream<'_> {
+    type State = ColourModel;
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    /// `false` when `operator` paints in a colour the path walker does not model, or the audit
+    /// budget is spent.
+    fn operator(&mut self, model: &mut ColourModel, _depth: usize, operator: Operator) -> bool {
+        if self.audit.operators == 0 {
+            return false;
+        }
+        self.audit.operators -= 1;
+        match operator {
+            Operator::PaintShading { .. } => false,
+            Operator::SetFillRgb { .. } | Operator::SetFillGray { .. } | Operator::SetFillCmyk { .. } => {
+                model.fill = true;
+                true
+            }
+            Operator::SetStrokeRgb { .. } | Operator::SetStrokeGray { .. } | Operator::SetStrokeCmyk { .. } => {
+                model.stroke = true;
+                true
+            }
+            Operator::SetFillColorSpace { name } => {
+                model.fill = false;
+                is_resolved_colour_space(&name)
+            }
+            Operator::SetFillColor { .. } | Operator::SetFillColorN { .. } => {
+                model.fill = false;
+                true
+            }
+            Operator::SetStrokeColorSpace { .. }
+            | Operator::SetStrokeColor { .. }
+            | Operator::SetStrokeColorN { .. } => {
+                model.stroke = false;
+                true
+            }
+            Operator::Fill | Operator::FillEvenOdd => model.fill,
+            Operator::Stroke | Operator::CloseStroke => model.stroke,
+            Operator::FillStroke
+            | Operator::FillStrokeEvenOdd
+            | Operator::CloseFillStroke
+            | Operator::CloseFillStrokeEvenOdd => model.fill && model.stroke,
+            Operator::Do { name } => {
+                let reference = self
+                    .xobjects
+                    .and_then(Object::as_dict)
+                    .and_then(|xobjects| xobjects.get(&name))
+                    .and_then(Object::as_reference);
+                reference.is_none_or(|reference| {
+                    self.document
+                        .form_paints_resolved_colours(reference, self.resources, *model, self.audit)
+                })
+            }
+            _ => true,
+        }
+    }
+}
+
 impl PdfDocument {
-    /// Give the reader a flag that the caller sets when it no longer waits for the result. From then
-    /// on the second read of [`PdfDocument::shown_placed_spans`] gives no more spans. The first flag
-    /// given to a document is the one it keeps.
-    pub fn set_stop_flag(&self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
-        let _ = self.stop_flag.set(flag);
-    }
-
-    pub(crate) fn stopped_by_caller(&self) -> bool {
-        self.stop_flag.get().is_some_and(|flag| flag.load(Ordering::Relaxed))
-    }
-
     /// Whether a read so far met a `/PlacedPDF` tag, so that a page can have added text
     /// ([`PdfDocument::shown_placed_spans`]).
     pub fn saw_placed_text(&self) -> bool {
@@ -90,7 +143,6 @@ impl PdfDocument {
         }
         self.page_spans_cache.lock_or_recover().clear();
         self.page_chars_cache.lock_or_recover().clear();
-        self.search_index.lock_or_recover().clear();
     }
 
     /// Stamp every span with the style runs of its characters (fill colour and font), so a caller can
@@ -105,7 +157,6 @@ impl PdfDocument {
         }
         self.page_spans_cache.lock_or_recover().clear();
         self.page_chars_cache.lock_or_recover().clear();
-        self.search_index.lock_or_recover().clear();
     }
 
     /// Whether the spans of this document carry the style runs of their characters
@@ -165,7 +216,7 @@ impl PdfDocument {
         let mut audit = PaintAudit {
             operators: MAX_AUDIT_OPERATORS,
             form_bytes: MAX_AUDIT_FORM_BYTES,
-            forms: Vec::new(),
+            forms: OpenForms::default(),
             verdicts: HashMap::new(),
         };
         let start = ColourModel {
@@ -202,63 +253,17 @@ impl PdfDocument {
             .and_then(Object::as_dict)
             .and_then(|resources| resources.get("XObject"))
             .and_then(|xobjects| self.deref_object(xobjects));
-        let mut model = start;
-        let mut saved: Vec<ColourModel> = Vec::new();
+        let mut state = ContentWalk::new(start);
         let limit = audit.operators.saturating_add(1);
-        let visited = crate::content::parser::visit_complete_content_stream(content, limit, |op| {
-            if audit.operators == 0 {
-                return false;
-            }
-            audit.operators -= 1;
-            match op {
-                Operator::PaintShading { .. } => false,
-                Operator::SaveState => {
-                    saved.push(model);
-                    true
-                }
-                Operator::RestoreState => {
-                    model = saved.pop().unwrap_or(model);
-                    true
-                }
-                Operator::SetFillRgb { .. } | Operator::SetFillGray { .. } | Operator::SetFillCmyk { .. } => {
-                    model.fill = true;
-                    true
-                }
-                Operator::SetStrokeRgb { .. } | Operator::SetStrokeGray { .. } | Operator::SetStrokeCmyk { .. } => {
-                    model.stroke = true;
-                    true
-                }
-                Operator::SetFillColorSpace { name } => {
-                    model.fill = false;
-                    is_resolved_colour_space(&name)
-                }
-                Operator::SetFillColor { .. } | Operator::SetFillColorN { .. } => {
-                    model.fill = false;
-                    true
-                }
-                Operator::SetStrokeColorSpace { .. }
-                | Operator::SetStrokeColor { .. }
-                | Operator::SetStrokeColorN { .. } => {
-                    model.stroke = false;
-                    true
-                }
-                Operator::Fill | Operator::FillEvenOdd => model.fill,
-                Operator::Stroke | Operator::CloseStroke => model.stroke,
-                Operator::FillStroke
-                | Operator::FillStrokeEvenOdd
-                | Operator::CloseFillStroke
-                | Operator::CloseFillStrokeEvenOdd => model.fill && model.stroke,
-                Operator::Do { name } => {
-                    let reference = xobjects
-                        .as_deref()
-                        .and_then(Object::as_dict)
-                        .and_then(|xobjects| xobjects.get(&name))
-                        .and_then(Object::as_reference);
-                    reference
-                        .is_none_or(|reference| self.form_paints_resolved_colours(reference, resources, model, audit))
-                }
-                _ => true,
-            }
+        let limits = self.limits();
+        let mut stream = PaintStream {
+            document: self,
+            resources,
+            xobjects: xobjects.as_deref(),
+            audit,
+        };
+        let visited = crate::content::parser::visit_complete_content_stream_with_limit(content, limit, limits, |op| {
+            state.step(&mut stream, op)
         });
         visited.unwrap_or(false)
     }
@@ -277,11 +282,10 @@ impl PdfDocument {
         if let Some(&verdict) = audit.verdicts.get(&verdict_key) {
             return verdict;
         }
-        if audit.forms.contains(&reference) {
-            return true;
-        }
-        if audit.forms.len() >= MAX_AUDIT_FORM_DEPTH {
-            return false;
+        match audit.forms.entry(reference, self.limits().max_form_depth) {
+            FormEntry::Enter => {}
+            FormEntry::Open => return true,
+            FormEntry::TooDeep => return false,
         }
         let Ok(xobject) = self.load_object(reference) else {
             return false;

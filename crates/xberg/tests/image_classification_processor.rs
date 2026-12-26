@@ -261,10 +261,7 @@ async fn an_unsure_image_is_sent_once_and_its_verdict_is_written_back() {
         confidence >= ImageClassificationConfig::default_classify_below_confidence(),
         "a model verdict must not read as one of the cascade's low-confidence guesses: {confidence}"
     );
-    let usage = doc
-        .llm_usage
-        .as_ref()
-        .expect("the call's token usage is merged into the document");
+    let usage = doc.llm_usage.as_slice();
     assert_eq!(usage.len(), 1);
 }
 

@@ -30,10 +30,8 @@ fn clear_response_image_bytes(document: &mut ExtractedDocument) {
             }
         }
     }
-    if let Some(children) = document.children.as_mut() {
-        for child in children {
-            clear_response_image_bytes(&mut child.result);
-        }
+    for child in &mut document.children {
+        clear_response_image_bytes(&mut child.result);
     }
 }
 
@@ -98,11 +96,11 @@ mod tests {
     fn should_remove_only_image_data_from_nested_documents() {
         let mut document = document_with_image();
         document.images.as_mut().expect("images")[0].ocr_result = Some(Box::new(document_with_image()));
-        document.children = Some(vec![ArchiveEntry {
+        document.children = vec![ArchiveEntry {
             path: "child.rst".to_owned(),
             mime_type: "text/plain".to_owned(),
             result: Box::new(document_with_image()),
-        }]);
+        }];
         let results = ExtractionResult {
             results: vec![document],
             crawl_final_urls: vec!["https://example.test/final".to_owned()],

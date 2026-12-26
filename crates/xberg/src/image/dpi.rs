@@ -10,6 +10,12 @@ const OCR_RENDER_SOURCE_BYTES_PER_PIXEL: u64 = 4;
 #[cfg(feature = "pdf")]
 const OCR_RGB_CONVERSION_BYTES_PER_PIXEL: u64 = 3;
 
+/// `dpi` held within the configured bounds, `max_dpi` taking precedence.
+#[cfg_attr(not(any(feature = "pdf", feature = "ocr-pipeline", test)), allow(dead_code))]
+pub(crate) fn bounded_dpi(dpi: i32, min_dpi: i32, max_dpi: i32) -> i32 {
+    dpi.max(min_dpi).min(max_dpi)
+}
+
 /// Calculate smart DPI based on page dimensions, memory constraints, and target DPI
 // The only non-test caller is `image::preprocessing`, which is `ocr-pipeline`-gated.
 // `layout-detection` pulls this module in for `effective_pdf_render_dpi` alone (#1577), so
@@ -139,7 +145,7 @@ pub(crate) fn effective_pdf_render_dpi(
         return DEFAULT_PDF_RENDER_DPI;
     };
     let dpi = crate::types::ImageDpiConfig::from(images_config);
-    let clamped_target = dpi.target_dpi.clamp(dpi.min_dpi, dpi.max_dpi);
+    let clamped_target = bounded_dpi(dpi.target_dpi, dpi.min_dpi, dpi.max_dpi);
     if !dpi.auto_adjust_dpi {
         return clamped_target;
     }
@@ -149,7 +155,7 @@ pub(crate) fn effective_pdf_render_dpi(
         clamped_target,
         dpi.max_image_dimension,
     );
-    dimension_constrained.clamp(dpi.min_dpi, dpi.max_dpi)
+    bounded_dpi(dimension_constrained, dpi.min_dpi, dpi.max_dpi)
 }
 
 /// The `images` block, only if it sets a render DPI field. A block that sets none, such as one
@@ -485,6 +491,20 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(effective_pdf_render_dpi(Some(&images_config), 612.0, 792.0), 600);
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn effective_pdf_render_dpi_gives_max_dpi_precedence() {
+        for auto_adjust_dpi in [false, true] {
+            let images_config = crate::core::config::ImageExtractionConfig {
+                auto_adjust_dpi: Some(auto_adjust_dpi),
+                min_dpi: Some(400),
+                max_dpi: Some(100),
+                ..Default::default()
+            };
+            assert_eq!(effective_pdf_render_dpi(Some(&images_config), 612.0, 792.0), 100);
+        }
     }
 
     /// `target_dpi` is clamped into `[min_dpi, max_dpi]` before anything else, both when it

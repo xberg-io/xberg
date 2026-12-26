@@ -3,8 +3,8 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extractors::iwork::{
-    IwaExpansionBudget, dedup_text, extract_metadata_from_zip, extract_text_from_proto, push_member_parse_warning,
-    read_iwa_file, validate_iwork_zip,
+    IwaExpansionBudget, dedup_text, extract_metadata_from_zip, extract_text_from_proto, numbers::storage_texts,
+    open_iwork_zip, push_member_parse_warning, read_iwa_file, validate_iwork_zip,
 };
 use crate::extractors::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
@@ -50,14 +50,6 @@ impl Plugin for PagesExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Apple Pages (.pages) text extraction via IWA container parser"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 /// Parsed Pages data: document text blocks and metadata.
@@ -80,19 +72,30 @@ struct PagesData {
 /// - Any `DataRecords/*.iwa` — embedded data blocks
 ///
 /// We prioritize Document IWA files for the main body and separate
-/// annotation/data content.
-fn parse_pages(content: &[u8], limits: &SecurityLimits) -> Result<PagesData> {
+/// annotation/data content. Stylesheet, metadata and view-state members hold no
+/// document text and are not read.
+fn parse_pages(
+    content: &[u8],
+    limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<PagesData> {
     validate_iwork_zip(content, limits)?;
-    let mut budget = SecurityBudget::for_iwork(limits);
+    let mut budget = SecurityBudget::for_iwork(limits).with_cancel(cancel);
     let mut expansion = IwaExpansionBudget::from_limits(limits);
     let iwa_paths = super::collect_iwa_paths(content)?;
-    let metadata = extract_metadata_from_zip(content);
+    let metadata = extract_metadata_from_zip(content, limits)?;
 
     let mut doc_paths: Vec<&String> = Vec::new();
     let mut other_paths: Vec<&String> = Vec::new();
 
     for path in &iwa_paths {
         let filename = path.rsplit('/').next().unwrap_or(path);
+        if ["Stylesheet", "Metadata", "ViewState"]
+            .iter()
+            .any(|part| filename.contains(part))
+        {
+            continue;
+        }
         if filename.starts_with("Document") || filename.starts_with("Section") || filename.starts_with("Text") {
             doc_paths.push(path);
         } else {
@@ -101,19 +104,27 @@ fn parse_pages(content: &[u8], limits: &SecurityLimits) -> Result<PagesData> {
     }
 
     if doc_paths.is_empty() {
-        doc_paths = iwa_paths.iter().collect();
-        other_paths.clear();
+        doc_paths = std::mem::take(&mut other_paths);
     }
 
     let mut warnings: Vec<ProcessingWarning> = Vec::new();
+    let mut archive = open_iwork_zip(content, limits)?;
 
-    let mut doc_texts: Vec<String> = Vec::new();
+    let mut document_texts: Vec<String> = Vec::new();
+    let mut comment_texts: Vec<String> = Vec::new();
     for path in &doc_paths {
-        match read_iwa_file(content, path, &mut expansion) {
-            Ok(decompressed) => {
-                let texts = extract_text_from_proto(&decompressed, &mut budget)?;
-                doc_texts.extend(texts);
-            }
+        match read_iwa_file(&mut archive, path, &mut expansion) {
+            Ok(decompressed) => match storage_texts(&decompressed, &mut budget) {
+                Ok(texts) if !texts.body.is_empty() => {
+                    document_texts.extend(texts.body);
+                    comment_texts.extend(texts.comments);
+                }
+                Err(error) if matches!(&error, crate::error::XbergError::Security { .. }) => return Err(error),
+                // A member with no readable text storage is scanned for every string it holds.
+                Ok(_) | Err(_) => {
+                    document_texts.extend(dedup_text(extract_text_from_proto(&decompressed, &mut budget)?));
+                }
+            },
             Err(error) if matches!(&error, crate::error::XbergError::Security { .. }) => return Err(error),
             Err(error) => {
                 tracing::debug!(%error, "Skipping IWA file (decompression failed): {path}");
@@ -124,7 +135,7 @@ fn parse_pages(content: &[u8], limits: &SecurityLimits) -> Result<PagesData> {
 
     let mut other_texts_raw: Vec<String> = Vec::new();
     for path in &other_paths {
-        match read_iwa_file(content, path, &mut expansion) {
+        match read_iwa_file(&mut archive, path, &mut expansion) {
             Ok(decompressed) => {
                 let texts = extract_text_from_proto(&decompressed, &mut budget)?;
                 other_texts_raw.extend(texts);
@@ -137,15 +148,16 @@ fn parse_pages(content: &[u8], limits: &SecurityLimits) -> Result<PagesData> {
         }
     }
 
-    let document_texts = dedup_text(doc_texts);
-    let supplementary_texts: Vec<String> = dedup_text(other_texts_raw)
-        .into_iter()
-        .filter(|t| !document_texts.contains(t))
-        .collect();
+    let in_document: std::collections::HashSet<&str> = document_texts.iter().map(String::as_str).collect();
+    comment_texts.extend(
+        dedup_text(other_texts_raw)
+            .into_iter()
+            .filter(|t| !in_document.contains(t.as_str())),
+    );
 
     Ok(PagesData {
         document_texts,
-        supplementary_texts,
+        supplementary_texts: comment_texts,
         metadata,
         warnings,
     })
@@ -163,30 +175,43 @@ impl InternalDocumentExtractor for PagesExtractor {
         let data = {
             #[cfg(feature = "tokio-runtime")]
             if crate::core::batch_mode::is_batch_mode() {
-                if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+                if config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .map(|t| t.is_cancelled())
+                    .unwrap_or(false)
+                {
                     return Err(crate::error::XbergError::Cancelled);
                 }
                 let content_owned = content.to_vec();
+                let cancel = config.runtime.cancel_token.clone();
                 let limits = config.security_limits.clone().unwrap_or_default();
                 let span = tracing::Span::current();
                 tokio::task::spawn_blocking(move || {
                     let _guard = span.entered();
-                    parse_pages(&content_owned, &limits)
+                    parse_pages(&content_owned, &limits, cancel.as_ref())
                 })
                 .await
-                .map_err(|e| crate::error::XbergError::parsing(format!("Pages extraction task failed: {e}")))??
+                .map_err(crate::core::runtime::join_error)??
             } else {
                 let limits = config.security_limits.clone().unwrap_or_default();
-                parse_pages(content, &limits)?
+                parse_pages(content, &limits, config.runtime.cancel_token.as_ref())?
             }
 
             #[cfg(not(feature = "tokio-runtime"))]
             {
-                if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+                if config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .map(|t| t.is_cancelled())
+                    .unwrap_or(false)
+                {
                     return Err(crate::error::XbergError::Cancelled);
                 }
                 let limits = config.security_limits.clone().unwrap_or_default();
-                parse_pages(content, &limits)?
+                parse_pages(content, &limits, config.runtime.cancel_token.as_ref())?
             }
         };
 
@@ -196,6 +221,10 @@ impl InternalDocumentExtractor for PagesExtractor {
             crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
         }
         Ok(doc)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -330,6 +359,45 @@ mod tests {
         buf
     }
 
+    /// An IWA member holding one object per `(type, field, text)`, each behind its `ArchiveInfo`.
+    fn iwa_objects_frame(objects: &[(u16, u8, &str)]) -> Vec<u8> {
+        let mut stream = Vec::new();
+        for (identifier, &(object_type, field, text)) in (1u8..).zip(objects) {
+            let mut payload = vec![(field << 3) | 2, text.len() as u8];
+            payload.extend_from_slice(text.as_bytes());
+            let low = (object_type & 0x7f) as u8 | 0x80;
+            let info = [0x08, low, (object_type >> 7) as u8, 0x18, payload.len() as u8];
+            let mut header = vec![0x08, identifier, 0x12, info.len() as u8];
+            header.extend_from_slice(&info);
+            stream.push(header.len() as u8);
+            stream.extend_from_slice(&header);
+            stream.extend_from_slice(&payload);
+        }
+        let mut frame = vec![1, (stream.len() & 0xff) as u8, (stream.len() >> 8) as u8, 0];
+        frame.extend_from_slice(&stream);
+        frame
+    }
+
+    #[test]
+    fn should_read_the_body_from_text_storages_and_skip_the_stylesheet() {
+        let document = iwa_objects_frame(&[
+            (401, 3, "paragraphStyle-1"),
+            (2001, 3, "Report\nSame line\nSame line"),
+            (3056, 1, "Check this"),
+        ]);
+        let stylesheet = iwa_text_frame("heading-style-name");
+        let archive = pages_zip(&[
+            ("Index/Document.iwa", &document),
+            ("Index/DocumentStylesheet.iwa", &stylesheet),
+            ("Index/DocumentMetadata.iwa", &stylesheet),
+        ]);
+
+        let data = parse_pages(&archive, &SecurityLimits::default(), None).unwrap();
+
+        assert_eq!(data.document_texts, ["Report", "Same line", "Same line"]);
+        assert_eq!(data.supplementary_texts, ["Check this"]);
+    }
+
     /// Regression for #106: a Document IWA member that fails to decompress
     /// must surface a named `ProcessingWarning`, not vanish silently.
     #[test]
@@ -338,7 +406,7 @@ mod tests {
         let broken: Vec<u8> = vec![1, 0, 0];
         let archive = pages_zip(&[("Index/Document-1.iwa", &good), ("Index/Document-2.iwa", &broken)]);
 
-        let data = parse_pages(&archive, &SecurityLimits::default()).unwrap();
+        let data = parse_pages(&archive, &SecurityLimits::default(), None).unwrap();
 
         assert_eq!(data.document_texts, vec!["Body text".to_string()]);
         assert_eq!(data.warnings.len(), 1);

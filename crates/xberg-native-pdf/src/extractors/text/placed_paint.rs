@@ -260,6 +260,8 @@ pub(super) struct PlacedPaint {
     outline_points: usize,
     pub(super) state: PaintState,
     saved: Vec<PaintState>,
+    /// The depth that a `Q` of the form in hand does not go below.
+    floor: usize,
     covers: Covers,
     /// The `Tm × CTM` of each placed span that can show, by sequence number, and the last clip path
     /// in force for it.
@@ -296,9 +298,28 @@ impl PlacedPaint {
 
     /// `Q`.
     pub(super) fn restore(&mut self) {
-        if let Some(state) = self.saved.pop() {
+        if self.saved.len() > self.floor
+            && let Some(state) = self.saved.pop()
+        {
             self.state = state;
         }
+    }
+
+    /// Enter a form: its `q` and `Q` must not change the state of its caller.
+    pub(super) fn enter_isolated(&mut self) -> (usize, usize) {
+        let frame = (self.saved.len(), self.floor);
+        self.save();
+        self.floor = self.saved.len();
+        frame
+    }
+
+    /// Return to the state at [`Self::enter_isolated`], whatever `q` and `Q` ran since.
+    pub(super) fn leave_isolated(&mut self, (depth, floor): (usize, usize)) {
+        self.floor = 0;
+        while self.saved.len() > depth {
+            self.restore();
+        }
+        self.floor = floor;
     }
 
     /// Note a paint over `cover`, as far as the clip and the form let it through.
@@ -687,7 +708,9 @@ impl<'doc> TextExtractor<'doc> {
             let data = doc.decode_stream_with_encryption(&form, reference).ok()?;
             Some(doc.share_decoded_form_stream(reference, data))
         });
-        let holds_tag = data.as_ref().is_some_and(|data| Self::has_placed_tag(data));
+        let holds_tag = data
+            .as_ref()
+            .is_some_and(|data| Self::has_placed_tag(data, doc.limits().max_operators, doc.limits().interrupt()));
         let inner = data
             .zip(dict.get("Resources"))
             .map(|(data, resources)| named(&data, resources))
@@ -763,7 +786,7 @@ impl<'doc> TextExtractor<'doc> {
         if !document.is_some_and(|document| document.judges_placed_visibility(false)) {
             return;
         }
-        let stopped = || document.is_some_and(|document| document.stopped_by_caller());
+        let stopped = || document.is_some_and(|document| document.limits().check_interrupt().is_err());
         self.placed_paint.placed = Some(noted.keys().copied().collect());
         for span in std::mem::take(&mut self.spans) {
             // A stopped read searches no more covers, so it shows nothing more. ~keep

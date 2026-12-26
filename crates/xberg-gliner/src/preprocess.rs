@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use ndarray::Array2;
 
-use crate::config::MAX_WORDS_PER_SEQUENCE;
+use crate::config::{MAX_TOKENS_PER_SEQUENCE, MAX_WORDS_PER_SEQUENCE};
 use crate::splitter::Splitter;
 use crate::tokenizer::Tokenizer;
 use crate::{GlinerError, Result, TextInput, Token};
@@ -116,6 +116,17 @@ struct EncodedPrompt {
     text_offset: usize,
 }
 
+/// Fail before the batch tensors are allocated.
+fn check_token_limit(tokens: usize) -> Result<()> {
+    if tokens > MAX_TOKENS_PER_SEQUENCE {
+        return Err(GlinerError::InputTooLong {
+            tokens,
+            limit: MAX_TOKENS_PER_SEQUENCE,
+        });
+    }
+    Ok(())
+}
+
 pub(crate) struct EncodedInput {
     pub(crate) texts: Vec<String>,
     pub(crate) tokens: Vec<Vec<Token>>,
@@ -143,6 +154,7 @@ impl EncodedInput {
             for (position, word) in prompt.tokens.iter().enumerate() {
                 let encoding = encode_cached(&mut word_encodings, tokenizer, word)?;
                 total_tokens += encoding.len();
+                check_token_limit(total_tokens)?;
                 if position < prompt.entities_length {
                     total_entity_tokens += encoding.len();
                 }
@@ -225,6 +237,27 @@ mod tests {
     fn prompt_row() -> Prompt {
         let words = ["<<ENT>>", "person", "<<SEP>>", "hello"];
         Prompt::new(words.iter().map(|word| (*word).to_string()).collect(), 3)
+    }
+
+    #[test]
+    fn a_row_over_the_token_limit_is_an_input_too_long_error() {
+        let row = |tokens: usize| PromptInput {
+            texts: vec!["text".into()],
+            tokens: vec![Vec::new()],
+            entities: Vec::new(),
+            text_lengths: vec![1],
+            num_words: 1,
+            // The fake tokenizer makes one id per word, and two ids frame every row.
+            prompts: vec![Prompt::new(vec!["a".to_string(); tokens - 2], 0)],
+        };
+        let tokenizer = CountingTokenizer { calls: Cell::new(0) };
+
+        let encoded = EncodedInput::from(row(MAX_TOKENS_PER_SEQUENCE), &tokenizer).expect("at the limit");
+        assert_eq!(encoded.input_ids.ncols(), MAX_TOKENS_PER_SEQUENCE);
+        assert!(matches!(
+            EncodedInput::from(row(MAX_TOKENS_PER_SEQUENCE + 1), &tokenizer),
+            Err(GlinerError::InputTooLong { .. })
+        ));
     }
 
     #[test]

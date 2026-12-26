@@ -13,6 +13,8 @@ use std::cmp::Ordering;
 use std::sync::{Arc, Mutex};
 
 const DB_DILATION_KERNEL_SIZE: u32 = 2;
+/// Most text regions read from one page, PaddleOCR's `max_candidates` default.
+const MAX_TEXT_REGIONS: usize = 1000;
 const BINARY_FOREGROUND: u8 = u8::MAX;
 
 /// How many shape-pinned detection plans stay resident at once.
@@ -190,6 +192,19 @@ impl DbNet {
         box_thresh: f32,
         un_clip_ratio: f32,
     ) -> Result<Vec<TextBox>, OcrError> {
+        self.get_limited_text_boxes(img_src, scale, box_score_thresh, box_thresh, un_clip_ratio)
+            .map(|(text_boxes, _)| text_boxes)
+    }
+
+    /// [`Self::get_text_boxes`], also reporting how many regions the per-page limit dropped.
+    pub(crate) fn get_limited_text_boxes(
+        &self,
+        img_src: &image::RgbImage,
+        scale: &ScaleParam,
+        box_score_thresh: f32,
+        box_thresh: f32,
+        un_clip_ratio: f32,
+    ) -> Result<(Vec<TextBox>, usize), OcrError> {
         let src_resize = image::imageops::resize(
             img_src,
             scale.dst_width,
@@ -204,7 +219,7 @@ impl DbNet {
         let (pred_shape, pred_data) = inference::run_flat(plan.as_ref(), input_tensor.into_dyn())?;
         Self::check_prediction_extent(&pred_shape, pred_data.len(), src_resize.width(), src_resize.height())?;
 
-        let text_boxes = Self::get_text_boxes_core(
+        let mut text_boxes = Self::get_text_boxes_core(
             &pred_data,
             src_resize.height(),
             src_resize.width(),
@@ -223,7 +238,22 @@ impl DbNet {
             },
         )?;
 
-        Ok(text_boxes)
+        let omitted = Self::keep_best_regions(&mut text_boxes, MAX_TEXT_REGIONS);
+        Ok((text_boxes, omitted))
+    }
+
+    /// Keep the `limit` highest-scoring regions in their original order; returns how many went.
+    fn keep_best_regions(text_boxes: &mut Vec<TextBox>, limit: usize) -> usize {
+        let omitted = text_boxes.len().saturating_sub(limit);
+        if omitted == 0 {
+            return 0;
+        }
+        let mut ranked = std::mem::take(text_boxes).into_iter().enumerate().collect::<Vec<_>>();
+        ranked.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
+        ranked.truncate(limit);
+        ranked.sort_by_key(|&(index, _)| index);
+        text_boxes.extend(ranked.into_iter().map(|(_, text_box)| text_box));
+        omitted
     }
 
     /// Reject a probability map whose spatial extent is not the resized page's.
@@ -634,6 +664,57 @@ mod tests {
         let error = DbNet::check_prediction_extent(&[1], 1, 1, 1).expect_err("rank 1 has no spatial dimensions");
 
         assert!(matches!(error, OcrError::Inference { .. }));
+    }
+
+    #[test]
+    fn the_region_limit_keeps_the_best_scores_in_their_original_order() {
+        let mut boxes: Vec<TextBox> = [0.6, 0.9, 0.5, 0.8]
+            .into_iter()
+            .map(|score| TextBox {
+                points: Vec::new(),
+                score,
+            })
+            .collect();
+
+        let omitted = DbNet::keep_best_regions(&mut boxes, 2);
+
+        assert_eq!(omitted, 2);
+        assert_eq!(boxes.iter().map(|b| b.score).collect::<Vec<_>>(), [0.9, 0.8]);
+    }
+
+    /// Reports a grid of 40 x 40 separate text blobs for a 480 x 480 page.
+    struct BlobGrid;
+
+    impl ModelBackend for BlobGrid {
+        fn name(&self) -> &str {
+            "blob-grid"
+        }
+
+        fn run(&self, _input: inference::Tensor) -> Result<inference::Tensor, OcrError> {
+            let map =
+                ndarray::Array4::from_shape_fn(
+                    (1, 1, 480, 480),
+                    |(_, _, y, x)| {
+                        if y % 12 < 6 && x % 12 < 6 { 1.0_f32 } else { 0.0 }
+                    },
+                );
+            Ok(map.into_dyn())
+        }
+    }
+
+    #[test]
+    fn a_page_with_more_regions_than_the_limit_reports_what_it_dropped() {
+        let mut detector = DbNet::new();
+        detector.set_backend(Some(Box::new(BlobGrid)));
+        let page = image::RgbImage::new(480, 480);
+        let scale = ScaleParam::get_scale_param(&page, 480);
+
+        let (boxes, omitted) = detector
+            .get_limited_text_boxes(&page, &scale, 0.5, 0.3, 1.5)
+            .expect("detection");
+
+        assert_eq!(boxes.len(), 1000);
+        assert_eq!(omitted, 600);
     }
 
     #[test]

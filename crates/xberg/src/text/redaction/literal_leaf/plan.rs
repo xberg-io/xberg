@@ -13,7 +13,7 @@ pub(in crate::text::redaction) struct Matchers<'a> {
     pub requested: &'a HashSet<PiiCategory>,
     pub custom: &'a [(String, regex::Regex)],
     pub ner: &'a NerTerms,
-    pub external: &'a [(PiiCategory, regex::Regex)],
+    pub external: &'a NerTerms,
     pub builtins: bool,
 }
 
@@ -77,6 +77,8 @@ pub(in crate::text::redaction) struct LiteralPlan {
     pub decoded: String,
     pub matches: Vec<LiteralMatch>,
     pub replacements: Vec<(usize, usize, String)>,
+    /// Empty, with room for the rewritten source, so applying the plan cannot fail to allocate it.
+    pub output: String,
 }
 
 pub(in crate::text::redaction) fn streams(category: &PiiCategory, countries: &[String]) -> usize {
@@ -129,18 +131,17 @@ impl<'a> Matchers<'a> {
             }
         }
         let custom = self.custom.iter().map(|(label, re)| (Category::Custom(label), re));
-        let external = self
-            .external
-            .iter()
-            .map(|(category, re)| (Category::Known(category), re));
         for (category, regex) in custom {
             self.scan_regex(text, category, regex, limits, work, eligible)?;
         }
-        if !self.ner.is_empty() {
+        // External findings are matched whatever categories were requested. ~keep
+        for (terms, only_requested) in [(self.ner, true), (self.external, false)] {
+            if terms.is_empty() {
+                continue;
+            }
             work.borrow_mut().charge(text.len(), limits)?;
-            for (category, span) in self.ner.find(text) {
-                work.borrow_mut().charge(1, limits)?;
-                if self.requested.is_empty() || self.requested.contains(category) {
+            for (category, span) in terms.find_charged(text, &mut || work.borrow_mut().charge(1, limits))? {
+                if !only_requested || self.requested.is_empty() || self.requested.contains(category) {
                     eligible(
                         BorrowedMatch {
                             start: span.start,
@@ -152,9 +153,6 @@ impl<'a> Matchers<'a> {
                     )?;
                 }
             }
-        }
-        for (category, regex) in external {
-            self.scan_regex(text, category, regex, limits, work, eligible)?;
         }
         Ok(())
     }
@@ -583,10 +581,14 @@ fn prepare<'a>(
             .ok_or(Error::Budget)?,
         limits,
     )?;
-    budget.reserve(output_bound, limits)?;
+    budget.reserve(source.len().checked_add(output_bound).ok_or(Error::Budget)?, limits)?;
+    let mut owned_source = String::new();
+    owned_source
+        .try_reserve_exact(source.len())
+        .map_err(|_| Error::Budget)?;
+    owned_source.push_str(source);
     let mut output = String::new();
     output.try_reserve_exact(output_bound).map_err(|_| Error::Budget)?;
-    output.push_str(source);
     let (mut matches, mut replacements) = (Vec::new(), Vec::new());
     matches.try_reserve_exact(count).map_err(|_| Error::Budget)?;
     replacements
@@ -609,10 +611,11 @@ fn prepare<'a>(
         });
     }
     Ok(LiteralPlan {
-        source: output,
+        source: owned_source,
         decoded: projection.leaf.text,
         matches,
         replacements,
+        output,
     })
 }
 
@@ -657,7 +660,7 @@ mod tests {
             requested: &requested,
             custom: &[],
             ner: &NerTerms::default(),
-            external: &[],
+            external: &NerTerms::default(),
             builtins: true,
         };
         let security = SecurityLimits {
@@ -696,6 +699,39 @@ mod tests {
     }
 
     #[test]
+    fn plan_reserves_the_rewritten_text_before_it_is_applied() {
+        let source = "a@b.co and c@d.co";
+        let categories = [PiiCategory::Email];
+        let requested = HashSet::new();
+        let matchers = Matchers {
+            categories: &categories,
+            countries: &[],
+            requested: &requested,
+            custom: &[],
+            ner: &NerTerms::default(),
+            external: &NerTerms::default(),
+            builtins: true,
+        };
+        let work = RefCell::new(Work::default());
+        let plan = prepare(
+            source,
+            &matchers,
+            &SecurityLimits::default(),
+            RedactionStrategy::Mask,
+            &work,
+        )
+        .expect("plan succeeds");
+        assert_eq!(plan.matches.len(), 2);
+        assert!(plan.output.is_empty());
+        let rewritten = "[REDACTED] and [REDACTED]".len();
+        assert!(
+            plan.output.capacity() >= rewritten,
+            "{} < {rewritten}",
+            plan.output.capacity()
+        );
+    }
+
+    #[test]
     fn same_span_phone_and_tax_id_resolve_to_the_tax_id_as_on_the_plain_path() {
         let source = "Steuer-ID 65938214002";
         for active in [
@@ -710,7 +746,7 @@ mod tests {
                 requested: &requested,
                 custom: &[],
                 ner: &NerTerms::default(),
-                external: &[],
+                external: &NerTerms::default(),
                 builtins: true,
             };
             let work = RefCell::new(Work::default());

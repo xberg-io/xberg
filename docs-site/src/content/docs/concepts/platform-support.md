@@ -10,28 +10,28 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
 
 ## Desktop / server
 
-| Binding (registry) | Linux x64 (glibc) | Linux arm64 (glibc) | Linux x64 (musl) | Linux arm64 (musl) | macOS arm64 | Windows x64 |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|
-| **CLI** (standalone + npm proxy) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Java** (Maven Central) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **C#** (NuGet) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Elixir** (Hex) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Node** (npm) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Python** (PyPI) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **Go** (module + C FFI) ¹⁰ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **PHP** (Composer / PIE) ² | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **Dart** (pub.dev) ³ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **C FFI** (GitHub release) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **Zig** (Zig package) ⁴ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **Ruby** (RubyGems) | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ |
+| Binding (registry)               | Linux x64 (glibc) | Linux arm64 (glibc) | Linux x64 (musl) | Linux arm64 (musl) | macOS arm64 | Windows x64 |
+| -------------------------------- | :---------------: | :-----------------: | :--------------: | :----------------: | :---------: | :---------: |
+| **CLI** (standalone + npm proxy) |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **Java** (Maven Central)         |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **C#** (NuGet)                   |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **Elixir** (Hex)                 |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **Node** (npm)                   |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **Python** (PyPI)                |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **Go** (module + C FFI) ¹⁰       |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **PHP** (Composer / PIE) ²       |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **Dart** (pub.dev) ³             |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **C FFI** (GitHub release)       |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **Zig** (Zig package) ⁴          |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **Ruby** (RubyGems)              |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ❌      |
 
 ## Apple / mobile / portable
 
-| Binding (registry) | macOS arm64 | iOS arm64 | Android arm64-v8a | Android x86_64 | wasm32 |
-|---|:---:|:---:|:---:|:---:|:---:|
-| **Swift** (SwiftPM artifactbundle) ⁵ | ✅ | ✅ | — | — | — |
-| **Kotlin / Android** (Maven Central) ⁶ | — | — | ✅ | ✅ | — |
-| **WASM** (npm) | — | — | — | — | ✅ ⁷ |
+| Binding (registry)                     | macOS arm64 | iOS arm64 | Android arm64-v8a | Android x86_64 | wasm32 |
+| -------------------------------------- | :---------: | :-------: | :---------------: | :------------: | :----: |
+| **Swift** (SwiftPM artifactbundle) ⁵   |     ✅      |    ✅     |         —         |       —        |   —    |
+| **Kotlin / Android** (Maven Central) ⁶ |      —      |     —     |        ✅         |       ✅       |   —    |
+| **WASM** (npm)                         |      —      |     —     |         —         |       —        |  ✅ ⁷  |
 
 ## Known gaps and rationale
 
@@ -63,8 +63,8 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
    within 5e-3 on their outputs. Both are enabled for `android-target` (so the x86_64 Android emulator
    detects page orientation and layout for the first time) and for `wasm-target`: the WASM build exposes
    `detectLayout` / `detectOrientation`, which take the `.onnx` weights as streamed bytes (the JS host
-   fetches them and hands them to the seam). PaddleOCR, TATR, SLANeXT, and PP-DocLayout-V3/V4 remain ONNX
-   Runtime-only.
+   fetches them and hands them to the seam). PaddleOCR runs on
+   `tract` too, through `paddle-ocr-tract` in `android-target`. TATR, SLANeXT, and PP-DocLayout-V3/V4 remain ONNX Runtime-only.
 9. **In-browser entity detection.** The WASM build exposes `NerModel`, which runs GLiNER2 named-entity
    recognition entirely inside the page — no server round-trip and no ONNX Runtime, through the
    pure-Rust candle backend (`ner-candle-wasm`, the no-tokio sibling of the native `ner-candle`).

@@ -20,8 +20,7 @@ async fn test_issue_359_docx_list_run_whitespace() {
         .expect("workspace root");
     let test_file = workspace_root.join("test_documents/docx/issue_359_list_whitespace.docx");
 
-    if !test_file.exists() {
-        println!("Skipping test: {:?} not found", test_file);
+    if helpers::skip_if_missing("docx/issue_359_list_whitespace.docx") {
         return;
     }
 

@@ -7,7 +7,7 @@
 
 # crewai-xberg
 
-[CrewAI](https://www.crewai.com/) tools backed by [Xberg](https://github.com/xberg-io/xberg). Give an agent document intelligence: extract text, metadata, keywords, entities, and summaries from 116 file formats — PDF, DOCX, XLSX, HTML, images with OCR, and more. Extraction is async at the core; the batch tool routes many files through Xberg's `extract_batch` in a single native call.
+[CrewAI](https://www.crewai.com/) tools backed by [Xberg](https://github.com/xberg-io/xberg). Give an agent document intelligence: extract text, metadata, keywords, entities, and summaries from 134 file formats — PDF, DOCX, XLSX, HTML, images with OCR, and more. Extraction is async at the core; the batch tool routes many files through Xberg's `extract_batch` in a single native call.
 
 ## Install
 
@@ -19,10 +19,10 @@ Requires Python 3.11+.
 
 ## Tools
 
-| Tool                       | Input        | Returns                                                        |
-| -------------------------- | ------------ | ------------------------------------------------------------- |
-| `XbergExtractTool`         | `file_path`  | Extracted text, plus any requested rich results.              |
-| `XbergExtractBatchTool`    | `file_paths` | One section per document via `extract_batch`, then errors.    |
+| Tool                       | Input        | Returns                                                      |
+| -------------------------- | ------------ | ------------------------------------------------------------ |
+| `XbergExtractTool`         | `file_path`  | Extracted text, plus any requested rich results.             |
+| `XbergExtractBatchTool`    | `file_paths` | One section per document via `extract_batch`, then errors.   |
 | `XbergExtractMetadataTool` | `file_path`  | Title, authors, dates, page/table/image counts, format info. |
 
 ## Use
@@ -74,11 +74,11 @@ Both extraction tools accept the same options. Each toggles an Xberg `Extraction
 | `extract_entities` | `False`      | Append named entities (people, orgs, locations).    |
 | `summarize`        | `False`      | Append a short summary.                             |
 
-Detected languages and tables are surfaced automatically when present.
+Detected languages are surfaced automatically when present; tables are part of the extracted text.
 
 ## Async
 
-The tools are async at the core. Inside an event loop, `await tool.arun(...)`; the synchronous `run` bridges to it and must not be called from a running loop.
+The tools are async at the core. Inside an event loop, `await tool.arun(...)`; the synchronous `run` also works there, but blocks the loop until extraction finishes.
 
 ## Errors
 

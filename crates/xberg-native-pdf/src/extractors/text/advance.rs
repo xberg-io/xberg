@@ -1090,6 +1090,9 @@ impl<'doc> TextExtractor<'doc> {
             if buffer.word_space > 0.0 {
                 self.word_spaced_spans.insert(self.span_sequence_counter);
             }
+            if let Some(stretch) = buffer.stretch() {
+                self.stretched_spans.insert(self.span_sequence_counter, stretch);
+            }
             let offset = buffer.offset_after_last_glyph();
             let (offset_in_box, offset_in_widths) = (offset * buffer.user_h_scale, offset * buffer.advance_scale());
             let mut span = TextSpan {

@@ -146,6 +146,14 @@ python3 scripts/ci/docker/test_docker.py --image xberg:cli --variant cli --verbo
 	xberg_assert_trace 'config --image xberg:cli --variant cli'
 }
 
+@test "Docker config suite should fail when the requested image is missing" {
+	xberg_stub docker 'case "$1 $2" in "image inspect") exit 1 ;; esac' 'exit 0'
+	run "$BASH" "$REPOSITORY_ROOT/scripts/test/test-docker-config-local.sh" --image xberg:typo --variant full
+	xberg_assert_status 1
+	xberg_assert_output_contains 'Docker image does not exist: xberg:typo'
+	case "$output" in *'All tests passed'*) return 1 ;; esac
+}
+
 @test "Docker variant runners should reject missing variants before executing any tools" {
 	for script in run-feature-tests.sh run-config-tests.sh; do
 		run "$BASH" "$REPOSITORY_ROOT/scripts/ci/docker/$script"

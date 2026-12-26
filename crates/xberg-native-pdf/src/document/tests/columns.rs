@@ -1,3 +1,4 @@
+use super::super::columns::{MAX_ORDERED_BLOCKS, order_blocks};
 use super::super::*;
 use super::common::*;
 use super::pdf_fixtures::*;
@@ -1236,4 +1237,48 @@ fn density_central_gutter_uses_sideways_page_boxes() {
         Some(99.4),
         "gutter must be read from the sideways lines' page boxes, not their stored boxes"
     );
+}
+
+#[test]
+fn topo_declines_a_page_with_more_blocks_than_the_cap() {
+    let spans = two_dense_columns(true, true);
+
+    assert!(PdfDocument::topological_block_order_within(&spans, 1).is_none());
+    assert!(PdfDocument::topological_block_order_within(&spans, MAX_ORDERED_BLOCKS).is_some());
+}
+
+/// The blocks of two columns of `rows` rows: the left one at even indices, the right one at odd.
+fn two_column_block_keys(rows: usize) -> Vec<(f32, f32)> {
+    (0..rows)
+        .flat_map(|row| {
+            let y_hi = 100_000.0 - 20.0 * row as f32;
+            [(y_hi, 0.0), (y_hi, 300.0)]
+        })
+        .collect()
+}
+
+#[test]
+fn order_blocks_reads_thousands_of_blocks_row_by_row() {
+    let keys = two_column_block_keys(1500);
+
+    // A block precedes the block below it in its column, and its right-hand neighbour.
+    let order = order_blocks(&keys, |a, b| {
+        (keys[a].1 == keys[b].1 && keys[a].0 > keys[b].0) || (keys[a].0 == keys[b].0 && keys[a].1 < keys[b].1)
+    });
+
+    assert_eq!(order, (0..3000).collect::<Vec<_>>());
+}
+
+#[test]
+fn order_blocks_takes_the_last_pushed_of_equal_blocks_first() {
+    assert_eq!(order_blocks(&[(10.0, 0.0); 3], |_, _| false), vec![2, 1, 0]);
+    assert_eq!(
+        order_blocks(&[(20.0, 0.0), (10.0, 0.0), (10.0, 0.0)], |a, b| a == 0 && b == 1),
+        vec![0, 1, 2]
+    );
+}
+
+#[test]
+fn order_blocks_emits_every_block_of_a_cycle_in_reading_order() {
+    assert_eq!(order_blocks(&[(10.0, 0.0), (20.0, 0.0)], |_, _| true), vec![1, 0]);
 }

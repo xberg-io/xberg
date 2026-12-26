@@ -1,15 +1,15 @@
 use super::*;
 use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds, OutputFormat};
+use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
-
-/// The `ocr.output_format` the canned backend last received.
-static LAST_OUTPUT_FORMAT: std::sync::Mutex<Option<OutputFormat>> = std::sync::Mutex::new(None);
 
 /// The VLM backend with the model call replaced by a canned response: the response goes through
 /// the same `build_vlm_result` that `VlmOcrBackend::process_image` returns.
 struct CannedVlmBackend {
     response: &'static str,
+    /// The `ocr.output_format` the backend last received.
+    last_output_format: std::sync::Arc<std::sync::Mutex<Option<OutputFormat>>>,
 }
 
 impl Plugin for CannedVlmBackend {
@@ -36,7 +36,7 @@ impl OcrBackend for CannedVlmBackend {
         true
     }
     async fn process_image(&self, image: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
-        *LAST_OUTPUT_FORMAT.lock().unwrap() = config.output_format.clone();
+        *self.last_output_format.lock().unwrap() = config.output_format.clone();
         let structure = crate::extraction::ocr_markdown::parses_ocr_markdown(config.output_format.as_ref());
         crate::llm::vlm_ocr::build_vlm_result(
             self.response.to_string(),
@@ -49,15 +49,19 @@ impl OcrBackend for CannedVlmBackend {
     }
 }
 
-/// Stands in for the built-in `vlm` backend, the name the pipeline reads as a VLM stage, and
-/// puts it back when dropped.
-struct BackendRegistration;
+/// A plugin set whose `vlm` backend, the name the pipeline reads as a VLM stage, is `backend`.
+fn vlm_plugins(backend: CannedVlmBackend) -> std::sync::Arc<PluginSet> {
+    let plugins = PluginSet::cached_for_test();
+    plugins
+        .replace_ocr_backend(std::sync::Arc::new(backend))
+        .expect("the canned backend replaces the built-in");
+    std::sync::Arc::new(plugins)
+}
 
-impl Drop for BackendRegistration {
-    fn drop(&mut self) {
-        crate::plugins::unregister_ocr_backend("vlm").expect("remove owned test backend");
-        crate::plugins::register_ocr_backend(std::sync::Arc::new(crate::llm::vlm_ocr::VlmOcrBackend))
-            .expect("restore the built-in vlm backend");
+fn canned_vlm(response: &'static str) -> CannedVlmBackend {
+    CannedVlmBackend {
+        response,
+        last_output_format: Default::default(),
     }
 }
 
@@ -67,14 +71,12 @@ async fn extract(response: &'static str, format: &OutputFormat) -> InternalDocum
 }
 
 async fn extract_with_stage(response: &'static str, format: &OutputFormat, stage: &str) -> InternalDocument {
-    let _ = crate::plugins::unregister_ocr_backend("vlm");
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlmBackend { response })).unwrap();
-    let _registration = BackendRegistration;
     let pipeline = OcrPipelineConfig {
         stages: vec![OcrPipelineStage {
             backend: stage.into(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -93,7 +95,8 @@ async fn extract_with_stage(response: &'static str, format: &OutputFormat, stage
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(vlm_plugins(canned_vlm(response)));
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbImage::from_pixel(16, 16, image::Rgb([255, 255, 255]))
         .write_to(&mut png, image::ImageFormat::Png)
@@ -122,7 +125,6 @@ const LIST_PAGE: &str = "- [X] Ordinary unsecured claim: 14 820,45 EUR\n- [ ] Pr
 
 #[cfg(feature = "html")]
 #[tokio::test]
-#[serial_test::serial]
 async fn vlm_html_table_renders_as_one_markdown_table_with_merged_cells_flattened() {
     let expected = "# ANNUAL ACCOUNTS — INCOME STATEMENT\n\n| Account | Fiscal Year (EUR) |  |\n| --- | --- | --- |\n|  | 2025 | 2024 |\n| Revenue | 1 482 350,40 | 1 319 820,15 |\n";
     for escape_markdown in [true, false] {
@@ -135,7 +137,14 @@ async fn vlm_html_table_renders_as_one_markdown_table_with_merged_cells_flattene
 }
 
 #[tokio::test]
-#[serial_test::serial]
+async fn vlm_structured_image_document_keeps_the_adopted_ocr_mark() {
+    let document = extract(LIST_PAGE, &OutputFormat::Markdown).await;
+
+    assert_eq!(&*document.source_format, "image");
+    assert!(document.adopted_ocr_document);
+}
+
+#[tokio::test]
 async fn vlm_gfm_table_renders_once_in_place_between_its_paragraphs() {
     // `escape_markdown` decides whether the `<` is escaped (#3805).
     for escape_markdown in [true, false] {
@@ -152,7 +161,6 @@ async fn vlm_gfm_table_renders_once_in_place_between_its_paragraphs() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn vlm_task_list_keeps_one_item_per_line_unescaped() {
     let expected = "- [x] Ordinary unsecured claim: 14 820,45 EUR\n- [ ] Preferred claim: ____________ EUR\n- [x] Accrued interest: 1 104,80 EUR\n";
     for escape_markdown in [true, false] {
@@ -166,7 +174,6 @@ async fn vlm_task_list_keeps_one_item_per_line_unescaped() {
 
 /// #3494: Djot and HTML output get the parsed structure too, not the escaped response text.
 #[tokio::test]
-#[serial_test::serial]
 async fn vlm_markdown_renders_as_structure_for_djot_and_html_output() {
     let page = "# MINUTES\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n- one\n- two";
     assert_eq!(
@@ -180,13 +187,11 @@ async fn vlm_markdown_renders_as_structure_for_djot_and_html_output() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn vlm_plain_output_keeps_the_response_text() {
     assert_eq!(render(LIST_PAGE, OutputFormat::Plain, true).await.trim_end(), LIST_PAGE);
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn vlm_prose_without_markdown_renders_as_before() {
     let prose = "First paragraph of a letter.\n\nSecond paragraph, paid 5 EUR.";
     assert_eq!(
@@ -197,7 +202,6 @@ async fn vlm_prose_without_markdown_renders_as_before() {
 
 #[cfg(feature = "html")]
 #[tokio::test]
-#[serial_test::serial]
 async fn vlm_mixed_page_keeps_every_block_in_order_with_each_table_once() {
     let page = "# Report\n\nIntro.\n\n<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>\n\n- one\n- two\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n\nEnd.";
     let expected = "# Report\n\nIntro.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n- one\n- two\n\n| X | Y |\n| --- | --- |\n| 3 | 4 |\n\nEnd.\n";
@@ -205,7 +209,6 @@ async fn vlm_mixed_page_keeps_every_block_in_order_with_each_table_once() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn vlm_gfm_table_is_listed_on_its_page() {
     let document = extract(GFM_TABLE_PAGE, &OutputFormat::Markdown).await;
     let result = crate::extraction::derive::derive_extraction_result(document, true, OutputFormat::Markdown);
@@ -218,14 +221,7 @@ async fn vlm_gfm_table_is_listed_on_its_page() {
 /// The single-backend route (no pipeline, no fallback) lists the table on the page too.
 #[cfg(feature = "ocr")]
 #[tokio::test]
-#[serial_test::serial]
 async fn vlm_gfm_table_is_listed_on_its_page_on_the_single_backend_route() {
-    let _ = crate::plugins::unregister_ocr_backend("vlm");
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlmBackend {
-        response: GFM_TABLE_PAGE,
-    }))
-    .unwrap();
-    let _registration = BackendRegistration;
     let config = ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Markdown,
@@ -234,7 +230,8 @@ async fn vlm_gfm_table_is_listed_on_its_page_on_the_single_backend_route() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(vlm_plugins(canned_vlm(GFM_TABLE_PAGE)));
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbImage::from_pixel(16, 16, image::Rgb([255, 255, 255]))
         .write_to(&mut png, image::ImageFormat::Png)
@@ -255,15 +252,9 @@ async fn vlm_gfm_table_is_listed_on_its_page_on_the_single_backend_route() {
 /// does on the PDF page routes, so a plain answer is not parsed into a table (#3503).
 #[cfg(feature = "ocr")]
 #[tokio::test]
-#[serial_test::serial]
 async fn vlm_single_backend_route_keeps_a_caller_set_plain_output_format() {
-    *LAST_OUTPUT_FORMAT.lock().unwrap() = None;
-    let _ = crate::plugins::unregister_ocr_backend("vlm");
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlmBackend {
-        response: GFM_TABLE_PAGE,
-    }))
-    .unwrap();
-    let _registration = BackendRegistration;
+    let backend = canned_vlm(GFM_TABLE_PAGE);
+    let last_output_format = backend.last_output_format.clone();
     let config = ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Markdown,
@@ -273,7 +264,8 @@ async fn vlm_single_backend_route_keeps_a_caller_set_plain_output_format() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(vlm_plugins(backend));
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbImage::from_pixel(16, 16, image::Rgb([255, 255, 255]))
         .write_to(&mut png, image::ImageFormat::Png)
@@ -282,13 +274,12 @@ async fn vlm_single_backend_route_keeps_a_caller_set_plain_output_format() {
         .extract_with_ocr_pass(&std::sync::Arc::new(png.into_inner()), "image/png", &config, false)
         .await
         .expect("single-backend image OCR");
-    assert_eq!(*LAST_OUTPUT_FORMAT.lock().unwrap(), Some(OutputFormat::Plain));
+    assert_eq!(*last_output_format.lock().unwrap(), Some(OutputFormat::Plain));
     // The unparsed answer: its heading marker is escaped text, as on a scanned PDF page.
     assert!(crate::rendering::render_markdown(&document).starts_with("\\# MINUTES\n\nIntro paragraph.\n"));
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn vlm_stage_name_is_matched_case_insensitively() {
     let document = extract_with_stage(LIST_PAGE, &OutputFormat::Markdown, "VLM").await;
     assert_eq!(
@@ -299,7 +290,6 @@ async fn vlm_stage_name_is_matched_case_insensitively() {
 
 #[cfg(feature = "html")]
 #[tokio::test]
-#[serial_test::serial]
 async fn vlm_html_table_is_on_page_one() {
     let document = extract(HTML_TABLE_PAGE, &OutputFormat::Markdown).await;
     let result = crate::extraction::derive::derive_extraction_result(document, true, OutputFormat::Markdown);
@@ -308,7 +298,6 @@ async fn vlm_html_table_is_on_page_one() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn vlm_block_html_is_escaped_text_not_markup() {
     assert_eq!(
         render(

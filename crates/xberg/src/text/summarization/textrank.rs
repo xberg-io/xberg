@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 
 use ahash::{AHashMap, AHashSet};
 
+use super::sentences::{join_sentences, split_sentences};
+
 /// Convergence tolerance for the PageRank iteration.
 const PAGERANK_TOLERANCE: f32 = 1.0e-4;
 /// Hard cap on PageRank iterations.
@@ -71,7 +73,7 @@ pub fn summarize(text: &str, language: Option<&str>, max_tokens: Option<u32>) ->
         return None;
     }
 
-    Some(selected.join(" "))
+    Some(join_sentences(&selected))
 }
 
 fn truncate_to_tokens(sentence: &str, budget: usize) -> String {
@@ -87,37 +89,6 @@ pub fn token_count(text: &str) -> u32 {
 fn resolve_stopwords(language: Option<&str>) -> Option<&'static AHashSet<String>> {
     let lang = language.unwrap_or("en");
     crate::stopwords::get_stopwords_with_fallback(lang, "en")
-}
-
-fn split_sentences(text: &str) -> Vec<&str> {
-    let mut sentences = Vec::new();
-    let bytes = text.as_bytes();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let c = bytes[i] as char;
-        if matches!(c, '.' | '!' | '?' | '\n') {
-            let end = i + 1;
-            let candidate = text[start..end].trim();
-            if !candidate.is_empty() {
-                sentences.push(candidate);
-            }
-            i = end;
-            while i < bytes.len() && matches!(bytes[i] as char, '.' | '!' | '?' | '\n' | ' ' | '\t' | '\r') {
-                i += 1;
-            }
-            start = i;
-        } else {
-            i += 1;
-        }
-    }
-    if start < bytes.len() {
-        let candidate = text[start..].trim();
-        if !candidate.is_empty() {
-            sentences.push(candidate);
-        }
-    }
-    sentences
 }
 
 fn tokenize(sentence: &str, stopwords: Option<&AHashSet<String>>) -> Vec<String> {
@@ -303,6 +274,15 @@ mod tests {
     }
 
     #[test]
+    fn should_not_cut_a_sentence_at_a_decimal_point_or_a_wrapped_line() {
+        let text = "Revenue rose 3.5\npercent this year. Bananas are yellow.";
+
+        let summary = summarize(text, Some("en"), Some(7)).unwrap();
+
+        assert_eq!(summary, "Revenue rose 3.5\npercent this year.");
+    }
+
+    #[test]
     fn summarize_returns_some_text() {
         let summary = summarize(PARAGRAPH, Some("en"), Some(40)).expect("summary produced");
         assert!(!summary.is_empty());
@@ -417,6 +397,19 @@ mod tests {
                 again.iter().map(|f| f.to_bits()).collect::<Vec<_>>()
             );
         }
+    }
+
+    #[test]
+    fn should_resolve_the_stopwords_of_a_detected_iso_639_3_code() {
+        let detected = resolve_stopwords(Some("spa")).expect("stopwords");
+        assert!(std::ptr::eq(
+            detected,
+            resolve_stopwords(Some("es")).expect("stopwords")
+        ));
+        assert!(!std::ptr::eq(
+            detected,
+            resolve_stopwords(Some("en")).expect("stopwords")
+        ));
     }
 
     #[test]

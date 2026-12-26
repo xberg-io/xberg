@@ -27,9 +27,17 @@
 //! the honest degraded path (see `FontInfo::code_to_cid`).
 
 use crate::error::Result;
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 
 use super::cmap::{extract_sections, significant_lines};
+
+/// Most `begincodespacerange` entries kept. Every code is matched against them, and CMaps declare a
+/// handful.
+const MAX_CODESPACE_RANGES: usize = 256;
+
+/// Most `begincidchar` entries, and most `begincidrange` entries, kept: one for each CID there is.
+const MAX_CID_ENTRIES: usize = 1 << 16;
 
 /// One `begincodespacerange` entry: character codes `low..=high` (inclusive,
 /// big-endian) occupy `n_bytes` bytes each (Adobe CMap & CIDFont Files Spec
@@ -73,6 +81,7 @@ struct CidRangeEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CidCMap {
     chars: HashMap<u32, u16>,
+    /// Disjoint and sorted by `start`; see [`disjoint_ranges`].
     ranges: Vec<CidRangeEntry>,
     codespace: Vec<CodespaceRange>,
     /// The distinct `n_bytes` of `codespace`, ascending. Derived once at parse
@@ -90,9 +99,7 @@ impl CidCMap {
     /// Resolve a character code to its CID.
     ///
     /// 1. `chars` (`begincidchar`) — O(1) exact match.
-    /// 2. `ranges` (`begincidrange`) — linear scan. Embedded CID CMaps seen
-    ///    in practice have at most a few hundred ranges, so the simplicity
-    ///    of a linear scan outweighs binary search's bookkeeping here.
+    /// 2. `ranges` (`begincidrange`) — binary search.
     /// 3. `None` when the code is in neither — the caller (`FontInfo::
     ///    code_to_cid`) decides the fallback (CID 0 / `.notdef`, letting
     ///    `/DW` apply, rather than guessing).
@@ -100,13 +107,10 @@ impl CidCMap {
         if let Some(&cid) = self.chars.get(&code) {
             return Some(cid);
         }
-        self.ranges.iter().find_map(|r| {
-            if code < r.start || code > r.end {
-                return None;
-            }
-            let offset = u16::try_from(code - r.start).ok()?;
-            Some(r.start_cid.wrapping_add(offset))
-        })
+        let after = self.ranges.partition_point(|r| r.start <= code);
+        let range = self.ranges[..after].last().filter(|r| code <= r.end)?;
+        let offset = u16::try_from(code - range.start).ok()?;
+        Some(range.start_cid.wrapping_add(offset))
     }
 
     /// The distinct byte-widths declared by `begincodespacerange`, sorted
@@ -192,17 +196,15 @@ fn codespace_range(caps: &regex::Captures) -> Option<CodespaceRange> {
 
 /// Parse a `begincidchar` line, returning every `<code> cid` pair found
 /// (multiple pairs per line are legal, mirroring `bfchar`'s syntax).
-fn parse_cidchar_line(line: &str) -> Vec<(u32, u16)> {
+fn parse_cidchar_line(line: &str) -> impl Iterator<Item = (u32, u16)> {
     static RE: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"<([0-9A-Fa-f]+)>\s*(\d+)").unwrap());
-    RE.captures_iter(line)
-        .filter_map(|caps| {
-            let code = u32::from_str_radix(&caps[1], 16).ok()?;
-            let cid: u32 = caps[2].parse().ok()?;
-            let cid = u16::try_from(cid).ok()?;
-            Some((code, cid))
-        })
-        .collect()
+    RE.captures_iter(line).filter_map(|caps| {
+        let code = u32::from_str_radix(&caps[1], 16).ok()?;
+        let cid: u32 = caps[2].parse().ok()?;
+        let cid = u16::try_from(cid).ok()?;
+        Some((code, cid))
+    })
 }
 
 /// Parse a `begincidrange` line, returning every `<lo> <hi> cid` entry on it.
@@ -221,6 +223,59 @@ fn cid_range(caps: &regex::Captures) -> Option<CidRangeEntry> {
         return None;
     }
     Some(CidRangeEntry { start, end, start_cid })
+}
+
+/// The first `cap` entries of one `kind`, with a warning when the stream declares more.
+fn capped<T>(kind: &str, entries: impl Iterator<Item = T>, cap: usize) -> Vec<T> {
+    let mut kept: Vec<T> = entries.take(cap + 1).collect();
+    if kept.len() > cap {
+        kept.truncate(cap);
+        crate::diagnostics::diag_warn!("Encoding CMap stream: more than {cap} {kind} entries; the rest are ignored");
+    }
+    kept
+}
+
+/// Turn ranges in declaration order into disjoint ranges sorted by `start`, so a code can be found
+/// by binary search. A code that several ranges cover keeps the one declared first.
+fn disjoint_ranges(declared: &[CidRangeEntry]) -> Vec<CidRangeEntry> {
+    // A range only reaches the codes whose offset from its start fits a CID. ~keep
+    let last = |r: &CidRangeEntry| u64::from(r.end.min(r.start.saturating_add(u32::from(u16::MAX))));
+    let mut by_start: Vec<usize> = (0..declared.len()).collect();
+    by_start.sort_by_key(|&i| declared[i].start);
+    let mut disjoint = Vec::with_capacity(declared.len());
+    // Ranges that have started, the first declared on top. ~keep
+    let mut open = BinaryHeap::<Reverse<usize>>::new();
+    let mut next = 0;
+    let mut code = 0_u64;
+    loop {
+        while open.peek().is_some_and(|&Reverse(i)| last(&declared[i]) < code) {
+            open.pop();
+        }
+        if open.is_empty() {
+            let Some(&i) = by_start.get(next) else { break };
+            code = code.max(u64::from(declared[i].start));
+        }
+        while let Some(&i) = by_start.get(next)
+            && u64::from(declared[i].start) <= code
+        {
+            open.push(Reverse(i));
+            next += 1;
+        }
+        let Some(&Reverse(i)) = open.peek() else { break };
+        let range = declared[i];
+        let mut end = last(&range);
+        if let Some(&following) = by_start.get(next) {
+            end = end.min(u64::from(declared[following].start) - 1);
+        }
+        let start = code as u32;
+        disjoint.push(CidRangeEntry {
+            start,
+            end: end as u32,
+            start_cid: range.start_cid.wrapping_add((start - range.start) as u16),
+        });
+        code = end + 1;
+    }
+    disjoint
 }
 
 /// Parse an embedded `/Encoding` CMap stream into a charcode → CID map.
@@ -245,28 +300,35 @@ pub(crate) fn parse_cid_cmap(data: &[u8]) -> Result<CidCMap> {
         )));
     }
 
-    for section in extract_sections(&content, "begincodespacerange", "endcodespacerange") {
-        for line in significant_lines(section) {
-            map.codespace.extend(parse_codespacerange_line(line));
-        }
-    }
+    let lines = |begin: &str, end: &str| {
+        extract_sections(&content, begin, end)
+            .into_iter()
+            .flat_map(significant_lines)
+    };
+
+    map.codespace = capped(
+        "codespacerange",
+        lines("begincodespacerange", "endcodespacerange").flat_map(parse_codespacerange_line),
+        MAX_CODESPACE_RANGES,
+    );
     map.widths = map.codespace.iter().map(|r| r.n_bytes).collect();
     map.widths.sort_unstable();
     map.widths.dedup();
 
-    for section in extract_sections(&content, "begincidchar", "endcidchar") {
-        for line in significant_lines(section) {
-            for (code, cid) in parse_cidchar_line(line) {
-                map.chars.insert(code, cid);
-            }
-        }
-    }
+    map.chars = capped(
+        "cidchar",
+        lines("begincidchar", "endcidchar").flat_map(parse_cidchar_line),
+        MAX_CID_ENTRIES,
+    )
+    .into_iter()
+    .collect();
 
-    for section in extract_sections(&content, "begincidrange", "endcidrange") {
-        for line in significant_lines(section) {
-            map.ranges.extend(parse_cidrange_line(line));
-        }
-    }
+    let declared = capped(
+        "cidrange",
+        lines("begincidrange", "endcidrange").flat_map(parse_cidrange_line),
+        MAX_CID_ENTRIES,
+    );
+    map.ranges = disjoint_ranges(&declared);
 
     Ok(map)
 }
@@ -395,5 +457,47 @@ mod tests {
         let map = parse_cid_cmap(data).unwrap();
         let ranges: Vec<_> = map.codespace.iter().map(|r| (r.low, r.high)).collect();
         assert_eq!(ranges, vec![(0x00, 0x7F), (0x8140, 0x9FFC)]);
+    }
+
+    #[test]
+    fn should_keep_the_first_declared_of_overlapping_cidranges() {
+        let data = b"3 begincidrange\n<0010> <001F> 100\n<0000> <00FF> 500\n<0018> <0030> 900\nendcidrange\n";
+        let map = parse_cid_cmap(data).unwrap();
+        assert_eq!(map.lookup(0x00), Some(500));
+        assert_eq!(map.lookup(0x0F), Some(515));
+        assert_eq!(map.lookup(0x10), Some(100));
+        assert_eq!(map.lookup(0x1F), Some(115));
+        assert_eq!(map.lookup(0x20), Some(532));
+        assert_eq!(map.lookup(0xFF), Some(755));
+        assert_eq!(map.lookup(0x100), None);
+    }
+
+    #[test]
+    fn should_reach_past_a_range_only_as_far_as_a_cid_offset_goes() {
+        let data = b"2 begincidrange\n<000000> <02FFFF> 1\n<000000> <02FFFF> 7\nendcidrange\n";
+        let map = parse_cid_cmap(data).unwrap();
+        assert_eq!(map.lookup(0xFFFF), Some(0));
+        assert_eq!(map.lookup(0x1_0000), None);
+    }
+
+    #[test]
+    fn should_keep_a_bounded_number_of_entries_of_each_kind() {
+        let mut data = b"begincodespacerange\n".to_vec();
+        data.extend("<0000> <FFFF>\n".repeat(MAX_CODESPACE_RANGES + 1).into_bytes());
+        data.extend_from_slice(b"endcodespacerange\nbegincidrange\n");
+        for code in 0..=MAX_CID_ENTRIES {
+            data.extend(format!("<{code:06X}> <{code:06X}> 1\n").into_bytes());
+        }
+        data.extend_from_slice(b"endcidrange\nbegincidchar\n");
+        for code in 0..=MAX_CID_ENTRIES {
+            data.extend(format!("<{:06X}> 2\n", code + 0x10_0000).into_bytes());
+        }
+        data.extend_from_slice(b"endcidchar\n");
+
+        let map = parse_cid_cmap(&data).unwrap();
+
+        assert_eq!(map.codespace.len(), MAX_CODESPACE_RANGES);
+        assert_eq!(map.ranges.len(), MAX_CID_ENTRIES);
+        assert_eq!(map.chars.len(), MAX_CID_ENTRIES);
     }
 }

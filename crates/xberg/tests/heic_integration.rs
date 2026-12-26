@@ -28,9 +28,6 @@ use xberg::core::mime::list_supported_formats;
 
 fn load_fixture(relative: &str) -> Option<Vec<u8>> {
     if skip_if_missing(relative) {
-        eprintln!(
-            "SKIP: fixture {relative} not available; run `python3 test_documents/scripts/fetch_corpus.py` to fetch it"
-        );
         return None;
     }
 

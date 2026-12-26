@@ -19,10 +19,14 @@
 //!   `<lcel>`/`<ucel>`/`<xcel>`/`<rhed>` require cell spans the model does not
 //!   carry.
 //!
-//! Text is emitted verbatim. DocTags has no escaping mechanism — Docling's own
-//! serialiser writes `&` and `<` literally, and its tokenizer only recognises
-//! known tags — so escaping here would corrupt round-trips.
+//! Text is emitted verbatim. Docling's own serialiser writes `&` and `<`
+//! literally, and its tokenizer only recognises known tags. The one exception is
+//! content that spells a recognised tag, written as
+//! [`escape_tags`] describes so that the parser reads it back as content.
 
+use std::borrow::Cow;
+
+use crate::extraction::doctags::escape_tags;
 use crate::types::document_structure::{ContentLayer, RelationshipKind};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, RelationshipTarget};
@@ -40,6 +44,14 @@ const LOC_GRID: f64 = 500.0;
 /// presize the output buffer and avoid reallocation churn on typical
 /// documents. Not a correctness bound — the buffer grows past this freely.
 const AVG_ELEMENT_BYTES: usize = 96;
+
+/// Document text as it is written inside a tag: normalised to one line, with no tag of its own.
+fn payload(text: &str) -> Cow<'_, str> {
+    match normalize_inline_text(text) {
+        Cow::Borrowed(text) => escape_tags(text),
+        Cow::Owned(text) => Cow::Owned(escape_tags(&text).into_owned()),
+    }
+}
 
 /// Render an `InternalDocument` to Docling DocTags.
 pub(crate) fn render_doctags(doc: &InternalDocument) -> String {
@@ -107,7 +119,7 @@ fn render_list_element(elem: &InternalElement, loc: Option<&str>, state: &mut Li
                 Some(label) if !label.is_empty() => format!("{label} {}", elem.text),
                 _ => elem.text.clone(),
             };
-            push_element(out, "list_item", loc, &normalize_inline_text(&text), None);
+            push_element(out, "list_item", loc, &payload(&text), None);
             true
         }
         ElementKind::ListStart { ordered } => {
@@ -138,7 +150,7 @@ fn render_non_list_element(
         // this diverges from #1408. That fix reasoned that plain, djot and the comrak
         // bridge drop reviewer comments here too — true of this first match, but each of
         // them re-emits the body in a later pass (plain.rs:232 for the footnote layer,
-        // djot.rs:259, comrak_bridge.rs:1024), and json.rs:385 / html_styled.rs:369 emit
+        // djot.rs:259, comrak_bridge.rs:1024), and json.rs emits
         // it directly. This renderer has no second pass, so dropping it here would make
         // DocTags the only renderer that loses the comment text outright. It falls
         // through to the text arm below instead.
@@ -147,22 +159,21 @@ fn render_non_list_element(
         ElementKind::Table { table_index } => render_table(context, index, table_index, loc, out),
         ElementKind::Image { image_index } => render_image(context, index, image_index, loc, out),
         ElementKind::Code => render_code(context, index, elem, loc, out),
-        ElementKind::Formula => push_element(out, "formula", loc, &normalize_inline_text(&elem.text), None),
+        ElementKind::Formula => push_element(out, "formula", loc, &payload(&elem.text), None),
         ElementKind::Admonition => render_admonition(elem, loc, out),
         ElementKind::MetadataBlock => render_metadata(elem, loc, out),
         ElementKind::RawBlock => {
             let body = code_body(None, &elem.text);
             push_element(out, "code", loc, &body, None);
         }
-        ElementKind::Title => push_labelled(out, elem.layer, loc, "title", &normalize_inline_text(&elem.text)),
+        ElementKind::Title => push_labelled(out, elem.layer, loc, "title", &payload(&elem.text)),
         ElementKind::Heading { level } => {
             let tag = format!("section_header_level_{}", level.max(1));
-            let heading =
-                crate::rendering::common::heading_text_with_readable_xml_attributes(&context.doc.source_format, elem);
-            push_labelled(out, elem.layer, loc, &tag, &normalize_inline_text(&heading));
+            let heading = crate::rendering::common::heading_text_with_attributes(&context.doc.source_format, elem);
+            push_labelled(out, elem.layer, loc, &tag, &payload(&heading));
         }
         ElementKind::FootnoteDefinition => {
-            push_element(out, "footnote", loc, &normalize_inline_text(&elem.text), None);
+            push_element(out, "footnote", loc, &payload(&elem.text), None);
         }
         // DocTags has no comment tag, so the definition renders through its content
         // layer: `<footnote>` when the extractor marked it as such, `<text>` otherwise.
@@ -175,7 +186,7 @@ fn render_non_list_element(
         | ElementKind::DefinitionTerm
         | ElementKind::DefinitionDescription
         | ElementKind::OcrText { .. } => {
-            push_text_element(out, elem.layer, loc, &normalize_inline_text(&elem.text));
+            push_text_element(out, elem.layer, loc, &payload(&elem.text));
         }
         ElementKind::ListItem { .. } | ElementKind::ListStart { .. } | ElementKind::ListEnd => {}
     }
@@ -210,8 +221,17 @@ fn render_image(context: &RenderContext<'_>, index: u32, image_index: u32, loc: 
     let caption = context
         .captions
         .caption_payload(context.doc, index, context.dims)
-        .or_else(|| described.map(|description| normalize_inline_text(description).into_owned()));
-    push_element(out, "picture", loc, "", caption.as_deref());
+        .or_else(|| described.map(|description| payload(description).into_owned()));
+    let elem = context.doc.elements.get(index as usize);
+    let ocr_text = elem.and_then(|elem| super::common::image_ocr_text(context.doc, elem, image_index));
+    if context.doc.ocr_text_only && ocr_text.is_some() {
+        push_orphaned_caption(out, context.doc, context.captions, index, context.dims);
+    } else {
+        push_element(out, "picture", loc, "", caption.as_deref());
+    }
+    if let Some((elem, text)) = elem.zip(ocr_text) {
+        push_text_element(out, elem.layer, loc, &payload(text));
+    }
 }
 
 fn render_code(context: &RenderContext<'_>, index: u32, elem: &InternalElement, loc: Option<&str>, out: &mut String) {
@@ -226,20 +246,20 @@ fn render_admonition(elem: &InternalElement, loc: Option<&str>, out: &mut String
     // `elem.text` to the label, so it is only a body when the extractor recorded one, and
     // a bodiless admonition still renders its label exactly once. ~keep
     let label = get_admonition_title(elem).unwrap_or_else(|| get_admonition_kind(elem));
-    push_text_element(out, elem.layer, loc, &normalize_inline_text(label));
+    push_text_element(out, elem.layer, loc, &payload(label));
     if let Some(body) = elem.admonition_body() {
-        push_text_element(out, elem.layer, loc, &normalize_inline_text(body));
+        push_text_element(out, elem.layer, loc, &payload(body));
     }
 }
 
 fn render_metadata(elem: &InternalElement, loc: Option<&str>, out: &mut String) {
     let entries = parse_metadata_entries(&elem.text);
     if entries.is_empty() {
-        push_text_element(out, elem.layer, loc, &normalize_inline_text(&elem.text));
+        push_text_element(out, elem.layer, loc, &payload(&elem.text));
         return;
     }
     for (key, value) in entries {
-        push_text_element(out, elem.layer, loc, &format!("{}: {}", key, value));
+        push_text_element(out, elem.layer, loc, &escape_tags(&format!("{}: {}", key, value)));
     }
 }
 
@@ -381,11 +401,12 @@ fn element_loc(elem: &crate::types::internal::InternalElement, dims: &AHashMap<u
 
 /// Build a `<code>` body: a language token followed by the flattened source.
 fn code_body(language: Option<&str>, text: &str) -> String {
-    let mut body = match language {
+    // A language holding a bracket would end its token early.
+    let mut body = match language.filter(|language| !language.contains(['<', '>'])) {
         Some(language) => format!("<_{}_>", language),
         None => UNKNOWN_LANGUAGE.to_string(),
     };
-    body.push_str(&normalize_inline_text(text));
+    body.push_str(&payload(text));
     body
 }
 
@@ -464,7 +485,7 @@ fn push_otsl(out: &mut String, cells: &[Vec<String>], loc: Option<&str>, caption
                 out.push_str("<ecel>");
             } else {
                 out.push_str(if row_index == 0 { "<ched>" } else { "<fcel>" });
-                out.push_str(&normalize_inline_text(content));
+                out.push_str(&payload(content));
             }
         }
         out.push_str("<nl>");
@@ -491,7 +512,7 @@ impl Captions {
     fn caption_payload(&self, doc: &InternalDocument, target: u32, dims: &AHashMap<u32, (f64, f64)>) -> Option<String> {
         let source = *self.targets.get(&target)?;
         let elem = doc.elements.get(source as usize)?;
-        let text = normalize_inline_text(&elem.text);
+        let text = payload(&elem.text);
         if text.is_empty() {
             return None;
         }
@@ -522,7 +543,7 @@ fn push_orphaned_caption(
         return;
     };
     let loc = element_loc(elem, dims);
-    push_text_element(out, elem.layer, loc.as_deref(), &normalize_inline_text(&elem.text));
+    push_text_element(out, elem.layer, loc.as_deref(), &payload(&elem.text));
 }
 
 fn collect_captions(doc: &InternalDocument) -> Captions {

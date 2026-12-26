@@ -2,9 +2,7 @@ and the proposed method achieves better interference suppression effect. Compare
 
 - II. METHOD
 
-This paper proposes a network based on domain invariant features (DIFNet), and embeds the RFI suppression into SAR
-
-imaging process. The overall process is illustrated in Fig. 1, and the algorithm is shown in Algorithm I. Algorithm I: DIFNet's pipeline
+This paper proposes a network based on domain invariant features (DIFNet), and embeds the RFI suppression into SAR imaging process. The overall process is illustrated in Fig. 1, and the algorithm is shown in Algorithm I. Algorithm I: DIFNet's pipeline
 
 1. Detect RFI in SAR images;
 2. If there are SAR echoes: Locate interference echoes; else: Convert interfered images into echoes;
@@ -36,7 +34,7 @@ Where, *f*<sub>*c*</sub> is the carrier frequency, *A*<sub>*n*</sub> is the ampl
 
 *N*
 
-*s B* exp *f* + *jk* πτ<sup>2</sup> (2)
+*s B* exp *f* <sub>*c*</sub> + *jk* πτ<sup>2</sup> (2)
 
 (τ)=
 
@@ -46,13 +44,13 @@ wbi<sub>cm</sub>
 
 ∑ *n*
 
-*cn n* =1
+$n n =1$
 
 Where, *B*<sub>*n*</sub> is the amplitude, and *k*<sub>*n*</sub> is the chirp rate. The sinusoidal modulation interference can be represented as:
 
 *N*
 
-*s C* exp πβ *ft* + sin *ft*
+*s C* exp π *ft* + β<sub>*n*</sub>sin *ft*
 
 ( *t*)=
 
@@ -64,13 +62,13 @@ wbi<sub>sm</sub>
 
 ∑ *n*
 
-$c n n n =1$
+$c n n =1$
 
 Where, *C*<sub>*n*</sub> is the amplitude, β is the modulation coefficient <sub>*n*</sub> and *f*<sub>*n*</sub> is the modulation frequency. According to the Bessel formula, sinusoidally modulated broadband interference can be expressed as:
 
 *N*
 
-*s t* 2πβ *ft* + sin π *ft*
+*s t* 2π *ft* + β<sub>*n*</sub>sin π *ft*
 
 ( )=
 
@@ -84,33 +82,39 @@ wbi<sub>sm</sub>
 
 ∑ *n*
 
-$c n n n =1$
+$c n n =1$
 
-⎛⎞ (4) *J* sin ππ *f t* + 2 *mf t*
+⎛ ⎞ (4) ⎛ *J*<sub>2</sub> <sub>*m*</sub> β<sub>*n*</sub> sin π *f t* + 2π *mf t* ⎞
 
-##### ( β) (2 )
+( ) (2 )
 
-*Nm* =∞ 2 *m n c n*
+$$
+N m =∞ c n
+$$
 
-= ⎜⎟ *C* ∑∑<sub>*nm*</sub> <sub>=1</sub> <sub>*n*</sub> =−∞⎜⎟++ *J* cos ππ *f t* 2 *mf t*
+= ⎜ *C*<sub>*n*</sub> ⎜ ⎟⎟
 
-##### ( β) (2 )
+$∑&#95;{n} =1 ∑&#95;{m}$ =−∞⎜
 
-2 *m n c n*
+⎜ ⎟⎟ + *J*<sub>2</sub> <sub>*m*</sub> cos π *f t* + 2π *mf t*
 
-⎝⎠
+##### ( β<sub>*n*</sub>) (2 )
+
+*c n*
+
+⎝ ⎝ ⎠⎠
 
 *mk* +2 *k* ∞
 
 ( −1)
 
-⎛⎞β<sub>*n*</sub> *J* Where, <sub>2</sub>
+⎛⎞β<sub>*n*</sub> *J*<sub>2</sub> <sub>*m*</sub> Where,
 
-( β )=
+( β<sub>*n*</sub>)=
 
 . According to
 
-*mn*∑
+∑
 
 ⎜⎟
 
@@ -126,7 +130,7 @@ $$
 
 *N*
 
-*s D*<sub>*n*</sub>exp ππ *ft* + *j k t*<sup>2</sup> (5)
+*s D*<sub>*n*</sub>exp π *ft* + *j k* π *t*<sup>2</sup> (5)
 
 ( *t*)=
 

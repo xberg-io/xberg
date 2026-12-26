@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::table_core::HocrWord;
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{InternalDocument, InternalElement};
 
@@ -27,6 +28,22 @@ pub(crate) fn should_adopt_table_rebuild(original_content: &str, rebuilt_content
     rebuilt_word_count + TABLE_REBUILD_MIN_WORD_RETENTION >= original_word_count
 }
 
+#[cfg(test)]
+fn drop_elements_claimed_by_tables<'a>(
+    elements: Vec<InternalElement>,
+    tables: impl IntoIterator<Item = (BoundingBox, &'a [Vec<String>])>,
+) -> Vec<InternalElement> {
+    drop_elements_claimed_by_tables_with_matching(elements, tables, false, &[])
+}
+
+#[cfg(test)]
+fn drop_elements_claimed_by_tables_ignoring_marks<'a>(
+    elements: Vec<InternalElement>,
+    tables: impl IntoIterator<Item = (BoundingBox, &'a [Vec<String>])>,
+) -> Vec<InternalElement> {
+    drop_elements_claimed_by_tables_with_matching(elements, tables, true, &[])
+}
+
 /// Drop the page elements whose text a detected table already carries (#1571).
 ///
 /// An OCR backend builds its page elements and its tables from the same recognition pass but
@@ -37,34 +54,24 @@ pub(crate) fn should_adopt_table_rebuild(original_content: &str, rebuilt_content
 ///
 /// A table claims the entire region when it kept the region's words. A lossy table can
 /// claim only individual elements it matches to complete rows (xberg-io/xberg#1884).
-pub(crate) fn drop_elements_claimed_by_tables<'a>(
-    elements: Vec<InternalElement>,
-    tables: impl IntoIterator<Item = (BoundingBox, &'a [Vec<String>])>,
-) -> Vec<InternalElement> {
-    drop_elements_claimed_by_tables_with_matching(elements, tables, false)
-}
-
-/// [`drop_elements_claimed_by_tables`] for a route that keeps dot leaders in its cells: a line
-/// whose only extra tokens are leader artifacts is still the row the table carries (#2503).
-pub(crate) fn drop_elements_claimed_by_tables_ignoring_marks<'a>(
-    elements: Vec<InternalElement>,
-    tables: impl IntoIterator<Item = (BoundingBox, &'a [Vec<String>])>,
-) -> Vec<InternalElement> {
-    drop_elements_claimed_by_tables_with_matching(elements, tables, true)
-}
-
+///
+/// `ignore_marks` is for a route that keeps dot leaders in its cells: a line whose only extra
+/// tokens are leader artifacts is still the row the table carries (#2503). `removed` holds the
+/// words the mark filter took out of the cells, which the elements still print: a table does not
+/// lose a word by not holding one of them.
 fn drop_elements_claimed_by_tables_with_matching<'a>(
     elements: Vec<InternalElement>,
     tables: impl IntoIterator<Item = (BoundingBox, &'a [Vec<String>])>,
     ignore_marks: bool,
+    removed: &[HocrWord],
 ) -> Vec<InternalElement> {
     let mut claiming_bboxes: Vec<BoundingBox> = Vec::new();
     let mut claimed_lines = HashSet::new();
     for (bbox, cells) in tables {
-        if table_retains_region_words(&elements, &bbox, cells) {
+        if table_retains_region_words(&elements, &bbox, cells, removed) {
             claiming_bboxes.push(bbox);
         } else {
-            claim_matching_table_rows(&elements, &bbox, cells, &mut claimed_lines, ignore_marks);
+            claim_matching_table_rows(&elements, &bbox, cells, &mut claimed_lines, ignore_marks, removed);
             tracing::warn!(
                 target: "xberg::ocr::tables",
                 left = bbox.x0,
@@ -93,6 +100,22 @@ fn drop_elements_claimed_by_tables_with_matching<'a>(
         .collect()
 }
 
+/// The tokens of `element` without the `removed` words read inside its box.
+fn tokens_without_removed<'a>(element: &'a InternalElement, removed: &[HocrWord]) -> Vec<&'a str> {
+    let mut tokens: Vec<&str> = element.text.split_whitespace().collect();
+    for word in removed {
+        let center_x = f64::from(word.left) + f64::from(word.width) / 2.0;
+        let center_y = f64::from(word.top) + f64::from(word.height) / 2.0;
+        let inside = element.bbox.as_ref().is_some_and(|bbox| {
+            center_x >= bbox.x0 && center_x <= bbox.x1 && center_y >= bbox.y0 && center_y <= bbox.y1
+        });
+        if inside && let Some(index) = tokens.iter().position(|token| *token == word.text) {
+            tokens.remove(index);
+        }
+    }
+    tokens
+}
+
 /// Claim only the lines that are a complete table row, never the table's rectangle.
 ///
 /// A row proof rebuilds the page document with the rows it proved removed (`#2503`), so the
@@ -104,10 +127,11 @@ fn drop_elements_matching_table_rows<'a>(
     elements: Vec<InternalElement>,
     tables: impl IntoIterator<Item = (BoundingBox, &'a [Vec<String>])>,
     ignore_marks: bool,
+    removed: &[HocrWord],
 ) -> Vec<InternalElement> {
     let mut claimed_lines = HashSet::new();
     for (bbox, cells) in tables {
-        claim_matching_table_rows(&elements, &bbox, cells, &mut claimed_lines, ignore_marks);
+        claim_matching_table_rows(&elements, &bbox, cells, &mut claimed_lines, ignore_marks, removed);
     }
     if claimed_lines.is_empty() {
         return elements;
@@ -129,6 +153,7 @@ fn claim_matching_table_rows(
     cells: &[Vec<String>],
     claimed_lines: &mut HashSet<usize>,
     ignore_marks: bool,
+    removed: &[HocrWord],
 ) {
     let mut rows = if ignore_marks {
         ExactTableRows::ignoring_marks(cells)
@@ -139,7 +164,7 @@ fn claim_matching_table_rows(
         if !claimed_lines.contains(&index)
             && element_center_within_table(element, bbox)
             && !element.text.trim().contains(['\n', '\r'])
-            && rows.claim(element.text.split_whitespace())
+            && rows.claim(tokens_without_removed(element, removed).into_iter())
         {
             claimed_lines.insert(index);
         }
@@ -207,20 +232,17 @@ fn row_tokens<'a>(tokens: impl Iterator<Item = &'a str>, ignore_marks: bool) -> 
         .join(" ")
 }
 
-/// [`drop_elements_claimed_by_tables`] over a page document, recording in
+/// [`drop_elements_claimed_by_tables_with_matching`] over a page document, recording in
 /// `ocr_text_claimed_by_tables` whether it removed every text element of the page. ~keep
 pub(crate) fn drop_document_elements_claimed_by_tables<'a>(
     document: &mut InternalDocument,
     tables: impl IntoIterator<Item = (BoundingBox, &'a [Vec<String>])>,
     ignore_marks: bool,
+    removed: &[HocrWord],
 ) {
     let element_count = document.elements.len();
     let elements = std::mem::take(&mut document.elements);
-    document.elements = if ignore_marks {
-        drop_elements_claimed_by_tables_ignoring_marks(elements, tables)
-    } else {
-        drop_elements_claimed_by_tables(elements, tables)
-    };
+    document.elements = drop_elements_claimed_by_tables_with_matching(elements, tables, ignore_marks, removed);
     document.ocr_text_claimed_by_tables |= document.elements.len() < element_count
         && document.elements.iter().all(|element| element.text.trim().is_empty());
 }
@@ -231,20 +253,21 @@ pub(crate) fn drop_document_elements_matching_table_rows<'a>(
     document: &mut InternalDocument,
     tables: impl IntoIterator<Item = (BoundingBox, &'a [Vec<String>])>,
     ignore_marks: bool,
+    removed: &[HocrWord],
 ) {
     let element_count = document.elements.len();
     let elements = std::mem::take(&mut document.elements);
-    document.elements = drop_elements_matching_table_rows(elements, tables, ignore_marks);
+    document.elements = drop_elements_matching_table_rows(elements, tables, ignore_marks, removed);
     document.ocr_text_claimed_by_tables |= document.elements.len() < element_count
         && document.elements.iter().all(|element| element.text.trim().is_empty());
 }
 
 /// Whether `element`'s bbox centre lies inside `table_bbox`.
 ///
-/// Shared by [`drop_elements_claimed_by_tables`] and [`table_retains_region_words`] so a table is
-/// judged for word retention against exactly the elements it would remove — two copies of this test
-/// could disagree and make the retention check answer about a different set of lines than the filter
-/// then deletes. An element with no geometry is not covered by any table. ~keep
+/// Shared by [`drop_elements_claimed_by_tables_with_matching`] and [`table_retains_region_words`] so
+/// a table is judged for word retention against exactly the elements it would remove — two copies of
+/// this test could disagree and make the retention check answer about a different set of lines than
+/// the filter then deletes. An element with no geometry is not covered by any table. ~keep
 pub(crate) fn element_center_within_table(element: &InternalElement, table_bbox: &BoundingBox) -> bool {
     let Some(bbox) = element.bbox.as_ref() else {
         return false;
@@ -271,11 +294,12 @@ pub(crate) fn table_retains_region_words(
     elements: &[InternalElement],
     table_bbox: &BoundingBox,
     cells: &[Vec<String>],
+    removed: &[HocrWord],
 ) -> bool {
     let region_text = elements
         .iter()
         .filter(|element| element_center_within_table(element, table_bbox))
-        .map(|element| element.text.as_str())
+        .flat_map(|element| tokens_without_removed(element, removed))
         .collect::<Vec<_>>()
         .join(" ");
     let cell_text = cells
@@ -561,7 +585,7 @@ mod tests {
             "the region claim would delete the line whose value the table lost"
         );
 
-        drop_document_elements_matching_table_rows(&mut document, table, true);
+        drop_document_elements_matching_table_rows(&mut document, table, true, &[]);
 
         assert_eq!(document.elements.len(), 1);
         assert_eq!(document.elements[0].text, "Snow removal 63 195,184");
@@ -590,12 +614,12 @@ mod tests {
 
         let mut document = InternalDocument::new("pdf");
         document.ocr_text_claimed_by_tables = true;
-        drop_document_elements_matching_table_rows(&mut document, table, true);
+        drop_document_elements_matching_table_rows(&mut document, table, true, &[]);
         assert!(document.ocr_text_claimed_by_tables);
 
         let mut document = InternalDocument::new("pdf");
         document.ocr_text_claimed_by_tables = true;
-        drop_document_elements_claimed_by_tables(&mut document, table, false);
+        drop_document_elements_claimed_by_tables(&mut document, table, false, &[]);
         assert!(document.ocr_text_claimed_by_tables);
     }
 
@@ -656,6 +680,7 @@ mod tests {
             &mut document,
             [(bbox(0.0, 0.0, 100.0, 100.0), cells.as_slice())],
             false,
+            &[],
         );
 
         assert!(document.elements.is_empty());
@@ -671,6 +696,7 @@ mod tests {
             &mut document,
             [(bbox(0.0, 0.0, 100.0, 100.0), cells.as_slice())],
             false,
+            &[],
         );
 
         assert!(
@@ -692,6 +718,7 @@ mod tests {
             &mut document,
             [(bbox(0.0, 40.0, 100.0, 140.0), cells.as_slice())],
             false,
+            &[],
         );
 
         assert_eq!(document.elements.len(), 1);

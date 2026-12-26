@@ -1,10 +1,16 @@
-//! Serde and construction contracts for additive per-input layout options.
+//! Serde and construction contracts for the per-input options on `ExtractInput`.
 
 use serde_json::{Value, json};
-use xberg::{ExtractInput, ExtractInputWithOptions, FileExtractionConfig};
+use xberg::{ExtractInput, FileExtractionConfig};
 
 fn input() -> ExtractInput {
     ExtractInput::from_bytes(b"fixture".to_vec(), "text/plain", None)
+}
+
+fn with_key(key: &str, value: Value) -> Value {
+    let mut item = serde_json::to_value(input()).unwrap();
+    item[key] = value;
+    item
 }
 
 #[cfg(feature = "tokio-runtime")]
@@ -14,51 +20,40 @@ async fn batch_json_accepts_repeated_inputs_and_rejects_non_boolean_options() {
         use_cache: false,
         ..Default::default()
     };
-    let item = json!({"input": input(), "use_layout_for_markdown": false});
+    let mut item = serde_json::to_value(input()).unwrap();
+    item["use_layout_for_markdown"] = json!(false);
     let batch = json!([item.clone(), item]).to_string();
-    let result = xberg::extract_batch_with_input_options_json(&batch, &config)
-        .await
-        .unwrap();
+    let result = xberg::extract_batch_json(&batch, &config).await.unwrap();
     assert!(result.errors.is_empty());
     assert_eq!(result.results.len(), 2);
     assert_eq!(result.results[0].content.trim(), "fixture");
     assert_eq!(result.results[1].content.trim(), "fixture");
 
-    let malformed = json!([{"input": input(), "use_layout_for_markdown": "false"}]).to_string();
-    let error = xberg::extract_batch_with_input_options_json(&malformed, &config)
-        .await
-        .unwrap_err();
+    let malformed = json!([with_key("use_layout_for_markdown", json!("false"))]).to_string();
+    let error = xberg::extract_batch_json(&malformed, &config).await.unwrap_err();
     assert!(matches!(error, xberg::XbergError::Validation { .. }));
     assert!(error.to_string().contains("boolean"), "{error}");
 }
 
 #[test]
-fn constructor_and_default_keep_layout_unspecified() {
-    let item = ExtractInputWithOptions::new(input());
-    assert!(item.use_layout_for_markdown.is_none());
-    assert_eq!(
-        serde_json::to_value(&item.input).unwrap(),
-        serde_json::to_value(input()).unwrap()
-    );
-    assert!(ExtractInputWithOptions::default().use_layout_for_markdown.is_none());
+fn constructor_and_default_keep_per_input_options_unspecified() {
+    for item in [input(), ExtractInput::default()] {
+        assert_eq!(item.use_layout_for_markdown, None);
+        assert_eq!(item.pdf_page_limit, None);
+    }
 }
 
 fn round_trip(setting: Option<bool>) {
-    let mut item = ExtractInputWithOptions::new(input());
+    let mut item = input();
     item.use_layout_for_markdown = setting;
     let encoded = serde_json::to_value(&item).unwrap();
     let expected = match setting {
-        Some(value) => json!({"input":input(),"use_layout_for_markdown":value}),
-        None => json!({"input":input()}),
+        Some(value) => with_key("use_layout_for_markdown", json!(value)),
+        None => serde_json::to_value(input()).unwrap(),
     };
     assert_eq!(encoded, expected);
-    assert!(encoded.get("_private").is_none());
-    let decoded: ExtractInputWithOptions = serde_json::from_value(encoded).unwrap();
+    let decoded: ExtractInput = serde_json::from_value(encoded).unwrap();
     assert_eq!(decoded.use_layout_for_markdown, setting);
-    assert_eq!(
-        serde_json::to_value(decoded.input).unwrap(),
-        serde_json::to_value(input()).unwrap()
-    );
 }
 
 #[test]
@@ -78,21 +73,32 @@ fn explicit_true_round_trip_preserves_true() {
 
 #[test]
 fn null_layout_is_unspecified_and_canonicalizes_to_omission() {
-    let decoded: ExtractInputWithOptions =
-        serde_json::from_value(json!({"input":input(),"use_layout_for_markdown":null})).unwrap();
-    assert!(decoded.use_layout_for_markdown.is_none());
-    assert_eq!(serde_json::to_value(decoded).unwrap(), json!({"input":input()}));
+    let decoded: ExtractInput = serde_json::from_value(with_key("use_layout_for_markdown", Value::Null)).unwrap();
+    assert_eq!(decoded.use_layout_for_markdown, None);
+    assert_eq!(
+        serde_json::to_value(decoded).unwrap(),
+        serde_json::to_value(input()).unwrap()
+    );
 }
 
 #[test]
-fn input_is_required_even_though_rust_default_exists() {
-    for value in [
-        json!({}),
-        json!({"use_layout_for_markdown":true}),
-        json!({"input":null}),
-    ] {
-        assert!(serde_json::from_value::<ExtractInputWithOptions>(value).is_err());
-    }
+fn pdf_page_limit_round_trips_and_reaches_the_bytes_factory() {
+    let mut item = input();
+    item.pdf_page_limit = Some(2);
+    let encoded = serde_json::to_value(&item).unwrap();
+    assert_eq!(encoded, with_key("pdf_page_limit", json!(2)));
+    let decoded: ExtractInput = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded.pdf_page_limit, Some(2));
+
+    let from_metadata =
+        ExtractInput::from_json_with_bytes(b"fixture".to_vec(), r#"{"pdf_page_limit":3}"#.to_string()).unwrap();
+    assert_eq!(from_metadata.pdf_page_limit, Some(3));
+}
+
+#[test]
+fn the_removed_wrapper_shape_is_rejected() {
+    let error = serde_json::from_value::<ExtractInput>(json!({"input": input()})).unwrap_err();
+    assert!(error.to_string().contains("unknown field `input`"), "{error}");
 }
 
 #[test]
@@ -100,23 +106,17 @@ fn malformed_booleans_are_rejected_without_coercion() {
     let invalid = [json!("false"), json!(0), json!(1), json!([]), json!({})];
     assert_eq!(invalid.len(), 5);
     for setting in invalid {
-        let error = serde_json::from_value::<ExtractInputWithOptions>(
-            json!({"input":input(),"use_layout_for_markdown":setting}),
-        )
-        .unwrap_err();
+        let error = serde_json::from_value::<ExtractInput>(with_key("use_layout_for_markdown", setting)).unwrap_err();
         assert!(error.to_string().contains("boolean"), "{error}");
     }
 }
 
 #[test]
-fn new_wrapper_rejects_unknown_and_duplicate_option_keys() {
-    let error = serde_json::from_value::<ExtractInputWithOptions>(json!({"input":input(),"unknown":true})).unwrap_err();
+fn extract_input_rejects_unknown_and_duplicate_option_keys() {
+    let error = serde_json::from_value::<ExtractInput>(with_key("unknown", json!(true))).unwrap_err();
     assert!(error.to_string().contains("unknown field"));
-    let source = format!(
-        "{{\"input\":{},\"use_layout_for_markdown\":true,\"use_layout_for_markdown\":false}}",
-        serde_json::to_string(&input()).unwrap()
-    );
-    let error = serde_json::from_str::<ExtractInputWithOptions>(&source).unwrap_err();
+    let source = r#"{"kind":"uri","uri":"a.pdf","use_layout_for_markdown":true,"use_layout_for_markdown":false}"#;
+    let error = serde_json::from_str::<ExtractInput>(source).unwrap_err();
     assert!(error.to_string().contains("duplicate field"));
 }
 
@@ -128,8 +128,8 @@ fn legacy_file_overrides_remain_strict_and_unchanged() {
     );
     let error = serde_json::from_value::<FileExtractionConfig>(json!({"use_layout_for_markdown":false})).unwrap_err();
     assert!(error.to_string().contains("unknown field"));
-    let encoded: Value = serde_json::to_value(ExtractInputWithOptions::new(input())).unwrap();
-    assert!(encoded["input"].get("config").is_none());
+    let encoded = serde_json::to_value(input()).unwrap();
+    assert!(encoded.get("config").is_none());
 }
 
 #[test]
@@ -156,25 +156,22 @@ fn extract_input_round_trips_layout_and_config() {
 
 #[cfg(feature = "tokio-runtime")]
 #[tokio::test]
-async fn batch_json_accepts_layout_and_config_inside_v2_input() {
+async fn batch_json_accepts_layout_config_and_page_limit_on_an_input() {
     let config = xberg::ExtractionConfig {
         use_cache: false,
         ..Default::default()
     };
     let batch = json!([{
-        "input": {
-            "kind": "bytes",
-            "bytes": [102, 105],
-            "mime_type": "text/plain",
-            "use_layout_for_markdown": true,
-            "config": {"enable_quality_processing": false}
-        }
+        "kind": "bytes",
+        "bytes": [102, 105],
+        "mime_type": "text/plain",
+        "use_layout_for_markdown": true,
+        "pdf_page_limit": 1,
+        "config": {"enable_quality_processing": false}
     }])
     .to_string();
 
-    let result = xberg::extract_batch_with_input_options_json(&batch, &config)
-        .await
-        .unwrap();
+    let result = xberg::extract_batch_json(&batch, &config).await.unwrap();
     assert!(result.errors.is_empty());
     assert_eq!(result.results.len(), 1);
     assert_eq!(result.results[0].content.trim(), "fi");

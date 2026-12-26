@@ -21,6 +21,9 @@ use xberg::transcription::engine::{parse_timestamped_segments, timestamp_token_t
 /// `<|0.00|>` in the real `onnx-community/whisper-tiny` tokenizer.
 const TIMESTAMP_BEGIN: u32 = 50_364;
 
+/// `<|30.00|>`, the end of a full 30-second window.
+const WINDOW_END: u32 = TIMESTAMP_BEGIN + 1_500;
+
 fn ts(seconds_hundredths: u32) -> u32 {
     // ticks are 0.02s apart, matching Whisper's canonical tokenization.
     TIMESTAMP_BEGIN + seconds_hundredths / 2
@@ -39,7 +42,7 @@ fn should_return_empty_when_no_timestamp_tokens_present() {
     // Plain vocabulary IDs only, as produced when timestamps = false and
     // <|notimestamps|> suppressed timestamp emission entirely.
     let tokens = vec![1_u32, 2, 3, 4];
-    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN);
+    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN, WINDOW_END);
     assert!(
         segments.is_empty(),
         "expected no segments when the stream contains no timestamp tokens, got {segments:?}"
@@ -53,7 +56,7 @@ fn should_parse_single_bracketed_segment() {
     let world = 101_u32;
     let tokens = vec![ts(0), hello, world, ts(100)];
 
-    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN);
+    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN, WINDOW_END);
 
     assert_eq!(segments.len(), 1, "expected exactly one segment, got {segments:?}");
     let (start_id, end_id, text_tokens) = &segments[0];
@@ -71,7 +74,7 @@ fn should_parse_multiple_adjacent_segments_with_exact_boundaries() {
     let d = 13_u32;
     let tokens = vec![ts(0), a, ts(250), ts(250), b, c, ts(500), ts(500), d, ts(720)];
 
-    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN);
+    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN, WINDOW_END);
 
     assert_eq!(segments.len(), 3, "expected exactly three segments, got {segments:?}");
 
@@ -107,31 +110,59 @@ fn should_parse_multiple_adjacent_segments_with_exact_boundaries() {
 }
 
 #[test]
-fn should_drop_text_before_first_timestamp_and_after_trailing_unpaired_timestamp() {
-    // Leading garbage before the first timestamp, and a dangling opening
-    // timestamp at the end (generation cut off mid-segment) with trailing
-    // text: neither has a complete (start, end) pair, so both are dropped.
+fn should_drop_leading_text_and_close_an_unpaired_final_segment_at_the_window_end() {
     let leading_garbage = 999_u32;
     let hello = 100_u32;
     let trailing_text = 200_u32;
     let tokens = vec![leading_garbage, ts(0), hello, ts(100), ts(150), trailing_text];
 
-    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN);
+    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN, WINDOW_END);
 
     assert_eq!(
-        segments.len(),
-        1,
-        "expected only the one complete pair, got {segments:?}"
+        segments,
+        vec![
+            (ts(0), ts(100), vec![hello]),
+            (ts(150), WINDOW_END, vec![trailing_text]),
+        ]
     );
-    let (start_id, end_id, text_tokens) = &segments[0];
-    assert_eq!(timestamp_token_to_ms(*start_id, TIMESTAMP_BEGIN), 0);
-    assert_eq!(timestamp_token_to_ms(*end_id, TIMESTAMP_BEGIN), 1_000);
-    assert_eq!(text_tokens, &vec![hello]);
+}
+
+#[test]
+fn should_keep_the_last_segment_when_its_closing_timestamp_is_missing() {
+    let (a, b, c, d) = (10_u32, 11_u32, 12_u32, 13_u32);
+    let tokens = vec![ts(0), a, b, ts(100), ts(100), c, d];
+
+    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN, WINDOW_END);
+
+    assert_eq!(
+        segments,
+        vec![(ts(0), ts(100), vec![a, b]), (ts(100), WINDOW_END, vec![c, d])]
+    );
+}
+
+#[test]
+fn should_end_an_unclosed_segment_at_its_start_when_it_opens_past_the_window_end() {
+    let hello = 100_u32;
+    let tokens = vec![ts(500), hello];
+
+    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN, ts(400));
+
+    assert_eq!(segments, vec![(ts(500), ts(500), vec![hello])]);
+}
+
+#[test]
+fn should_not_add_a_segment_for_a_trailing_timestamp_without_text() {
+    let hello = 100_u32;
+    let tokens = vec![ts(0), hello, ts(100), ts(150)];
+
+    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN, WINDOW_END);
+
+    assert_eq!(segments, vec![(ts(0), ts(100), vec![hello])]);
 }
 
 #[test]
 fn should_return_empty_for_single_unpaired_timestamp_token() {
     let tokens = vec![ts(0)];
-    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN);
+    let segments = parse_timestamped_segments(&tokens, TIMESTAMP_BEGIN, WINDOW_END);
     assert!(segments.is_empty(), "a lone timestamp token has no closing pair");
 }

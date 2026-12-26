@@ -18,10 +18,7 @@ const PPTX_MIME: &str = "application/vnd.openxmlformats-officedocument.presentat
 #[test]
 fn grid_span_keeps_column_alignment() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/office/merged_table.pptx");
-    let Ok(bytes) = std::fs::read(&path) else {
-        eprintln!("skipping: fixture not present at {path:?}");
-        return;
-    };
+    let bytes = std::fs::read(&path).expect("read the committed fixture merged_table.pptx");
     let cfg = ExtractionConfig {
         output_format: xberg::OutputFormat::Markdown,
         ..Default::default()

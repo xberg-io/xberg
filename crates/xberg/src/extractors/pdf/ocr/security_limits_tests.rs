@@ -2,6 +2,7 @@ use super::pipeline::{estimate_png_encode_page_peak_bytes, extract_with_ocr, run
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig};
 use crate::extraction::image_decode::ImageDecodeBudget;
 use crate::extractors::security::SecurityLimits;
+use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
 use std::sync::{Arc, Mutex};
@@ -45,16 +46,6 @@ impl OcrBackend for CapturingBackend {
             .unwrap()
             .push((self.name, config.security_limits.clone()));
         Ok(ExtractedDocument::default())
-    }
-}
-
-struct BackendGuard;
-
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        for backend in BACKENDS {
-            let _ = crate::plugins::unregister_ocr_backend(backend);
-        }
     }
 }
 
@@ -120,17 +111,14 @@ fn assert_reported_page_budgets(limits: &SecurityLimits, permitted: bool) {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn should_apply_request_limits_to_direct_and_every_pipeline_backend() {
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let _guard = BackendGuard;
-    for name in BACKENDS {
-        crate::plugins::register_ocr_backend(Arc::new(CapturingBackend {
+    let plugins = PluginSet::with_ocr_backends(BACKENDS.map(|name| {
+        Arc::new(CapturingBackend {
             name,
             seen: Arc::clone(&seen),
-        }))
-        .unwrap();
-    }
+        }) as Arc<dyn crate::plugins::OcrBackend>
+    }));
     for use_pipeline in [false, true] {
         for configured_limit in [
             None,
@@ -149,6 +137,7 @@ async fn should_apply_request_limits_to_direct_and_every_pipeline_backend() {
                 }),
                 ..Default::default()
             };
+            let config = config.with_plugin_set(plugins.clone());
             run_request(&config, use_pipeline).await;
             let observations = std::mem::take(&mut *seen.lock().unwrap());
             let expected_backends = if use_pipeline { &BACKENDS[..] } else { &BACKENDS[..1] };

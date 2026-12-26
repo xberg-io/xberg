@@ -3,11 +3,18 @@
 
 use super::percentiles::{parse_aggregate_key, weighted_avg};
 use super::types::{
-    ComparisonData, DeltaMetrics, FrameworkModeAggregation, ParetoPoint, Percentiles, PerformancePercentiles,
-    RankedFramework, RegimeComparison, UnrankedFramework,
+    ComparisonData, DeltaMetrics, FrameworkModeAggregation, ParetoPoint, PerformancePercentiles, RankedFramework,
+    RegimeComparison, UnrankedFramework,
 };
 use crate::types::OutputFormat;
 use std::collections::HashMap;
+
+mod coverage;
+
+use coverage::{
+    Coverage, attempted_file_types, corpus_coverage, measured, pages_per_sec, pareto_candidate,
+    performance_exclusion_reason, process_metric,
+};
 
 /// Samples for which extraction quality is attributable to the framework. Infrastructure errors
 /// are excluded because they provide no evidence about framework quality. ~keep
@@ -78,31 +85,28 @@ pub(crate) fn resolve_shared_corpus_file_types(
     by_framework_mode: &HashMap<String, FrameworkModeAggregation>,
     format: OutputFormat,
 ) -> Vec<String> {
-    let mut shared_file_types: Option<std::collections::HashSet<&str>> = None;
-    for agg in by_framework_mode.values().filter(|agg| agg.output_format == format) {
-        let attempted: std::collections::HashSet<&str> = agg
-            .by_file_type
-            .iter()
-            .filter(|(_, ft)| {
-                [&ft.no_ocr, &ft.with_ocr, &ft.unknown_ocr]
-                    .into_iter()
-                    .flatten()
-                    .any(|perf| accountable_sample_count(perf) > 0)
-            })
-            .map(|(file_type, _)| file_type.as_str())
-            .collect();
+    common_file_types(by_framework_mode.values().filter(|agg| agg.output_format == format))
+}
+
+/// The file types every one of `aggregations` attempted, sorted.
+fn common_file_types<'a>(aggregations: impl Iterator<Item = &'a FrameworkModeAggregation>) -> Vec<String> {
+    let mut shared_file_types: Option<std::collections::BTreeSet<&str>> = None;
+    for agg in aggregations {
+        let attempted = attempted_file_types(agg);
+        // Only infrastructure failures: nothing to compare, so it must not empty the corpus.
+        if attempted.is_empty() {
+            continue;
+        }
         shared_file_types = Some(match shared_file_types {
             Some(existing) => existing.intersection(&attempted).copied().collect(),
             None => attempted,
         });
     }
-    let mut out: Vec<String> = shared_file_types
+    shared_file_types
         .unwrap_or_default()
         .into_iter()
         .map(String::from)
-        .collect();
-    out.sort();
-    out
+        .collect()
 }
 
 fn build_shared_corpus_quality_ranking(
@@ -126,7 +130,9 @@ fn build_shared_corpus_quality_ranking(
     }
 
     let mut qual: Vec<(String, f64)> = Vec::new();
+    let mut coverage: HashMap<String, Coverage> = HashMap::new();
     for (key, agg) in candidates {
+        coverage.insert(key.clone(), corpus_coverage(agg, &shared_file_types));
         let mut contributions: Vec<(f64, usize)> = Vec::new();
         for file_type in &shared_file_types {
             let Some(ft) = agg.by_file_type.get(file_type.as_str()) else {
@@ -163,6 +169,8 @@ fn build_shared_corpus_quality_ranking(
             optional: optional_keys.contains(k),
             output_format: format,
             mode: parse_aggregate_key(k).1.to_string(),
+            success_rate_percent: coverage.get(k).copied().unwrap_or_default().success_rate_percent(),
+            sample_count: coverage.get(k).copied().unwrap_or_default().accountable,
         })
         .collect()
 }
@@ -221,6 +229,7 @@ fn build_segmented_ranking(
     mut items: Vec<(String, f64, OutputFormat, String)>,
     direction: SortDirection,
     optional_keys: &std::collections::HashSet<String>,
+    coverage: &HashMap<String, Coverage>,
 ) -> Vec<RankedFramework> {
     items.retain(|(_, value, ..)| value.is_finite());
     let segments = group_by_segment(items, |(_, _, fmt, mode)| (*fmt, mode.as_str()));
@@ -233,6 +242,7 @@ fn build_segmented_ranking(
         }
         let best = group.first().map(|(_, value, ..)| *value).unwrap_or(1.0);
         for (i, (key, value, output_format, mode)) in group.into_iter().enumerate() {
+            let covered = coverage.get(&key).copied().unwrap_or_default();
             ranking.push(RankedFramework {
                 framework_mode: key.clone(),
                 rank: i + 1,
@@ -241,6 +251,8 @@ fn build_segmented_ranking(
                 optional: optional_keys.contains(&key),
                 output_format,
                 mode,
+                success_rate_percent: covered.success_rate_percent(),
+                sample_count: covered.accountable,
             });
         }
     }
@@ -294,15 +306,21 @@ pub fn apply_pinned_cohort_comparison(aggregate: &mut super::types::NewConsolida
     Ok(())
 }
 
+/// Key, throughput p50, memory p50 (`None` when unmeasured), output format, mode.
+type DeltaCandidate = (String, f64, Option<f64>, OutputFormat, String);
+
 /// Collected inputs for cross-framework comparison rankings, gathered in one pass over
 /// `by_framework_mode`. See [`build_comparison`].
 struct CollectedComparisonMetrics {
-    /// Key, throughput p50, memory p50, output format, mode.
-    metrics: Vec<(String, f64, f64, OutputFormat, String)>,
+    /// Only frameworks with a throughput.
+    metrics: Vec<DeltaCandidate>,
     /// Key, memory p50, output format, mode; only frameworks with memory samples.
     memory_metrics: Vec<(String, f64, OutputFormat, String)>,
     cpu_seconds_metrics: Vec<(String, f64, OutputFormat, String)>,
     pages_per_sec_metrics: Vec<(String, f64, OutputFormat, String)>,
+    pareto_candidates: Vec<ParetoPoint>,
+    /// Shared-corpus coverage of every framework in the tuples above.
+    coverage: HashMap<String, Coverage>,
     unranked_frameworks: Vec<UnrankedFramework>,
 }
 
@@ -310,18 +328,18 @@ struct CollectedComparisonMetrics {
 /// when the measurement scope collects no RSS samples. ~keep
 fn push_memory_metric(
     key: &str,
-    memory: &Percentiles,
+    memory: Option<f64>,
     agg: &FrameworkModeAggregation,
     memory_metrics: &mut Vec<(String, f64, OutputFormat, String)>,
     unranked_frameworks: &mut Vec<UnrankedFramework>,
 ) {
-    if memory.sample_count > 0 {
-        memory_metrics.push((key.to_string(), memory.p50, agg.output_format, agg.mode.clone()));
+    if let Some(memory) = memory {
+        memory_metrics.push((key.to_string(), memory, agg.output_format, agg.mode.clone()));
     } else {
         unranked_frameworks.push(UnrankedFramework {
             framework_mode: key.to_string(),
-            reason: "no memory samples (measured as harness process latency only); \
-                     excluded from memory_ranking"
+            reason: "no memory samples in at least one shared file type (in-process rows measure \
+                     harness latency only); excluded from memory_ranking"
                 .to_string(),
         });
     }
@@ -330,57 +348,62 @@ fn push_memory_metric(
 /// Record a framework's CPU-seconds metric, or its explicit exclusion when every sample measured
 /// the monitoring-resolution floor.
 ///
-/// A `cpu_seconds.sample_count == 0` framework had every performance sample measure exactly `0.0`
+/// A `cpu_seconds.sample_count == 0` bucket had every performance sample measure exactly `0.0`
 /// core-seconds (Defect S2), and `build_percentiles`/`calculate_percentiles` already excluded
 /// those rows from the distribution. Excluding it from `cpu_seconds_ranking` avoids a fabricated
 /// `0.0` p50 ranking first; it still appears in every other ranking, since only its CPU-time
 /// measurement is unusable. ~keep
 fn push_cpu_seconds_metric(
     key: &str,
-    cpu_seconds: &Percentiles,
+    cpu_seconds: Option<f64>,
     agg: &FrameworkModeAggregation,
     cpu_seconds_metrics: &mut Vec<(String, f64, OutputFormat, String)>,
     unranked_frameworks: &mut Vec<UnrankedFramework>,
 ) {
-    if cpu_seconds.sample_count > 0 {
-        cpu_seconds_metrics.push((key.to_string(), cpu_seconds.p50, agg.output_format, agg.mode.clone()));
+    if let Some(cpu_seconds) = cpu_seconds {
+        cpu_seconds_metrics.push((key.to_string(), cpu_seconds, agg.output_format, agg.mode.clone()));
     } else {
         unranked_frameworks.push(UnrankedFramework {
             framework_mode: key.to_string(),
-            reason: "every performance sample measured 0.0 CPU-seconds (below monitoring \
-                      resolution, not a real measurement); excluded from cpu_seconds_ranking"
+            reason: "at least one shared file type has no CPU-seconds sample above 0.0 (below \
+                      monitoring resolution, not a real measurement); excluded from cpu_seconds_ranking"
                 .to_string(),
         });
     }
 }
 
 /// One pass over `by_framework_mode` collecting the raw metric tuples every ranking below is
-/// built from, plus the frameworks excluded from one or more rankings (Defect S4).
+/// built from, plus the frameworks excluded from one or more rankings (Defect S4). Every metric
+/// is taken over the file types shared by all frameworks of the same `(output_format, mode)`
+/// segment, the set it is ranked against: a batch row cannot be split by file type, so a narrower
+/// single-file framework must not decide its corpus.
 fn collect_comparison_metrics(
     by_framework_mode: &HashMap<String, FrameworkModeAggregation>,
 ) -> CollectedComparisonMetrics {
     // Key, value(s), output format, mode. `throughput_ranking`, `memory_ranking`,
     // `cpu_seconds_ranking`, and `pages_per_sec_ranking` must never pool across
     // `(output_format, mode)` segments — see `build_segmented_ranking`. ~keep
-    let mut metrics: Vec<(String, f64, f64, OutputFormat, String)> = Vec::new();
+    let mut metrics: Vec<DeltaCandidate> = Vec::new();
     let mut memory_metrics: Vec<(String, f64, OutputFormat, String)> = Vec::new();
     let mut cpu_seconds_metrics: Vec<(String, f64, OutputFormat, String)> = Vec::new();
     let mut pages_per_sec_metrics: Vec<(String, f64, OutputFormat, String)> = Vec::new();
+    let mut pareto_candidates: Vec<ParetoPoint> = Vec::new();
+    let mut coverage: HashMap<String, Coverage> = HashMap::new();
     // Frameworks attempted (present in `by_framework_mode`) but excluded from a ranking below,
     // recorded so the exclusion is never silent (Defect S4). ~keep
     let mut unranked_frameworks: Vec<UnrankedFramework> = Vec::new();
 
     for (key, agg) in by_framework_mode {
-        let Some(performance) = agg
+        let total = agg
             .overall_performance
             .as_ref()
-            .filter(|performance| performance.performance_sample_count > 0)
-        else {
-            let total = agg
-                .overall_performance
-                .as_ref()
-                .map(|p| p.total_sample_count)
-                .unwrap_or(0);
+            .map(|p| p.total_sample_count)
+            .unwrap_or(0);
+        if agg
+            .overall_performance
+            .as_ref()
+            .is_none_or(|performance| performance.performance_sample_count == 0)
+        {
             unranked_frameworks.push(UnrankedFramework {
                 framework_mode: key.clone(),
                 reason: format!(
@@ -390,37 +413,52 @@ fn collect_comparison_metrics(
                 ),
             });
             continue;
-        };
+        }
 
-        metrics.push((
-            key.clone(),
-            performance.throughput.p50,
-            performance.memory.p50,
-            agg.output_format,
-            agg.mode.clone(),
-        ));
+        let segment_corpus = common_file_types(
+            by_framework_mode
+                .values()
+                .filter(|other| other.output_format == agg.output_format && other.mode == agg.mode),
+        );
+        let file_types = segment_corpus.as_slice();
+        let covered = corpus_coverage(agg, file_types);
+        if let Some(reason) = performance_exclusion_reason(agg, file_types, covered) {
+            unranked_frameworks.push(UnrankedFramework {
+                framework_mode: key.clone(),
+                reason,
+            });
+            continue;
+        }
+        coverage.insert(key.clone(), covered);
+
+        let memory = process_metric(agg, file_types, |perf| measured(&perf.memory));
+        if let Some(throughput) = process_metric(agg, file_types, |perf| measured(&perf.throughput)) {
+            metrics.push((key.clone(), throughput, memory, agg.output_format, agg.mode.clone()));
+        } else {
+            unranked_frameworks.push(UnrankedFramework {
+                framework_mode: key.clone(),
+                reason: "no measured throughput in at least one shared file type; excluded from \
+                         throughput_ranking and deltas_vs_baseline"
+                    .to_string(),
+            });
+        }
         // A framework measured inside the long-lived harness (`HarnessProcessLatencyOnly`) has no
         // process RSS samples: `build_percentiles` leaves `memory.p50` at `0.0` with
         // `sample_count == 0`. Ranking that fabricated zero would place the unmeasured framework
         // first in the ascending memory table, so exclude it there and record why. Throughput and
         // pages-per-second keep the framework. ~keep
-        push_memory_metric(
-            key,
-            &performance.memory,
-            agg,
-            &mut memory_metrics,
-            &mut unranked_frameworks,
-        );
+        push_memory_metric(key, memory, agg, &mut memory_metrics, &mut unranked_frameworks);
         push_cpu_seconds_metric(
             key,
-            &performance.cpu_seconds,
+            process_metric(agg, file_types, |perf| measured(&perf.cpu_seconds)),
             agg,
             &mut cpu_seconds_metrics,
             &mut unranked_frameworks,
         );
-        if let Some(pages_per_sec) = &performance.pages_per_sec {
-            pages_per_sec_metrics.push((key.clone(), pages_per_sec.p50, agg.output_format, agg.mode.clone()));
+        if let Some(pages_per_sec) = pages_per_sec(agg, file_types) {
+            pages_per_sec_metrics.push((key.clone(), pages_per_sec, agg.output_format, agg.mode.clone()));
         }
+        pareto_candidates.extend(pareto_candidate(key, agg, file_types));
     }
 
     CollectedComparisonMetrics {
@@ -428,6 +466,8 @@ fn collect_comparison_metrics(
         memory_metrics,
         cpu_seconds_metrics,
         pages_per_sec_metrics,
+        pareto_candidates,
+        coverage,
         unranked_frameworks,
     }
 }
@@ -435,11 +475,11 @@ fn collect_comparison_metrics(
 /// Baseline for `deltas_vs_baseline` is the highest-throughput entry within each
 /// `(output_format, mode)` segment, not a single cross-segment winner — mirroring
 /// `throughput_ranking`'s own per-segment scoping (see `build_segmented_ranking`). ~keep
-fn build_deltas_vs_baseline(metrics: &[(String, f64, f64, OutputFormat, String)]) -> HashMap<String, DeltaMetrics> {
+fn build_deltas_vs_baseline(metrics: &[DeltaCandidate]) -> HashMap<String, DeltaMetrics> {
     let mut deltas_vs_baseline = HashMap::new();
     let delta_segments = group_by_segment(metrics.to_vec(), |(_, _, _, fmt, mode)| (*fmt, mode.as_str()));
     for group in delta_segments.values() {
-        let mut finite_by_throughput: Vec<&(String, f64, f64, OutputFormat, String)> =
+        let mut finite_by_throughput: Vec<&DeltaCandidate> =
             group.iter().filter(|(_, thr, ..)| thr.is_finite()).collect();
         finite_by_throughput.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         let Some(baseline) = finite_by_throughput.first().copied() else {
@@ -449,6 +489,7 @@ fn build_deltas_vs_baseline(metrics: &[(String, f64, f64, OutputFormat, String)]
             if k == &baseline.0 {
                 continue;
             }
+            let memory = (*mem_val).zip(baseline.2);
             deltas_vs_baseline.insert(
                 k.clone(),
                 DeltaMetrics {
@@ -458,12 +499,14 @@ fn build_deltas_vs_baseline(metrics: &[(String, f64, f64, OutputFormat, String)]
                     } else {
                         0.0
                     },
-                    memory_delta_mb: mem_val - baseline.2,
-                    memory_delta_percent: if baseline.2 > 0.0 {
-                        ((mem_val - baseline.2) / baseline.2) * 100.0
-                    } else {
-                        0.0
-                    },
+                    memory_delta_mb: memory.map(|(value, base)| value - base),
+                    memory_delta_percent: memory.map(|(value, base)| {
+                        if base > 0.0 {
+                            ((value - base) / base) * 100.0
+                        } else {
+                            0.0
+                        }
+                    }),
                 },
             );
         }
@@ -590,6 +633,7 @@ fn rank_pdf_items(
     items: &mut Vec<(String, f64)>,
     format: OutputFormat,
     optional_keys: &std::collections::HashSet<String>,
+    coverage: &HashMap<String, Coverage>,
 ) -> Vec<RankedFramework> {
     items.retain(|(_, v)| v.is_finite());
     items.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -605,6 +649,8 @@ fn rank_pdf_items(
             optional: optional_keys.contains(k),
             output_format: format,
             mode: parse_aggregate_key(k).1.to_string(),
+            success_rate_percent: coverage.get(k).copied().unwrap_or_default().success_rate_percent(),
+            sample_count: coverage.get(k).copied().unwrap_or_default().accountable,
         })
         .collect()
 }
@@ -614,8 +660,13 @@ fn build_pdf_rankings(
     by_framework_mode: &HashMap<String, FrameworkModeAggregation>,
     optional_keys: &std::collections::HashSet<String>,
 ) -> PdfRankings {
+    let pdf = ["pdf".to_string()];
+    let coverage: HashMap<String, Coverage> = by_framework_mode
+        .iter()
+        .map(|(key, agg)| (key.clone(), corpus_coverage(agg, &pdf)))
+        .collect();
     let build_ranking =
-        |items: &mut Vec<(String, f64)>, format: OutputFormat| rank_pdf_items(items, format, optional_keys);
+        |items: &mut Vec<(String, f64)>, format: OutputFormat| rank_pdf_items(items, format, optional_keys, &coverage);
 
     // As with the all-file-types quality ranking above, PDF quality must also be split by
     // output format — plaintext-only frameworks never carry an SF1 term and must never be
@@ -685,6 +736,7 @@ fn build_pdf_rankings(
 fn build_cpu_seconds_ranking(
     mut cpu_seconds_metrics: Vec<(String, f64, OutputFormat, String)>,
     optional_keys: &std::collections::HashSet<String>,
+    coverage: &HashMap<String, Coverage>,
 ) -> Vec<RankedFramework> {
     cpu_seconds_metrics.retain(|(_, v, ..)| v.is_finite());
     let cpu_seconds_segments = group_by_segment(cpu_seconds_metrics, |(_, _, fmt, mode)| (*fmt, mode.as_str()));
@@ -697,6 +749,7 @@ fn build_cpu_seconds_ranking(
             .find(|v| *v > 0.0)
             .unwrap_or_else(|| group.first().map(|(_, v, ..)| *v).unwrap_or(0.0));
         for (i, (k, v, fmt, mode)) in group.into_iter().enumerate() {
+            let covered = coverage.get(&k).copied().unwrap_or_default();
             cpu_seconds_ranking.push(RankedFramework {
                 framework_mode: k.clone(),
                 rank: i + 1,
@@ -709,6 +762,8 @@ fn build_cpu_seconds_ranking(
                 optional: optional_keys.contains(&k),
                 output_format: fmt,
                 mode,
+                success_rate_percent: covered.success_rate_percent(),
+                sample_count: covered.accountable,
             });
         }
     }
@@ -799,8 +854,14 @@ fn build_regime_comparison(
             .collect(),
         SortDirection::Descending,
         &optional_keys,
+        &collected.coverage,
     );
-    let memory_ranking = build_segmented_ranking(collected.memory_metrics, SortDirection::Ascending, &optional_keys);
+    let memory_ranking = build_segmented_ranking(
+        collected.memory_metrics,
+        SortDirection::Ascending,
+        &optional_keys,
+        &collected.coverage,
+    );
 
     let quality_ranking_markdown =
         build_shared_corpus_quality_ranking(by_framework_mode, OutputFormat::Markdown, &optional_keys);
@@ -816,11 +877,13 @@ fn build_regime_comparison(
         collected.pages_per_sec_metrics,
         SortDirection::Descending,
         &optional_keys,
+        &collected.coverage,
     );
 
-    let cpu_seconds_ranking = build_cpu_seconds_ranking(collected.cpu_seconds_metrics, &optional_keys);
+    let cpu_seconds_ranking =
+        build_cpu_seconds_ranking(collected.cpu_seconds_metrics, &optional_keys, &collected.coverage);
 
-    let pareto_frontier = build_pareto_frontier(by_framework_mode);
+    let pareto_frontier = build_pareto_frontier(&collected.pareto_candidates);
 
     let mut unranked_frameworks = collected.unranked_frameworks;
     unranked_frameworks.sort_by(compare_unranked);
@@ -876,38 +939,16 @@ fn compare_unranked(a: &UnrankedFramework, b: &UnrankedFramework) -> std::cmp::O
 }
 
 /// Build the non-dominated (pages/sec ↑, SF1 ↑, peak-RSS ↓) frontier across markdown frameworks.
+/// Candidates compete only within their mode, because each mode has its own shared corpus.
 ///
-/// See [`ParetoPoint`] for the dominance rule and eligibility criteria (markdown output format,
-/// a defined SF1 term, and at least one pages/sec observation).
-fn build_pareto_frontier(by_framework_mode: &HashMap<String, FrameworkModeAggregation>) -> Vec<ParetoPoint> {
-    let candidates: Vec<ParetoPoint> = by_framework_mode
-        .iter()
-        .filter(|(_, agg)| agg.output_format == OutputFormat::Markdown)
-        .filter_map(|(key, agg)| {
-            let performance = agg
-                .overall_performance
-                .as_ref()
-                .filter(|performance| performance.performance_sample_count > 0)?;
-            let pages_per_sec = performance.pages_per_sec.as_ref()?.p50;
-            let sf1 = coverage_adjusted_quality(performance.quality.as_ref()?.f1_layout_p50?, performance);
-            let peak_memory_mb = performance.memory.p50;
-            if !pages_per_sec.is_finite() || !sf1.is_finite() || !peak_memory_mb.is_finite() {
-                return None;
-            }
-            Some(ParetoPoint {
-                framework_mode: key.clone(),
-                pages_per_sec,
-                sf1,
-                peak_memory_mb,
-            })
-        })
-        .collect();
-
+/// See [`ParetoPoint`] for the dominance rule and [`coverage::pareto_candidate`] for eligibility.
+fn build_pareto_frontier(candidates: &[ParetoPoint]) -> Vec<ParetoPoint> {
     let mut frontier: Vec<ParetoPoint> = candidates
         .iter()
         .filter(|candidate| {
             !candidates.iter().any(|other| {
                 other.framework_mode != candidate.framework_mode
+                    && parse_aggregate_key(&other.framework_mode).1 == parse_aggregate_key(&candidate.framework_mode).1
                     && other.pages_per_sec >= candidate.pages_per_sec
                     && other.sf1 >= candidate.sf1
                     && other.peak_memory_mb <= candidate.peak_memory_mb

@@ -59,12 +59,9 @@ fn table_detection_config() -> ExtractionConfig {
 
 /// Resolve a fixture, returning `None` and logging the absolute path when absent.
 fn resolve_fixture(filename: &str) -> Option<PathBuf> {
-    let path = get_test_file_path(&format!("pdf/{filename}"));
-    if !path.exists() {
-        eprintln!(
-            "missing fixture {} — run `python3 test_documents/scripts/fetch_corpus.py`",
-            path.display()
-        );
+    let relative = format!("pdf/{filename}");
+    let path = get_test_file_path(&relative);
+    if skip_if_missing(&relative) {
         return None;
     }
     Some(path)
@@ -72,14 +69,7 @@ fn resolve_fixture(filename: &str) -> Option<PathBuf> {
 
 /// Report that the corpus is absent. Returns `true` when the test must not proceed.
 fn corpus_missing() -> bool {
-    if test_documents_available() {
-        return false;
-    }
-    eprintln!(
-        "SKIPPING: test corpus not present at {} — run `python3 test_documents/scripts/fetch_corpus.py`",
-        get_test_documents_dir().display()
-    );
-    true
+    !test_documents_available()
 }
 
 /// Truncate a cell for inclusion in a failure message.
@@ -150,7 +140,7 @@ fn should_detect_no_tables_in_documents_without_tabular_content() {
 
     if evaluated == 0 {
         eprintln!(
-            "SKIPPING: none of the {} non-table fixtures are present",
+            "nothing evaluated: none of the {} non-table fixtures are present",
             NON_TABLE_PDFS.len()
         );
         return;
@@ -214,7 +204,10 @@ fn should_produce_well_formed_tables_for_documents_with_tabular_content() {
     }
 
     if evaluated == 0 {
-        eprintln!("SKIPPING: none of the {} table fixtures are present", TABLE_PDFS.len());
+        eprintln!(
+            "nothing evaluated: none of the {} table fixtures are present",
+            TABLE_PDFS.len()
+        );
         return;
     }
 

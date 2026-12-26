@@ -68,7 +68,8 @@ PYTHON
 from pathlib import Path
 import sys
 root = Path(sys.argv[1]) / "docker"
-assert "maturin==1.15.0" in (root / "Dockerfile.musl-python").read_text()
+assert "--require-hashes -r /tmp/build-requirements.txt" in (root / "Dockerfile.musl-python").read_text()
+assert "\nmaturin==1.17.0 " in (root.parent / "scripts/publish/python/build-requirements.txt").read_text()
 for name in ("manylinux-node", "musl-node"):
     assert "@napi-rs/cli@3.10.9 " in (root / f"Dockerfile.{name}").read_text(), name
 assert "module enable nodejs:24" in (root / "Dockerfile.manylinux-node").read_text()
@@ -149,12 +150,12 @@ root = Path(sys.argv[1])
 text = (root / ".github/workflows/publish.yaml").read_text()
 images = re.findall(r"image:\s*(quay\.io/pypa/manylinux[^,\s]+)", text)
 expected = {
-    "quay.io/pypa/manylinux_2_28_x86_64:2026.10.31-1@sha256:43f7ce12d79ed98b6dbfa3291d5afe389efd40a7e76de089959ffe99501b6edf": 2,
-    "quay.io/pypa/manylinux_2_28_aarch64:2026.10.31-1@sha256:724b504247662e1cf122590957c857211ec2d16b113ec134f92c570a2d01250f": 2,
+    "quay.io/pypa/manylinux_2_28_x86_64:2026.10.31-1@sha256:43f7ce12d79ed98b6dbfa3291d5afe389efd40a7e76de089959ffe99501b6edf": 3,
+    "quay.io/pypa/manylinux_2_28_aarch64:2026.10.31-1@sha256:724b504247662e1cf122590957c857211ec2d16b113ec134f92c570a2d01250f": 3,
 }
-assert len(images) == 4, images
+assert len(images) == 6, images
 assert Counter(images) == expected, images
-print("published manylinux image overrides: expected=4 actual=4")
+print("published manylinux image overrides: expected=6 actual=6")
 PYTHON
 }
 
@@ -304,12 +305,10 @@ rustup_urls = {
     "musl": "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${ARCH}-unknown-linux-musl/rustup-init",
     "gnu": "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${TARGET}/rustup-init",
 }
-alpine_repository_urls = (
-    "https://dl-cdn.alpinelinux.org/alpine/edge/community",
-    "https://dl-cdn.alpinelinux.org/alpine/edge/main",
-)
 epel = "https://dl.fedoraproject.org/pub/epel/epel-release-latest-8.noarch.rpm"
 source_label = "https://github.com/xberg-io/xberg"
+# The image health check probes the server inside the container; the URL is not a download.
+health_url = "http://127.0.0.1:8000/health"
 tessdata_best_url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/${revision}/${source_name}"
 tessdata_best_check = "sha256sum --strict -c manifest.sha256"
 tessdata_best_script = "scripts/ci/tessdata/fetch_best.sh"
@@ -321,33 +320,17 @@ tessdata_best_manifest = (
     tessdata_best_script,
 )
 best_fetch = (root / tessdata_best_script).read_text()
-# Count duplicate literal URLs, including repositories in the standalone musl builder.
+# Count duplicate literal URLs.
 external_urls = {
-    "core": (archive_urls["PDFIUM"], source_label),
-    "full": (archive_urls["PDFIUM"], source_label),
+    "core": (archive_urls["PDFIUM"], source_label, health_url),
+    "full": (archive_urls["PDFIUM"], source_label, health_url),
     "cli": (rustup_urls["musl"], archive_urls["PDFIUM"], source_label),
-    "musl-build": (*alpine_repository_urls, rustup_urls["musl"], archive_urls["PDFIUM"]),
+    "musl-build": (rustup_urls["musl"], archive_urls["PDFIUM"]),
     "manylinux-node": (epel, rustup_urls["gnu"]),
     "manylinux-rustler": (epel, rustup_urls["gnu"]),
 }
 literal_url = re.compile(r"""https?://[^\s"'<>`]*""", re.IGNORECASE)
 archive_reference = re.compile(r"pdfium|onnxruntime|ORT_(?:ASSET|ARCHIVE)", re.IGNORECASE)
-apk_ort_install = re.compile(
-    r"apk add --no-cache (?:[\w.+-]+ )*onnxruntime(?:-dev)?(?: [\w.+-]+)* "
-    + " ".join(f"--repository={re.escape(url)}" for url in alpine_repository_urls)
-)
-
-
-def is_alpine_package_install(name, instruction, urls):
-    if name != "musl-build" or tuple(urls) != alpine_repository_urls:
-        return False
-    if not instruction.startswith("RUN "):
-        return False
-    steps = instruction.removeprefix("RUN ").split("&&")
-    repository_steps = [step.strip() for step in steps if literal_url.search(step)]
-    return len(repository_steps) == 1 and apk_ort_install.fullmatch(repository_steps[0]) is not None
-
-
 def verify_variant(name, text, allowlist, fetch=best_fetch):
     source_lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
     commands = re.sub(r"\\\n[ \t]*", "", "\n".join(source_lines))
@@ -437,11 +420,9 @@ def verify_variant(name, text, allowlist, fetch=best_fetch):
             and extracts == downloads
         ), (name, kind, "preflight/download/verify/extract order")
         verified_runs.add(downloads[0])
-    for instruction, urls in url_uses:
+    for instruction, _ in url_uses:
         if archive_reference.search(instruction):
-            assert instruction in verified_runs or is_alpine_package_install(name, instruction, urls), (
-                name, "archive URL outside verified chain", instruction
-            )
+            assert instruction in verified_runs, (name, "archive URL outside verified chain", instruction)
     return len(expected)
 
 
@@ -494,8 +475,9 @@ if sys.argv[2] == "negative":
     cli = variants["cli"]
     mirror = "https://mirror.invalid/pdfium-linux-x64.tgz"
     unreviewed_url_instructions = (
-        "RUN apk add --no-cache onnxruntime " + " ".join(f"--repository={url}" for url in alpine_repository_urls),
+        "RUN apk add --no-cache onnxruntime --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community",
         f"ADD {mirror} /tmp/p.tgz",
+        "RUN curl http://127.0.0.1:9000/pdfium.tgz -o p.tgz",
         f"RUN wget -qO p.tgz {mirror} && tar -xzf p.tgz",
         f"RUN if true; then curl {mirror}; fi",
         f"RUN X=1 curl {mirror}",
@@ -510,7 +492,15 @@ if sys.argv[2] == "negative":
             assert "external URL inventory" in str(error), (instruction, error)
         else:
             raise AssertionError(f"mutation passed: {instruction}")
+    try:
+        verify_variant("core", swap(core, health_url, "http://mirror.invalid:8000/health"), ignore)
+    except AssertionError as error:
+        assert "external URL inventory" in str(error), error
+    else:
+        raise AssertionError("mutation passed: remote health probe")
+    edge_install = "RUN apk add --no-cache onnxruntime-dev --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main"
     checked = (
+        (lambda: verify_variant("musl-build", variants["musl-build"] + "\n" + edge_install + "\n", ignore), "external URL inventory"),
         (lambda: verify_variant("cli", variants["cli"] + "\nRUN curl https://mirror.invalid/pdfium-linux-x64.tgz -o p.tgz && tar -xzf p.tgz\n", ignore), "external URL inventory"),
         (lambda: verify_variant("core", core + "\nRUN true && curl --url=https://mirror.invalid/onnxruntime-linux-x64-1.32.0.tgz -o o.tgz\n", ignore), "external URL inventory"),
         (
@@ -553,7 +543,7 @@ if sys.argv[2] == "negative":
             assert reason in str(error), (reason, error)
         else:
             raise AssertionError(f"mutation passed: {reason}")
-    print(f"rejected {len(checked) + len(unreviewed_url_instructions)} expected archive integrity regressions")
+    print(f"rejected {len(checked) + len(unreviewed_url_instructions) + 1} expected archive integrity regressions")
 else:
     assert sum(verify_variant(name, text, ignore) for name, text in variants.items()) == 8
     verify_rustup(variants)

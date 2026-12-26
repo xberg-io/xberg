@@ -4,10 +4,16 @@
 //! actual image data and metadata.
 
 #[cfg(test)]
+mod alt_text_warning_tests;
+#[cfg(test)]
+pub(crate) mod byte_budget_tests;
+#[cfg(test)]
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 mod decode_skip_tests;
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod fallback_budget_tests;
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+mod fallback_page_bound_tests;
 #[cfg(test)]
 mod parallel_tests;
 mod soft_mask;
@@ -18,12 +24,14 @@ mod text_layer_policy_tests;
 
 use super::NativeDocument;
 use crate::cancellation::CancellationToken;
+use crate::extractors::security::SecurityLimits;
 use crate::pdf::error::{PdfError, Result};
 use bytes::Bytes;
 use image::{DynamicImage, ImageFormat};
 use soft_mask::decode_handle;
 use std::borrow::Cow;
 use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Per-page action for embedded images on pages whose native text layer is usable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +44,88 @@ pub(crate) enum TextLayerImageAction {
 
 /// Map from 1-based page number to the text-layer image action for that page.
 pub(crate) type TextLayerImageActions = std::collections::HashMap<u32, TextLayerImageAction>;
+
+/// Byte budget for one document's images while `max_content_size` holds its default, which is
+/// below what image-heavy documents need.
+const DEFAULT_IMAGE_BYTE_BUDGET: usize = 1024 * 1024 * 1024;
+
+/// How many times its budget a document's images may decode to before decoding stops. Pages decode
+/// in parallel, so only the merge in page order decides which images the budget keeps.
+const DECODE_STOP_FACTOR: usize = 4;
+
+/// The byte budget for the images of one document under `limits`.
+pub(crate) fn image_byte_budget(limits: Option<&SecurityLimits>) -> usize {
+    let default_size = SecurityLimits::default().max_content_size;
+    limits
+        .map(|limits| limits.max_content_size)
+        .filter(|size| *size != default_size)
+        .unwrap_or(DEFAULT_IMAGE_BYTE_BUDGET)
+}
+
+/// An image XObject and the size bound it was decoded under: a page that downscales it yields
+/// other bytes than a page that does not.
+type ImageSource = (xberg_native_pdf::object::ObjectRef, Option<u32>);
+
+/// The byte budget the pages of one document share.
+struct ImageByteBudget {
+    max: usize,
+    decoded: AtomicUsize,
+    stopped_decoding: AtomicBool,
+    by_source: std::sync::Mutex<std::collections::HashMap<ImageSource, Bytes>>,
+}
+
+impl ImageByteBudget {
+    fn new(max: usize) -> Self {
+        Self {
+            max,
+            decoded: AtomicUsize::new(0),
+            stopped_decoding: AtomicBool::new(false),
+            by_source: Default::default(),
+        }
+    }
+
+    /// Whether decoding is far enough past the budget to leave the remaining images undecoded.
+    fn stops_decoding(&self) -> bool {
+        let stop = self.decoded.load(Ordering::Relaxed) > self.max.saturating_mul(DECODE_STOP_FACTOR);
+        if stop {
+            self.stopped_decoding.store(true, Ordering::Relaxed);
+        }
+        stop
+    }
+
+    /// Count `outcome`'s bytes. An image XObject painted again shares the first copy's buffer and
+    /// is counted once.
+    fn charge(
+        &self,
+        source: Option<xberg_native_pdf::object::ObjectRef>,
+        max_image_dimension: Option<u32>,
+        outcome: &mut PageImageOutcome,
+    ) {
+        let Ok(image) = outcome else {
+            return;
+        };
+        if let Some(source) = source {
+            let mut by_source = self.by_source.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let first = by_source
+                .entry((source, max_image_dimension))
+                .or_insert_with(|| image.data.clone());
+            if first.as_ptr() != image.data.as_ptr() && *first == image.data {
+                image.data = first.clone();
+                return;
+            }
+        }
+        self.decoded.fetch_add(image.data.len(), Ordering::Relaxed);
+    }
+}
+
+fn image_budget_warning(max_bytes: usize) -> crate::types::ProcessingWarning {
+    crate::types::ProcessingWarning {
+        source: Cow::Borrowed("pdf_images"),
+        message: Cow::Owned(format!(
+            "some images were not extracted: the document's images exceed the {max_bytes}-byte budget"
+        )),
+    }
+}
 
 /// Detect image format from magic bytes, returning a static format string.
 ///
@@ -82,6 +172,7 @@ fn capped_outcomes_from_page_handles(
     page_number: u32,
     page_alt_texts: Option<&Vec<Option<String>>>,
     max_image_dimension: Option<u32>,
+    budget: &ImageByteBudget,
 ) -> Result<Vec<PageImageOutcome>> {
     let handles = doc.doc.page_image_handles(page_idx).map_err(|error| {
         PdfError::ExtractionFailed(format!(
@@ -96,7 +187,7 @@ fn capped_outcomes_from_page_handles(
         if soft_mask_applied && handle.is_soft_mask() {
             continue;
         }
-        if attempted == limit {
+        if attempted == limit || budget.stops_decoding() {
             break;
         }
         attempted += 1;
@@ -105,8 +196,13 @@ fn capped_outcomes_from_page_handles(
         let alt_text = page_alt_texts
             .and_then(|alts| alts.get(outcomes.len()))
             .and_then(|alt| alt.clone());
-        if let Some(decoded) = decode_handle(&handle, page_idx, page_number, alt_text, max_image_dimension) {
+        if let Some(mut decoded) = decode_handle(&handle, page_idx, page_number, alt_text, max_image_dimension) {
             soft_mask_applied |= decoded.soft_mask_applied;
+            budget.charge(
+                handle.painted_object_reference(),
+                max_image_dimension,
+                &mut decoded.outcome,
+            );
             outcomes.push(decoded.outcome);
         }
     }
@@ -260,8 +356,15 @@ fn unencodable_image_warning(image_index: u32, page_number: u32, error: &PdfErro
     }
 }
 
+fn truncated_alt_text_warning() -> crate::types::ProcessingWarning {
+    crate::types::ProcessingWarning {
+        source: Cow::Borrowed("pdf_images"),
+        message: Cow::Borrowed("the structure tree is too large to read in full; some images have no alt text"),
+    }
+}
+
 /// How one image XObject's OCR-ready bytes were recovered by
-/// [`page_ocr_fallback_image_bytes`].
+/// [`page_ocr_fallback_image_bytes_bounded`].
 ///
 /// The three arms are the three recovery modes that function already distinguishes
 /// internally; carrying them out lets the caller record provenance on the
@@ -418,6 +521,24 @@ impl StoredJpegRecoveryBudget {
     }
 }
 
+/// The most images of one page the OCR fallback reads.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+const MAX_FALLBACK_IMAGES_PER_PAGE: usize = 1024;
+
+/// [`page_ocr_fallback_image_bytes_bounded`] under the default limits.
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+pub(crate) fn page_ocr_fallback_image_bytes(
+    doc: &xberg_native_pdf::PdfDocument,
+    page_idx: usize,
+    no_admitted_images: Option<&mut bool>,
+    stored_jpegs: Option<&mut StoredJpegRecoveryBudget>,
+) -> (Vec<PageFallbackImage>, bool) {
+    let max_bytes = image_byte_budget(None);
+    let (images, sole_failure, _) =
+        page_ocr_fallback_image_bytes_bounded(doc, page_idx, no_admitted_images, stored_jpegs, max_bytes);
+    (images, sole_failure)
+}
+
 /// Collect OCR-ready image bytes for every image XObject on `page_idx`, for use as a
 /// `force_ocr` fallback when whole-page rasterization silently dropped an undecodable
 /// image (issue #1355).
@@ -432,33 +553,50 @@ impl StoredJpegRecoveryBudget {
 /// - Any other failure → skip the image; there is no way to recover pixel data from it.
 ///
 /// Bytes are returned in paint order. The flag means the only enumerated image was an
-/// XObject whose decode failed and yielded no raw recovery bytes.
+/// XObject whose decode failed and yielded no raw recovery bytes. The last value is the paint
+/// order of the first image left out because the page reached [`MAX_FALLBACK_IMAGES_PER_PAGE`]
+/// or its images exceed `max_bytes`; identical images share one buffer and count once.
 ///
 // Available under `ocr-pipeline` too (not just `ocr`): its callers in
 // `crate::extractors::pdf::ocr` are gated `any(ocr, ocr-pipeline)`, and the `binstall`
 // CLI profile pulls `ocr-pipeline` (via `liter-llm`) without `ocr`. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-pub(crate) fn page_ocr_fallback_image_bytes(
+pub(crate) fn page_ocr_fallback_image_bytes_bounded(
     doc: &xberg_native_pdf::PdfDocument,
     page_idx: usize,
     no_admitted_images: Option<&mut bool>,
     mut stored_jpegs: Option<&mut StoredJpegRecoveryBudget>,
-) -> (Vec<PageFallbackImage>, bool) {
+    max_bytes: usize,
+) -> (Vec<PageFallbackImage>, bool, Option<usize>) {
     let handles = match doc.page_image_handles(page_idx) {
         Ok(h) => h,
         Err(error) => {
             tracing::debug!(page = page_idx, "OCR fallback: image enumeration failed: {error}");
-            return (Vec::new(), false);
+            return (Vec::new(), false, None);
         }
     };
-    let mut out = Vec::with_capacity(handles.len());
+    let mut out: Vec<PageFallbackImage> = Vec::with_capacity(handles.len().min(MAX_FALLBACK_IMAGES_PER_PAGE));
+    let mut remaining = max_bytes;
+    let mut kept_bytes = ahash::AHashSet::new();
+    let mut left_out = None;
     let mut single_enumerated_xobject_failed = false;
     let mut recovery_complete = true;
-    for handle in &handles {
+    for (index, handle) in handles.iter().enumerate() {
+        if index == MAX_FALLBACK_IMAGES_PER_PAGE {
+            left_out = Some(handle.paint_order);
+            recovery_complete = false;
+            break;
+        }
+        let kept = out.len();
         if stored_jpegs
             .as_deref_mut()
             .is_some_and(|budget| budget.push_if_plain(handle, &mut out))
         {
+            if !charge_fallback_image(&mut out, kept, &mut remaining, &mut kept_bytes) {
+                left_out = Some(handle.paint_order);
+                recovery_complete = false;
+                break;
+            }
             continue;
         }
         match crate::core::config::concurrency::run_parallel(|| handle.decode()) {
@@ -508,6 +646,11 @@ pub(crate) fn page_ocr_fallback_image_bytes(
                 }
             }
         }
+        if !charge_fallback_image(&mut out, kept, &mut remaining, &mut kept_bytes) {
+            left_out = Some(handle.paint_order);
+            recovery_complete = false;
+            break;
+        }
     }
     let single_enumerated_xobject_unrecoverable = single_enumerated_xobject_failed && out.is_empty();
     if let Some(no_admitted_images) = no_admitted_images {
@@ -515,7 +658,37 @@ pub(crate) fn page_ocr_fallback_image_bytes(
         *no_admitted_images =
             recovery_complete && out.is_empty() && !stored_jpegs.is_some_and(|budget| budget.skipped_payload());
     }
-    (out, single_enumerated_xobject_unrecoverable)
+    (out, single_enumerated_xobject_unrecoverable, left_out)
+}
+
+/// Charge the image pushed at `index`, if any, against `remaining`. An image with the bytes of an
+/// earlier one shares that buffer and costs nothing. Returns `false`, dropping the image, when it
+/// does not fit.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn charge_fallback_image(
+    out: &mut Vec<PageFallbackImage>,
+    index: usize,
+    remaining: &mut usize,
+    kept_bytes: &mut ahash::AHashSet<Bytes>,
+) -> bool {
+    let Some(image) = out.get_mut(index) else {
+        return true;
+    };
+    if let Some(first) = kept_bytes.get(&image.bytes) {
+        image.bytes = first.clone();
+        return true;
+    }
+    match remaining.checked_sub(image.bytes.len()) {
+        Some(left) => {
+            *remaining = left;
+            kept_bytes.insert(image.bytes.clone());
+            true
+        }
+        None => {
+            out.truncate(index);
+            false
+        }
+    }
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -626,7 +799,7 @@ fn skipped_image_outcome(
         kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     })
 }
 
@@ -702,7 +875,7 @@ fn image_outcome_from_decoded(
         kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     })
 }
 
@@ -719,6 +892,7 @@ fn image_outcome_from_decoded(
 /// * `truncated` - Whether the extraction omitted pages from the end of the PDF
 /// * `max_images_per_page` - Optional limit on images per page
 /// * `cancel_token` - Optional cancellation token checked between pages
+/// * `max_image_bytes` - Bytes the returned images may hold, see [`image_byte_budget`]
 ///
 /// # Returns
 ///
@@ -739,6 +913,7 @@ pub(crate) fn extract_images_with_data(
         cancel_token,
         ocr_skip_candidate_pages,
         &TextLayerImageActions::new(),
+        DEFAULT_IMAGE_BYTE_BUDGET,
     )
 }
 
@@ -754,6 +929,7 @@ pub(crate) fn extract_images_with_data_and_text_layer_actions(
     cancel_token: Option<&CancellationToken>,
     ocr_skip_candidate_pages: &std::collections::HashMap<u32, (f64, f64)>,
     text_layer_actions: &TextLayerImageActions,
+    max_image_bytes: usize,
 ) -> Result<(Vec<crate::types::ExtractedImage>, Vec<crate::types::ProcessingWarning>)> {
     if max_images_per_page == Some(0) {
         return Ok((Vec::new(), Vec::new()));
@@ -773,17 +949,22 @@ pub(crate) fn extract_images_with_data_and_text_layer_actions(
     // Tagged-PDF `/Alt` text for `Figure` structure elements, keyed by 0-based page
     // index (issue #62). Empty for the (common) untagged-PDF case. It needs `&mut`, so
     // it runs before the page pass reborrows the document as a shared reference. ~keep
-    let alt_text_by_page = super::hierarchy::extract_figure_alt_text_by_page(doc, page_count, truncated);
+    let (alt_text_by_page, alt_text_truncated) =
+        super::hierarchy::extract_figure_alt_text_by_page(doc, page_count, truncated);
     let doc: &NativeDocument = doc;
 
+    let budget = ImageByteBudget::new(max_image_bytes);
     let per_page = extract_all_page_images(
         doc,
         page_count,
-        max_images_per_page,
-        &alt_text_by_page,
-        cancel_token,
-        ocr_skip_candidate_pages,
-        text_layer_actions,
+        &PageImageRequest {
+            max_images_per_page,
+            alt_text_by_page: &alt_text_by_page,
+            cancel_token,
+            ocr_skip_candidate_pages,
+            text_layer_actions,
+            budget: &budget,
+        },
     );
 
     // The document-global `image_index` and the skipped-image warnings are assigned here,
@@ -791,12 +972,28 @@ pub(crate) fn extract_images_with_data_and_text_layer_actions(
     // takes the index it would have had without consuming it, as the sequential loop did. ~keep
     let mut all_images = Vec::new();
     let mut warnings = Vec::new();
+    if alt_text_truncated {
+        warnings.push(truncated_alt_text_warning());
+    }
     let mut global_index = 0u32;
+    // Buffers already counted: repeats of one image XObject share theirs. ~keep
+    let mut admitted = std::collections::HashSet::new();
+    let mut remaining = max_image_bytes;
+    let mut over_budget = false;
     for (page_idx, outcomes) in per_page.into_iter().enumerate() {
         let page_number = (page_idx + 1) as u32;
         for outcome in outcomes {
             match outcome {
                 Ok(mut image) => {
+                    let buffer = image.data.as_ptr();
+                    if !image.data.is_empty() && !admitted.contains(&buffer) {
+                        let Some(rest) = remaining.checked_sub(image.data.len()) else {
+                            over_budget = true;
+                            continue;
+                        };
+                        remaining = rest;
+                        admitted.insert(buffer);
+                    }
                     image.image_index = global_index;
                     all_images.push(image);
                     global_index += 1;
@@ -811,6 +1008,10 @@ pub(crate) fn extract_images_with_data_and_text_layer_actions(
                 }
             }
         }
+    }
+
+    if over_budget || budget.stopped_decoding.load(Ordering::Relaxed) {
+        warnings.push(image_budget_warning(max_image_bytes));
     }
 
     Ok((all_images, warnings))
@@ -835,11 +1036,7 @@ type PageImageOutcome = std::result::Result<crate::types::ExtractedImage, PdfErr
 fn extract_all_page_images(
     doc: &NativeDocument,
     page_count: usize,
-    max_images_per_page: Option<u32>,
-    alt_text_by_page: &std::collections::HashMap<u32, Vec<Option<String>>>,
-    cancel_token: Option<&CancellationToken>,
-    ocr_skip_candidate_pages: &std::collections::HashMap<u32, (f64, f64)>,
-    text_layer_actions: &TextLayerImageActions,
+    request: &PageImageRequest<'_>,
 ) -> Vec<Vec<PageImageOutcome>> {
     // rayon's work-stealing pool needs OS threads; wasm32 has none, so it falls back to a
     // sequential iterator there, matching the gate on the paragraph pass in
@@ -851,37 +1048,25 @@ fn extract_all_page_images(
         let context = crate::core::worker_context::WorkerContext::capture();
         (0..page_count)
             .into_par_iter()
-            .map(|page_idx| {
-                context.run(|| {
-                    extract_page_images(
-                        doc,
-                        page_idx,
-                        max_images_per_page,
-                        alt_text_by_page,
-                        cancel_token,
-                        ocr_skip_candidate_pages,
-                        text_layer_actions,
-                    )
-                })
-            })
+            .map(|page_idx| context.run(|| extract_page_images(doc, page_idx, request)))
             .fork_safe_collect()
     }
     #[cfg(target_arch = "wasm32")]
     {
         (0..page_count)
-            .map(|page_idx| {
-                extract_page_images(
-                    doc,
-                    page_idx,
-                    max_images_per_page,
-                    alt_text_by_page,
-                    cancel_token,
-                    ocr_skip_candidate_pages,
-                    text_layer_actions,
-                )
-            })
+            .map(|page_idx| extract_page_images(doc, page_idx, request))
             .collect()
     }
+}
+
+/// What every page of one image pass is read with.
+struct PageImageRequest<'a> {
+    max_images_per_page: Option<u32>,
+    alt_text_by_page: &'a std::collections::HashMap<u32, Vec<Option<String>>>,
+    cancel_token: Option<&'a CancellationToken>,
+    ocr_skip_candidate_pages: &'a std::collections::HashMap<u32, (f64, f64)>,
+    text_layer_actions: &'a TextLayerImageActions,
+    budget: &'a ImageByteBudget,
 }
 
 /// Decode one page's embedded images, in content-stream paint order.
@@ -894,15 +1079,16 @@ fn extract_all_page_images(
 /// were requested for this document at all. Applied only to the uncapped path
 /// (`max_images_per_page == None`), the common/default case and the one issue #1732 measured;
 /// the capped path is left unchanged to keep this change narrow.
-fn extract_page_images(
-    doc: &NativeDocument,
-    page_idx: usize,
-    max_images_per_page: Option<u32>,
-    alt_text_by_page: &std::collections::HashMap<u32, Vec<Option<String>>>,
-    cancel_token: Option<&CancellationToken>,
-    ocr_skip_candidate_pages: &std::collections::HashMap<u32, (f64, f64)>,
-    text_layer_actions: &TextLayerImageActions,
-) -> Vec<PageImageOutcome> {
+fn extract_page_images(doc: &NativeDocument, page_idx: usize, request: &PageImageRequest<'_>) -> Vec<PageImageOutcome> {
+    let PageImageRequest {
+        max_images_per_page,
+        alt_text_by_page,
+        cancel_token,
+        ocr_skip_candidate_pages,
+        text_layer_actions,
+        budget,
+    } = *request;
+
     #[cfg(test)]
     record_page_thread();
 
@@ -922,9 +1108,15 @@ fn extract_page_images(
     let page_alt_texts = alt_text_by_page.get(&(page_idx as u32));
 
     match max_images_per_page.map(|n| n as usize) {
-        Some(limit) => {
-            outcomes_from_capped_page(doc, page_idx, limit, page_number, page_alt_texts, max_image_dimension)
-        }
+        Some(limit) => outcomes_from_capped_page(
+            doc,
+            page_idx,
+            limit,
+            page_number,
+            page_alt_texts,
+            max_image_dimension,
+            budget,
+        ),
         None => outcomes_from_uncapped_page(
             doc,
             page_idx,
@@ -932,6 +1124,7 @@ fn extract_page_images(
             page_alt_texts,
             ocr_skip_candidate_pages,
             max_image_dimension,
+            budget,
         ),
     }
 }
@@ -947,8 +1140,17 @@ fn outcomes_from_capped_page(
     page_number: u32,
     page_alt_texts: Option<&Vec<Option<String>>>,
     max_image_dimension: Option<u32>,
+    budget: &ImageByteBudget,
 ) -> Vec<PageImageOutcome> {
-    match capped_outcomes_from_page_handles(doc, page_idx, limit, page_number, page_alt_texts, max_image_dimension) {
+    match capped_outcomes_from_page_handles(
+        doc,
+        page_idx,
+        limit,
+        page_number,
+        page_alt_texts,
+        max_image_dimension,
+        budget,
+    ) {
         Ok(outcomes) => return outcomes,
         Err(error) => {
             tracing::debug!(
@@ -967,7 +1169,7 @@ fn outcomes_from_capped_page(
             return Vec::new();
         }
     };
-    decoded_images_to_outcomes(native_images, page_number, page_alt_texts, max_image_dimension)
+    decoded_images_to_outcomes(native_images, page_number, page_alt_texts, max_image_dimension, budget)
 }
 
 /// The uncapped path (the common/default case, and the one issue #1732 measured): enumerate
@@ -981,6 +1183,7 @@ fn outcomes_from_uncapped_page(
     page_alt_texts: Option<&Vec<Option<String>>>,
     ocr_skip_candidate_pages: &std::collections::HashMap<u32, (f64, f64)>,
     max_image_dimension: Option<u32>,
+    budget: &ImageByteBudget,
 ) -> Vec<PageImageOutcome> {
     let handles = match doc.doc.page_image_handles(page_idx) {
         Ok(h) => h,
@@ -990,7 +1193,7 @@ fn outcomes_from_uncapped_page(
                 "failed to enumerate image handles; falling back to eager extraction: {error}"
             );
             return match doc.doc.extract_images(page_idx) {
-                Ok(imgs) => decoded_images_to_outcomes(imgs, page_number, page_alt_texts, max_image_dimension),
+                Ok(imgs) => decoded_images_to_outcomes(imgs, page_number, page_alt_texts, max_image_dimension, budget),
                 Err(e) => {
                     tracing::debug!(page = page_idx, "xberg_native_pdf: failed to extract images: {e}");
                     Vec::new()
@@ -1007,6 +1210,9 @@ fn outcomes_from_uncapped_page(
         if soft_mask_applied && handle.is_soft_mask() {
             continue;
         }
+        if budget.stops_decoding() {
+            break;
+        }
         soft_mask_applied &= handle.is_mask();
         let alt_text = page_alt_texts
             .and_then(|alts| alts.get(page_image_position))
@@ -1018,8 +1224,13 @@ fn outcomes_from_uncapped_page(
             soft_mask_applied = true;
             continue;
         }
-        if let Some(decoded) = decode_handle(handle, page_idx, page_number, alt_text, max_image_dimension) {
+        if let Some(mut decoded) = decode_handle(handle, page_idx, page_number, alt_text, max_image_dimension) {
             soft_mask_applied |= decoded.soft_mask_applied;
+            budget.charge(
+                handle.painted_object_reference(),
+                max_image_dimension,
+                &mut decoded.outcome,
+            );
             outcomes.push(decoded.outcome);
         }
     }
@@ -1034,19 +1245,19 @@ fn decoded_images_to_outcomes(
     page_number: u32,
     page_alt_texts: Option<&Vec<Option<String>>>,
     max_image_dimension: Option<u32>,
+    budget: &ImageByteBudget,
 ) -> Vec<PageImageOutcome> {
     let mut outcomes = Vec::with_capacity(native_images.len());
     for (page_image_position, native_img) in native_images.into_iter().enumerate() {
         let alt_text = page_alt_texts
             .and_then(|alts| alts.get(page_image_position))
             .and_then(|alt| alt.clone());
-        outcomes.push(image_outcome_from_decoded(
-            native_img,
-            None,
-            page_number,
-            alt_text,
-            max_image_dimension,
-        ));
+        if budget.stops_decoding() {
+            break;
+        }
+        let mut outcome = image_outcome_from_decoded(native_img, None, page_number, alt_text, max_image_dimension);
+        budget.charge(None, max_image_dimension, &mut outcome);
+        outcomes.push(outcome);
     }
     outcomes
 }

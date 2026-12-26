@@ -32,24 +32,14 @@ fn llm_concurrency_overrides_general_thread_budget() {
         max_concurrency: Some(3),
         ..Default::default()
     };
-    let general = ConcurrencyConfig {
-        max_threads: Some(12),
-        max_concurrent_ocr: None,
-    };
-
-    assert_eq!(resolve_llm_concurrency(&llm, Some(&general)), 3);
+    assert_eq!(resolve_llm_concurrency(&llm, 12), 3);
 }
 
 #[cfg(feature = "captioning")]
 #[test]
 fn llm_concurrency_falls_back_to_general_thread_budget() {
     let llm = crate::core::config::LlmConfig::default();
-    let general = ConcurrencyConfig {
-        max_threads: Some(5),
-        max_concurrent_ocr: None,
-    };
-
-    assert_eq!(resolve_llm_concurrency(&llm, Some(&general)), 5);
+    assert_eq!(resolve_llm_concurrency(&llm, 5), 5);
 }
 
 /// A tracing `Layer` that records the level of every emitted event.
@@ -289,7 +279,7 @@ fn test_resolve_thread_budget_no_max() {
 fn test_batch_plan_without_layout_uses_available_budget() {
     let budget = resolve_thread_budget(None);
     assert_eq!(
-        resolve_batch_execution_plan(None, LayoutBatchWorkload::None, budget, None),
+        resolve_batch_execution_plan(budget, LayoutBatchWorkload::None, budget, None),
         BatchExecutionPlan {
             workers: budget,
             thread_budget: 1,
@@ -301,12 +291,8 @@ fn test_batch_plan_without_layout_uses_available_budget() {
 #[cfg(all(not(target_arch = "wasm32"), layout_detection))]
 fn test_layout_batch_plan_table() {
     for budget in [1, 2, 4, 8] {
-        let config = ConcurrencyConfig {
-            max_threads: Some(budget),
-            max_concurrent_ocr: None,
-        };
         assert_eq!(
-            resolve_batch_execution_plan(Some(&config), LayoutBatchWorkload::All, 16, None),
+            resolve_batch_execution_plan(budget, LayoutBatchWorkload::All, 16, None),
             BatchExecutionPlan {
                 workers: 1,
                 thread_budget: budget,
@@ -319,12 +305,8 @@ fn test_layout_batch_plan_table() {
 #[cfg(all(not(target_arch = "wasm32"), layout_detection))]
 fn test_mixed_layout_batch_preserves_two_worker_cap() {
     for (budget, workers, thread_budget) in [(1, 1, 1), (2, 2, 1), (4, 2, 2), (8, 2, 4)] {
-        let config = ConcurrencyConfig {
-            max_threads: Some(budget),
-            max_concurrent_ocr: None,
-        };
         assert_eq!(
-            resolve_batch_execution_plan(Some(&config), LayoutBatchWorkload::Mixed, 16, None),
+            resolve_batch_execution_plan(budget, LayoutBatchWorkload::Mixed, 16, None),
             BatchExecutionPlan { workers, thread_budget }
         );
     }
@@ -333,19 +315,15 @@ fn test_mixed_layout_batch_preserves_two_worker_cap() {
 #[test]
 #[cfg(all(not(target_arch = "wasm32"), layout_detection))]
 fn test_layout_batch_plan_respects_input_and_explicit_limits() {
-    let config = ConcurrencyConfig {
-        max_threads: Some(8),
-        max_concurrent_ocr: None,
-    };
     assert_eq!(
-        resolve_batch_execution_plan(Some(&config), LayoutBatchWorkload::All, 1, Some(8)),
+        resolve_batch_execution_plan(8, LayoutBatchWorkload::All, 1, Some(8)),
         BatchExecutionPlan {
             workers: 1,
             thread_budget: 8,
         }
     );
     assert_eq!(
-        resolve_batch_execution_plan(Some(&config), LayoutBatchWorkload::All, 8, Some(1)),
+        resolve_batch_execution_plan(8, LayoutBatchWorkload::All, 8, Some(1)),
         BatchExecutionPlan {
             workers: 1,
             thread_budget: 8,
@@ -356,11 +334,7 @@ fn test_layout_batch_plan_respects_input_and_explicit_limits() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn test_non_layout_batch_plan_divides_budget_at_explicit_worker_limit() {
-    let config = ConcurrencyConfig {
-        max_threads: Some(8),
-        max_concurrent_ocr: None,
-    };
-    let plan = resolve_batch_execution_plan(Some(&config), LayoutBatchWorkload::None, 16, Some(2));
+    let plan = resolve_batch_execution_plan(8, LayoutBatchWorkload::None, 16, Some(2));
     assert_eq!(plan.workers, 2);
     assert_eq!(plan.thread_budget, 4);
 }
@@ -368,11 +342,7 @@ fn test_non_layout_batch_plan_divides_budget_at_explicit_worker_limit() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn test_non_layout_batch_plan_clamps_explicit_limit_to_total_budget() {
-    let config = ConcurrencyConfig {
-        max_threads: Some(2),
-        max_concurrent_ocr: None,
-    };
-    let plan = resolve_batch_execution_plan(Some(&config), LayoutBatchWorkload::None, 8, Some(6));
+    let plan = resolve_batch_execution_plan(2, LayoutBatchWorkload::None, 8, Some(6));
     assert_eq!(plan.workers, 2);
     assert_eq!(plan.thread_budget, 1);
 }
@@ -380,11 +350,7 @@ fn test_non_layout_batch_plan_clamps_explicit_limit_to_total_budget() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn test_non_layout_batch_plan_gives_single_input_full_inner_budget() {
-    let config = ConcurrencyConfig {
-        max_threads: Some(8),
-        max_concurrent_ocr: None,
-    };
-    let plan = resolve_batch_execution_plan(Some(&config), LayoutBatchWorkload::None, 1, None);
+    let plan = resolve_batch_execution_plan(8, LayoutBatchWorkload::None, 1, None);
     assert_eq!(plan.workers, 1);
     assert_eq!(plan.thread_budget, 8);
 }
@@ -393,10 +359,6 @@ fn test_non_layout_batch_plan_gives_single_input_full_inner_budget() {
 #[cfg(not(target_arch = "wasm32"))]
 fn test_batch_plan_never_exceeds_total_budget() {
     for total_budget in 1..=8 {
-        let config = ConcurrencyConfig {
-            max_threads: Some(total_budget),
-            max_concurrent_ocr: None,
-        };
         let cases = (0..=12).flat_map(|input_count| {
             [None, Some(0), Some(1), Some(3), Some(16)].map(move |max_concurrent| (input_count, max_concurrent))
         });
@@ -410,7 +372,7 @@ fn test_batch_plan_never_exceeds_total_budget() {
             #[cfg(not(layout_detection))]
             let layout_workloads = [LayoutBatchWorkload::None];
             for layout_workload in layout_workloads {
-                let plan = resolve_batch_execution_plan(Some(&config), layout_workload, input_count, max_concurrent);
+                let plan = resolve_batch_execution_plan(total_budget, layout_workload, input_count, max_concurrent);
                 assert!(plan.workers * plan.thread_budget <= total_budget);
                 assert!(plan.workers <= total_budget);
                 assert!(plan.workers <= input_count.max(1));
@@ -966,4 +928,154 @@ fn run_parallel_uses_the_owner_thread_and_gives_each_forked_pid_a_pool_of_its_ow
     let rebuilt = slot.read().unwrap().map(|(pid, pool)| (pid, std::ptr::from_ref(pool)));
     assert_eq!(rebuilt.map(|(pid, _)| pid), Some(30));
     assert_ne!(rebuilt, first, "a grandchild builds its own pool");
+}
+
+#[test]
+fn configure_into_accepts_a_repeat_and_rejects_a_different_value() {
+    let configured = OnceLock::new();
+    let two = ConcurrencyConfig {
+        max_threads: Some(2),
+        max_concurrent_ocr: None,
+    };
+    let three = ConcurrencyConfig {
+        max_threads: Some(3),
+        max_concurrent_ocr: None,
+    };
+
+    configure_into(&two, &configured, 0, 0).unwrap();
+    configure_into(&two, &configured, 0, 0).unwrap();
+    let error = configure_into(&three, &configured, 0, 0).unwrap_err();
+
+    assert!(matches!(error, XbergError::Validation { .. }), "got {error:?}");
+    assert!(
+        error
+            .to_string()
+            .contains("runtime is already configured with max_threads=Some(2), max_concurrent_ocr=None"),
+        "{error}"
+    );
+    assert_eq!(configured.get(), Some(&two));
+}
+
+#[test]
+fn configure_into_rejects_a_value_the_built_pools_do_not_have() {
+    let configured = OnceLock::new();
+    let options = ConcurrencyConfig {
+        max_threads: Some(4),
+        max_concurrent_ocr: Some(2),
+    };
+
+    let error = configure_into(&options, &configured, 4, 3).unwrap_err();
+
+    assert!(
+        error.to_string().contains(
+            "runtime pools are already built with max_concurrent_ocr=3, so max_concurrent_ocr=2 cannot be applied"
+        ),
+        "{error}"
+    );
+    assert_eq!(configured.get(), None, "a rejected configuration is not stored");
+    configure_into(&options, &configured, 4, 2).unwrap();
+    assert_eq!(configured.get(), Some(&options));
+}
+
+#[test]
+fn configure_runtime_rejects_a_zero_field() {
+    for (options, message) in [
+        (
+            ConcurrencyConfig {
+                max_threads: Some(0),
+                max_concurrent_ocr: None,
+            },
+            "max_threads must be at least 1",
+        ),
+        (
+            ConcurrencyConfig {
+                max_threads: None,
+                max_concurrent_ocr: Some(0),
+            },
+            "max_concurrent_ocr must be at least 1",
+        ),
+    ] {
+        let error = configure_runtime(&options).unwrap_err();
+        assert!(matches!(error, XbergError::Validation { .. }), "got {error:?}");
+        assert!(error.to_string().contains(message), "{error}");
+    }
+}
+
+const CONFIGURE_CHILD_CASE: &str = "XBERG_CONFIGURE_RUNTIME_CHILD";
+
+fn run_configure_child(test: &str) {
+    let module = module_path!().split_once("::").expect("crate module prefix").1;
+    let child = format!("{module}::{test}");
+    crate::utils::test_support::run_child_test(&child, CONFIGURE_CHILD_CASE, "1", |command| {
+        command.env_remove(WORKER_PROCESSES_ENV);
+    });
+}
+
+#[test]
+fn a_second_different_runtime_configuration_is_rejected() {
+    run_configure_child("a_second_different_runtime_configuration_is_rejected_child");
+}
+
+#[test]
+#[ignore = "run in an isolated subprocess; configures the process-wide runtime"]
+fn a_second_different_runtime_configuration_is_rejected_child() {
+    if crate::utils::test_support::child_test_root(CONFIGURE_CHILD_CASE).is_none() {
+        return;
+    }
+    let two = ConcurrencyConfig {
+        max_threads: Some(2),
+        max_concurrent_ocr: Some(1),
+    };
+    let per_call = ConcurrencyConfig {
+        max_threads: Some(5),
+        max_concurrent_ocr: None,
+    };
+
+    configure_runtime(&two).unwrap();
+    configure_runtime(&two).unwrap();
+    let Err(error) = crate::engine::Engine::builder().with_concurrency(per_call.clone()) else {
+        panic!("a different configuration must be rejected");
+    };
+    assert!(error.to_string().contains("max_threads=Some(2)"), "{error}");
+
+    assert_eq!(resolve_thread_budget(None), 2);
+    assert_eq!(resolve_thread_budget(Some(&ConcurrencyConfig::default())), 2);
+    assert_eq!(resolve_thread_budget(Some(&per_call)), 5);
+    assert_eq!(resolve_recognition_concurrency(None), 1);
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    assert_eq!(active_thread_budget_for(Some(&per_call)), 2);
+    init_thread_pools(Some(&per_call));
+    assert_eq!(ACTIVE_THREAD_BUDGET.load(Ordering::Relaxed), 2);
+    assert_eq!(ACTIVE_RECOGNITION_CONCURRENCY.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn configuring_after_the_pools_are_built_accepts_only_the_built_value() {
+    run_configure_child("configuring_after_the_pools_are_built_accepts_only_the_built_value_child");
+}
+
+#[test]
+#[ignore = "run in an isolated subprocess; builds the process-wide pools"]
+fn configuring_after_the_pools_are_built_accepts_only_the_built_value_child() {
+    if crate::utils::test_support::child_test_root(CONFIGURE_CHILD_CASE).is_none() {
+        return;
+    }
+    let built = init_thread_pools(None);
+    let different = ConcurrencyConfig {
+        max_threads: Some(built + 1),
+        max_concurrent_ocr: None,
+    };
+    let same = ConcurrencyConfig {
+        max_threads: Some(built),
+        max_concurrent_ocr: None,
+    };
+
+    let error = configure_runtime(&different).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("already built with max_threads={built}")),
+        "{error}"
+    );
+    configure_runtime(&same).unwrap();
 }

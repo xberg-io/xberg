@@ -13,8 +13,7 @@ use candle_nn::{Activation, Linear, Module, RmsNorm, VarBuilder, linear, linear_
 use crate::error::Result;
 
 use super::{
-    eager_attention_forward,
-    modules::KvCache,
+    modules::eager_attention_forward,
     rope::{RoPE, apply_rotary_pos_emb},
 };
 
@@ -57,7 +56,7 @@ pub struct Qwen2Config {
 /// Qwen2 self-attention layer.
 ///
 /// Implements grouped query attention (GQA) with RoPE position embeddings.
-/// Supports both cached and cache-less forward passes.
+/// The pass keeps no KV cache.
 #[derive(Debug)]
 pub struct Qwen2Attention {
     /// Linear projection to query.
@@ -78,8 +77,6 @@ pub struct Qwen2Attention {
     head_dim: usize,
     /// Total hidden dimension.
     hidden_size: usize,
-    /// Optional KV cache: `(key_states, value_states)`.
-    kv_cache: KvCache,
 }
 
 impl Qwen2Attention {
@@ -109,52 +106,7 @@ impl Qwen2Attention {
             num_kv_groups,
             head_dim,
             hidden_size,
-            kv_cache: KvCache::new(2),
         })
-    }
-
-    /// Forward pass with KV cache accumulation.
-    ///
-    /// Maintains a KV cache across calls. Subsequent calls will concatenate
-    /// new key-value states with the cached ones.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`crate::error::CandleOcrError`] on tensor operation failure.
-    pub fn forward(
-        &mut self,
-        xs: &Tensor,
-        cos: &Tensor,
-        sin: &Tensor,
-        attention_mask: Option<&Tensor>,
-    ) -> Result<Tensor> {
-        let (b_sz, q_len, _) = xs.dims3()?;
-        let query_states = self.q_proj.forward(xs)?;
-        let key_states = self.k_proj.forward(xs)?;
-        let value_states = self.v_proj.forward(xs)?;
-        let query_states = query_states
-            .reshape((b_sz, q_len, self.num_heads, self.head_dim))?
-            .transpose(1, 2)?;
-        let key_states = key_states
-            .reshape((b_sz, q_len, self.num_kv_heads, self.head_dim))?
-            .transpose(1, 2)?;
-        let value_states = value_states
-            .reshape((b_sz, q_len, self.num_kv_heads, self.head_dim))?
-            .transpose(1, 2)?;
-        let (query_states, key_states) = apply_rotary_pos_emb(&query_states, &key_states, cos, sin, false)?;
-        let (key_states, value_states) = self.kv_cache.append(&key_states, &value_states)?;
-        let scale = 1f64 / f64::sqrt(self.head_dim as f64);
-        let attn_output = eager_attention_forward(
-            &query_states,
-            &key_states,
-            &value_states,
-            Some(self.num_kv_groups),
-            attention_mask,
-            scale,
-        )?;
-        let attn_output = attn_output.reshape((b_sz, q_len, self.hidden_size))?;
-        let attn_output = attn_output.apply(&self.o_proj)?;
-        Ok(attn_output)
     }
 
     /// Forward pass without KV cache.
@@ -200,11 +152,6 @@ impl Qwen2Attention {
         let attn_output = attn_output.apply(&self.o_proj)?;
         Ok(attn_output)
     }
-
-    /// Clear the KV cache so this layer can process a fresh sequence.
-    pub fn clear_kv_cache(&mut self) {
-        self.kv_cache.clear()
-    }
 }
 
 /// Qwen2 decoder layer (attention + MLP + residuals + layer norms).
@@ -216,7 +163,7 @@ pub struct Qwen2DecoderLayer {
     /// Self-attention sub-layer.
     self_attn: Qwen2Attention,
     /// Feed-forward MLP: gate-up-down variant.
-    mlp: super::GateUpDownMLP,
+    mlp: super::blocks::GateUpDownMLP,
     /// RMS normalization before attention.
     input_layernorm: RmsNorm,
     /// RMS normalization before MLP.
@@ -232,7 +179,7 @@ impl Qwen2DecoderLayer {
     /// configuration fails.
     pub fn new(cfg: &Qwen2Config, vb: VarBuilder) -> Result<Self> {
         let self_attn = Qwen2Attention::new(cfg, vb.pp("self_attn"))?;
-        let mlp = super::GateUpDownMLP::new(
+        let mlp = super::blocks::GateUpDownMLP::new(
             vb.pp("mlp"),
             cfg.hidden_size,
             cfg.intermediate_size,
@@ -250,28 +197,6 @@ impl Qwen2DecoderLayer {
             input_layernorm,
             post_attention_layernorm,
         })
-    }
-
-    /// Forward pass with KV cache.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`crate::error::CandleOcrError`] on tensor operation failure.
-    pub fn forward(
-        &mut self,
-        xs: &Tensor,
-        cos: &Tensor,
-        sin: &Tensor,
-        attention_mask: Option<&Tensor>,
-    ) -> Result<Tensor> {
-        let residual = xs;
-        let xs = self.input_layernorm.forward(xs)?;
-        let xs = self.self_attn.forward(&xs, cos, sin, attention_mask)?;
-        let xs = (xs + residual)?;
-        let residual = &xs;
-        let xs = xs.apply(&self.post_attention_layernorm)?.apply(&self.mlp)?;
-        let xs = (residual + xs)?;
-        Ok(xs)
     }
 
     /// Forward pass without KV cache.
@@ -296,11 +221,6 @@ impl Qwen2DecoderLayer {
         let xs = xs.apply(&self.post_attention_layernorm)?.apply(&self.mlp)?;
         let xs = (residual + xs)?;
         Ok(xs)
-    }
-
-    /// Clear KV caches in this layer.
-    pub fn clear_kv_cache(&mut self) {
-        self.self_attn.clear_kv_cache()
     }
 }
 

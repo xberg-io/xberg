@@ -37,13 +37,40 @@ def _tracked_files(root: Path, *paths: str) -> list[TextFile]:
 
 
 def test_parse_registry_derives_format_and_unique_extension_counts() -> None:
-    assert parse_registry(REGISTRY) == Counts(formats=2, extensions=3)
+    assert parse_registry(REGISTRY) == Counts(formats=2, extensions=3, aliases=1)
 
 
 def test_parse_registry_rejects_duplicate_extensions() -> None:
     duplicate = REGISTRY.replace('["md", "markdown"]', '["txt", "markdown"]')
     with pytest.raises(ValueError, match=r"duplicate extension.*txt"):
         parse_registry(duplicate)
+
+
+def test_parse_registry_rejects_duplicate_aliases() -> None:
+    duplicate = REGISTRY.replace("aliases: &[],", 'aliases: &["text/x-markdown"],')
+    with pytest.raises(ValueError, match=r"duplicate alias.*text/x-markdown"):
+        parse_registry(duplicate)
+
+
+def test_verify_reports_stale_alias_and_unique_extension_claims() -> None:
+    files = [
+        TextFile(
+            Path("README.md"),
+            "### Supported File Formats (101 formats · 121 file extensions · 56 MIME aliases)\n"
+            "101 formats across 140 unique file extensions, with 56 compatibility MIME aliases.\n"
+            "Xberg publishes 101 formats and 53 aliases.\n",
+        ),
+        TextFile(Path("shell.md"), "The shell ships 25 aliases.\n"),
+    ]
+    errors, advertisements = verify_files(Counts(101, 120, 59), files)
+    assert advertisements == 8
+    assert errors == [
+        "README.md:1: advertises 121 file extensions; registry has 120",
+        "README.md:1: advertises 56 MIME aliases; registry has 59",
+        "README.md:2: advertises 140 file extensions; registry has 120",
+        "README.md:2: advertises 56 MIME aliases; registry has 59",
+        "README.md:3: advertises 53 MIME aliases; registry has 59",
+    ]
 
 
 def test_parse_registry_rejects_malformed_entries() -> None:

@@ -52,7 +52,7 @@ fn refuses_each_tampered_model_identity_and_report_field() {
 #[cfg(feature = "runtime")]
 #[test]
 fn portable_admission_agrees_with_sdk_constructor_on_edge_configurations() {
-    use xberg::local_classification::LocalTextClassifier;
+    use xberg::classification::local::LocalTextClassifier;
     let mut compared = 0;
     let mut refused_names = std::collections::BTreeSet::new();
     for case in cases::plan_cases().into_iter().filter(|case| {

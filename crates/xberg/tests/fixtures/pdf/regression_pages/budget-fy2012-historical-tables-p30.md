@@ -4,7 +4,9 @@ THE BUDGET FOR FISCAL YEAR 2012, HISTORICAL TABLES
 
 **Table 1.3—SUMMARY OF RECEIPTS, OUTLAYS, AND SURPLUSES OR DEFICITS ( ) IN CURRENT DOLLARS, CONSTANT (FY 2005) DOLLARS, AND AS PERCENTAGES OF GDP: 1940–2016**
 
-(dollar amounts in billions) In Current Dollars In Constant (FY 2005) Dollars As Percentages of GDP Addendum:
+(dollar amounts in billions)
+
+In Current Dollars In Constant (FY 2005) Dollars As Percentages of GDP Addendum:
 
 | Fiscal Year | Receipts | Outlays | Surplus or Deficit ( ) | Receipts | Outlays | Surplus or Deficit ( ) | Composite Deflator | Receipts | Outlays | Surplus or Deficit ( ) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

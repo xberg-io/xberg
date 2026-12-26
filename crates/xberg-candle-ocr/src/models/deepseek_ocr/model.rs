@@ -24,17 +24,15 @@ use candle_transformers::models::segment_anything::LayerNorm2d;
 use crate::error::{CandleOcrError, Result};
 use crate::vendor::aha::{
     InferenceModel, MultiModalData,
-    modules::{
-        GateUpDownMLP, NaiveAttention, QKVCatAttention, TwoLinearMLP, eager_attention_forward, get_conv2d,
-        get_layer_norm, quick_gelu,
-    },
+    blocks::{GateUpDownMLP, NaiveAttention, QKVCatAttention, TwoLinearMLP, get_conv2d, get_layer_norm, quick_gelu},
+    modules::eager_attention_forward,
     rope::RoPE,
 };
 
 use super::config::{DeepseekOCRConfig, DeepseekV2Config};
 use super::utils::{
-    attn_masked_fill, index_select_2d, interpolate_bicubic, interpolate_linear_1d, masked_scatter_dim0, nonzero,
-    onehot, prepare_causal_attention_mask, topk,
+    attn_masked_fill, has_local_crops, index_select_2d, interpolate_bicubic, interpolate_linear_1d,
+    masked_scatter_dim0, nonzero, onehot, prepare_causal_attention_mask, topk,
 };
 
 /// Patch embedding layer for vision encoder.
@@ -979,9 +977,9 @@ impl Module for DeepseekV2MoE {
 #[derive(Debug)]
 pub enum DeepseekV2Proj {
     /// Mixture-of-Experts variant.
-    MOE(DeepseekV2MoE),
+    Moe(DeepseekV2MoE),
     /// Dense MLP variant.
-    MLP(GateUpDownMLP),
+    Mlp(GateUpDownMLP),
 }
 
 impl DeepseekV2Proj {
@@ -992,10 +990,10 @@ impl DeepseekV2Proj {
     /// Returns [`CandleOcrError`] if forward computation fails.
     pub fn forward(&self, xs: &Tensor) -> Result<Tensor> {
         match self {
-            DeepseekV2Proj::MLP(model) => model
+            DeepseekV2Proj::Mlp(model) => model
                 .forward(xs)
                 .map_err(|e| CandleOcrError::InferenceFailed(format!("MLP forward failed: {e}"))),
-            DeepseekV2Proj::MOE(model) => model
+            DeepseekV2Proj::Moe(model) => model
                 .forward(xs)
                 .map_err(|e| CandleOcrError::InferenceFailed(format!("MoE forward failed: {e}"))),
         }
@@ -1031,9 +1029,9 @@ impl DeepseekV2DecoderLayer {
             None,
         )?;
         let mlp = if layer_id >= config.first_k_dense_replace && layer_id.is_multiple_of(config.moe_layer_freq) {
-            DeepseekV2Proj::MOE(DeepseekV2MoE::new(vb.pp("mlp"), config)?)
+            DeepseekV2Proj::Moe(DeepseekV2MoE::new(vb.pp("mlp"), config)?)
         } else {
-            DeepseekV2Proj::MLP(GateUpDownMLP::new(
+            DeepseekV2Proj::Mlp(GateUpDownMLP::new(
                 vb.pp("mlp"),
                 config.hidden_size,
                 config.intermediate_size,
@@ -1327,6 +1325,11 @@ impl DeepseekOCRModel {
         })
     }
 
+    /// Whether the loaded vision tower separates feature rows with a newline token.
+    pub(crate) fn has_image_newline(&self) -> bool {
+        self.image_newline.is_some()
+    }
+
     fn forward(
         &mut self,
         input_ids: &Tensor,
@@ -1348,12 +1351,7 @@ impl DeepseekOCRModel {
             let mut images_in_this_batch = Vec::new();
             for i in 0..image_num {
                 let image_ori_i = images_ori.i(i)?.unsqueeze(0)?;
-                let global_local_features = if image_crop
-                    .sum_all()?
-                    .to_dtype(candle_core::DType::F32)?
-                    .to_scalar::<f32>()?
-                    != 0.0
-                {
+                let global_local_features = if has_local_crops(image_crop)? {
                     let images_spatial_crop_i = images_spatial_crop.i(i)?;
                     let width_crop_num = images_spatial_crop_i.i(0)?.to_scalar::<u32>()? as usize;
                     let height_crop_num = images_spatial_crop_i.i(1)?.to_scalar::<u32>()? as usize;
@@ -1475,10 +1473,6 @@ impl InferenceModel for DeepseekOCRModel {
 
     fn forward_step(&mut self, input_ids: &Tensor, seqlen_offset: usize) -> Result<Tensor> {
         self.forward(input_ids, None, None, None, None, seqlen_offset)
-    }
-
-    fn clear_cache(&mut self) {
-        self.clear_kv_cache();
     }
 
     fn stop_token_ids(&self) -> Vec<u32> {

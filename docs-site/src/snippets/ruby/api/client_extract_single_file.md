@@ -2,15 +2,13 @@
 require 'net/http'
 require 'json'
 
-uri = URI('http://localhost:8000/extract')
+uri = URI('http://localhost:8000/v2/extract')
 http = Net::HTTP.new(uri.host, uri.port)
 
 request = Net::HTTP::Post.new(uri)
 
 File.open('document.pdf', 'rb') do |file|
-  body = file.read
-  request['Content-Type'] = 'application/octet-stream'
-  request.body = body
+  request.set_form([['files', file, { filename: 'document.pdf' }]], 'multipart/form-data')
 
   response = http.request(request)
 
