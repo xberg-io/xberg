@@ -12,47 +12,108 @@ pub(in crate::extractors::pdf::ocr) struct MissingLine<'a> {
     place: Option<LineBox>,
 }
 
-/// Finds the box of each line of a text. Equal lines take the boxes of their key in order. ~keep
+/// Finds the box of each line of a text. Equal lines take the boxes of their key in order. The boxes list a
+/// line by its pieces, with spaces between them that the text can lack, so a line without a box of its key takes
+/// the only box with its characters. ~keep
 fn boxes_in_order(lines: &[LineAt]) -> impl FnMut(&str) -> Option<LineBox> {
     let mut earlier = ahash::AHashMap::<String, usize>::new();
     move |line| {
         let key = line_key(line);
         let nth = earlier.entry(key.clone()).or_default();
-        let found = lines.iter().filter(|line| line.key == key).nth(*nth);
+        let found = lines.iter().filter(|line| line.key == key).nth(*nth).or_else(|| {
+            let mut fits = lines.iter().filter(|line| same_characters(&line.key, &key));
+            fits.next().filter(|_| *nth == 0 && fits.next().is_none())
+        });
         *nth += 1;
         found.map(|line| line.bbox)
     }
 }
 
+/// Whether two line keys differ in spaces only. ~keep
+fn same_characters(a: &str, b: &str) -> bool {
+    a.chars().filter(|&c| c != ' ').eq(b.chars().filter(|&c| c != ' '))
+}
+
 /// The lines of `native` that the read does not hold where they stand. A read without native glyphs
 /// cannot see a painted line, so the same words elsewhere on the page are another text. A line
-/// whose place is not known is kept: without boxes, each one. ~keep
+/// whose place is not known is kept: without boxes, each one. Each word of the read answers for one line
+/// only, and lines with equal words come before lines that differ in loose marks. ~keep
 pub(in crate::extractors::pdf::ocr) fn lines_not_read_in_place<'a>(
     native: &'a str,
     boxes: Option<&PageLineBoxes>,
 ) -> Vec<MissingLine<'a>> {
     let (layer, ocr) = boxes.map_or((&[][..], &[][..]), |boxes| (&boxes.layer[..], &boxes.ocr[..]));
     let mut place_of = boxes_in_order(layer);
-    native
+    let mut missing: Vec<MissingLine<'a>> = native
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|text| MissingLine {
             text,
             place: place_of(text),
         })
-        .filter(|line| {
-            let Some(place) = line.place else {
-                return true;
-            };
-            let there: Vec<&str> = ocr
+        .collect();
+    let words: Vec<(usize, &str)> = ocr
+        .iter()
+        .enumerate()
+        .flat_map(|(at, read)| read.key.split(' ').map(move |word| (at, word)))
+        .collect();
+    let mut taken = vec![false; words.len()];
+    missing.retain(|line| {
+        let key = line_key(line.text);
+        let wanted: Vec<&str> = key.split(' ').collect();
+        let there: Vec<usize> = (0..words.len())
+            .filter(|&word| line.place.is_some_and(|place| place.owns(&ocr[words[word].0].bbox)))
+            .collect();
+        let held = there.windows(wanted.len()).find(|window| {
+            window
                 .iter()
-                .filter(|read| place.owns(&read.bbox))
-                .flat_map(|read| read.key.split(' '))
-                .collect();
-            let key = line_key(line.text);
-            let words: Vec<&str> = key.split(' ').collect();
-            !there.windows(words.len()).any(|window| window == words)
+                .zip(&wanted)
+                .all(|(&word, wanted)| !taken[word] && words[word].1 == *wanted)
+        });
+        held.into_iter().flatten().for_each(|&word| taken[word] = true);
+        held.is_none()
+    });
+    missing.retain(|line| {
+        let core = without_loose_marks(&line_key(line.text));
+        let held = (0..ocr.len()).find(|&at| {
+            line.place.is_some_and(|place| place.owns(&ocr[at].bbox))
+                && !core.is_empty()
+                && without_loose_marks(&ocr[at].key) == core
+                && words
+                    .iter()
+                    .zip(&taken)
+                    .all(|(&(line, _), &taken)| line != at || !taken)
+        });
+        for (taken, _) in taken
+            .iter_mut()
+            .zip(&words)
+            .filter(|(_, (line, _))| Some(*line) == held)
+        {
+            *taken = true;
+        }
+        held.is_none()
+    });
+    missing
+}
+
+/// A line key without the marks that a read often loses: a bullet (U+2022) at the start, punctuation at the
+/// end and the spaces beside a mark. A space beside a digit, or before the marks that open a number, stays:
+/// `5 -48` is not `5-48`. ~keep
+fn without_loose_marks(key: &str) -> String {
+    let key = key
+        .trim_start_matches(['\u{2022}', ' '])
+        .trim_end_matches(['.', ',', ':', ';', ' ']);
+    let is_mark = |c: char| !c.is_alphanumeric() && c != ' ';
+    key.char_indices()
+        .filter(|&(at, c)| {
+            let (before, after) = (key[..at].chars().next_back(), key[at + c.len_utf8()..].chars().next());
+            let opens_number = key[at + c.len_utf8()..]
+                .trim_start_matches(is_mark)
+                .starts_with(char::is_numeric);
+            let beside_mark = before.is_some_and(is_mark) || after.is_some_and(is_mark);
+            c != ' ' || !beside_mark || opens_number || before.is_some_and(char::is_numeric)
         })
+        .map(|(_, c)| c)
         .collect()
 }
 
@@ -136,6 +197,105 @@ mod tests {
                 bottom: bottom + 10.0,
             },
         )
+    }
+
+    #[test]
+    fn a_read_that_differs_in_loose_marks_holds_the_line() {
+        for (native, read, left) in [
+            // Read: the two differ in loose marks only. ~keep
+            ("north - south", "north-south", ""),
+            ("harbour ferry : winter", "harbour ferry: winter", ""),
+            ("harbour ferry : 555-0100", "harbour ferry: 555-0100", ""),
+            ("winter service.", "winter service", ""),
+            ("winter service", "winter service,", ""),
+            ("\u{2022} winter service", "winter service", ""),
+            ("\u{2022} 5 boats", "5 boats", ""),
+            ("48.", "48", ""),
+            ("a -b", "a - b", ""),
+            // Not read: a word, a number or a sign differs. ~keep
+            ("in form", "inform", "in form"),
+            ("5 -48", "5-48", "5 -48"),
+            ("5 -48", "5 - 48", "5 -48"),
+            ("total -48", "total-48", "total -48"),
+            ("total -$48", "total-$48", "total -$48"),
+            ("total - 48", "total -48", "total - 48"),
+            ("5 -b", "5-b", "5 -b"),
+            ("555 -0100", "555-0100", "555 -0100"),
+            ("3 .5", "3.5", "3 .5"),
+            ("3 .5", "3 5", "3 .5"),
+            ("1: 2", "1:2", "1: 2"),
+            ("48 %", "48%", "48 %"),
+            ("1.2", "12", "1.2"),
+            (".5", "5", ".5"),
+            ("48%", "48", "48%"),
+            ("-48", "48", "-48"),
+            ("- 48", "48", "- 48"),
+            ("\u{2013} 48", "48", "\u{2013} 48"),
+            ("* 5", "5", "* 5"),
+            ("winter service.", "winter service north", "winter service."),
+            // No words are left to compare. ~keep
+            ("\u{2022}", ".", "\u{2022}"),
+            (":", ",", ":"),
+            ("- ", ".", "- "),
+            // A word of the read answers for one line only. ~keep
+            ("Total\nTotal", "Total", "Total"),
+            ("Total.\nTotal.", "Total", "Total."),
+            ("Note: see\nNote : see", "Note: see", "Note : see"),
+            ("Note : see\nNote: see", "Note: see", "Note : see"),
+            ("Year - end", "Year-end\nYear-end", ""),
+            ("winter\nservice", "winter service", ""),
+        ] {
+            let line_at = |line: &str| at(line, 400.0);
+            let boxes = PageLineBoxes {
+                layer: native.lines().map(line_at).collect(),
+                ocr: read.lines().map(line_at).collect(),
+            };
+            let missing = lines_not_read_in_place(native, Some(&boxes));
+            let texts: Vec<&str> = missing.iter().map(|line| line.text).collect();
+            assert_eq!(texts.join("\n"), left, "{native:?} {read:?}");
+        }
+        let boxes = PageLineBoxes {
+            layer: vec![at("winter service.", 400.0)],
+            ocr: vec![at("winter service", 300.0)],
+        };
+        assert_eq!(lines_not_read_in_place("winter service.", Some(&boxes)).len(), 1);
+    }
+
+    #[test]
+    fn a_line_listed_in_pieces_has_a_place() {
+        let boxes = PageLineBoxes {
+            layer: vec![at("Harbour ferry : 555 -010 -0199", 400.0), at("Year 5", 380.0)],
+            ocr: vec![at("Harbour ferry: 555-010-0199", 400.0)],
+        };
+        let missing = lines_not_read_in_place("Harbour ferry: 555-010-0199\nYear 5", Some(&boxes));
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert_eq!(missing[0].place, Some(boxes.layer[1].bbox));
+    }
+
+    #[test]
+    fn a_line_that_two_boxes_or_two_lines_fit_has_no_place() {
+        for (layer, native) in [
+            (vec![at("Pier - 4", 400.0), at("Pier -4", 300.0)], "Pier-4"),
+            (vec![at("Pier - 4", 400.0)], "Pier-4\nPier-4"),
+        ] {
+            let boxes = PageLineBoxes {
+                layer,
+                ocr: vec![at("Pier-4", 400.0)],
+            };
+            let missing = lines_not_read_in_place(native, Some(&boxes));
+            assert_eq!(missing.len(), 1, "{missing:?}");
+            assert_eq!(missing[0].place, None, "{native:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_line_goes_before_a_read_line_listed_in_pieces() {
+        let boxes = PageLineBoxes {
+            layer: vec![at("Summer", 450.0)],
+            ocr: vec![at("North", 500.0), at("Pier - 4", 400.0), at("Winter", 300.0)],
+        };
+        let (text, _) = joined("North\nPier-4\nWinter", "Summer", Some(&boxes));
+        assert_eq!(text, "North\nSummer\nPier-4\nWinter");
     }
 
     #[test]

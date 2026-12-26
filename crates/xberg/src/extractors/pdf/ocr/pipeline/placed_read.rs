@@ -13,7 +13,7 @@ use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 pub(super) struct PlacedPage<'a> {
     pub(super) number: u32,
     pub(super) scale: Option<(f32, f32)>,
-    pub(super) paragraphs: &'a mut ahash::AHashMap<u32, Vec<crate::pdf::structure::types::PdfParagraph>>,
+    pub(super) paragraphs: &'a ahash::AHashMap<u32, Vec<crate::pdf::structure::types::PdfParagraph>>,
     pub(super) documents: &'a mut ahash::AHashMap<u32, InternalDocument>,
 }
 
@@ -41,8 +41,6 @@ pub(super) fn join(
     let (joined, placed) = place_lines(read, &missing, boxes.as_ref());
     if let Some(document) = page.documents.get_mut(&page.number) {
         insert_lines(document, read, &placed);
-        // A rebuild from the paragraphs would drop the native lines. ~keep
-        page.paragraphs.remove(&page.number);
     }
     Some(joined)
 }

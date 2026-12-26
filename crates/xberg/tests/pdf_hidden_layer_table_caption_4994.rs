@@ -137,6 +137,40 @@ async fn a_second_copy_of_a_hidden_line_that_a_table_prints_once_is_put_back() {
     }
 }
 
+/// The read of the page is tables alone, so the page has no text of its own beside its full-page picture.
+#[tokio::test]
+async fn a_page_read_as_tables_gives_no_warning_about_its_picture() {
+    for (bytes, copies) in [(ONE_PAGE, 1), (SECOND_PAGE, 2)] {
+        let config = ExtractionConfig {
+            use_cache: false,
+            include_document_structure: true,
+            ocr: Some(tesseract()),
+            ..Default::default()
+        };
+        let output = xberg::extract(
+            ExtractInput::from_bytes(bytes.to_vec(), "application/pdf", None),
+            &config,
+        )
+        .await
+        .expect("extract the hidden-layer scan");
+        let document = &output.results[0];
+        let warnings: Vec<_> = document
+            .processing_warnings
+            .iter()
+            .filter(|warning| warning.source == "image_ocr")
+            .collect();
+        assert!(warnings.is_empty(), "{copies} pages: {warnings:?}");
+        for text in ["Straight Count Method", "Depot Basis", "B-2."] {
+            assert_eq!(
+                document.content.matches(text).count(),
+                copies,
+                "{text:?}: {}",
+                document.content
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_tables_of_a_second_page_keep_their_page_number() {
     let document = extract(

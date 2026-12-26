@@ -202,7 +202,11 @@ async fn evaluate_auto_gate(
             has_boundaries,
         );
     }
-    flag_no_text_pages(&mut decision, no_text, route.pdf_metadata.pdf_specific.page_count);
+    // Without the page count the document is read page by page, even when every page is read: only that read has
+    // the typed text to put back into a page read without its native glyphs. ~keep
+    let page_count = route.pdf_metadata.pdf_specific.page_count;
+    let page_count = page_count.filter(|_| route.outlined_ocr_pages.textless.is_empty());
+    flag_no_text_pages(&mut decision, no_text, page_count);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script
         .picture_candidates
@@ -448,7 +452,6 @@ fn apply_outlined_pages(
     let dropped: Vec<u32> = outlined.uncovered.iter().copied().filter(already_read).collect();
     outlined.uncovered.retain(|page| !dropped.contains(page));
     outlined.textless.retain(|page| !dropped.contains(page));
-    outlined.sparse_body.retain(|page| !dropped.contains(page));
     outlined.margin_only.retain(|page| !dropped.contains(page));
     let margin_only = std::mem::take(&mut outlined.margin_only);
     // A page that already fails, such as one with garbled text or an invented font mapping, keeps the
@@ -657,10 +660,6 @@ fn whole_read_hints(
         route.config,
         &route.outlined_ocr_pages.band_kept,
     );
-    let textless = &route.outlined_ocr_pages.textless;
-    if !textless.is_empty() {
-        hints.get_or_insert_with(Default::default).textless = textless.clone();
-    }
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     if let Some(reads) = &gate.probe_reads {
         hints.get_or_insert_with(Default::default).probe_reads = Some(std::sync::Arc::clone(reads));
@@ -1493,6 +1492,30 @@ mod outlined_pages_tests {
         let mut pages = decision(vec![1], false);
         flag_no_text_pages(&mut pages, &[2], Some(4));
         assert_eq!(pages.failing_pages, vec![1, 2]);
+    }
+
+    #[test]
+    fn a_page_that_already_fails_leaves_the_lists_of_uncovered_marks() {
+        // Pages 2 and 4 already fail, or the whole document does. Pages 4 and 5 hold only margin text. ~keep
+        for (failing, whole_doc_failure, added, sparse_body, band_kept) in [
+            (vec![], true, vec![], vec![], vec![]),
+            (vec![2, 4], false, vec![3, 5], vec![3], vec![5]),
+        ] {
+            let mut outlined = OutlinedPages {
+                uncovered: vec![2, 3, 4, 5],
+                textless: vec![2, 3, 4, 5],
+                ..pages(&[2, 3], &[4, 5])
+            };
+            let mut decision = decision(failing, whole_doc_failure);
+            let mut native_script = vec![4];
+            apply_outlined_pages(&mut outlined, &mut decision, &mut native_script, &[], true);
+            let case = format!("whole document {whole_doc_failure}");
+            assert_eq!(outlined.uncovered, added, "{case}");
+            assert_eq!(outlined.textless, added, "{case}");
+            assert_eq!(outlined.sparse_body, sparse_body, "{case}");
+            assert_eq!(outlined.band_kept, band_kept, "{case}");
+            assert_eq!(native_script, vec![4], "{case}: page 4 keeps the script rule");
+        }
     }
 
     #[test]

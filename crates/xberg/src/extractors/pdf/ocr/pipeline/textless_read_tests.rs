@@ -143,10 +143,22 @@ async fn read_page(read: Read, list: (&[u32], &[u32])) -> (String, Vec<String>) 
 }
 
 /// [`read_page`] with the pages whose native script the read keeps.
-async fn read_page_with_script(
+async fn read_page_with_script(read: Read, list: (&[u32], &[u32]), native_script: &[u32]) -> (String, Vec<String>) {
+    read_page_with(
+        read,
+        list,
+        native_script,
+        #[cfg(feature = "layout-detection")]
+        MixedLayoutInputs::Resolve(None),
+    )
+    .await
+}
+
+async fn read_page_with(
     read: Read,
     (preserve, band): (&[u32], &[u32]),
     native_script: &[u32],
+    #[cfg(feature = "layout-detection")] layout: MixedLayoutInputs<'_>,
 ) -> (String, Vec<String>) {
     register_ocr_backend(Arc::new(read)).unwrap();
     let _guard = BackendGuard;
@@ -185,7 +197,7 @@ async fn read_page_with_script(
         &config,
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]
-        MixedLayoutInputs::Resolve(None),
+        layout,
     )
     .await
     .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
@@ -203,6 +215,44 @@ async fn native_glyphs_are_not_in_the_ocr_raster_of_a_sent_page() {
         assert!(text.contains("committee met"), "{text:?}");
         assert!(!text.contains("S4"), "the read saw native ink: {text:?}");
         assert_eq!(text.matches(NATIVE).count(), 1, "the native line stays once: {text:?}");
+    }
+}
+
+/// The raster of the layout stage has ink where the native line stands. The page is rendered anew for its read.
+#[cfg(feature = "layout-detection")]
+#[tokio::test]
+#[serial_test::serial]
+async fn a_layout_raster_with_native_glyphs_is_not_read() {
+    let raster = image::GrayImage::from_fn(400, 200, |_, y| {
+        image::Luma([if (90..110).contains(&y) { 0 } else { 255 }])
+    });
+    let layout = (
+        vec![image::DynamicImage::ImageLuma8(raster)],
+        vec![crate::layout::DetectionResult::new(400, 200, Vec::new())],
+    );
+    for list in LISTS {
+        let (text, _) = read_page_with(Read::Ink, list, &[], MixedLayoutInputs::Prepared(Some(&layout))).await;
+        assert!(text.contains("committee met"), "{text:?}");
+        assert!(!text.contains("S4"), "the read saw the layout raster: {text:?}");
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_read_line_that_lacks_a_loose_mark_of_the_native_line_stays_in_its_place() {
+    const LINES: &[(&str, f64)] = &[
+        ("Notice of the library", 2.0),
+        ("Admission $4 at the door.", NATIVE_TOP),
+        ("The committee met on Tuesday.", 75.0),
+    ];
+    for list in LISTS {
+        let (text, document) = read_page(Read::Placed(LINES), list).await;
+        for text in [text, document.join("\n")] {
+            assert_eq!(text.matches("Admission").count(), 1, "{text:?}");
+            let place = |part: &str| text.find(part).unwrap_or_else(|| panic!("no {part:?} in {text:?}"));
+            assert!(place("Notice") < place("Admission"), "{text:?}");
+            assert!(place("Admission") < place("committee"), "{text:?}");
+        }
     }
 }
 

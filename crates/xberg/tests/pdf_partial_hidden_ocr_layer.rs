@@ -61,9 +61,12 @@ fn pages_pdf(pages_content: Vec<(String, Option<Stream>)>) -> Vec<u8> {
     let font = document.add_object(dictionary! {
         "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
     });
+    let code_font = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier", "Encoding" => "WinAnsiEncoding",
+    });
     let mut children = Vec::new();
     for (operators, raster) in pages_content {
-        let mut resources = dictionary! { "Font" => dictionary! { "F1" => font } };
+        let mut resources = dictionary! { "Font" => dictionary! { "F1" => font, "F2" => code_font } };
         if let Some(raster) = raster {
             resources.set("XObject", dictionary! { "Scan" => document.add_object(raster) });
         }
@@ -906,6 +909,128 @@ async fn a_symbol_layer_page_is_read_inside_a_document_with_native_pages() {
         automatic.pages.as_ref().expect("pages")[0].ocr_confidence.is_none(),
         "the native page was read by OCR"
     );
+}
+
+const TITLE: &str = "Quarterly bulletin of the harbour, issued by the clerk";
+
+fn typed_line(text: &str, y: u32) -> String {
+    format!("BT /F1 12 Tf 67.2 {y} Td ({text}) Tj ET\n")
+}
+
+/// A scan of the paragraphs under [`TITLE`]. A page that types the title over it has typed text on the ink of its
+/// picture, so the checks for a page of one picture leave it to the measure of uncovered marks.
+fn titled_scan() -> String {
+    let mut operators = typed_line(TITLE, 760);
+    add_text(&mut operators, COMPLETE, 1.0, 0.0, 0, None);
+    operators
+}
+
+/// A typed line at the foot of a scan, once in the body and once in the margin. The scan holds the line without the
+/// space before its colon, or lacks it. With [`TITLE`] the page has enough typed text to be read without it.
+#[tokio::test]
+async fn a_typed_line_below_a_scan_is_printed_once_in_its_place() {
+    for height in [143, 40] {
+        for (typed, scanned) in [
+            ("Harbour ferry : 555-0100", Some("Harbour ferry: 555-0100")),
+            ("Harbour ferry: 555-0100", None),
+        ] {
+            let mut operators = titled_scan();
+            operators.extend(scanned.map(|text| typed_line(text, height)));
+            let page = format!(
+                "q {PAGE_WIDTH} 0 0 {PAGE_HEIGHT} 0 0 cm /Scan Do Q\n{}{}",
+                typed_line(TITLE, 760),
+                typed_line(typed, height)
+            );
+
+            let text = extract(&page_pdf(page, Some(raster_of(operators))), &default_tesseract())
+                .await
+                .content;
+
+            let case = format!("{typed:?} at {height}, in the scan {scanned:?}: {text}");
+            for part in [TITLE, "Heading", "coastal archive", "Harbour ferry", "555-0100"] {
+                assert_eq!(text.matches(part).count(), 1, "{part:?} must be there once, {case}");
+            }
+            assert!(text.starts_with(TITLE), "the title is not first, {case}");
+            assert!(
+                text.trim_end().ends_with("555-0100"),
+                "the line is not at the foot, {case}"
+            );
+        }
+    }
+}
+
+/// A typed line in the gap between two paragraphs of a scan. A word in another font splits the line into pieces, so
+/// its box lists a space before the colon that its text lacks.
+#[tokio::test]
+async fn a_typed_line_between_two_paragraphs_of_a_scan_stays_between_them() {
+    let page = format!(
+        "q {PAGE_WIDTH} 0 0 {PAGE_HEIGHT} 0 0 cm /Scan Do Q\n{}\
+         BT /F1 12 Tf 67.2 609 Td (The ferry leaves from pier ) Tj /F2 12 Tf (B4) Tj /F1 12 Tf (: see the notice) Tj ET\n",
+        typed_line(TITLE, 760)
+    );
+
+    let text = extract(&page_pdf(page, Some(raster_of(titled_scan()))), &default_tesseract())
+        .await
+        .content;
+
+    let places = [
+        "central register.",
+        "The ferry leaves from pier B4: see the notice",
+        "Beyond the courtyard",
+    ]
+    .map(|part| {
+        assert_eq!(text.matches(part).count(), 1, "{part:?} must be there once: {text}");
+        text.find(part)
+    });
+    assert!(
+        places.is_sorted(),
+        "the typed line is not between the paragraphs: {text}"
+    );
+}
+
+/// A scan under typed lines beside a page whose layer holds only symbols, so every page goes to OCR. The scan holds
+/// only the first typed line, and OCR can not read the 3 point line.
+#[tokio::test]
+async fn typed_lines_over_a_scan_stay_when_every_page_goes_to_ocr() {
+    const TYPED: &str = "The ferry leaves from pier 12: see the notice";
+    const TINY: &str = "Form 7-B, issue 1,275";
+    let page = format!(
+        "q {PAGE_WIDTH} 0 0 {PAGE_HEIGHT} 0 0 cm /Scan Do Q\n{}{}BT /F1 3 Tf 67.2 40 Td ({TINY}) Tj ET\n",
+        typed_line(TITLE, 760),
+        typed_line(TYPED, 609)
+    );
+    let pdf = pages_pdf(vec![
+        (page, Some(raster_of(titled_scan()))),
+        (symbol_layer(COMPLETE), Some(make_raster())),
+    ]);
+    for (settings, output_format) in [
+        (default_config_with_pages(), OutputFormat::Plain),
+        (default_config_with_pages(), OutputFormat::Markdown),
+        (default_tesseract(), OutputFormat::Markdown),
+    ] {
+        let case = format!("{output_format:?}, OCR settings {}", settings.ocr.is_some());
+        let config = ExtractionConfig {
+            output_format,
+            ..settings
+        };
+
+        let text = extract(&pdf, &config).await.content;
+
+        for part in [TITLE, TYPED, TINY] {
+            assert_eq!(
+                text.matches(part).count(),
+                1,
+                "{part:?} must be there once, {case}: {text}"
+            );
+        }
+        assert_eq!(
+            text.matches("coastal archive").count(),
+            2,
+            "a page is not read, {case}: {text}"
+        );
+        let places = ["central register.", TYPED, "Beyond the courtyard"].map(|part| text.find(part));
+        assert!(places.is_sorted(), "the typed line is not in its place, {case}: {text}");
+    }
 }
 
 /// A scan of a table of zero amounts under a hidden layer that says the same.

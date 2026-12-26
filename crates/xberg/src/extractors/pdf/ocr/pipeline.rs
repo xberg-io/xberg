@@ -5440,7 +5440,7 @@ impl MixedOcrContext<'_> {
                             let page = placed_read::PlacedPage {
                                 number: page,
                                 scale,
-                                paragraphs: &mut self.ocr_page_paragraphs,
+                                paragraphs: &self.ocr_page_paragraphs,
                                 documents: &mut self.structured_ocr_pages,
                             };
                             placed_read::join(page, &mut geometry, native, text)
@@ -5448,9 +5448,9 @@ impl MixedOcrContext<'_> {
                     match merged {
                         Some(merged) => {
                             // The page document renders instead of the merged text, so it takes the added
-                            // lines itself and keeps its tables and images. Its paragraphs are dropped: the
-                            // rebuild from them would discard those lines. The join of a textless read
-                            // has done both. ~keep
+                            // lines itself and keeps its tables and images; the join of a textless read has
+                            // put them there. Its paragraphs are dropped: the rebuild from them would
+                            // discard those lines. ~keep
                             let read = accepted_replacements.get(&page).map_or("", |text| text.trim_end());
                             let added = merged.strip_prefix(read).filter(|_| !textless).unwrap_or_default();
                             if let Some(document) = self.structured_ocr_pages.get_mut(&page) {
@@ -5704,8 +5704,10 @@ impl MixedOcrContext<'_> {
                 #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
                 let remaining = super::document::NativePrepend::Original;
                 // A page whose native script the OCR read kept is replaced by that read: the script rule
-                // decided it, so no native row is put first. ~keep
+                // decided it, so no native row is put first. The join of a textless read has put each native
+                // line in its place. ~keep
                 if !self.pages.native_script.contains(page_number)
+                    && !self.pages.textless.contains(page_number)
                     && let Some(layer) = layers.get(page_number)
                     && let Some((source, independent_read)) = remaining.inputs(layer, confirmation_text)
                     && let Some((_, read)) = remaining.inputs(layer, text)
@@ -6711,10 +6713,6 @@ async fn extract_pages_with_per_page_pipeline(
         .as_ref()
         .map(|hints| hints.band_kept.clone())
         .unwrap_or_default();
-    let textless = page_ocr_hints
-        .as_ref()
-        .map(|hints| hints.textless.clone())
-        .unwrap_or_default();
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let probe_reads = page_ocr_hints.as_ref().and_then(|hints| hints.probe_reads.clone());
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -6754,7 +6752,7 @@ async fn extract_pages_with_per_page_pipeline(
             preserve_native: &[],
             native_script: &[],
             band_kept: &band_kept,
-            textless: &textless,
+            textless: &[],
             native_layers,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
