@@ -396,7 +396,8 @@ struct TablePage {
 /// A raster-only page and the table rectangles, in PDF points, that its recognition must report
 /// however the pipeline reaches it. Each page is read at a resampled frame, so a rectangle left in
 /// that frame, or scaled into the render twice, lands outside the page. A rotated page is recovered
-/// only by the detached route; whole-document OCR needs the orientation model for it. ~keep
+/// only by the detached route, and only in a build with the orientation classifier: these configs
+/// stage no `osd.traineddata`, so nothing else turns the page. ~keep
 const TABLE_PAGES: [TablePage; 7] = [
     TablePage {
         name: "shaded table",
@@ -476,7 +477,8 @@ async fn detected_scans_report_every_table_rectangle_in_page_points() {
     let models = tempfile::tempdir().unwrap();
     let mut config = super::pinned_config(models.path());
     config.ocr_mode = xberg::OcrMode::ScannedPages { min_confidence: 0.9 };
-    table_rectangles_under(&config, xberg::types::ExtractionMethod::Mixed, true).await;
+    let turns_pages = cfg!(any(feature = "auto-rotate", feature = "auto-rotate-tract"));
+    table_rectangles_under(&config, xberg::types::ExtractionMethod::Mixed, turns_pages).await;
 }
 
 #[tokio::test]

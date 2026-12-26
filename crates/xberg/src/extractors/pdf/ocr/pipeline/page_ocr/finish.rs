@@ -583,6 +583,34 @@ impl PageOcrContext<'_> {
                     .flatten();
                     #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
                     let detached_table_document: Option<crate::types::internal::InternalDocument> = None;
+                    // A page read from a raster has its paragraphs in pixels and its tables in page points:
+                    // assembly drops a line that a table carries only when both are in one frame. A run
+                    // that skips the document-wide pass leaves the frames to its owner. ~keep
+                    #[cfg(feature = "pdf")]
+                    let table_frames: ahash::AHashMap<_, _> = lazy_pdf_render_state
+                        .as_ref()
+                        .filter(|_| !skip_document_global_heuristic)
+                        .map(|(pdf, _, _)| {
+                            paragraph_rasters
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(index, raster)| {
+                                    let page_box = PageBoxPt::from_pdf(pdf, index);
+                                    let frame = detached_mixed_frame::table_scale_into_raster(
+                                        (*raster)?,
+                                        (page_box.width(), page_box.height()),
+                                        (page_box.llx.min(page_box.urx), page_box.lly.min(page_box.ury)),
+                                        sideways_pages.get(index).is_some_and(Option::is_some),
+                                    )?;
+                                    Some((u32::try_from(page_index_offset + index + 1).ok()?, frame))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    #[cfg(feature = "pdf")]
+                    let assembly_tables = detached_mixed_frame::move_page_table_rects(&collected_tables, &table_frames);
+                    #[cfg(not(feature = "pdf"))]
+                    let assembly_tables = collected_tables.clone();
                     let doc = if detached_table_document.is_some() {
                         detached_table_document
                     } else if skip_document_global_heuristic || {
@@ -607,13 +635,13 @@ impl PageOcrContext<'_> {
                     } {
                         Some(crate::pdf::structure::assemble_internal_document_ref(
                             &pages,
-                            &collected_tables,
+                            &assembly_tables,
                             None,
                             &[],
                             &Default::default(),
                         ))
                     } else {
-                        match heuristically_restructured_ocr_pages(&pages, &ocr_page_heights, &collected_tables, config)
+                        match heuristically_restructured_ocr_pages(&pages, &ocr_page_heights, &assembly_tables, config)
                         {
                             Some(doc) => Some(doc),
                             None => {
@@ -681,7 +709,7 @@ impl PageOcrContext<'_> {
                                 }
                                 Some(crate::pdf::structure::assemble_internal_document(
                                     fallback_pages,
-                                    &collected_tables,
+                                    &assembly_tables,
                                     None,
                                     &[],
                                     &Default::default(),
@@ -738,6 +766,11 @@ impl PageOcrContext<'_> {
                             },
                         )
                         .collect();
+                    #[cfg(feature = "pdf")]
+                    let doc = doc.map(|mut doc| {
+                        detached_mixed_frame::restore_page_table_rects(&mut doc, &collected_tables, &table_frames);
+                        doc
+                    });
                     (doc, pages)
                 } else {
                     (None, Vec::new())

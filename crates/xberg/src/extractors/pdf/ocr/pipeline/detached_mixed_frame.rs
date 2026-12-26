@@ -273,6 +273,52 @@ pub(super) fn restore_table_rects(
     }
 }
 
+/// The tables of a whole document, the rectangle of each moved into the frame of its page. A page
+/// with no entry in `frames` keeps its rectangles.
+pub(super) fn move_page_table_rects(
+    tables: &[crate::types::Table],
+    frames: &ahash::AHashMap<u32, TableFrame>,
+) -> Vec<crate::types::Table> {
+    let mut moved = tables.to_vec();
+    for table in &mut moved {
+        if let Some(&frame) = frames.get(&table.page_number) {
+            move_table_rects(std::slice::from_mut(table), frame);
+        }
+    }
+    moved
+}
+
+/// Undo [`move_page_table_rects`] on the document assembled from its tables. Each rectangle is matched
+/// on its own page only, because two pages can differ in frame.
+pub(super) fn restore_page_table_rects(
+    document: &mut crate::types::internal::InternalDocument,
+    originals: &[crate::types::Table],
+    frames: &ahash::AHashMap<u32, TableFrame>,
+) {
+    use crate::types::internal::ElementKind;
+    let original_of = |page: u32, moved: crate::types::BoundingBox| {
+        let frame = *frames.get(&page)?;
+        originals
+            .iter()
+            .filter(|table| table.page_number == page)
+            .filter_map(|table| table.bounding_box)
+            .find(|bbox| frame.apply(*bbox) == moved)
+    };
+    for table in &mut document.tables {
+        if let Some(original) = table.bounding_box.and_then(|bbox| original_of(table.page_number, bbox)) {
+            table.bounding_box = Some(original);
+        }
+    }
+    for element in &mut document.elements {
+        if matches!(element.kind, ElementKind::Table { .. })
+            && let Some(page) = element.page
+            && let Some(original) = element.bbox.and_then(|bbox| original_of(page, bbox))
+        {
+            element.bbox = Some(original);
+        }
+    }
+}
+
 /// Assemble the page document of paragraphs in points from the MediaBox corner. The tables, in user
 /// space, are placed among them from that corner and keep their own rectangles. `corner` is `None`
 /// for a page whose paragraphs are not in points, which is assembled as given.
@@ -896,6 +942,59 @@ mod tests {
                 "bottom {bottom}"
             );
         }
+    }
+
+    #[test]
+    fn a_raster_page_drops_only_the_lines_its_table_carries() {
+        let paragraph = |text: &str, bottom: f32| crate::pdf::structure::types::PdfParagraph {
+            text: text.to_string(),
+            lines: Vec::new(),
+            dominant_font_size: 24.0,
+            heading_level: None,
+            is_bold: false,
+            is_list_item: false,
+            is_code_block: false,
+            is_formula: false,
+            is_page_furniture: false,
+            layout_class: None,
+            layout_region_path: None,
+            ocr_source_spans: Vec::new(),
+            caption_for: None,
+            block_bbox: Some((200.0, bottom, 600.0, bottom + 24.0)),
+            word_count: text.split_whitespace().count(),
+        };
+        let tables = vec![Table {
+            page_number: 1,
+            ..user_table(0.0)
+        }];
+        let frame = table_scale_into_raster((1224, 1584), (612.0, 792.0), (0.0, 0.0), false).unwrap();
+        let frames = ahash::AHashMap::from_iter([(1, frame)]);
+        let paragraphs = vec![
+            paragraph("Above the table", 1100.0),
+            paragraph("Crate 17", 800.0),
+            paragraph("Crate 17 spare", 700.0),
+        ];
+
+        let moved = move_page_table_rects(&tables, &frames);
+        let mut document =
+            crate::pdf::structure::assemble_internal_document(vec![paragraphs], &moved, None, &[], &Default::default());
+        restore_page_table_rects(&mut document, &tables, &frames);
+
+        let mut texts: Vec<_> = document
+            .elements
+            .iter()
+            .filter(|element| element.kind == ElementKind::Paragraph)
+            .map(|element| element.text.as_str())
+            .collect();
+        texts.sort_unstable();
+        assert_eq!(texts, ["Above the table", "Crate 17 spare"]);
+        assert_eq!(document.tables[0].bounding_box, tables[0].bounding_box);
+        let placed = document
+            .elements
+            .iter()
+            .find(|element| matches!(element.kind, ElementKind::Table { .. }))
+            .expect("the table element");
+        assert_eq!(placed.bbox, tables[0].bounding_box);
     }
 
     #[test]
