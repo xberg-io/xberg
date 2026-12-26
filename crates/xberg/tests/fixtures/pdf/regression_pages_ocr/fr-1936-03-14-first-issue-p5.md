@@ -18,9 +18,9 @@ work on the farm is disregarded, while the amount which is The term "employment"
 
 *Section 907* (c) *of the act* his son, daughter, or spouse, and service performed by a child under the age of twenty-one in the employ of his The term "employment" means any service * * * father or mother; except— Art. 206 (4). *Family employment.*—Under section 907 (c)
 
-- (1) Agricultural labor; * * * (4) certain services are excepted because of the existence Art. 206 (1). *AffriciUtural labor.*—The term "agricultural of a family relationship between the employee and the perlabor" includes all services performed— son for whom he performs the services. The exceptions are
+- (1) Agricultural labor; * * * (4) certain services are excepted because of the existence Art. 206 (1). *AffriciUtural labor.*—The term "agricultural of a family relationship between the employee and the per- labor" includes all services performed— son for whom he performs the services. The exceptions are
 
-- (a) By an employee, on a farm, in connection with the culas follows: tivation of the soil, the harvesting of crops, or the raising,
+- (a) By an employee, on a farm, in connection with the cul- as follows: tivation of the soil, the harvesting of crops, or the raising,
 
 - (a) Services performed by a husband for his wife, or by feeding, or management of livestock, bees, and poultry; or a wife for her husband;
 
@@ -28,7 +28,7 @@ work on the farm is disregarded, while the amount which is The term "employment"
 
 - (b) Services performed by a father or mother for a son articles from materials which were produced on a farm; also or daughter; the packing, packaging, transportation, or marketing of those
 
-- (c) Services performed by a son or daughter under 21 materials or articles. Such services do not constitute "agriyears of age for the father or mother. cultural labor", however, unless they are performed by an Under (a) and (b) the exception is conditioned solely upon employee of the owner or tenant of the farm on which the the relationship of the employer to the employee. Under materials in their raw or natural state were produced, and (c), in addition to the relationship of parent and child, unless such processing, packing, packaging, transportation, there is a further requirement that the child shall be under or marketing is carried on as an incident to ordinary farmthe age of 21, and the exception continues only during ing operations as distinguished from manufacturing or comthe time that such child is under the age of 21. mercial operations. Services performed by an employee of a corporation, part- As used herein the term "farm" embraces the farm in the nership, or other entity, are not within the exception. ordinarily accepted sense, and includes stock, dairy, poultry,
+- (c) Services performed by a son or daughter under 21 materials or articles. Such services do not constitute "agri- years of age for the father or mother. cultural labor", however, unless they are performed by an Under (a) and (b) the exception is conditioned solely upon employee of the owner or tenant of the farm on which the the relationship of the employer to the employee. Under materials in their raw or natural state were produced, and (c), in addition to the relationship of parent and child, unless such processing, packing, packaging, transportation, there is a further requirement that the child shall be under or marketing is carried on as an incident to ordinary farm- the age of 21, and the exception continues only during ing operations as distinguished from manufacturing or com- the time that such child is under the age of 21. mercial operations. Services performed by an employee of a corporation, part- As used herein the term "farm" embraces the farm in the nership, or other entity, are not within the exception. ordinarily accepted sense, and includes stock, dairy, poultry,
   
   fruit, and truck farms, plantations, ranches, ranges, and *Section 907 (c) of the act* orchards. The term "employment" means any service * * * Forestry and lumbering are not included within the except— exception.
 
@@ -40,7 +40,7 @@ work on the farm is disregarded, while the amount which is The term "employment"
 
 **Art.** 206 (5)-(6). *Government employees.*—Services pernature performed by an employee in or about the private formed by Federal and State employees are excepted. The home of the person by whom he is employed are within the exception extends to every service performed by an indiviabove exception. dual in the employ of the United States, the several States, A private home is the fixed place of abode of an individ- the District of Columbia, or the Territory of Alaska or ual or family. Hawaii, or any political subdivision or instrumentality If the home is utilized primarily for the purpose of sup- thereof, including every unit or agency of government, withplying board or lodging to the public as a business enter- out distinction between those exercising functions of a govprise, it ceases to be a private home. ernmental nature and those exercising functions of a pro- In general, services of a household nature in or about prietary nature. a private home include services rendered by cooks, maids, *Section 907 (c) of the act* butlers, valets, laundresses, fumacemen, gardners, footmen,
 
-The term "employment" means any service * * * exgrooms, and chauffeurs of automobiles for family use.
+The term "employment" means any service * * * ex- grooms, and chauffeurs of automobiles for family use.
 
 The services above enumerated are not within the excep- cept—·
 

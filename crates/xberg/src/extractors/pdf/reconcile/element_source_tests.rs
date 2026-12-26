@@ -214,6 +214,7 @@ fn should_match_each_table_against_the_text_of_its_own_read() {
                 pages: Default::default(),
                 source: ElementSource::Ocr,
             },
+            &OcrRoutingState::default(),
         );
 
         let table_elements = selected

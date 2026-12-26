@@ -993,6 +993,15 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** images inside Forms report where the page paints them.
 - **pdf:** headers and footers that differ in amounts or other figures that are not page counters are no longer removed as running furniture.
 - **ocr:** a colour page that has to be enlarged for OCR and does not fit the memory limit in colour is enlarged in gray. The small print of a large scanned page was garbled with the default limit (#5151).
+- **ocr:** when the two reads of a scanned page read different numbers at one place, both are printed side by side, the first read first, because a wrong digit does not show in the confidence. A second reading that only lost digits is left out when it is unsure and the first read is sure, or when it lost the first digits and the first read is surer (#4963).
+- **ocr:** a paragraph of three or more lines with wide word spaces is no longer returned as a table (#4816).
+- **pdf:** the turned axis titles of a chart, and axis ticks that share a value with a table, are kept (#5156).
+- **pdf:** text that a PDF stretches sideways is no longer cut into single letters (#5158).
+- **pdf:** a table of numbers above a list in two columns keeps each number beside its row label, and a turned word beside a table no longer removes the same word from the table (#5156).
+- **pdf:** a short line set apart above a paragraph, such as a name or a date, stays on its own instead of joining the paragraph (#5160).
+- **pdf:** two numbers that stand close together on a slightly skewed row are no longer printed as one number (#5009).
+- **ocr:** a table that OCR reads on a page replaces only the native tables whose place it covers by half or more; the other tables of the page are kept (#5159).
+- **ci:** The word check fails when a number loses or gets a sign or changes its separator, and when a document prints much of its text twice. A scan with no other reading fails when it loses a word that Tesseract reads with a confidence of 90 or more (#5147).
 - **ocr:** a slightly tilted scan no longer prints words and table cells twice (#5153).
 - **pdf:** Markdown keeps the figures at the foot of a page when their labels repeat on each page (#5157).
 - **pdf:** a run of four or more short lines that each end in an end mark keeps each line on its own (#4609).

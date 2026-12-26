@@ -32,10 +32,11 @@ pub(in crate::extractors::pdf) fn token_multiset<'a>(
 }
 
 /// Element-stream tokens, bucketed by the page and source of the elements that carry them.
-type TokenBuckets = BTreeMap<(Option<u32>, Option<ElementSource>), ahash::AHashMap<String, usize>>;
+pub(in crate::extractors::pdf) type TokenBuckets =
+    BTreeMap<(Option<u32>, Option<ElementSource>), ahash::AHashMap<String, usize>>;
 
 /// Tokens the element stream already renders, as consumable multisets.
-fn element_token_buckets(doc: &InternalDocument) -> TokenBuckets {
+pub(in crate::extractors::pdf) fn element_token_buckets(doc: &InternalDocument) -> TokenBuckets {
     let mut buckets = TokenBuckets::new();
     for element in &doc.elements {
         let bucket = buckets.entry((element.page, element.source)).or_default();
@@ -95,7 +96,11 @@ fn backing_buckets(
 ///
 /// Both bailouts err toward returning `false` (inject), because a duplicated
 /// table costs precision while a dropped one costs content.
-fn table_is_represented(table: &crate::types::Table, source: ElementSource, buckets: &mut TokenBuckets) -> bool {
+pub(in crate::extractors::pdf) fn table_is_represented(
+    table: &crate::types::Table,
+    source: ElementSource,
+    buckets: &mut TokenBuckets,
+) -> bool {
     let tokens = token_multiset(table.cells.iter().flatten().map(String::as_str));
     let total = tokens.values().sum::<usize>();
     if total < OCR_MERGE_POLICY.min_table_tokens_for_containment {

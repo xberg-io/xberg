@@ -1506,6 +1506,106 @@ fn partition_with_heading_runs_matches_the_synthetic_route_and_restores_spans() 
     assert_eq!(after, before, "the placeholder bbox and text outlived the partition");
 }
 
+/// The title of a chart's right axis stands in the left column. Its unturned box reaches over the
+/// gutter, but it must not print between two lines of the right column (#5156).
+#[test]
+fn a_turned_axis_title_stays_in_its_own_column() {
+    let mut spans = Vec::new();
+    for row in 0..20 {
+        let y = 700.0 - row as f32 * 14.0;
+        spans.push(make_body_span(72.0, y, 200.0, 12.0));
+        spans.push(make_body_span(320.0, y, 200.0, 12.0));
+    }
+    let mut title = make_body_span(290.0, 500.0, 94.0, 9.0);
+    title.text = "speedup (4-way SIMD)".to_owned();
+    title.rotation_degrees = 90.0;
+    let unturned_box = title.bbox;
+    spans.push(title);
+
+    let ordered = XYCutStrategy::new().order_spans(spans, Some(300.0));
+
+    let place = ordered
+        .iter()
+        .position(|item| item.span.rotation_degrees != 0.0)
+        .unwrap();
+    assert_eq!(ordered.len(), 41);
+    assert_eq!(ordered[place].span.bbox, unturned_box, "the box is given back");
+    assert!(
+        ordered[place + 1..]
+            .iter()
+            .filter(|item| item.span.bbox.x == 320.0)
+            .count()
+            == 20,
+        "the title is at place {place}, inside or after the right column"
+    );
+}
+
+/// A table above a list in two columns: the rows of the table keep their numbers, with a turned label at
+/// their left as in table 14-21 of the Intel manual (#5156) and without one. The list still reads by column.
+#[test]
+fn a_numeric_table_above_a_list_in_two_columns_keeps_its_rows() {
+    let named = |text: String, x: f32, y: f32, width: f32| {
+        let mut span = make_body_span(x, y, width, 9.0);
+        span.text = text;
+        span
+    };
+    for turned_label in [false, true] {
+        let mut spans = Vec::new();
+        for row in 0..18 {
+            let y = 680.0 - row as f32 * 15.0;
+            spans.push(named(format!("tree {row}"), 120.0, y, 60.0));
+            spans.push(named(format!("{}", 3000 + row * 137), 290.0, y, 22.0));
+        }
+        for row in 0..20 {
+            let y = 370.0 - row as f32 * 15.0;
+            spans.push(named(format!("left words of row {row}"), 120.0, y, 130.0));
+            spans.push(named(format!("right words of row {row}"), 340.0, y, 130.0));
+        }
+        if turned_label {
+            let mut label = named("a turned label of the rows".to_owned(), 90.0, 435.0, 240.0);
+            label.rotation_degrees = 90.0;
+            spans.push(label);
+        }
+
+        let ordered = XYCutStrategy::new().order_spans(spans, Some(300.0));
+
+        let texts: Vec<&str> = ordered
+            .iter()
+            .filter(|item| item.span.rotation_degrees == 0.0)
+            .map(|item| item.span.text.as_str())
+            .collect();
+        let mut expected: Vec<String> = (0..18)
+            .flat_map(|row| [format!("tree {row}"), format!("{}", 3000 + row * 137)])
+            .collect();
+        expected.extend((0..20).map(|row| format!("left words of row {row}")));
+        expected.extend((0..20).map(|row| format!("right words of row {row}")));
+        assert_eq!(texts, expected, "turned label: {turned_label}");
+    }
+}
+
+/// A right column of prose that starts with a list of years: the left lines are prose, not labels.
+#[test]
+fn numbers_at_the_head_of_a_prose_column_do_not_join_the_columns() {
+    let mut spans = Vec::new();
+    for row in 0..24 {
+        let y = 680.0 - row as f32 * 12.0;
+        let mut left = make_body_span(72.0, y, 210.0, 10.0);
+        left.text = format!("left prose of the line number {row} here");
+        let mut right = make_body_span(320.0, y, if row < 8 { 22.0 } else { 210.0 }, 10.0);
+        right.text = if row < 8 {
+            format!("{}", 1990 + row)
+        } else {
+            format!("right prose of the line number {row} here")
+        };
+        spans.extend([left, right]);
+    }
+
+    let ordered = XYCutStrategy::new().order_spans(spans, Some(300.0));
+
+    let first_right = ordered.iter().position(|item| item.span.bbox.x > 300.0).unwrap();
+    assert_eq!(first_right, 24, "the whole left column is read first");
+}
+
 /// fix-543 unit: the canonical repro shape — left-column 2-line
 /// bold heading whose wrapped tail line Y-overlaps right-column
 /// dense content (table caption + rows). Pre-fix, line 2 of the

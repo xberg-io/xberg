@@ -49,6 +49,8 @@ pub(super) use representation::take_if_represented;
 pub(super) use representation::token_multiset;
 pub(super) use representation::{attach_unrepresented_tables, inject_unrepresented_table_elements};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) use representation::{element_token_buckets, table_is_represented};
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use table_replacement::merge_structured_pages_replacing_tables;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) use table_replacement::replace_tables_with_ocr_output;
@@ -260,6 +262,8 @@ pub(super) async fn build_document(
         config,
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
         &ocr_tables,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        &state.routing,
     );
 
     let mut doc = selected.doc;
@@ -753,6 +757,7 @@ fn attach_unrepresented_content(
     hidden_form_fields: &std::collections::HashSet<usize>,
     config: &ExtractionConfig,
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] ocr_tables: &OcrTables,
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] routing: &OcrRoutingState,
 ) {
     let SelectedDocument { doc, is_structured, .. } = selected;
     let document_is_structured = *is_structured;
@@ -776,6 +781,14 @@ fn attach_unrepresented_content(
     #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
     let table_source = |_: &crate::types::Table| ElementSource::Native;
     inject_unrepresented_table_elements(doc, allow_table_injection, table_source);
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    if routing.reads_every_page
+        && selected.origin == PdfDocumentOrigin::Mixed
+        && config.output_format != crate::core::config::OutputFormat::Plain
+        && let Some(read_pages) = routing.results_map.as_ref()
+    {
+        super::read_page_tables::print_tables_of_read_pages(doc, read_pages);
+    }
 }
 
 /// Attaches images, page rasters, annotations, links, embedded files, pages, OCR elements, formulas

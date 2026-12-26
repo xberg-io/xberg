@@ -286,6 +286,8 @@ const SCRIPT_GAP_REMAINDER_EM: f32 = 0.75;
 // A run narrower than this many ems is a label, a marker or a cell rather than a prose line.
 const LABEL_RUN_MAX_EM: f32 = 8.0;
 const MIN_LABEL_VALUE_ROWS: usize = 3;
+/// Rows of a numeric table, one after the other, that keep a column cut out of a region whose other rows are prose.
+const MIN_NUMERIC_TABLE_RUN: usize = 6;
 // Body lines starting left of a column cut, beside a strip of short runs, that make the strip the
 // body's hanging margin rather than a column. One is a stray; two are the body's own left edge.
 const MIN_MARGIN_BODY_LINES: usize = 2;
@@ -991,6 +993,20 @@ impl XYCutStrategy {
     /// hand them over without keeping a copy for an error path. `column_gutter` is as for
     /// [`Self::partition_region`]. ~keep
     pub fn order_spans(&self, mut spans: Vec<TextSpan>, column_gutter: Option<f32>) -> Vec<OrderedTextSpan> {
+        // The `bbox` of a turned run lies along its own baseline. Where it reaches over the gutter
+        // from a run that stands in one column, the cuts need the area the run covers. Any other
+        // turned run keeps its box: a narrow one opens cuts through the words around it. ~keep
+        let mut turned_boxes: Vec<Option<Rect>> = vec![None; spans.len()];
+        if let Some(gutter) = column_gutter {
+            let crosses = |area: &Rect| area.left() < gutter && area.right() > gutter;
+            for (span, turned_box) in spans.iter_mut().zip(&mut turned_boxes) {
+                let painted = span.page_bbox();
+                if crosses(&span.bbox) && !crosses(&painted) {
+                    *turned_box = Some(std::mem::replace(&mut span.bbox, painted));
+                }
+            }
+        }
+
         // Detects multi-line heading runs and partitions with each
         // wrapped heading standing as a single atomic block. The groups
         // are ORIGINAL-span indices either way, so the move-out below
@@ -1012,7 +1028,10 @@ impl XYCutStrategy {
 
         for (group_idx, group) in index_groups.iter().enumerate() {
             for &i in group {
-                if let Some(span) = span_slots[i].take() {
+                if let Some(mut span) = span_slots[i].take() {
+                    if let Some(turned_box) = turned_boxes[i] {
+                        span.bbox = turned_box;
+                    }
                     ordered.push(
                         OrderedTextSpan::with_info(span, order_index, ReadingOrderInfo::xycut()).with_group(group_idx),
                     );
@@ -2410,6 +2429,12 @@ impl XYCutStrategy {
             return None;
         }
 
+        // The rows of a table with one label and one number per row have one gap each, as prose lines do. ~keep
+        let lines = group_indices_into_lines(all_spans, indices);
+        if self.cuts_numeric_table_rows(all_spans, indices, &lines, best_center) {
+            return None;
+        }
+
         Some(best_center)
     }
 
@@ -3237,7 +3262,7 @@ impl XYCutStrategy {
             return None;
         }
 
-        if self.cuts_numeric_table_rows(all_spans, lines, split_x) {
+        if self.cuts_numeric_table_rows(all_spans, indices, lines, split_x) {
             return None;
         }
 
@@ -3420,8 +3445,17 @@ impl XYCutStrategy {
     /// because two prose columns share baselines; a prose line is neither a number nor short,
     /// so it never counts here. Cutting would read a table column by column (1602.03238 page
     /// 24 read the first value column before the second), so the caller falls back to a row
-    /// cut. `lines` is the region's `group_indices_into_lines`. ~keep
-    fn cuts_numeric_table_rows(&self, all_spans: &[TextSpan], lines: &[Vec<usize>], split_x: f32) -> bool {
+    /// cut. A table above a list in two columns shares the region with the list, whose rows can
+    /// outnumber its own, so a run of `MIN_NUMERIC_TABLE_RUN` such rows is enough where a row cut can
+    /// part the table from the list, which then gets its column cut. Without one the list would be read
+    /// across its columns. `lines` is the region's `group_indices_into_lines`. ~keep
+    fn cuts_numeric_table_rows(
+        &self,
+        all_spans: &[TextSpan],
+        indices: &[usize],
+        lines: &[Vec<usize>],
+        split_x: f32,
+    ) -> bool {
         let run = |line: &[usize]| -> (f32, f32, f32, f32, bool) {
             let (left, right, y, font) = line.iter().fold((f32::MAX, f32::MIN, f32::MIN, 0.0f32), |acc, &i| {
                 let span = &all_spans[i];
@@ -3437,6 +3471,8 @@ impl XYCutStrategy {
         };
         let mut paired_rows = 0usize;
         let mut numeric_rows = 0usize;
+        let mut run_rows = 0usize;
+        let mut longest_run = 0usize;
         for pair in lines.windows(2) {
             let (left_min, left_max, left_y, left_font, left_numeric) = run(&pair[0]);
             let (right_min, _, right_y, _, right_numeric) = run(&pair[1]);
@@ -3447,9 +3483,14 @@ impl XYCutStrategy {
             let left_is_cell = left_numeric || left_max - left_min < LABEL_RUN_MAX_EM * left_font;
             if right_numeric && left_is_cell {
                 numeric_rows += 1;
+                run_rows += 1;
+                longest_run = longest_run.max(run_rows);
+            } else {
+                run_rows = 0;
             }
         }
         numeric_rows >= MIN_LABEL_VALUE_ROWS && numeric_rows * 5 >= paired_rows * 3
+            || longest_run >= MIN_NUMERIC_TABLE_RUN && self.find_vertical_split_indexed(all_spans, indices).is_some()
     }
 
     /// Fallback column split: find the deepest trough between the two

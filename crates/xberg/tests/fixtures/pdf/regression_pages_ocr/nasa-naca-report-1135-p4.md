@@ -22,7 +22,7 @@ The
 
 The entropy is defined by (21) (10a) It follows that (lOb)
 
-*ds [&#95;du+dw'_ iZdu+pdv'_ dT. [Sp\* , =\\. _ *./,,,=\* &#95;- -),,=c.-&#95;--i.-&#95;a_,) *av* (22a) *dT.* _ *dr" ds=C,* --T-+ _ --ffspecific heats at constant pressure and constant volume are defined by
+*ds [&#95;du+dw'_ iZdu+pdv'_ dT. [Sp\* , =\\. _ *./,,,=\* &#95;- -),,=c.-&#95;--i.-&#95;a_,) *av* (22a) *dT.* _ *dr" ds=C,* --T-+ _ --ff- specific heats at constant pressure and constant volume are defined by
 
 *dT R dp* **_/bq_** "_ *[bh'_*
 

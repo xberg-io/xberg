@@ -1527,6 +1527,16 @@ fn reject_wrapped_prose(processed: &[Vec<String>], definition_grid: bool, record
             );
             return None;
         }
+        if is_short_paragraph(&processed) {
+            tracing::debug!(
+                target: "xberg::table_reconstruct",
+                reason = "short_paragraph",
+                rows = processed.len(),
+                cols = processed[0].len(),
+                "post_process_table_inner: rejected table"
+            );
+            return None;
+        }
         if let Some(row) = processed
             .windows(2)
             .position(|pair| line_returns_to_row_start(&pair[0], &pair[1]))
@@ -3437,6 +3447,84 @@ fn line_returns_to_row_start(above: &[String], below: &[String]) -> bool {
         && broken.split_whitespace().count() >= MIN_RETURNING_LINE_WORDS
         && broken.ends_with(char::is_lowercase)
         && below[first].trim().starts_with(char::is_lowercase)
+}
+
+/// Fewest words of each full line of a paragraph that was cut into cells.
+const MIN_PARAGRAPH_LINE_WORDS: usize = 8;
+
+/// Fewest columns of a paragraph whose last line was cut into cells too.
+const MIN_CUT_PARAGRAPH_COLUMNS: usize = 4;
+
+/// Whether every cell of the grid runs on into the next one, from the first word to the full stop.
+///
+/// Each row fills its cells from the left, and a cell opens with a capital only after the end of a
+/// sentence. The cells of a table have labels, blanks between them, or a full stop in more than one cell of
+/// the last row. ~keep
+fn is_cut_at_word_spaces(grid: &[Vec<String>]) -> bool {
+    let is_full = |cell: &&String| !cell.trim().is_empty();
+    let is_filled_from_the_left =
+        |row: &Vec<String>| row.iter().take_while(is_full).count() == row.iter().filter(is_full).count();
+    let ends_a_sentence = |cell: &str| cell.ends_with(['.', '?', '!']);
+    let cells: Vec<&str> = grid
+        .iter()
+        .flatten()
+        .map(|cell| cell.trim())
+        .filter(|cell| !cell.is_empty())
+        .collect();
+    let last_row = grid.last().map_or(0, |row| row.iter().filter(is_full).count());
+    grid.first().is_some_and(|row| row.len() >= MIN_CUT_PARAGRAPH_COLUMNS)
+        && grid.iter().all(is_filled_from_the_left)
+        && cells.windows(2).all(|pair| {
+            if ends_a_sentence(pair[0]) {
+                pair[1].starts_with(char::is_uppercase)
+            } else {
+                pair[1].starts_with(char::is_lowercase)
+            }
+        })
+        && cells[cells.len() - last_row..]
+            .iter()
+            .filter(|cell| ends_a_sentence(cell))
+            .count()
+            == 1
+        && cells.last().is_some_and(|cell| cell.ends_with('.'))
+}
+
+/// Whether the grid is one paragraph whose lines were cut at wide word spaces.
+///
+/// `row_continuation_flow` needs more rows than a paragraph of three lines has. Here every line but the
+/// last is long, each line runs on into the next, and the last line is the end of a sentence that stands
+/// alone at the left. A last line in more than one cell counts only where [`is_cut_at_word_spaces`]. A
+/// digit anywhere keeps the grid. ~keep
+fn is_short_paragraph(grid: &[Vec<String>]) -> bool {
+    let Some((last, lines)) = grid.split_last() else {
+        return false;
+    };
+    let text = |row: &[String]| {
+        row.iter()
+            .map(|cell| cell.trim())
+            .filter(|cell| !cell.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let runs_on = |pair: &[Vec<String>]| {
+        let (above, below) = (text(&pair[0]), text(&pair[1]));
+        if above.ends_with(['.', '?', '!']) {
+            below.starts_with(char::is_uppercase)
+        } else {
+            below.starts_with(char::is_lowercase)
+        }
+    };
+    let ends_the_paragraph = last.split_first().is_some_and(|(first, rest)| {
+        let first = first.trim();
+        first.starts_with(char::is_lowercase) && first.ends_with('.') && rest.iter().all(|cell| cell.trim().is_empty())
+    });
+    lines.len() >= 2
+        && (ends_the_paragraph || is_cut_at_word_spaces(grid))
+        && grid.windows(2).all(runs_on)
+        && lines
+            .iter()
+            .all(|row| text(row).split_whitespace().count() >= MIN_PARAGRAPH_LINE_WORDS)
+        && !grid.iter().flatten().any(|cell| cell.contains(char::is_numeric))
 }
 
 /// Recurring numeric tracks are positive table evidence strong enough to
@@ -5400,6 +5488,98 @@ mod tests {
             "",
         ]);
         assert!(line_returns_to_row_start(&broken, &returned));
+    }
+
+    #[test]
+    fn a_paragraph_of_three_lines_cut_into_cells_is_not_a_table() {
+        let paragraphs = [
+            vec![
+                row(&[
+                    "Beyond the courtyard,",
+                    "a narrow pathway",
+                    "led toward the lighthouse. During",
+                ]),
+                row(&[
+                    "at midday,",
+                    "the keeper inspected a brass compass and",
+                    "repaired a cracked",
+                ]),
+                row(&["window before supper.", "", ""]),
+            ],
+            vec![
+                row(&["Across the quiet harbor, fishing boats arrived", "with silver baskets."]),
+                row(&[
+                    "Neighbors delivered warm bread to the dock and counted",
+                    "lamps while the",
+                ]),
+                row(&["evening tide rose gently.", ""]),
+            ],
+            vec![
+                row(&[
+                    "The coastal",
+                    "archive",
+                    "opened",
+                    "its wooden shutters before sunrise. Volunteers",
+                    "",
+                    "",
+                ]),
+                row(&[
+                    "carried",
+                    "maps into the",
+                    "reading",
+                    "room",
+                    "and carefully recorded",
+                    "each original",
+                ]),
+                row(&["label", "beside the central", "register.", "", "", ""]),
+            ],
+        ];
+        for paragraph in paragraphs {
+            assert!(is_short_paragraph(&paragraph), "{paragraph:?}");
+            assert_eq!(post_process_table(paragraph, false, false), None);
+        }
+    }
+
+    #[test]
+    fn a_small_table_of_words_is_not_a_paragraph() {
+        let table = |last: [&str; 2], value: &str| {
+            vec![
+                row(&["Name of the option in the file", "What the option does there"]),
+                row(&["maximum number of open network", value]),
+                row(&last),
+            ]
+        };
+        let value = "how many clients may wait";
+        assert!(is_short_paragraph(&table(["connections.", ""], value)));
+        assert!(!is_short_paragraph(&table(["connections.", "in the queue"], value)));
+        assert!(!is_short_paragraph(&table(["connections", ""], value)));
+        assert!(!is_short_paragraph(&table(["Connections.", ""], value)));
+        assert!(!is_short_paragraph(&table(
+            ["connections.", ""],
+            "up to 100 clients may wait"
+        )));
+        assert!(!is_short_paragraph(&table(["connections.", ""], "limit")));
+    }
+
+    #[test]
+    fn a_table_of_wrapped_cells_is_not_a_paragraph_cut_at_word_spaces() {
+        let table = |first: [&str; 4], last: [&str; 4]| {
+            vec![
+                row(&first),
+                row(&["name of the", "folder that holds", "the maps", "of the coast"]),
+                row(&last),
+            ]
+        };
+        let first = ["the option and", "what it does", "in the", "reading room"];
+        let last = ["harbor", "and the", "river.", ""];
+        assert!(is_short_paragraph(&table(first, last)));
+        // A label in the first row, a blank before a cell, and two cells that each end a sentence.
+        assert!(!is_short_paragraph(&table(
+            ["the option and", "What it does", "in the", "reading room"],
+            last
+        )));
+        assert!(!is_short_paragraph(&table(first, ["harbor", "", "river.", ""])));
+        assert!(!is_short_paragraph(&table(first, ["harbor.", "And the", "river.", ""])));
     }
 
     #[test]

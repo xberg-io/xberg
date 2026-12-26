@@ -13,31 +13,7 @@ III. SYSTEM MODEL
 
 The proposed localization system is illustrated in Fig. 1. During the offline, CSI data are collected and preprocessed to create a fingerprint database, which is then used to train a CSI-ResNet for online multi-person localization. CSI signals in wireless channels, as outlined in [23], are a blend of static and dynamic multipath elements. Static components stem from structural reflections, while dynamic ones arise from human movements. Our study classifies user characteristics into positional attributes and limb movements. Fig. 2 demonstrates that while CSI data reliably indicate position, limb motion reflections are discernible only during activity, emphasizing the distinct effects of human presence and motion on CSI.
 
-500 50
-
-CSI Amplitude CSI\! Amplitude
-
-2500 3000
-
-CSI amplitude fluctuations
-
-2500 caused by human movement
-
-2000 vf 4 N
-
-2000
-
-g oO
-
-Amplitude Amplitude 1500 |i
-
-1000
-
-1000
-
-400 500 100 200 300 400 500
-
-(b)
+Amplitude 2500 2000 g oO 1000 500 CSI Amplitude CSI\! Amplitude Amplitude 3000 2500 2000 1500 |i 1000 50 CSI amplitude fluctuations caused by human movement vf 4 N 400 500 100 200 300 400 (b) 500
 
 Fig. 2. CSI amplitude in two different scenarios. (a) CSI Measured in an Empty Room. (b) CSI Measured in a Room with Occupants.
 

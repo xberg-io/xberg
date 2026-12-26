@@ -26,6 +26,8 @@ mod native_finalize;
 mod native_routing;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod picture_layer;
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+mod read_page_tables;
 #[cfg(all(
     test,
     feature = "pdf",
