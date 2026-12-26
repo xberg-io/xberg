@@ -1,7 +1,10 @@
 //! Separates a page number from the running line that shares its baseline, so each is judged by
 //! the rules that apply to it on its own (#5118). ~keep
 
-use super::super::classify::{SHORT_TITLE_MAX_SEGMENT_GAP_EM, margin_candidate_band};
+use std::collections::BTreeMap;
+
+use super::super::classify::{SHORT_TITLE_MAX_SEGMENT_GAP_EM, margin_candidate_band, paragraph_plain_text};
+use super::super::margin_figures::{figures_follow_pages, margin_line};
 use super::super::page_number::classify_page_number_text;
 use super::super::types::{PdfLine, PdfParagraph};
 use super::PageBandFrame;
@@ -33,7 +36,7 @@ pub(super) fn split_margin_folios(
     mark_running_lines: impl Fn(&mut [Vec<PdfParagraph>]),
     remove_furniture: impl Fn(&mut [Vec<PdfParagraph>]),
 ) -> bool {
-    let splits: Vec<Vec<FolioSplit>> = all_pages
+    let mut splits: Vec<Vec<FolioSplit>> = all_pages
         .iter()
         .zip(page_frames)
         .map(|(page, &frame)| {
@@ -44,6 +47,17 @@ pub(super) fn split_margin_folios(
                 .collect()
         })
         .collect();
+    if splits.iter().all(Vec::is_empty) {
+        return false;
+    }
+    // A figure that is data keeps its label: such a line is not split. ~keep
+    let data = data_line_keys(all_pages, page_frames);
+    for (page, page_splits) in all_pages.iter().zip(&mut splits) {
+        page_splits.retain(|split| {
+            page.get(split.index)
+                .is_some_and(|line| !data.contains(&margin_line(&line_text(line), false).key))
+        });
+    }
     if splits.iter().all(Vec::is_empty) {
         return false;
     }
@@ -90,6 +104,30 @@ pub(super) fn split_margin_folios(
         *page = marked_page;
     }
     true
+}
+
+fn line_text(paragraph: &PdfParagraph) -> String {
+    paragraph_plain_text(paragraph).trim().to_lowercase()
+}
+
+/// The keys of the margin lines whose numbers, over all pages, do not behave like page furniture.
+fn data_line_keys(all_pages: &[Vec<PdfParagraph>], page_frames: &[PageBandFrame]) -> ahash::AHashSet<String> {
+    let mut figures: ahash::AHashMap<String, BTreeMap<usize, Vec<u128>>> = ahash::AHashMap::new();
+    for (page_index, (page, &frame)) in all_pages.iter().zip(page_frames).enumerate() {
+        for paragraph in page
+            .iter()
+            .filter(|paragraph| margin_candidate_band(paragraph, frame).is_some())
+        {
+            let line = margin_line(&line_text(paragraph), false);
+            let of_key = figures.entry(line.key).or_default();
+            of_key.entry(page_index).or_default().extend(line.figures);
+        }
+    }
+    figures
+        .into_iter()
+        .filter(|(_, pages)| !figures_follow_pages(pages))
+        .map(|(key, _)| key)
+        .collect()
 }
 
 /// Puts every split into `pages` and marks them: the lines from a count without the number
