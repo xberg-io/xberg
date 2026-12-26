@@ -139,11 +139,11 @@ fn normalize_nfc_keeps_already_nfc_text_in_its_original_buffers() {
     let text = "Café, naïve, Straße 東京";
     let mut result = ExtractedDocument {
         content: text.to_owned(),
-        pages: Some(vec![nfc_page(text, Some(text))]),
+        pages: vec![nfc_page(text, Some(text))],
         ..Default::default()
     };
     let content_buffer = result.content.as_ptr();
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     let page_buffer = pages[0].content.as_ptr();
     let native_buffer = pages[0].native_content.as_ref().unwrap().as_ptr();
 
@@ -151,7 +151,7 @@ fn normalize_nfc_keeps_already_nfc_text_in_its_original_buffers() {
 
     assert_eq!(result.content, text);
     assert_eq!(result.content.as_ptr(), content_buffer);
-    let page = &result.pages.as_ref().unwrap()[0];
+    let page = &result.pages[0];
     assert_eq!(page.content, text);
     assert_eq!(page.content.as_ptr(), page_buffer);
     assert_eq!(page.native_content.as_deref(), Some(text));
@@ -162,14 +162,14 @@ fn normalize_nfc_keeps_already_nfc_text_in_its_original_buffers() {
 fn normalize_nfc_still_composes_decomposed_content_and_pages() {
     let mut result = ExtractedDocument {
         content: "Cafe\u{301} na\u{131}ve".to_owned(),
-        pages: Some(vec![nfc_page("Cafe\u{301}", Some("e\u{301}t\u{e9}"))]),
+        pages: vec![nfc_page("Cafe\u{301}", Some("e\u{301}t\u{e9}"))],
         ..Default::default()
     };
 
     normalize_nfc(&mut result, &[]);
 
     assert_eq!(result.content, "Caf\u{e9} na\u{131}ve");
-    let page = &result.pages.as_ref().unwrap()[0];
+    let page = &result.pages[0];
     assert_eq!(page.content, "Caf\u{e9}");
     assert_eq!(page.native_content.as_deref(), Some("\u{e9}t\u{e9}"));
 }
@@ -178,14 +178,14 @@ fn normalize_nfc_still_composes_decomposed_content_and_pages() {
 fn normalize_nfc_skips_an_nfc_page_beside_a_decomposed_one() {
     let mut result = ExtractedDocument {
         content: "Caf\u{e9}".to_owned(),
-        pages: Some(vec![nfc_page("Caf\u{e9}", None), nfc_page("Cafe\u{301}", None)]),
+        pages: vec![nfc_page("Caf\u{e9}", None), nfc_page("Cafe\u{301}", None)],
         ..Default::default()
     };
-    let nfc_page_buffer = result.pages.as_ref().unwrap()[0].content.as_ptr();
+    let nfc_page_buffer = result.pages[0].content.as_ptr();
 
     normalize_nfc(&mut result, &[]);
 
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages[0].content.as_ptr(), nfc_page_buffer);
     assert_eq!(pages[1].content, "Caf\u{e9}");
 }
@@ -302,23 +302,23 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
     document.images.push(image.clone());
     let mut result = ExtractedDocument {
         content: "Caf\u{e9}".into(),
-        images: Some(vec![image]),
+        images: vec![image],
         tables: vec![std::sync::Arc::new(table)],
-        pages: Some(vec![page]),
+        pages: vec![page],
         internal_document: Some(document),
         ..Default::default()
     };
 
     normalize_nfc(&mut result, &[]);
 
-    for table in [&result.tables[0], &*result.pages.as_ref().unwrap()[0].tables[0]] {
+    for table in [&result.tables[0], &*result.pages[0].tables[0]] {
         assert_eq!(table.cells, [["h\u{e3}lf"]]);
         assert_eq!(crate::table_to_markdown(table), "| h\u{e3}lf |\n| --- |\n");
         assert_eq!(table.columns.as_deref(), Some(&["h\u{e3}lf".to_owned()][..]));
         assert!(table.has_header_row());
     }
     let document = result.internal_document.unwrap();
-    for image in result.images.iter().flatten().chain(&document.images) {
+    for image in result.images.iter().chain(&document.images) {
         assert_eq!(image.description.as_deref(), Some("Caf\u{e9}"));
         assert_eq!(image.caption.as_deref(), Some("Caf\u{e9}"));
     }
@@ -804,13 +804,13 @@ fn normalize_nfc_composes_a_page_table_whose_only_decomposed_text_is_a_column_na
     page.tables.push(std::sync::Arc::new(table));
     let mut result = ExtractedDocument {
         content: "Caf\u{e9}".into(),
-        pages: Some(vec![page]),
+        pages: vec![page],
         ..Default::default()
     };
 
     normalize_nfc(&mut result, &[]);
 
-    let table = &result.pages.unwrap()[0].tables[0];
+    let table = &result.pages[0].tables[0];
     assert_eq!(table.columns.as_deref(), Some(&["h\u{e3}lf".to_owned()][..]));
 }
 

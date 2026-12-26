@@ -44,7 +44,10 @@ const BULLET_GLYPHS: [&str; 3] = ["\u{2022}", "\u{25E6}", "\u{25AA}"];
 /// Build a `.docx` package holding `markdown`.
 pub(crate) fn render_docx(markdown: &str) -> Result<Vec<u8>> {
     let arena = Arena::new();
-    let root = parse_document(&arena, markdown, &comrak_options());
+    let mut options = comrak_options();
+    // A task item is then a node of its own and its checkbox is drawn, not printed as `[x]`.
+    options.extension.tasklist = true;
+    let root = parse_document(&arena, markdown, &options);
     super::inline_html::decode_standard_inline_html(root, &arena);
 
     let mut body = BodyWriter::default();
@@ -144,6 +147,8 @@ struct BodyWriter {
     hyperlink_index: HashMap<String, usize>,
     tables: Vec<TableState>,
     footnote_label: Option<String>,
+    /// The checkbox of a task item whose first paragraph is not yet open.
+    task_box: Option<&'static str>,
     last_block_was_table: bool,
 }
 
@@ -189,9 +194,18 @@ impl BodyWriter {
                 let numbering = self.numbering_for(list.list_type, list.start);
                 self.lists.push(numbering);
             }
-            NodeValue::Item(_) | NodeValue::TaskItem(_) => {
+            NodeValue::Item(_) => {
                 self.close_paragraph();
                 self.item_marker_pending.push(true);
+            }
+            NodeValue::TaskItem(task) => {
+                self.close_paragraph();
+                self.item_marker_pending.push(true);
+                self.task_box = Some(if task.symbol.is_some() {
+                    "\u{2611} "
+                } else {
+                    "\u{2610} "
+                });
             }
             NodeValue::DescriptionTerm => {
                 self.close_paragraph();
@@ -371,6 +385,9 @@ impl BodyWriter {
             self.xml.push_str("</w:pPr>");
         }
 
+        if let Some(task_box) = self.task_box.take() {
+            self.text(task_box);
+        }
         if let Some(label) = self.footnote_label.take() {
             self.run.superscript += 1;
             self.text(&label);
@@ -686,6 +703,12 @@ mod tests {
             .filter(|node| node.has_tag_name((WORDPROCESSINGML_NS, "t")))
             .filter_map(|node| node.text())
             .collect()
+    }
+
+    #[test]
+    fn should_draw_the_checkbox_of_a_task_item() {
+        let xml = part("- [x] done\n- [ ] todo\n", "word/document.xml");
+        assert_eq!(body_text(&xml), "\u{2611} done\u{2610} todo");
     }
 
     #[test]

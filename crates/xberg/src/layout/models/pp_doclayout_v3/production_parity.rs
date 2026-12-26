@@ -418,12 +418,12 @@ const COMPILED_PRODUCER_SOURCES: &[(&str, &[u8])] = &[
         include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/inference/recording.rs")),
     ),
     (
-        "src/inference/ort_backend.rs",
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/inference/ort_backend.rs")),
+        "src/inference/ort/backend.rs",
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/inference/ort/backend.rs")),
     ),
     (
-        "src/ort_discovery.rs",
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ort_discovery.rs")),
+        "src/inference/discovery.rs",
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/inference/discovery.rs")),
     ),
     (
         "src/core/config/acceleration.rs",

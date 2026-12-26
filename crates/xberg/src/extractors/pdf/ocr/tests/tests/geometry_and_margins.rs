@@ -109,7 +109,7 @@ fn undo_upright_raster_correction_maps_ocr_element_geometry() {
     use crate::types::ocr_elements::{OcrBoundingGeometry, OcrElement};
 
     let mut result = crate::types::ExtractedDocument {
-        ocr_elements: Some(vec![
+        ocr_elements: vec![
             OcrElement {
                 geometry: OcrBoundingGeometry::Rectangle {
                     left: 10,
@@ -128,13 +128,13 @@ fn undo_upright_raster_correction_maps_ocr_element_geometry() {
                 },
                 ..Default::default()
             },
-        ]),
+        ],
         ..Default::default()
     };
 
     undo_upright_raster_correction(&mut result, 90, 200, 100);
 
-    let elements = result.ocr_elements.expect("ocr_elements must survive the correction");
+    let elements = result.ocr_elements;
     assert_eq!(
         elements[0].geometry,
         OcrBoundingGeometry::Rectangle {

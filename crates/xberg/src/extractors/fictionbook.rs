@@ -12,7 +12,6 @@
 //! - Embedded images from `<binary>` elements (base64-encoded)
 //! - Hyperlinks from `<a>` elements
 
-use crate::OutputFormat;
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extractors::security::SecurityBudget;
@@ -1124,15 +1123,6 @@ impl InternalDocumentExtractor for FictionBookExtractor {
             doc.push_uri(uri);
         }
 
-        if config.output_format == OutputFormat::Markdown {
-            doc.pre_rendered_content = Some(crate::rendering::render_markdown(&doc));
-            doc.metadata.output_format = Some("markdown".to_string());
-        }
-        if config.runs_ocr_on_embedded_images() && !doc.images.is_empty() {
-            doc.pre_rendered_content = None;
-            doc.metadata.output_format = None;
-        }
-
         Ok(doc)
     }
 
@@ -1152,6 +1142,7 @@ impl InternalDocumentExtractor for FictionBookExtractor {
 #[cfg(all(test, feature = "office"))]
 mod tests {
     use super::*;
+    use crate::OutputFormat;
 
     #[test]
     fn test_fictionbook_extractor_plugin_interface() {
@@ -1508,10 +1499,7 @@ mod tests {
         assert_eq!(doc.tables[0].cells[1], vec!["Alice", "30"]);
         assert_eq!(doc.tables[0].cells[2], vec!["Bob", "25"]);
 
-        let markdown = doc
-            .pre_rendered_content
-            .clone()
-            .expect("markdown output should have been pre-rendered");
+        let markdown = crate::rendering::render_markdown(&doc);
 
         assert!(
             markdown.contains("Alice")
@@ -1598,7 +1586,7 @@ mod tests {
             .await
             .expect("FictionBook extraction must succeed");
 
-        assert!(doc.pre_rendered_content.is_none());
+        assert!(doc.supplied_content.is_none());
         assert_eq!(doc.images.len(), 1);
     }
 
@@ -1639,10 +1627,7 @@ mod tests {
             .await
             .expect("a windows-1251 FictionBook must still extract");
 
-        let markdown = doc
-            .pre_rendered_content
-            .clone()
-            .expect("markdown output should have been pre-rendered");
+        let markdown = crate::rendering::render_markdown(&doc);
         assert!(
             markdown.contains("Текст главы"),
             "body text must be decoded from windows-1251, got {markdown:?}"

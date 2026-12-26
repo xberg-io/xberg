@@ -1023,7 +1023,7 @@ fn no_ocr_rich_assets_besides_tables(doc: &crate::types::internal::InternalDocum
         && doc.children.is_none()
         && doc.annotations.is_none()
         && doc.prebuilt_pages.is_none()
-        && doc.pre_rendered_content.is_none()
+        && doc.supplied_content.is_none()
         && doc.revisions.is_none()
         && doc.llm_usage.is_none()
         && doc.processing_warnings.is_empty()
@@ -3595,7 +3595,7 @@ pub(super) fn build_mixed_ocr_page_document_in_page_box(
     }
     super::pipeline::undo_backend_raster_correction(result, image_width_px, image_height_px);
     let mut backend_tables = crate::types::tables::into_owned_tables(std::mem::take(&mut result.tables));
-    let mut raw_backend_elements = result.ocr_elements.take().unwrap_or_default();
+    let mut raw_backend_elements = std::mem::take(&mut result.ocr_elements);
     let (element_layout_width, element_layout_height) =
         resolved_ocr_layout_dimensions(&result.metadata, image_width_px, image_height_px);
     let (backend_elements, element_margin_outcome) = public_ocr_elements_for_pdf_page(
@@ -6159,7 +6159,7 @@ mod public_ocr_handoff_tests {
         assert!(markdown.contains("**Native** appendix remains."), "{markdown}");
         assert!(markdown.find(TABLE).unwrap() < markdown.find("Table caption outside").unwrap());
         assert_eq!(derived.tables.len(), 1);
-        assert_eq!(derived.images.as_ref().unwrap().len(), 1);
+        assert_eq!(derived.images.len(), 1);
         assert_eq!(
             derived.annotations.as_slice()[0].content.as_deref(),
             Some("Native review note")

@@ -31,7 +31,6 @@ fn pages(pdf: &[u8], include_footers: bool) -> Vec<String> {
     extract_bytes_document_blocking(pdf, "application/pdf", &config)
         .expect("the PDF extracts")
         .pages
-        .expect("per-page output requested")
         .into_iter()
         .map(|page| page.content.trim().to_string())
         .collect()

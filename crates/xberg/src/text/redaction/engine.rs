@@ -535,7 +535,7 @@ fn reject_nested_markup(doc: &ExtractedDocument, depth: usize, remaining: &mut u
             "Redaction exceeds the block nesting depth limit",
         ));
     }
-    let images = doc.images.as_deref().unwrap_or_default();
+    let images = doc.images.as_slice();
     let children = doc.children.as_slice();
     *remaining = remaining
         .checked_sub(images.len())
@@ -580,7 +580,7 @@ fn exceeds_block_nesting_depth(node: &CodeDataNode, depth: usize) -> bool {
 /// whose visible reading cannot be built within `limits`: a term split by its markup could not be
 /// found there. A text without ASCII punctuation holds no markup and is not read. ~keep
 fn verify_table_text_readable(doc: &ExtractedDocument, limits: &SecurityLimits, depth: usize) -> Result<()> {
-    let pages = doc.pages.as_deref().unwrap_or_default();
+    let pages = doc.pages.as_slice();
     let tables = doc.tables.iter().map(std::sync::Arc::as_ref).chain(
         pages
             .iter()
@@ -601,7 +601,7 @@ fn verify_table_text_readable(doc: &ExtractedDocument, limits: &SecurityLimits, 
     if depth >= MAX_NESTED_DOCUMENT_DEPTH {
         return Ok(());
     }
-    let images = doc.images.as_deref().unwrap_or_default();
+    let images = doc.images.as_slice();
     let children = doc.children.as_slice();
     let nested = images
         .iter()
@@ -621,12 +621,43 @@ fn verify_table_text_readable(doc: &ExtractedDocument, limits: &SecurityLimits, 
 /// `content` (xberg-io/xberg#202).
 /// How a Markdown surface was made, as the surfaces record it.
 #[derive(Clone, Copy)]
-struct MarkdownOrigin {
+struct MarkdownOrigin<'s> {
     tag_exemptions: bool,
     /// The Markdown writer made the text, so its dollar math is escaped as Markdown text. A page
     /// is always written by it; formatted text from an extractor or a custom renderer is not.
     written_by_xberg: bool,
     finishes_as_binary: bool,
+    /// See [`RedactionSurfaces::formatted_symbols`].
+    symbols: &'s [String],
+    /// See [`RedactionSurfaces::formatted_kept_tags`].
+    kept_tags: &'s [String],
+}
+
+fn without_symbols(markdown: &str, symbols: &[String]) -> String {
+    symbols
+        .iter()
+        .fold(markdown.to_owned(), |text, symbol| text.replace(symbol.as_str(), ""))
+}
+
+/// `markdown` without each of the `tags`, which are sorted and start with `<`.
+fn without_kept_tags(markdown: &str, tags: &[String]) -> String {
+    let mut output = String::with_capacity(markdown.len());
+    let mut written = 0;
+    for (start, _) in markdown.match_indices('<') {
+        if start < written {
+            continue;
+        }
+        let rest = &markdown[start..];
+        // The only tag that can start `rest` is the last one that does not sort after it. ~keep
+        let at = tags.partition_point(|tag| tag.as_str() <= rest);
+        let Some(tag) = tags[..at].last().filter(|tag| rest.starts_with(tag.as_str())) else {
+            continue;
+        };
+        output.push_str(&markdown[written..start]);
+        written = start + tag.len();
+    }
+    output.push_str(&markdown[written..]);
+    output
 }
 
 struct RedactionPass<'a> {
@@ -692,13 +723,15 @@ impl<'a> RedactionPass<'a> {
                     tag_exemptions: surfaces.formatted_tag_exemptions(),
                     written_by_xberg: surfaces.formatted_written_by_xberg(),
                     finishes_as_binary: surfaces.formatted_finishes_as_binary(),
+                    symbols: surfaces.formatted_symbols(),
+                    kept_tags: surfaces.formatted_kept_tags(),
                 },
                 surfaces.formatted_owned_tags(),
                 surfaces.formatted_plain_annotation_separator(),
                 limits,
             )?);
         }
-        for (index, page) in doc.pages.as_deref().unwrap_or_default().iter().enumerate() {
+        for (index, page) in doc.pages.iter().enumerate() {
             if !surfaces.page_markdown(index) {
                 continue;
             }
@@ -773,7 +806,7 @@ impl<'a> RedactionPass<'a> {
         &self,
         text: &str,
         plain: Option<&str>,
-        origin: MarkdownOrigin,
+        origin: MarkdownOrigin<'_>,
         owned_tags: Option<&[std::ops::Range<usize>]>,
         plain_annotation_separator: Option<usize>,
         limits: &SecurityLimits,
@@ -789,6 +822,14 @@ impl<'a> RedactionPass<'a> {
                     None => invalid(),
                 }
             })?;
+        // Plain text holds a kept tag too, so there is no other form to return. ~keep
+        if self.split_by_kept_tags(text, &projection.text, origin, limits) {
+            return Err(invalid());
+        }
+        if self.split_by_symbols(text, &projection.text, origin, limits) {
+            plain.ok_or_else(|| crate::XbergError::validation("Generated Markdown has no verified plain backup"))?;
+            return Ok(FormattedPlan::Discard);
+        }
         let sensitive = match_ranges(&self.applicable_matches(&projection.text));
         if let Some(matches) = content_matches(text, self.applicable_matches(text), origin.tag_exemptions, owned_tags)
             && projection.covered(&sensitive, &match_ranges(&matches))
@@ -808,6 +849,62 @@ impl<'a> RedactionPass<'a> {
             return Ok(FormattedPlan::RebuildBinaryMarkdown);
         }
         Ok(FormattedPlan::Discard)
+    }
+
+    /// Whether `markdown` holds a match that only shows once the caller's own marks are left out.
+    /// `visible` is the reading of `markdown` with them.
+    fn split_by_symbols(
+        &self,
+        markdown: &str,
+        visible: &str,
+        origin: MarkdownOrigin<'_>,
+        limits: &SecurityLimits,
+    ) -> bool {
+        let joined = without_symbols(markdown, origin.symbols);
+        joined.len() != markdown.len() && self.reveals_match(&joined, visible, origin, limits)
+    }
+
+    /// Whether `markdown` holds a match that only shows to a reader who does not see the tags kept
+    /// from the source. `visible` is the reading of `markdown` with them.
+    fn split_by_kept_tags(
+        &self,
+        markdown: &str,
+        visible: &str,
+        origin: MarkdownOrigin<'_>,
+        limits: &SecurityLimits,
+    ) -> bool {
+        if origin.kept_tags.is_empty() {
+            return false;
+        }
+        let joined = without_symbols(markdown, origin.symbols);
+        let untagged = without_kept_tags(&joined, origin.kept_tags);
+        untagged.len() != joined.len() && self.reveals_match(&untagged, visible, origin, limits)
+    }
+
+    /// Whether reading `markdown` finds a match more often than `visible` holds it.
+    fn reveals_match(
+        &self,
+        markdown: &str,
+        visible: &str,
+        origin: MarkdownOrigin<'_>,
+        limits: &SecurityLimits,
+    ) -> bool {
+        let Ok(reading) = crate::rendering::VisibleMarkdown::read(markdown, limits, origin.written_by_xberg) else {
+            return true;
+        };
+        let mut shown: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for range in match_ranges(&self.applicable_matches(visible)) {
+            *shown.entry(&visible[range]).or_default() += 1;
+        }
+        match_ranges(&self.applicable_matches(&reading.text))
+            .into_iter()
+            .any(|range| match shown.get_mut(&reading.text[range]) {
+                Some(count) if *count > 0 => {
+                    *count -= 1;
+                    false
+                }
+                _ => true,
+            })
     }
 
     fn plan_verified_surfaces(
@@ -838,7 +935,7 @@ impl<'a> RedactionPass<'a> {
             }),
             ..SurfacePlans::default()
         };
-        for (index, page) in doc.pages.as_deref().unwrap_or_default().iter().enumerate() {
+        for (index, page) in doc.pages.iter().enumerate() {
             let source = surfaces.page_markup_backup(index);
             let plan = plan(source.unwrap_or(&page.content), html && source.is_some())?;
             plans.pages.insert(index, PagePlan::Html { plan, source });
@@ -924,6 +1021,8 @@ impl<'a> RedactionPass<'a> {
                     tag_exemptions: surfaces.page_tag_exemptions(index),
                     written_by_xberg: true,
                     finishes_as_binary: false,
+                    symbols: surfaces.formatted_symbols(),
+                    kept_tags: surfaces.formatted_kept_tags(),
                 },
                 surfaces.page_owned_tags(index),
                 None,
@@ -1322,7 +1421,7 @@ impl<'a> RedactionPass<'a> {
                 if kind == VerifiedMarkup::Djot
                     && let Some(pages) = doc.metadata.pages.as_mut()
                 {
-                    pages.boundaries = None;
+                    pages.boundaries = Vec::new();
                 }
                 let message = match kind {
                     VerifiedMarkup::Html => {
@@ -1586,10 +1685,7 @@ impl<'a> RedactionPass<'a> {
 
     /// Rewrite per-page text, slide/sheet names, hierarchy blocks, and page tables.
     fn redact_pages(&mut self, doc: &mut ExtractedDocument, depth: usize) {
-        let Some(pages) = doc.pages.as_mut() else {
-            return;
-        };
-        for (index, page) in pages.iter_mut().enumerate() {
+        for (index, page) in doc.pages.iter_mut().enumerate() {
             let plan = (depth == 0).then(|| self.plans.pages.remove(&index)).flatten();
             page.content = match plan {
                 Some(PagePlan::Preserve(matches)) => self.apply_matches(&page.content, matches),
@@ -1652,12 +1748,10 @@ impl<'a> RedactionPass<'a> {
             }
         }
         self.surface = Some("ocr_elements");
-        if let Some(ocr_elements) = doc.ocr_elements.as_mut() {
-            for element in ocr_elements.iter_mut() {
-                self.redact_in_place(&mut element.text);
-                for value in element.backend_metadata.values_mut() {
-                    self.redact_json_strings(value);
-                }
+        for element in &mut doc.ocr_elements {
+            self.redact_in_place(&mut element.text);
+            for value in element.backend_metadata.values_mut() {
+                self.redact_json_strings(value);
             }
         }
         self.surface = Some("formulas");
@@ -1739,19 +1833,17 @@ impl<'a> RedactionPass<'a> {
     fn redact_nested_documents(&mut self, doc: &mut ExtractedDocument, depth: usize) {
         let outer = self.nested_surface;
         self.nested_surface = outer.or(Some("images"));
-        if let Some(images) = doc.images.as_mut() {
-            for image in images.iter_mut() {
-                self.redact_optional(&mut image.caption);
-                self.redact_optional(&mut image.description);
-                self.redact_optional(&mut image.source_path);
-                for code in &mut image.qr_codes {
-                    self.redact_in_place(&mut code.payload);
-                }
-                if let Some(ocr_doc) = image.ocr_result.as_mut()
-                    && depth < MAX_NESTED_DOCUMENT_DEPTH
-                {
-                    self.redact_document(ocr_doc, depth + 1);
-                }
+        for image in &mut doc.images {
+            self.redact_optional(&mut image.caption);
+            self.redact_optional(&mut image.description);
+            self.redact_optional(&mut image.source_path);
+            for code in &mut image.qr_codes {
+                self.redact_in_place(&mut code.payload);
+            }
+            if let Some(ocr_doc) = image.ocr_result.as_mut()
+                && depth < MAX_NESTED_DOCUMENT_DEPTH
+            {
+                self.redact_document(ocr_doc, depth + 1);
             }
         }
 
@@ -1811,7 +1903,7 @@ impl<'a> RedactionPass<'a> {
         self.redact_optional(&mut doc.metadata.created_at);
         self.redact_optional(&mut doc.metadata.modified_at);
         self.redact_optional(&mut doc.metadata.document_version);
-        let page_infos = doc.metadata.pages.as_mut().and_then(|pages| pages.pages.as_mut());
+        let page_infos = doc.metadata.pages.as_mut().map(|pages| &mut pages.pages);
         for page in page_infos.into_iter().flatten() {
             self.redact_optional(&mut page.title);
         }
@@ -2106,6 +2198,22 @@ impl<'a> RedactionPass<'a> {
         }
     }
 
+    /// Rewrite both the names and the values of `entries`. Names that become equal are numbered,
+    /// so no entry is lost.
+    fn redact_named_values(&mut self, entries: &mut std::collections::BTreeMap<String, String>) {
+        for (mut name, mut value) in std::mem::take(entries) {
+            self.redact_in_place(&mut name);
+            self.redact_in_place(&mut value);
+            let mut unique = name.clone();
+            let mut number = 1;
+            while entries.contains_key(&unique) {
+                number += 1;
+                unique = format!("{name} {number}");
+            }
+            entries.insert(unique, value);
+        }
+    }
+
     /// Rewrite the free-text surfaces of `HtmlMetadata`: page-level metadata,
     /// social-card metadata, and every extracted header/link/image/structured-data
     /// element.
@@ -2119,15 +2227,10 @@ impl<'a> RedactionPass<'a> {
         for keyword in html.keywords.iter_mut() {
             self.redact_in_place(keyword);
         }
-        for value in html.meta_tags.values_mut() {
-            self.redact_in_place(value);
-        }
-        for value in html.open_graph.values_mut() {
-            self.redact_in_place(value);
-        }
-        for value in html.twitter_card.values_mut() {
-            self.redact_in_place(value);
-        }
+        // The keys are names the page chose, and the front matter writes them. ~keep
+        self.redact_named_values(&mut html.meta_tags);
+        self.redact_named_values(&mut html.open_graph);
+        self.redact_named_values(&mut html.twitter_card);
         for header in html.headers.iter_mut() {
             self.redact_in_place(&mut header.text);
             self.redact_optional(&mut header.id);
@@ -2257,7 +2360,8 @@ fn move_content_offsets(doc: &mut ExtractedDocument, edits: Option<&[Edit]>) {
             removed = true;
         }
         if let Some(boundaries) = boundaries {
-            removed |= boundaries.take().is_some();
+            removed |= !boundaries.is_empty();
+            boundaries.clear();
         }
         if removed {
             crate::core::diagnostics::push_warning(
@@ -2274,7 +2378,7 @@ fn move_content_offsets(doc: &mut ExtractedDocument, edits: Option<&[Edit]>) {
     }
     // Both ends move to the start of a replacement that spans a page break, so pages stay
     // contiguous and disjoint. ~keep
-    for boundary in boundaries.into_iter().flatten().flatten() {
+    for boundary in boundaries.into_iter().flatten() {
         boundary.byte_start = moved_offset(edits, boundary.byte_start, false);
         boundary.byte_end = moved_offset(edits, boundary.byte_end, false);
     }
@@ -3414,7 +3518,7 @@ mod tests {
     async fn redaction_rewrites_the_kept_text_layer() {
         let email = "alice@example.com";
         let mut doc = ExtractedDocument {
-            pages: Some(vec![crate::types::PageContent {
+            pages: vec![crate::types::PageContent {
                 page_number: 1,
                 content: format!("OCR reading of {email}."),
                 tables: Vec::new(),
@@ -3430,7 +3534,7 @@ mod tests {
                 native_content: Some(format!("Text layer with {email}.")),
                 geometry: None,
                 viewports: Vec::new(),
-            }]),
+            }],
             ..Default::default()
         };
 
@@ -3438,7 +3542,7 @@ mod tests {
             .await
             .expect("redaction must succeed");
 
-        let page = &doc.pages.as_ref().expect("the page is kept")[0];
+        let page = &doc.pages[0];
         let native_content = page
             .native_content
             .as_deref()
@@ -3469,7 +3573,7 @@ mod tests {
                 bounding_box: None,
                 ..Default::default()
             })],
-            pages: Some(vec![crate::types::PageContent {
+            pages: vec![crate::types::PageContent {
                 page_number: 1,
                 content: format!("Page mentions {email}."),
                 tables: vec![std::sync::Arc::new(crate::types::tables::Table {
@@ -3489,7 +3593,7 @@ mod tests {
                 native_content: None,
                 geometry: None,
                 viewports: Vec::new(),
-            }]),
+            }],
             uris: vec![ExtractedUri {
                 url: format!("mailto:{email}"),
                 label: Some(email.into()),
@@ -3530,7 +3634,7 @@ mod tests {
         {
             leaks.push("tables");
         }
-        let page = &doc.pages.as_ref().unwrap()[0];
+        let page = &doc.pages[0];
         if page.content.contains(email) {
             leaks.push("pages");
         }
@@ -3702,7 +3806,7 @@ mod tests {
         let mut doc = ExtractedDocument {
             content: "Zarnak Quorlim".to_string(),
             tables: vec![std::sync::Arc::new(table.clone())],
-            pages: Some(vec![crate::types::PageContent {
+            pages: vec![crate::types::PageContent {
                 page_number: 1,
                 content: "Zarnak Quorlim".to_string(),
                 tables: vec![std::sync::Arc::new(table)],
@@ -3718,14 +3822,14 @@ mod tests {
                 native_content: None,
                 geometry: None,
                 viewports: Vec::new(),
-            }]),
+            }],
             ..Default::default()
         };
         let entities = vec![entity(EntityCategory::Person, "Zarnak Quorlim", 0, 14)];
 
         redact_with_entities(&mut doc, &RedactionConfig::default(), &entities).expect("redaction must succeed");
 
-        let page_table = &doc.pages.as_ref().unwrap()[0].tables[0];
+        let page_table = &doc.pages[0].tables[0];
         for table in [&doc.tables[0], page_table.as_ref()] {
             assert_eq!(table.cells[1], ["[REDACTED]"]);
             assert_eq!(
@@ -4095,8 +4199,8 @@ mod tests {
         doc.metadata.pages = Some(crate::types::PageStructure {
             total_count: 2,
             unit_type: crate::types::PageUnitType::Page,
-            boundaries: Some(vec![boundary(0, 18, 1), boundary(18, 25, 2)]),
-            pages: None,
+            boundaries: vec![boundary(0, 18, 1), boundary(18, 25, 2)],
+            pages: Vec::new(),
         });
 
         redact_with_entities(&mut doc, &RedactionConfig::default(), &[]).expect("redaction must succeed");
@@ -4107,7 +4211,8 @@ mod tests {
         let pages: Vec<(usize, usize)> = doc
             .metadata
             .pages
-            .and_then(|pages| pages.boundaries)
+            .map(|pages| pages.boundaries)
+            .filter(|boundaries| !boundaries.is_empty())
             .expect("boundaries are kept")
             .iter()
             .map(|page| (page.byte_start, page.byte_end))

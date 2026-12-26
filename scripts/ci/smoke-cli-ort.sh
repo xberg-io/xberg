@@ -27,7 +27,7 @@ trap 'rm -rf "$workdir"' EXIT
 run_embed() {
   local cli="$1"
   env -u ORT_DYLIB_PATH -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH \
-    XBERG_CACHE_DIR="$workdir/cache" RUST_LOG=xberg::ort_discovery=debug \
+    XBERG_CACHE_DIR="$workdir/cache" RUST_LOG=xberg::inference::discovery=debug \
     "$cli" embed --text "xberg release smoke" --preset fast --format json
 }
 

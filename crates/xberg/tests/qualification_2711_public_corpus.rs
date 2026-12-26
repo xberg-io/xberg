@@ -211,7 +211,7 @@ async fn collect_qualification_rows() -> Vec<qualification::Row> {
             sha256: hash,
             expected,
             text: doc.content,
-            pages: doc.pages,
+            pages: Some(doc.pages).filter(|pages| !pages.is_empty()),
             method: doc.extraction_method,
         });
     }

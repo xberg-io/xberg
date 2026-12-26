@@ -21,8 +21,9 @@ use crate::types::internal::{
     ADMONITION_BLOCKS_ATTRIBUTE, ADMONITION_BODY_ATTRIBUTE, ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, INLINE_IMAGE_MARK,
     InternalDocument, InternalElement, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, MARKDOWN_INLINE_IMAGES_ATTRIBUTE,
     MARKDOWN_LINE_BREAKS_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, PICTURE_PLACEHOLDER_ATTRIBUTE,
-    VERBATIM_HTML_ATTRIBUTE, is_record_group, list_item_source_label_from_attributes,
+    VERBATIM_HTML_ATTRIBUTE, is_record_group, list_item_source_label_from_attributes, task_state_from_attributes,
 };
+use crate::types::render_settings::RenderLinkStyle;
 
 use super::common::{
     FootnoteCollector, MAX_INLINE_ANNOTATION_DEPTH, NestingKind, RenderState, annotated_math, handle_container_end,
@@ -570,8 +571,9 @@ fn write_math_as_code<'a>(node: &'a AstNode<'a>, math: NodeMath) {
         node.detach();
         return;
     }
-    // A backtick can pair with one in a neighbouring code span, so that TeX keeps the code forms.
-    if math.literal.contains('`') {
+    // A backtick can pair with one in a neighbouring code span. Inline math writes it as a
+    // character reference; a `$$` block, or TeX that could open markup, keeps the code forms. ~keep
+    if math.literal.contains('`') && (math.display_math || math.literal.contains(['$', '<'])) {
         let alone = math.display_math && node.parent().is_some_and(|parent| holds_only(parent, node));
         write_backtick_math_as_code(node, math, alone);
         return;
@@ -654,14 +656,6 @@ pub(crate) fn inline_math_closes(tex: &str, next: Option<char>) -> bool {
 /// a reader that unescapes before it looks for math.
 fn write_escaped_math<'a>(node: &'a AstNode<'a>, delimiter: &str, tex: &str, escape_markdown: bool) {
     node.data.borrow_mut().value = NodeValue::Raw(delimited_math(delimiter, tex, escape_markdown));
-}
-
-/// TeX on one line between `$` or `$$`, escaped as Markdown text a reader turns back into the TeX,
-/// as this writer writes math that is not alone in its paragraph. For Markdown another converter
-/// wrote; the caller asks `inline_math_closes` whether single-dollar math can close where it goes.
-#[cfg(any(feature = "office", test))]
-pub(crate) fn escaped_math_text(tex: &str, display: bool) -> String {
-    delimited_math(if display { "$$" } else { "$" }, &dollar_math_inline(tex), true)
 }
 
 fn delimited_math(delimiter: &str, tex: &str, escape_markdown: bool) -> String {
@@ -1010,7 +1004,11 @@ fn append_placeholder_picture<'a>(
         parent.append(link);
         link
     });
-    let image = mk(arena, NodeValue::Image(Box::new(NodeLink::new(address.to_owned(), ""))));
+    let picture_title = picture.title.as_deref().unwrap_or("");
+    let image = mk(
+        arena,
+        NodeValue::Image(Box::new(NodeLink::new(address.to_owned(), picture_title))),
+    );
     if !picture.alt.is_empty() {
         image.append(mk_text(arena, &picture.alt));
     }
@@ -1062,13 +1060,38 @@ fn place_inline_images<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>
         };
         for (position, piece) in text.split(INLINE_IMAGE_MARK).enumerate() {
             if position > 0
-                && let Some(MarkdownInlineImage { alt, url, .. }) = images.next()
+                && let Some(MarkdownInlineImage {
+                    alt, url, title, link, ..
+                }) = images.next()
             {
-                let image = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url.clone(), ""))));
-                if !alt.is_empty() {
-                    image.append(mk_text(arena, alt));
+                let title = title.as_deref().unwrap_or("");
+                // A refused address leaves the alternative text in the picture's place. ~keep
+                let image = match safe_image_url(url) {
+                    Some(url) => {
+                        let image = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url.to_owned(), title))));
+                        if !alt.is_empty() {
+                            image.append(mk_text(arena, alt));
+                        }
+                        image
+                    }
+                    None => mk_text(arena, alt),
+                };
+                // A picture already inside a link keeps that one: links do not nest. ~keep
+                let in_link = node
+                    .ancestors()
+                    .any(|ancestor| matches!(ancestor.data.borrow().value, NodeValue::Link(_)));
+                let link = link
+                    .as_ref()
+                    .filter(|_| !in_link)
+                    .and_then(|(url, title)| safe_link_url(url).map(|url| (url, title.as_deref().unwrap_or(""))));
+                match link {
+                    Some((url, title)) => {
+                        let holder = mk(arena, NodeValue::Link(Box::new(NodeLink::new(url.to_owned(), title))));
+                        holder.append(image);
+                        node.insert_before(holder);
+                    }
+                    None => node.insert_before(image),
                 }
-                node.insert_before(image);
             }
             if !piece.is_empty() {
                 node.insert_before(mk_text(arena, piece));
@@ -1472,6 +1495,25 @@ fn append_annotated_span<'a>(
         parent.append(mk(arena, NodeValue::Math(NodeMath::new(literal, display_math))));
         return;
     }
+    if let Some(picture) = crate::types::internal::annotated_picture(kind)
+        && let Some(address) = safe_image_url(&picture.url)
+    {
+        let title = picture.title.as_deref().unwrap_or("");
+        let image = mk(
+            arena,
+            NodeValue::Image(Box::new(NodeLink::new(address.to_owned(), title))),
+        );
+        if !picture.alt.is_empty() {
+            image.append(mk_text(arena, &picture.alt));
+        }
+        parent.append(image);
+        return;
+    }
+    if let Some(html) = crate::types::internal::raw_inline(span, kind) {
+        let html = crate::types::internal::raw_inline_markdown(html);
+        parent.append(mk(arena, NodeValue::HtmlInline(html)));
+        return;
+    }
 
     let (leading_ws, trimmed, trailing_ws) = if matches!(
         kind,
@@ -1573,6 +1615,9 @@ fn append_annotated_span<'a>(
             }
             None => build_nested_inlines(arena, parent, trimmed, inner, depth),
         },
+        AnnotationKind::Custom { .. } if crate::types::internal::is_inserted_annotation(kind) => {
+            build_nested_inlines(arena, parent, trimmed, inner_for_node, depth);
+        }
         // `rendered_annotations` leaves these out, so they never open a span. ~keep
         AnnotationKind::Color { .. } | AnnotationKind::FontSize { .. } | AnnotationKind::Custom { .. } => {
             append_text(arena, parent, trimmed);
@@ -1640,6 +1685,7 @@ fn streamed_table_markdown(
                     attributes,
                     mode: TableRenderMode::Markdown,
                     columns: Some(num_cols),
+                    br_in_tables: doc.render_settings.br_in_tables,
                 },
             )?
         } else {
@@ -1655,6 +1701,7 @@ fn streamed_table_markdown(
                     attributes,
                     mode: TableRenderMode::Markdown,
                     columns: Some(num_cols),
+                    br_in_tables: doc.render_settings.br_in_tables,
                 },
             )?
         };
@@ -1729,6 +1776,7 @@ struct TableInput<'a> {
     attributes: Option<&'a ahash::AHashMap<String, String>>,
     mode: TableRenderMode,
     columns: Option<usize>,
+    br_in_tables: bool,
 }
 
 fn build_table<'a>(arena: &'a comrak::Arena<'a>, input: &TableInput<'_>) -> Option<&'a AstNode<'a>> {
@@ -1739,6 +1787,7 @@ fn build_table<'a>(arena: &'a comrak::Arena<'a>, input: &TableInput<'_>) -> Opti
         attributes,
         mode,
         columns,
+        br_in_tables,
     } = *input;
     let num_cols = columns.unwrap_or_else(|| cells.iter().map(|r| r.len()).max().unwrap_or(0));
     if num_cols == 0 {
@@ -1779,7 +1828,7 @@ fn build_table<'a>(arena: &'a comrak::Arena<'a>, input: &TableInput<'_>) -> Opti
                 let cell_annotations = annotations.get(&(row_idx, col)).map(Vec::as_slice).unwrap_or(&[]);
                 // HTML writes a cell's newline as a break with or without the attribute, as the plain
                 // Markdown table writer does. ~keep
-                if line_breaks || (mode == TableRenderMode::Html && content.contains('\n')) {
+                if line_breaks || ((br_in_tables || mode == TableRenderMode::Html) && content.contains('\n')) {
                     // A GFM cell cannot hold a newline and comrak allows no line break node in a cell, so
                     // both Markdown and HTML write a cell's line break as `<br>`. ~keep
                     build_inlines_with_breaks(arena, cell_node, content, cell_annotations, || {
@@ -1821,6 +1870,7 @@ pub(super) fn annotated_table_markdown(
         attributes: attributes.as_ref(),
         mode: TableRenderMode::Markdown,
         columns: None,
+        br_in_tables: false,
     };
     let Some(table_node) = build_table(&arena, &input) else {
         return String::new();
@@ -2087,6 +2137,21 @@ pub(crate) fn build_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Ar
     root
 }
 
+/// HTML output shows a tag kept from the source as text, as it shows a kept block: only the
+/// `<br>` that the renderer writes itself is markup.
+fn escape_kept_tags<'a>(root: &'a AstNode<'a>) {
+    for node in root.descendants() {
+        let mut data = node.data.borrow_mut();
+        if let NodeValue::HtmlInline(html) = &mut data.value
+            && html != "<br>"
+        {
+            // HTML has no table syntax for the `|` to end, so it is shown as written. ~keep
+            let text = std::mem::take(html).replace("&#124;", "|");
+            data.value = NodeValue::Text(text.into());
+        }
+    }
+}
+
 /// [`build_comrak_ast`] for output that is only written: a large top-level table is not built as
 /// nodes but written in row chunks (see [`streamed_table_markdown`]) and held as one raw node.
 pub(crate) fn build_comrak_ast_streaming<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
@@ -2099,6 +2164,7 @@ pub(crate) fn build_comrak_ast_streaming<'a>(doc: &InternalDocument, arena: &'a 
 pub(crate) fn build_html_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
     let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Html, false);
     trim_inline_ends(root);
+    escape_kept_tags(root);
     root
 }
 
@@ -2113,6 +2179,8 @@ fn build_comrak_ast_with_table_mode<'a>(
     // has none, so it would leave budget for a stamp the node path never reaches. Where any text
     // could be a stamp, tables are built as nodes and spend it as before.
     let stream_tables = stream_tables && (doc.include_watermarks || !document_mentions_arxiv(doc));
+    // Reference links are numbered across the whole document, so no table is written on its own.
+    let stream_tables = stream_tables && doc.render_settings.link_style == RenderLinkStyle::Inline;
     // The paragraph holding the last streamed table: a footnote reference after it opens its own
     // paragraph, as it does after a table node, instead of joining the final table row.
     let mut streamed_table_paragraph: Option<&'a AstNode<'a>> = None;
@@ -2264,7 +2332,17 @@ fn build_comrak_ast_with_table_mode<'a>(
                 .filter(|c| matches!(c.data.borrow().value, NodeValue::Item(..) | NodeValue::TaskItem(..)))
                 .last();
             match last_item {
-                Some(item) => item,
+                Some(item) => {
+                    // An item without text holds only the blocks under it, the first of which
+                    // then stands beside the marker. ~keep
+                    if let Some(first) = item.first_child()
+                        && matches!(first.data.borrow().value, NodeValue::Paragraph)
+                        && first.first_child().is_none()
+                    {
+                        first.detach();
+                    }
+                    item
+                }
                 None => {
                     let list_meta = match parent.data.borrow().value {
                         NodeValue::List(ref m) => m.clone(),
@@ -2301,6 +2379,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                     append_label(arena, heading, label);
                 }
                 build_inlines(arena, heading, elem_text, elem_annotations);
+                place_inline_images(arena, heading, images);
                 let attributes = crate::rendering::common::heading_attribute_text(&doc.source_format, elem_attributes);
                 if !attributes.is_empty() {
                     append_text(arena, heading, &attributes);
@@ -2309,6 +2388,10 @@ fn build_comrak_ast_with_table_mode<'a>(
             }
 
             ElementKind::Paragraph => {
+                if orig_idx.is_some_and(|index| doc.elements[index].is_thematic_break()) {
+                    parent.append(mk(arena, NodeValue::ThematicBreak(Default::default())));
+                    continue;
+                }
                 if elem_text.is_empty() && elem_annotations.is_empty() {
                     tracing::trace!(index = orig_idx, "skipping empty paragraph");
                     continue;
@@ -2393,6 +2476,16 @@ fn build_comrak_ast_with_table_mode<'a>(
                         Some(list_parent),
                     )
                 };
+                if let Some(checked) = task_state_from_attributes(elem_attributes) {
+                    // HTML has a checkbox of its own, in the form comrak writes for a task item. ~keep
+                    let checkbox = match (table_mode, checked) {
+                        (TableRenderMode::Markdown, true) => "[x] ",
+                        (TableRenderMode::Markdown, false) => "[ ] ",
+                        (TableRenderMode::Html, true) => "<input type=\"checkbox\" checked=\"\" disabled=\"\" /> ",
+                        (TableRenderMode::Html, false) => "<input type=\"checkbox\" disabled=\"\" /> ",
+                    };
+                    item_para.append(mk(arena, NodeValue::Raw(checkbox.to_string())));
+                }
                 if let Some(label) = source_label.filter(|_| ordinal.is_none()) {
                     item_para.append(mk_text(arena, &format!("{label} ")));
                 }
@@ -2414,7 +2507,8 @@ fn build_comrak_ast_with_table_mode<'a>(
             ElementKind::Code => {
                 let lang = elem_attributes
                     .and_then(|attrs| attrs.get("language").map(|s| s.as_str()))
-                    .unwrap_or("");
+                    .filter(|language| !language.is_empty())
+                    .unwrap_or(&doc.render_settings.code_language);
                 let code_block = mk(
                     arena,
                     NodeValue::CodeBlock(Box::new(NodeCodeBlock::fenced(lang, elem_text))),
@@ -2485,6 +2579,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                             attributes: elem_attributes,
                             mode: table_mode,
                             columns: None,
+                            br_in_tables: table_mode == TableRenderMode::Markdown && doc.render_settings.br_in_tables,
                         },
                     ) {
                         Some(table_node) => {
@@ -2505,7 +2600,11 @@ fn build_comrak_ast_with_table_mode<'a>(
 
             ElementKind::Image { image_index } => {
                 let image = doc.images.get(image_index as usize);
-                let desc = image.and_then(|img| img.description.as_deref()).unwrap_or("");
+                // A picture that could not be read keeps the words of its element. ~keep
+                let desc = match image {
+                    Some(img) => img.description.as_deref().unwrap_or(""),
+                    None => elem_text,
+                };
                 let url = match image {
                     None => {
                         if desc.is_empty() {
@@ -2535,7 +2634,10 @@ fn build_comrak_ast_with_table_mode<'a>(
                 } else {
                     if !in_sentence {
                         let para = mk(arena, NodeValue::Paragraph);
-                        let img_node = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url, ""))));
+                        let title = orig_idx
+                            .and_then(|index| doc.elements[index].image_title())
+                            .unwrap_or("");
+                        let img_node = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url, title))));
                         img_node.append(mk_text(arena, desc));
                         para.append(img_node);
                         parent.append(para);
@@ -2613,7 +2715,15 @@ fn build_comrak_ast_with_table_mode<'a>(
             ElementKind::DefinitionDescription => {
                 let dd = mk(arena, NodeValue::Paragraph);
                 let prefix = format!(": {}", elem_text);
-                build_inlines(arena, dd, &prefix, &[]);
+                let shifted: Vec<TextAnnotation> = elem_annotations
+                    .iter()
+                    .map(|annotation| TextAnnotation {
+                        start: annotation.start.saturating_add(2),
+                        end: annotation.end.saturating_add(2),
+                        kind: annotation.kind.clone(),
+                    })
+                    .collect();
+                build_inlines(arena, dd, &prefix, &shifted);
                 parent.append(dd);
             }
 
@@ -4086,6 +4196,19 @@ mod tests {
     }
 
     #[test]
+    fn should_write_the_words_of_a_picture_that_could_not_be_read() {
+        use crate::types::internal::ElementKind;
+
+        let mut b = InternalDocumentBuilder::new("test");
+        b.push_element(crate::types::internal::InternalElement::text(
+            ElementKind::Image { image_index: u32::MAX },
+            "A lost plate",
+            0,
+        ));
+        assert_eq!(render(&b.build()), "![A lost plate]()\n");
+    }
+
+    #[test]
     fn test_heading_directly_under_list_does_not_panic() {
         let mut b = InternalDocumentBuilder::new("test");
         b.push_list(false);
@@ -5266,28 +5389,6 @@ mod tests {
         push_math_paragraph(&mut builder, r"Then $$x^2$$ holds.", &["$$x^2$$"]);
         let markdown = crate::rendering::render_markdown(&builder.build());
         assert_eq!(markdown, "Then $$x^2$$ holds.\n");
-    }
-
-    /// The equation writer for html-to-markdown's output shares this writer's escaping.
-    #[test]
-    fn escaped_math_text_is_what_the_writer_writes_for_math_in_prose() {
-        for (tex, display) in [
-            ("a<b", false),
-            (" x ", false),
-            (r"\{x\} * [y]", false),
-            ("_a ~ b&c", false),
-            (r"x * \{y\}", true),
-        ] {
-            let span = if display {
-                format!("$${tex}$$")
-            } else {
-                format!("${tex}$")
-            };
-            let mut builder = InternalDocumentBuilder::new("test");
-            push_math_paragraph(&mut builder, &format!("Let {span} hold."), &[span.as_str()]);
-            let markdown = crate::rendering::render_markdown(&builder.build());
-            assert_eq!(markdown, format!("Let {} hold.\n", escaped_math_text(tex, display)));
-        }
     }
 
     #[test]

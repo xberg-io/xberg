@@ -13,7 +13,7 @@ holding a bearer token first and name it in the install command:
 
 ```bash
 kubectl create secret generic xberg-api-token --from-literal=token="$(openssl rand -hex 32)"
-helm install xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0 \
+helm install xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0-rc.1 \
   --set xberg.apiTokenSecret.name=xberg-api-token
 ```
 
@@ -27,7 +27,7 @@ Override values inline or with a file:
 
 ```bash
 helm install xberg oci://ghcr.io/xberg-io/charts/xberg \
-  --version 2.0.0 \
+  --version 2.0.0-rc.1 \
   --set xberg.apiTokenSecret.name=xberg-api-token \
   --set service.type=LoadBalancer \
   --set cache.size=5Gi
@@ -85,7 +85,7 @@ The cache routes (`/admin/cache/*`), the Prometheus endpoint (`/admin/metrics`) 
 
 ```bash
 kubectl create secret generic xberg-admin-token --from-literal=token="$(openssl rand -hex 32)"
-helm upgrade --install xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0 \
+helm upgrade --install xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0-rc.1 \
   --set xberg.apiTokenSecret.name=xberg-api-token \
   --set xberg.adminTokenSecret.name=xberg-admin-token
 ```

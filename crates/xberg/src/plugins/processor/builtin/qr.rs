@@ -74,9 +74,7 @@ impl PostProcessor for QrCodeProcessor {
         if config.qr_codes != Some(true) {
             return Ok(());
         }
-        let Some(images) = result.images.as_mut() else {
-            return Ok(());
-        };
+        let images = &mut result.images;
         if images.is_empty() {
             return Ok(());
         }
@@ -314,11 +312,11 @@ mod tests {
         ExtractedDocument {
             content: String::new(),
             mime_type: Cow::Borrowed("text/plain"),
-            images: Some(vec![ExtractedImage {
+            images: vec![ExtractedImage {
                 data: Bytes::from_static(&[]),
                 format: Cow::Borrowed("png"),
                 ..Default::default()
-            }]),
+            }],
             ..Default::default()
         }
     }
@@ -359,7 +357,7 @@ mod tests {
             ..Default::default()
         };
         p.process(&mut result, &cfg).await.unwrap();
-        let images = result.images.as_ref().expect("images should still be Some");
+        let images = &result.images;
         assert!(images[0].qr_codes.is_empty());
     }
 
@@ -369,7 +367,7 @@ mod tests {
         let mut result = empty_result_with_image();
         let cfg = ExtractionConfig::default();
         p.process(&mut result, &cfg).await.unwrap();
-        let images = result.images.as_ref().expect("images should still be Some");
+        let images = &result.images;
         assert!(images[0].qr_codes.is_empty());
     }
 

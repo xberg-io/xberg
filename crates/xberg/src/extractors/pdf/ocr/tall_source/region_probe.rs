@@ -68,9 +68,8 @@ fn read_words(read: &crate::types::ExtractedDocument, crop: &Crop, psm: i32) -> 
     {
         return None;
     }
-    let words: Vec<_> = read
-        .ocr_elements
-        .as_ref()?
+    let words: Vec<_> = Some(read.ocr_elements.as_slice())
+        .filter(|items| !items.is_empty())?
         .iter()
         .filter(|element| element.level == OcrElementLevel::Word)
         .take(MAX_READ_WORDS + 1)

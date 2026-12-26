@@ -186,7 +186,9 @@ fn render_non_list_element(
         | ElementKind::DefinitionTerm
         | ElementKind::DefinitionDescription
         | ElementKind::OcrText { .. } => {
-            push_text_element(out, elem.layer, loc, &payload(&elem.text));
+            if !elem.is_thematic_break() {
+                push_text_element(out, elem.layer, loc, &payload(&elem.text));
+            }
         }
         ElementKind::ListItem { .. } | ElementKind::ListStart { .. } | ElementKind::ListEnd => {}
     }
@@ -338,7 +340,7 @@ fn push_list_close(out: &mut String, ordered: bool) {
 /// this map is what suppresses location tokens for formats that have none.
 fn page_dimensions(doc: &InternalDocument) -> AHashMap<u32, (f64, f64)> {
     let mut dims = AHashMap::new();
-    let Some(pages) = doc.metadata.pages.as_ref().and_then(|pages| pages.pages.as_ref()) else {
+    let Some(pages) = doc.metadata.pages.as_ref().map(|pages| &pages.pages) else {
         return dims;
     };
     for page in pages {

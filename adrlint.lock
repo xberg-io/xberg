@@ -535,3 +535,23 @@ blake3 = "f3d6c585a50860a4715848d9dcfc567d9eb52a8a4094c65d900a27df4d2fb367"
 number = 111
 status = "accepted"
 blake3 = "0d2c235e3c85a38886dc449a3041a9e4e37419802e28c14c3a919bb4100d5457"
+
+[adrs."adrs/0120-derive-the-extraction-cache-generation-from-the-sources.md"]
+number = 120
+status = "accepted"
+blake3 = "da8ff4dcd494dea6ab9c00d60b7eeb362dbe6fdd4b009992dcf7ea423cec2e17"
+
+[adrs."adrs/0121-declare-a-stable-subset-of-the-c-abi.md"]
+number = 121
+status = "accepted"
+blake3 = "d12b6e13ef61f0cccdc3ae60634eedb5c0fa4bf386956cfc5ee458c68999c29f"
+
+[adrs."adrs/0130-segment-handwritten-pages-into-horizontal-ink-bands-before-trocr.md"]
+number = 130
+status = "accepted"
+blake3 = "8f746ba417423585f0ee48e37ddce7d69c26633d4a9b2208206c4b78e7aa8859"
+
+[adrs."adrs/0132-keep-the-infallible-string-conversion-of-rerankerhead.md"]
+number = 132
+status = "accepted"
+blake3 = "d95d3529b3b2882c46d537a325cd456639d7a5eb047057d951a47192ad7e0774"

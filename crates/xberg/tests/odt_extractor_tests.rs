@@ -282,7 +282,7 @@ async fn test_odt_image_with_caption_extraction() {
         content_lower.contains("image")
             || content_lower.contains("caption")
             || content_lower.contains("!")
-            || result.images.is_some(),
+            || !result.images.is_empty(),
         "Should reference image or caption or have extracted images"
     );
 

@@ -111,13 +111,13 @@ async fn a_table_on_one_recovered_page_preserves_plain_list_spacing_on_the_other
     for output in [&default, &explicit] {
         assert_eq!(output.tables.len(), 1);
         assert_eq!(output.tables[0].page_number, 1);
-        let pages = output.pages.as_ref().unwrap();
+        let pages = &output.pages;
         assert_eq!(pages.len(), 2);
         assert_eq!(pages[0].tables.len(), 1);
         assert_eq!(pages[0].tables[0].cells, output.tables[0].cells);
         assert!(pages[1].tables.is_empty());
     }
-    for (default, explicit) in default.pages.unwrap().iter().zip(explicit.pages.unwrap()) {
+    for (default, explicit) in default.pages.iter().zip(explicit.pages) {
         assert_eq!(explicit.page_number, default.page_number);
         assert_eq!(explicit.content, default.content);
     }

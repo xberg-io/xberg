@@ -86,5 +86,5 @@ for control in a_cached_model_is_ready_with_no_hub_request only_a_turned_page_is
   fi
   executed=$((executed + 1))
 done
-test "$executed" -eq 14
+test "$executed" -eq 15
 test "$failed" -eq 0

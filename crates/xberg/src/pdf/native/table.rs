@@ -30,6 +30,7 @@ use xberg_native_pdf::elements::{PathContent, PathOperation};
 
 pub(crate) mod closed_box;
 mod definition_grid;
+pub(super) mod fractions;
 mod leading_titles;
 mod open_columns;
 mod pass_bounds;

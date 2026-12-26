@@ -52,10 +52,7 @@ fn assert_large_scan_read(document: &ExtractedDocument) {
         document.processing_warnings
     );
     assert_eq!(words(&document.content).len(), 480, "{}", document.content);
-    let pages = document
-        .pages
-        .as_ref()
-        .expect("the extracted document must include per-page results");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     assert_eq!(words(&pages[0].content).len(), 480, "{}", pages[0].content);

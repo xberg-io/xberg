@@ -153,7 +153,7 @@ fn strip_report(strip: &image::GrayImage, lines: Lines) -> ExtractedDocument {
     }
     let mut result = recognized(&text.join("\n"), 95.0, invalid, 2 * runs.len() as u32);
     if lines != Lines::NoElements {
-        result.ocr_elements = Some(line_elements(&runs, height, lines));
+        result.ocr_elements = line_elements(&runs, height, lines);
     }
     let reported_width = if lines == Lines::WrongWidth { width - 1 } else { width };
     let reported_height = if lines == Lines::WrongHeight {

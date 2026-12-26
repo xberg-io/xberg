@@ -48,11 +48,11 @@ async fn generated_html_page_covers_both_occurrences_and_reconciles_ranges_2361(
     let selected = findings(text, &rule).await;
     assert_eq!(selected.len(), 2);
     let mut result = html_document(text, Some(1));
-    assert_eq!(result.pages.as_ref().unwrap().len(), 1);
+    assert_eq!(result.pages.len(), 1);
     apply_html(&mut result, rule).await.unwrap();
     let result = finish_html(result);
     assert_eq!(result.metadata.output_format.as_deref(), Some("html"));
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(html_text(&result.content), "[REDACTED] and [REDACTED] end");
     assert_eq!(html_text(&pages[0].content), "[REDACTED] and [REDACTED] end");
@@ -64,7 +64,8 @@ async fn generated_html_page_covers_both_occurrences_and_reconciles_ranges_2361(
         .metadata
         .pages
         .as_ref()
-        .and_then(|pages| pages.boundaries.as_ref())
+        .map(|pages| &pages.boundaries)
+        .filter(|boundaries| !boundaries.is_empty())
     {
         assert_eq!(boundaries.len(), 1);
         let boundary = &boundaries[0];
@@ -124,7 +125,7 @@ async fn unchanged_untrusted_html_hashes_do_not_grant_source_authority_2361() {
     let mut builder = InternalDocumentBuilder::new("test");
     builder.push_paragraph("Jane Doe and Jane Doe end", vec![], None, None);
     let mut document = builder.build();
-    document.pre_rendered_content = Some("<p>Jane Doe and Jane <u>Doe</u> end</p>".into());
+    document.supplied_content = Some("<p>Jane Doe and Jane <u>Doe</u> end</p>".into());
     document.metadata.output_format = Some("html".into());
     let mut result = crate::extraction::derive::derive_with_surfaces(document, false, OutputFormat::Html, true);
     let before = serde_json::to_value(&*result).unwrap();
@@ -230,10 +231,10 @@ fn serialized_parent_with_nested_text(html: bool, image: bool) -> ExtractedDocum
     };
     parent.metadata.output_format = Some("plain".into());
     if image {
-        parent.images = Some(vec![crate::types::ExtractedImage {
+        parent.images = vec![crate::types::ExtractedImage {
             ocr_result: Some(Box::new(child)),
             ..Default::default()
-        }]);
+        }];
     } else {
         parent.children = vec![crate::types::ArchiveEntry {
             path: "doc".into(),
@@ -274,7 +275,7 @@ async fn nested_plain_children_keep_existing_literal_redaction() {
             .unwrap();
         assert_eq!(parent.content, "[REDACTED] parent");
         let child = if image {
-            parent.images.as_ref().unwrap()[0].ocr_result.as_deref().unwrap()
+            parent.images[0].ocr_result.as_deref().unwrap()
         } else {
             &*parent.children.as_slice()[0].result
         };
@@ -347,7 +348,7 @@ async fn html_root_and_pages_share_a_redaction_work_budget() {
     limited_html(&mut root, 190).await.unwrap();
     assert_eq!(root.redaction_report.as_ref().unwrap().total_redacted, 16);
     let mut result = crate::extraction::derive::derive_with_surfaces(doc, false, OutputFormat::Html, true);
-    assert_eq!(result.pages.as_ref().unwrap().len(), 2);
+    assert_eq!(result.pages.len(), 2);
     let before = serde_json::to_value(&*result).unwrap();
     let error = limited_html(&mut result, 190).await.unwrap_err();
     assert!(matches!(error, crate::XbergError::Plugin { .. }));

@@ -55,7 +55,7 @@ fn scale_payloads(result: &mut ExtractedDocument, scale_x: f64, scale_y: f64) {
     for bbox in result.formulas.iter_mut().filter_map(|formula| formula.bbox.as_mut()) {
         scale_bbox(bbox);
     }
-    for element in result.ocr_elements.iter_mut().flatten() {
+    for element in &mut result.ocr_elements {
         undo_ocr_element_geometry(&mut element.geometry, scale_point);
     }
 }

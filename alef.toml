@@ -106,9 +106,6 @@ async_wrappers = false
 [workspace.generate_overrides.java]
 async_wrappers = false
 
-[workspace.generate_overrides.kotlin_android]
-async_wrappers = false
-
 [workspace.docs]
 reference_output = "docs-site/src/content/docs/reference"
 reference_link_style = "extensionless"
@@ -378,6 +375,7 @@ extra_paths = [
   "packages/python/xberg/__init__.py",
   "packages/ruby/lib/xberg/version.rb",
   "packages/ruby/ext/xberg_rb/native/Cargo.toml",
+  "packages/elixir/native/xberg_nif/Cargo.toml",
   "crates/xberg-node/package.json",
   "crates/xberg-node/npm/*/package.json",
   "packages/go/go.mod",
@@ -1039,7 +1037,7 @@ traineddata = "traineddata"
 ]
 "crates/xberg/src/layout/models/slanet.rs" = ["cyclomatic-complexity", "function-too-long"]
 "crates/xberg/src/mcp/server.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
-"crates/xberg/src/model_download.rs" = ["file-too-long", "function-too-long"]
+"crates/xberg/src/models/download.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg/src/ocr/hocr_parser.rs" = [
   "cyclomatic-complexity",
   "file-too-long",
@@ -1058,7 +1056,7 @@ traineddata = "traineddata"
 "crates/xberg/src/ocr/processor/execution/quantity_retry.rs" = ["too-many-parameters"]
 "crates/xberg/src/ocr/processor/execution/tests.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg/src/ocr/tesseract_backend.rs" = ["file-too-long", "function-too-long"]
-"crates/xberg/src/onnx/mod.rs" = ["function-too-long", "too-many-parameters"]
+"crates/xberg/src/inference/ort/onnx/mod.rs" = ["function-too-long", "too-many-parameters"]
 "crates/xberg/src/paddle_ocr/backend.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg/src/paddle_ocr/model_manager.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg/src/pdf/native/hierarchy.rs" = ["cyclomatic-complexity", "file-too-long"]
@@ -1449,7 +1447,7 @@ sources = [
   "crates/xberg/src/core/config/html_output.rs",
   "crates/xberg/src/core/config/layout.rs",
   "crates/xberg/src/core/config/acceleration.rs",
-  "crates/xberg/src/ort_options.rs",
+  "crates/xberg/src/inference/options.rs",
   "crates/xberg/src/core/config/llm.rs",
   "crates/xberg/src/core/config/content_filter.rs",
   "crates/xberg/src/core/config/tree_sitter.rs",
@@ -1554,7 +1552,6 @@ features = [
   "diff",
   "markdown-footnotes",
   "redaction",
-  "enrichment",
   "heuristics",
   "presets",
   "structured",
@@ -1611,6 +1608,7 @@ crawlberg = { workspace = true, default-features = false }
 html-to-markdown-rs = { workspace = true, default-features = false }
 
 [crates.python]
+kw_only_options = true
 module_name = "_xberg"
 extra_init_imports = { ".progress" = ["ProgressEvent", "ProgressCallback", "extract", "extract_batch"] }
 exclude_functions = [
@@ -1655,6 +1653,7 @@ features = ["windows-target", "simd-utf8"]
 default_features = false
 
 [crates.node]
+u64_as_bigint = true
 package_name = "@xberg-io/xberg"
 # Intel macOS (darwin-x64) is dropped: Microsoft ships no x86_64-macOS ONNX
 # Runtime prebuilt, so CI provisions ORT via Homebrew, whose bottle links a
@@ -1709,6 +1708,7 @@ features = ["windows-gnu-target", "simd-utf8"]
 default_features = false
 
 [crates.php]
+constructor_defaults = true
 extension_name = "xberg"
 exclude_types = [
   "ChunkerType",
@@ -1791,6 +1791,7 @@ features = ["windows-target", "simd-utf8"]
 default_features = false
 
 [crates.wasm]
+options_constructors = true
 package_name = "@xberg-io/xberg-wasm"
 # Publish only the `web` (ES module) target. Each wasm-pack target embeds a full
 # copy of the ~40MB wasm binary; shipping all four exceeded jsdelivr's 150MB CDN
@@ -2072,7 +2073,6 @@ features = [
   "diff",
   "markdown-footnotes",
   "redaction",
-  "enrichment",
   "heuristics",
   "presets",
   "structured",
@@ -2231,7 +2231,6 @@ features = [
   "diff",
   "markdown-footnotes",
   "redaction",
-  "enrichment",
   "heuristics",
   "presets",
   "structured",
@@ -2353,7 +2352,6 @@ features = [
   "diff",
   "markdown-footnotes",
   "redaction",
-  "enrichment",
   "heuristics",
   "presets",
   "structured",
@@ -2373,6 +2371,7 @@ exclude_functions = [
 ]
 
 [crates.dart]
+constructor_defaults = true
 # Export the single-input entry point to change FRB's function-name hash.
 # That hash separates the old two-field codec from the page-limit bridge. ~keep
 pubspec_name = "xberg"
@@ -2547,7 +2546,6 @@ features = [
   "keywords-yake",
   "keywords-rake",
   "markdown-footnotes",
-  "enrichment",
   "heuristics",
   "office",
   "iwork",
@@ -2629,6 +2627,7 @@ features = ["windows-target", "simd-utf8"]
 default_features = false
 
 [crates.swift]
+initializer_defaults = true
 module_name = "Xberg"
 package_name = "Xberg"
 # macOS 15 is the floor of every macOS artifact: the oldest release Apple still supports. ~keep
@@ -2824,7 +2823,6 @@ features = [
   "diff",
   "markdown-footnotes",
   "redaction",
-  "enrichment",
   "heuristics",
   "presets",
   "structured",
@@ -2898,7 +2896,6 @@ features = [
   "diff",
   "markdown-footnotes",
   "redaction",
-  "enrichment",
   "heuristics",
   "presets",
   "structured",
@@ -3127,6 +3124,8 @@ e2e = "export PATH=\"$HOME/.rbenv/shims:$HOME/.asdf/shims:$PATH\" && cd e2e/ruby
 [crates.test.php]
 precondition = "command -v composer >/dev/null 2>&1"
 before = "bash scripts/e2e/build-mock-server.sh && cargo build --release -p xberg-php && cd e2e/php && composer install"
+# Hand-written package tests run through the e2e runner, which loads the built extension. ~keep
+command = "cd e2e/php && php run_tests.php \"$PWD/../../packages/php/tests\""
 e2e = "cd e2e/php && php run_tests.php"
 
 [crates.test.java]
@@ -3577,6 +3576,256 @@ raw_c_result_type = "uintptr_t"
 # recipe must not nil-check or dereference the result.
 result_is_pointer = false
 
+[crates.e2e.calls.doctor]
+function = "doctor"
+module = "xberg"
+async = false
+returns_result = false
+result_fields = ["checks"]
+fields_array = ["checks"]
+args = [
+  { name = "config", field = "config", type = "json_object", go_type = "ExtractionConfig", element_type = "ExtractionConfig" },
+]
+
+[crates.e2e.calls.doctor.overrides.zig]
+result_is_json_struct = true
+
+[crates.e2e.calls.doctor.overrides.swift]
+unnamed_arg_indices = [0]
+
+[crates.e2e.calls.doctor.overrides.node]
+options_type = "ExtractionConfig"
+
+[crates.e2e.calls.doctor.overrides.python]
+options_type = "ExtractionConfig"
+options_via = "from_json"
+from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.map_url]
+function = "map_url"
+module = "xberg"
+async = true
+returns_result = true
+result_fields = ["urls"]
+fields_array = ["urls"]
+args = [
+  { name = "uri", field = "input.url", type = "mock_url" },
+  { name = "config", field = "config", type = "json_object", go_type = "UrlExtractionConfig", element_type = "UrlExtractionConfig" },
+]
+
+[crates.e2e.calls.map_url.overrides.zig]
+result_is_json_struct = true
+
+[crates.e2e.calls.map_url.overrides.swift]
+unnamed_arg_indices = [0, 1]
+
+[crates.e2e.calls.map_url.overrides.node]
+options_type = "UrlExtractionConfig"
+
+[crates.e2e.calls.map_url.overrides.python]
+options_type = "UrlExtractionConfig"
+options_via = "from_json"
+from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.classify_chunks_owned]
+function = "classify_chunks_owned"
+module = "xberg"
+async = true
+returns_result = true
+result_fields = ["content", "chunks"]
+fields_array = ["chunks", "chunks[0].metadata.classifications"]
+args = [
+  { name = "result", field = "input.document", type = "json_object", owned = true, go_type = "ExtractedDocument", element_type = "ExtractedDocument" },
+  { name = "config", field = "input.config", type = "json_object", go_type = "ChunkClassificationConfig", element_type = "ChunkClassificationConfig" },
+]
+
+[crates.e2e.calls.classify_chunks_owned.overrides.zig]
+result_is_json_struct = true
+
+[crates.e2e.calls.classify_chunks_owned.overrides.swift]
+unnamed_arg_indices = [0, 1]
+
+[crates.e2e.calls.classify_chunks_owned.overrides.node]
+options_type = "ChunkClassificationConfig"
+
+[crates.e2e.calls.classify_chunks_owned.overrides.python]
+options_type = "ChunkClassificationConfig"
+options_via = "from_json"
+from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.redact_external]
+function = "redact_external"
+module = "xberg"
+async = true
+returns_result = true
+result_fields = ["content"]
+args = [
+  { name = "document", field = "input.document", type = "json_object", owned = true, go_type = "ExtractedDocument", element_type = "ExtractedDocument" },
+  { name = "config", field = "input.config", type = "json_object", owned = true, go_type = "RedactionConfig", element_type = "RedactionConfig" },
+  { name = "findings_json", field = "input.findings_json", type = "string" },
+  { name = "offset_encoding", field = "input.offset_encoding", type = "string", optional = true },
+  { name = "max_findings", field = "input.max_findings", type = "u32", optional = true },
+]
+
+[crates.e2e.calls.redact_external.overrides.zig]
+result_is_json_struct = true
+
+[crates.e2e.calls.redact_external.overrides.swift]
+unnamed_arg_indices = [0, 1, 2, 3, 4]
+
+[crates.e2e.calls.redact_external.overrides.node]
+options_type = "RedactionConfig"
+
+[crates.e2e.calls.redact_external.overrides.python]
+options_type = "RedactionConfig"
+options_via = "from_json"
+from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.table_to_markdown]
+function = "table_to_markdown"
+module = "xberg"
+async = false
+returns_result = false
+result_is_simple = true
+args = [{ name = "table", field = "input.table", type = "json_object", go_type = "Table", element_type = "Table" }]
+
+[crates.e2e.calls.table_to_markdown.overrides.go]
+result_is_pointer = false
+
+[crates.e2e.calls.table_to_markdown.overrides.swift]
+unnamed_arg_indices = [0]
+
+[crates.e2e.calls.find_unmarked_claims]
+function = "find_unmarked_claims"
+module = "xberg"
+async = false
+returns_result = false
+result_is_simple = true
+result_is_array = true
+args = [{ name = "markdown", field = "input.markdown", type = "string" }]
+
+[crates.e2e.calls.find_unmarked_claims.overrides.go]
+result_is_pointer = false
+
+[crates.e2e.calls.find_unmarked_claims.overrides.rust]
+# ~keep Without it the assertion calls `Vec::<String>::contains` with a `&str`.
+result_is_vec = true
+
+[crates.e2e.calls.verify_excerpt]
+function = "verify_excerpt"
+module = "xberg"
+async = false
+returns_result = false
+result_is_simple = true
+args = [
+  { name = "excerpt", field = "input.excerpt", type = "string" },
+  { name = "source_text", field = "input.source_text", type = "string" },
+]
+
+[crates.e2e.calls.verify_excerpt.overrides.go]
+result_is_pointer = false
+
+[crates.e2e.calls.verify_excerpt.overrides.c]
+# ~keep The C export returns the bool as i32 (1/0).
+raw_c_result_type = "int32_t"
+
+[crates.e2e.calls.max_sim_score]
+function = "max_sim_score"
+module = "xberg"
+async = false
+returns_result = false
+result_is_simple = true
+args = [
+  { name = "query", field = "input.query", type = "json_object", go_type = "MultiVectorEmbedding", element_type = "MultiVectorEmbedding" },
+  { name = "doc", field = "input.doc", type = "json_object", go_type = "MultiVectorEmbedding", element_type = "MultiVectorEmbedding" },
+]
+
+[crates.e2e.calls.max_sim_score.overrides.c]
+raw_c_result_type = "double"
+
+[crates.e2e.calls.max_sim_score.overrides.go]
+# ~keep The Go binding marshals its arguments, so it returns (float64, error).
+returns_result = true
+result_is_pointer = false
+
+[crates.e2e.calls.max_sim_score.overrides.swift]
+unnamed_arg_indices = [0, 1]
+
+[crates.e2e.calls.max_sim_rank]
+function = "max_sim_rank"
+module = "xberg"
+async = false
+returns_result = false
+result_is_array = true
+args = [
+  { name = "query", field = "input.query", type = "json_object", go_type = "MultiVectorEmbedding", element_type = "MultiVectorEmbedding" },
+  { name = "docs", field = "input.docs", type = "json_object", element_type = "MultiVectorEmbedding" },
+]
+
+[crates.e2e.calls.max_sim_rank.overrides.swift]
+unnamed_arg_indices = [0, 1]
+
+[crates.e2e.calls.append_polygon_annotation]
+function = "append_polygon_annotation"
+module = "xberg"
+async = false
+returns_result = true
+result_is_simple = true
+result_is_bytes = true
+args = [
+  { name = "pdf", field = "input.pdf_bytes", type = "bytes" },
+  { name = "page_index", field = "input.page_index", type = "int" },
+  { name = "annotation", field = "input.annotation", type = "json_object", go_type = "PolygonAnnotationInput", element_type = "PolygonAnnotationInput" },
+]
+
+[crates.e2e.calls.append_polygon_annotation.overrides.go]
+result_is_pointer = false
+
+[crates.e2e.calls.append_polygon_annotation.overrides.rust]
+# ~keep Not re-exported at the crate root.
+module = "xberg::extraction::plan_geometry::write"
+
+[crates.e2e.calls.append_polygon_annotations]
+function = "append_polygon_annotations"
+module = "xberg"
+async = false
+returns_result = true
+result_is_simple = true
+result_is_bytes = true
+args = [
+  { name = "pdf", field = "input.pdf_bytes", type = "bytes" },
+  { name = "annotations", field = "input.annotations", type = "json_object", go_type = "PolygonAnnotationPlacement", element_type = "PolygonAnnotationPlacement" },
+]
+
+[crates.e2e.calls.append_polygon_annotations.overrides.go]
+result_is_pointer = false
+
+[crates.e2e.calls.append_polygon_annotations.overrides.rust]
+module = "xberg::extraction::plan_geometry::write"
+
+[crates.e2e.calls.extract_with_layout_pages]
+function = "extract_with_layout_pages"
+module = "xberg"
+async = true
+returns_result = true
+streaming = false
+args = [
+  { name = "input", field = "input", type = "json_object", owned = true, go_type = "ExtractInput", element_type = "ExtractInput" },
+  { name = "config", field = "config", type = "json_object" },
+  { name = "pages", field = "input.pages", type = "json_object", element_type = "u32", owned = true },
+]
+
+[crates.e2e.calls.extract_with_layout_pages.overrides.node]
+options_type = "ExtractionConfig"
+
+[crates.e2e.calls.extract_with_layout_pages.overrides.python]
+options_type = "ExtractionConfig"
+options_via = "from_json"
+from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.extract_with_layout_pages.overrides.swift]
+unnamed_arg_indices = [0, 1, 2]
+
 [crates.e2e.calls.extract_batch]
 function = "extract_batch"
 module = "xberg"
@@ -3769,6 +4018,7 @@ module = "xberg"
 returns_result = true
 
 [crates.e2e.calls.list_renderers.overrides.go]
+result_is_array = true
 result_is_simple = true
 returns_result = true
 
@@ -3995,6 +4245,8 @@ module = "xberg"
 
 [crates.e2e.calls.clear_engine_caches.overrides.go]
 function = "ClearEngineCaches"
+# ~keep The Go function returns the number of dropped engines, not a pointer.
+result_is_pointer = false
 
 [crates.e2e.calls.clear_engine_caches.overrides.ruby]
 function = "clear_engine_caches"

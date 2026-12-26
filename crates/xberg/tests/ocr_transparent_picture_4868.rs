@@ -301,7 +301,7 @@ impl OcrBackend for SlowOffGrey {
         };
         let mut read = ExtractedDocument::default();
         read.content = "FIRSTREAD".to_string();
-        read.ocr_elements = Some(vec![word]);
+        read.ocr_elements = vec![word];
         Ok(read)
     }
 

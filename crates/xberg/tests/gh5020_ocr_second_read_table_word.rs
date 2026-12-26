@@ -53,7 +53,7 @@ fn a_faint_ledger_keeps_the_right_word_in_its_table_cell() {
         result.content
     );
     assert!(!result.content.contains("Raof"), "content:\n{}", result.content);
-    let page = &result.pages.as_ref().expect("requested page output")[0];
+    let page = &result.pages[0];
     assert!(
         page.content.lines().any(|line| line.trim() == row),
         "page content:\n{}",

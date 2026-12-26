@@ -94,7 +94,7 @@ fn extract(bytes: &[u8]) -> (String, String) {
     let config: ExtractionConfig = serde_json::from_str(CONFIG).expect("the settings parse");
     let doc = helpers::extract_bytes_document_blocking(bytes, "application/pdf", &config)
         .expect("the synthetic PDF extracts");
-    let pages = doc.pages.iter().flatten().map(|page| page.content.as_str());
+    let pages = doc.pages.iter().map(|page| page.content.as_str());
     let text = std::iter::once(doc.content.as_str())
         .chain(pages)
         .collect::<Vec<_>>()

@@ -7,15 +7,20 @@
 //! two words, and only when it is no word of the native layer. A leader is a dot or a bullet, or a
 //! run of at least two leader signs. One rule sign alone, such as a hyphen, is no leader. A sign
 //! between two words of the row, such as a multiplication sign, never allows it. A row with no such
-//! copy is written whole.
+//! copy is written whole. A number keeps its sign: `.5` is not `5`, and a number with a sign that
+//! stands alone before it is only a copy of a number with that sign. A minus that stands alone between
+//! two numbers is a range or a negative amount, a number in brackets can be a negative amount, and a
+//! comparison, currency or percent sign that stands alone beside a number is part of its value.
 //!
 //! Rows claim their copies longest row first, and one OCR word serves one row. Per page, a word is
 //! spent as often as the OCR text holds it, minus the copies that belong to native rows that are not
 //! restored. Words that the OCR text holds in other places do not make a copy of a row.
 //!
-//! The text layer is exact for case and OCR is not. A copy is a run with the case of the row. A run
-//! that differs from the row only in case misreads it: the row is written, the run is spent, and
-//! each OCR line that the run fills whole leaves the page. ~keep
+//! The text layer is exact for case and signs, and OCR is not. A copy is a run with the case of the
+//! row. A run that differs from the row only in case, or only lacks such a sign or such brackets,
+//! misreads it: the row is written, the run is spent, and each OCR line that the run fills whole
+//! leaves the page. A run that holds another sign than the row, or a sign or brackets that the row
+//! lacks, is no copy: which of the two is right is not known, so both are written. ~keep
 
 use super::{LayerFirst, MisreadOcrRow, line_key};
 
@@ -38,6 +43,16 @@ const LEADER_RUN: usize = 2;
 /// lines may stand between them. ~keep
 const MAX_LINE_STEP: usize = 3;
 
+/// The signs that stand before a number and belong to its value. Dashes count as a minus. ~keep
+const LEADING_SIGNS: &str = "+-<>≤≥±≈~=×÷/#$€£¥";
+
+/// The signs that stand after a number and belong to its value. ~keep
+const TRAILING_SIGNS: &str = "%‰°$€£¥";
+
+/// The signs that make another number when only the OCR text holds them. OCR reads specks as some of
+/// the other signs. ~keep
+const DECIDING_SIGNS: &str = "+-<>≤≥";
+
 pub(crate) type Budget = ahash::AHashMap<String, usize>;
 type Places = ahash::AHashMap<String, Vec<usize>>;
 
@@ -45,7 +60,7 @@ type Places = ahash::AHashMap<String, Vec<usize>>;
 ///
 /// The OCR rows at the `removed` line numbers leave the page, so their words are not counted. A
 /// word the layer holds in a row that is not restored is held there, so the OCR copy of it belongs
-/// to that row. A row that is written stays byte for byte. An OCR line that a case-only copy fills
+/// to that row. A row that is written stays byte for byte. An OCR line that a misread copy fills
 /// whole is added to `misread_ocr_rows`. ~keep
 pub(super) fn without_covered_words(
     first: &LayerFirst,
@@ -119,23 +134,66 @@ fn written_lines(lines: &str, budget: &mut Budget, run: &mut OcrWords) -> String
     collapsed.join("\n")
 }
 
-/// How the OCR text holds a restored row: with its case, or only once case is ignored. ~keep
+/// How the OCR text holds a restored row: as it is, or only once case and the signs and brackets that
+/// it lacks are ignored. ~keep
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Copy {
     Exact,
-    CaseOnly,
+    Misread,
 }
 
-/// One word of the kept OCR text: with its case, folded, and the place of its line among the kept
-/// lines. ~keep
+/// The marks of a number that are no part of its word. ~keep
+#[derive(Clone, Copy, Default)]
+struct Marks {
+    /// The sign that stands alone before the number, unless it is part of the word.
+    before: Option<char>,
+    /// The sign that stands alone after the number.
+    after: Option<char>,
+    /// The opening bracket of the number, `(` or `[`, also when only its closing one is there.
+    bracket: Option<char>,
+}
+
+/// How an OCR word holds the marks of a native word. ~keep
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    Same,
+    Lacks,
+    Differs,
+}
+
+impl Marks {
+    /// How an OCR word with the marks `read` holds these marks of a native word. ~keep
+    fn read_as(self, read: Marks) -> Reading {
+        let sign = |own: Option<char>, read: Option<char>| match (own, read) {
+            (Some(own), Some(read)) if own != read => Reading::Differs,
+            (Some(_), None) => Reading::Lacks,
+            (None, Some(read)) if DECIDING_SIGNS.contains(read) => Reading::Differs,
+            _ => Reading::Same,
+        };
+        let bracket = match (self.bracket, read.bracket) {
+            (own, read) if own == read => Reading::Same,
+            (Some(_), None) => Reading::Lacks,
+            _ => Reading::Differs,
+        };
+        let all = [sign(self.before, read.before), sign(self.after, read.after), bracket];
+        [Reading::Differs, Reading::Lacks]
+            .into_iter()
+            .find(|reading| all.contains(reading))
+            .unwrap_or(Reading::Same)
+    }
+}
+
+/// One word of the kept OCR text: with its case, folded, its marks, and the place of its line among
+/// the kept lines. ~keep
 struct Token {
     exact: String,
     folded: String,
+    marks: Marks,
     line: usize,
 }
 
 /// The words of the kept OCR text in reading order, and which of them a dropped or misread row has
-/// used. `filled` holds the lines that case-only copies fill whole. ~keep
+/// used. `filled` holds the lines that misread copies fill whole. ~keep
 struct OcrWords<'a> {
     words: Vec<Token>,
     used: Vec<bool>,
@@ -160,10 +218,11 @@ impl<'a> OcrWords<'a> {
         for (place, &(number, text)) in lines.iter().enumerate() {
             line_start.push(words.len());
             line_number.push(number);
-            for exact in text.split_whitespace().filter_map(exact_word) {
+            for (exact, marks) in signed_words(text) {
                 words.push(Token {
                     folded: exact.to_lowercase(),
                     exact,
+                    marks,
                     line: place,
                 });
             }
@@ -172,6 +231,7 @@ impl<'a> OcrWords<'a> {
                 words.push(Token {
                     exact: String::new(),
                     folded: String::new(),
+                    marks: Marks::default(),
                     line: place,
                 });
             }
@@ -203,37 +263,37 @@ impl<'a> OcrWords<'a> {
         }
     }
 
-    /// Marks the best unused copy of the words of `row` as used: a copy with the case of the row
-    /// first, else a run that differs only in case. Returns `None` and marks nothing when the OCR
+    /// Marks the best unused copy of the words of `row` as used: a copy with the case and the marks of
+    /// the row first, else a run that misreads only those. Returns `None` and marks nothing when the OCR
     /// text holds neither. ~keep
     fn take(&mut self, row: &str) -> Option<Copy> {
-        let need: Vec<String> = row.split_whitespace().filter_map(exact_word).collect();
+        let (need, marks): (Vec<String>, Vec<Marks>) = signed_words(row).into_iter().unzip();
         if need.is_empty() {
             return None;
         }
         let leaders = leader_gaps(row, need.len());
-        if let Some(places) = self.best_copy(&need, &leaders, Copy::Exact) {
+        if let Some(places) = self.best_copy(&need, &marks, &leaders, Copy::Exact) {
             for place in places {
                 self.used[place] = true;
             }
             return Some(Copy::Exact);
         }
         let folded: Vec<String> = need.iter().map(|word| word.to_lowercase()).collect();
-        let places = self.best_copy(&folded, &leaders, Copy::CaseOnly)?;
+        let places = self.best_copy(&folded, &marks, &leaders, Copy::Misread)?;
         let run = places[0]..places[places.len() - 1] + 1;
         self.used[run.clone()].fill(true);
         self.fill_lines(run);
-        Some(Copy::CaseOnly)
+        Some(Copy::Misread)
     }
 
     /// The places of the words of the best copy: anchored on the rarest word of the row, each other
     /// word taken as the nearest unused word that the gap rule allows. An exact copy that leaves the
     /// fewest other words in its lines wins, and the search stops at the first copy that leaves none.
-    /// A case-only copy is one unbroken run. ~keep
-    fn best_copy(&self, need: &[String], leaders: &[bool], kind: Copy) -> Option<Vec<usize>> {
+    /// A copy that misreads the row is one unbroken run. ~keep
+    fn best_copy(&self, need: &[String], marks: &[Marks], leaders: &[bool], kind: Copy) -> Option<Vec<usize>> {
         let places = match kind {
             Copy::Exact => &self.exact_places,
-            Copy::CaseOnly => &self.folded_places,
+            Copy::Misread => &self.folded_places,
         };
         let mut anchor = 0;
         let mut fewest = usize::MAX;
@@ -251,7 +311,15 @@ impl<'a> OcrWords<'a> {
             let Some(copy) = self.walk(places, need, leaders, anchor, start, kind) else {
                 continue;
             };
-            if kind == Copy::CaseOnly {
+            let holds_marks = |(own, &place): (&Marks, &usize)| match own.read_as(self.words[place].marks) {
+                Reading::Same => true,
+                Reading::Lacks => kind == Copy::Misread,
+                Reading::Differs => false,
+            };
+            if !marks.iter().zip(&copy).all(holds_marks) {
+                continue;
+            }
+            if kind == Copy::Misread {
                 return Some(copy);
             }
             let others = self.other_words_in_lines(&copy);
@@ -327,12 +395,13 @@ impl<'a> OcrWords<'a> {
         if late == early + 1 {
             return true;
         }
-        if kind == Copy::CaseOnly {
+        if kind == Copy::Misread {
             return false;
         }
         let (a, b) = (&self.words[early], &self.words[late]);
         if late == early + 2 && a.line == b.line {
-            return leader && !self.layer.contains_key(&self.words[early + 1].folded);
+            let between = &self.words[early + 1].folded;
+            return leader && !self.layer.contains_key(between.rsplit(' ').next().unwrap_or(between));
         }
         self.words[early + 1].line != a.line
             && self.words[late - 1].line != b.line
@@ -412,8 +481,101 @@ fn word(token: &str) -> Option<String> {
     exact_word(token).map(|exact| exact.to_lowercase())
 }
 
-/// The token without clause punctuation, with its case. ~keep
+/// The token without clause punctuation, with its case. A single decimal separator before a digit
+/// is part of the number. ~keep
 fn exact_word(token: &str) -> Option<String> {
-    let trimmed = token.trim_matches(CLAUSE_PUNCTUATION);
+    let end = token.trim_end_matches(CLAUSE_PUNCTUATION);
+    let rest = end.trim_start_matches(CLAUSE_PUNCTUATION);
+    let lead = &end[..end.len() - rest.len()];
+    let separator = rest.starts_with(char::is_numeric)
+        && lead
+            .strip_suffix(['.', ','])
+            .is_some_and(|before| !before.ends_with(['.', ',']));
+    let trimmed = &end[end.len() - rest.len() - usize::from(separator)..];
     trimmed.chars().any(char::is_alphanumeric).then(|| trimmed.to_string())
+}
+
+/// The words of one line as `exact_word` gives them, with the marks of each number. A plus or minus
+/// that stands alone before a number stays with it (`- 100` is `- 100`, not `100`) when it opens the
+/// line or a cell, or follows a word that ends in no digit. Every other sign beside it is a mark. ~keep
+fn signed_words(line: &str) -> Vec<(String, Marks)> {
+    let is_number = |word: &str| word.chars().find(|c| c.is_alphanumeric()).is_some_and(char::is_numeric);
+    let mut words: Vec<(String, Marks)> = Vec::new();
+    let mut opens = true;
+    let mut sign = None;
+    let mut bracket = None;
+    for token in line.split_whitespace() {
+        let Some(word) = exact_word(token) else {
+            let previous = words.last_mut().filter(|_| !opens && sign.is_none());
+            match (lone_sign(token), token) {
+                (Some(own), _) => {
+                    if let Some((_, marks)) = previous
+                        && TRAILING_SIGNS.contains(own)
+                        && marks.after.is_none()
+                    {
+                        marks.after = Some(own);
+                    } else {
+                        sign = Some(own);
+                    }
+                }
+                (None, "(" | "[") => bracket = token.chars().next(),
+                (None, ")" | "]") => {
+                    if let Some((_, marks)) = previous {
+                        marks.bracket = marks.bracket.or(opening_bracket(token));
+                    }
+                }
+                (None, _) => {
+                    sign = None;
+                    bracket = None;
+                }
+            }
+            opens |= token == "|";
+            continue;
+        };
+        let (before, held) = (sign.take(), bracket.take());
+        if !is_number(&word) {
+            opens = !word
+                .chars()
+                .rfind(|c| c.is_alphanumeric())
+                .is_some_and(char::is_numeric);
+            words.push((word, Marks::default()));
+            continue;
+        }
+        let part_of_word = before.filter(|own| opens && held.is_none() && matches!(own, '+' | '-'));
+        let marks = Marks {
+            before: before.filter(|_| part_of_word.is_none()),
+            after: None,
+            bracket: held
+                .or(token.chars().next().filter(|first| matches!(first, '(' | '[')))
+                .or_else(|| opening_bracket(token.trim_end_matches(['.', ',', ';', ':']))),
+        };
+        opens = !word
+            .chars()
+            .rfind(|c| c.is_alphanumeric())
+            .is_some_and(char::is_numeric);
+        words.push(match part_of_word {
+            Some(own) => (format!("{own} {word}"), marks),
+            None => (word, marks),
+        });
+    }
+    words
+}
+
+/// The sign that `token` alone is, with every dash as `-`. ~keep
+fn lone_sign(token: &str) -> Option<char> {
+    let mut characters = token.chars();
+    let own = match characters.next()? {
+        '\u{2212}' | '\u{2013}' | '\u{2014}' => '-',
+        other => other,
+    };
+    (characters.next().is_none() && (LEADING_SIGNS.contains(own) || TRAILING_SIGNS.contains(own))).then_some(own)
+}
+
+/// The opening bracket that belongs to the closing one at the end of `token`. ~keep
+fn opening_bracket(token: &str) -> Option<char> {
+    match token.chars().next_back()? {
+        ')' => Some('('),
+        ']' => Some('['),
+        _ => None,
+    }
 }

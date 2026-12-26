@@ -10,8 +10,8 @@ name: xberg
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:e3d49faec7cae959b06a7e40338edde216196ba032c3b759d5f8423d84e3992a
-Source-Hash: blake3:8786ae7639eb36e734a4b8e9b800d1af51e02d2bddbbfd0491c84495abd481a7
+Content-Hash: blake3:38662c6c46910fa5d9843d922b1d9e1698975163da04d2d25b6f75bef41d5797
+Source-Hash: blake3:9130668e69ea2e55d7beac650df7bb82662cf4a556ecf448b459bec5a0a779f0
 Schema-Version: v1
 -->
 
@@ -52,7 +52,7 @@ cargo add xberg
 ```toml
 # Cargo.toml
 [dependencies]
-xberg = { version = "2.0.0", features = ["full"] }
+xberg = { version = "2.0.0-rc.1", features = ["full"] }
 tokio = { version = "1", features = ["full"] }
 # feature flags: pdf, ocr, chunking, embeddings, language-detection, keywords, api, mcp
 #                (or "formats" / "full" aggregates); tokio-runtime is on by default

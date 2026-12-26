@@ -25,7 +25,7 @@ impl LayoutModel for StubModel {
 #[test]
 fn shared_pool_matches_config_across_thread_budgets() {
     let name = "shared_pool_matches_config_across_thread_budgets";
-    if crate::ort_discovery::test_ort_environment(name).is_none() {
+    if crate::inference::discovery::test_ort_environment(name).is_none() {
         return;
     }
     let config = LayoutEngineConfig::default();
@@ -35,10 +35,8 @@ fn shared_pool_matches_config_across_thread_budgets() {
         thread_budget: 1,
     };
     assert!(engine.matches_config(&config, 1));
-    // `sceptre-ocr-ort` supplies the environment, which has no shared pool. ~keep
-    assert_eq!(
+    assert!(
         engine.matches_config(&config, 8),
-        cfg!(not(feature = "sceptre-ocr-ort")),
         "only under the shared pool may a different thread budget reuse the cached engine"
     );
     let different = LayoutEngineConfig {

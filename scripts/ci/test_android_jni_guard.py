@@ -12,7 +12,12 @@ GUARD = Path(__file__).with_name("verify-android-jni.py")
 LIBRARY = "libxberg_jni.so"
 
 
-def elf(machine: int, needed: tuple[str, ...] = ("libc.so",), imports: tuple[str, ...] = ()) -> bytes:
+def elf(
+    machine: int,
+    needed: tuple[str, ...] = ("libc.so",),
+    imports: tuple[str, ...] = (),
+    alignment: int = 16384,
+) -> bytes:
     """One load segment holding the whole file, and a dynamic segment listing `needed`."""
     header = bytearray(64)
     header[:7] = b"\x7fELF\x02\x01\x01"
@@ -30,7 +35,7 @@ def elf(machine: int, needed: tuple[str, ...] = ("libc.so",), imports: tuple[str
     dynamic = b"".join(struct.pack("<qQ", 1, offset) for offset in offsets)
     dynamic += struct.pack("<qQqQ", 5, strings_at, 0, 0)
     size = strings_at + len(strings)
-    load = struct.pack("<II6Q", 1, 5, 0, 0, 0, size, size, 8)
+    load = struct.pack("<II6Q", 1, 5, 0, 0, 0, size, size, alignment)
     table = struct.pack("<II6Q", 2, 6, start, start, 0, len(dynamic), len(dynamic), 8)
     body = dynamic + strings
     if imports:
@@ -102,6 +107,23 @@ class AndroidJniGuardTests(unittest.TestCase):
                 result = self.check_guard("verify-aar", aar)
                 assert result.returncode == int(bool(expected)), result.stderr
                 if expected:
+                    assert expected in result.stderr
+
+    def test_load_segments_must_be_aligned_to_16_kb_pages(self) -> None:
+        for abi, machine in [("arm64-v8a", 183), ("x86_64", 62)]:
+            for alignment, expected in [
+                (4096, "ELF load segment aligned to 4096 bytes, below 16384"),
+                (16384, ""),
+                (65536, ""),
+            ]:
+                with self.subTest(abi=abi, alignment=alignment), tempfile.TemporaryDirectory() as directory:
+                    aar = Path(directory) / "release.aar"
+                    libraries = {"arm64-v8a": elf(183), "x86_64": elf(62), abi: elf(machine, alignment=alignment)}
+                    with zipfile.ZipFile(aar, "w") as archive:
+                        for name, data in libraries.items():
+                            archive.writestr(f"jni/{name}/{LIBRARY}", data)
+                    result = self.check_guard("verify-aar", aar)
+                    assert result.returncode == int(bool(expected)), result.stderr
                     assert expected in result.stderr
 
     def test_needed_libraries_must_be_system_or_packaged(self) -> None:

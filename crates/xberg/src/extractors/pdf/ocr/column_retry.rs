@@ -375,7 +375,11 @@ fn inventory(read: &ExtractedDocument) -> Option<Inventory<'_>> {
     #[cfg(test)]
     let mut indexes = Vec::new();
     let mut words = Vec::new();
-    for (_index, element) in read.ocr_elements.as_deref()?.iter().enumerate() {
+    for (_index, element) in Some(read.ocr_elements.as_slice())
+        .filter(|items| !items.is_empty())?
+        .iter()
+        .enumerate()
+    {
         if element.level != OcrElementLevel::Word {
             continue;
         }
@@ -553,7 +557,7 @@ fn document_slots(read: &ExtractedDocument, words: &[Word<'_>]) -> Option<Vec<Op
 }
 
 fn line_slots(read: &ExtractedDocument, words: &[Word<'_>]) -> Option<Vec<Option<Slot>>> {
-    let public = read.ocr_elements.as_ref()?;
+    let public = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     Some(slots(
         public.iter().enumerate().filter_map(|(i, e)| {
             (e.level == OcrElementLevel::Line)
@@ -595,7 +599,7 @@ impl Edits {
         for (slot, value) in self.blocks {
             doc.elements[slot.element].text.replace_range(slot.range, &value);
         }
-        let elements = read.ocr_elements.as_mut().expect("OCR source boxes");
+        let elements = &mut read.ocr_elements;
         self.lines
             .sort_unstable_by_key(|(slot, _)| (slot.element, std::cmp::Reverse(slot.range.start)));
         for (slot, value) in self.lines {
@@ -629,7 +633,7 @@ fn plan_structured(candidate: &ExtractedDocument, old: &Inventory<'_>, new: &Inv
     let new_doc = candidate.ocr_internal_document.as_ref()?;
     let source_lines = whole_source_lines(&old.words);
     let plan = column_selection::plan(&old.words, &new.words, &source_lines);
-    let public = candidate.ocr_elements.as_ref()?;
+    let public = Some(candidate.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     if public
         .iter()
         .any(|e| !matches!(e.level, OcrElementLevel::Word | OcrElementLevel::Line))
@@ -701,7 +705,7 @@ impl LineMove {
         lines: &[Option<Slot>],
     ) -> Option<Self> {
         let doc = candidate.ocr_internal_document.as_ref()?;
-        let public = candidate.ocr_elements.as_ref()?;
+        let public = Some(candidate.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
         let block_head = blocks[head.end - 1].as_ref()?.element;
         let block_tail = blocks[tail.start].as_ref()?.element;
         if [block_head, block_tail]

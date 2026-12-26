@@ -181,7 +181,7 @@ fn implicit_pdf_ocr_recovers_a_low_confidence_rotated_page() {
             .any(|warning| warning.message.contains("recognition noise"))
     );
 
-    let pages = implicit.pages.as_ref().expect("page extraction is enabled");
+    let pages = &implicit.pages;
     assert_eq!(pages.len(), 1);
     assert!(pages[0].ocr_confidence.is_some(), "Tesseract must have run");
     assert_eq!(normalize(&implicit.content), expected, "implicit rotated PDF OCR");
@@ -276,8 +276,8 @@ fn implicit_upright_pdf_ocr_preserves_text_confidence_and_geometry() {
     );
     assert_eq!(implicit.content, disabled.content);
     assert!(implicit.processing_warnings.is_empty());
-    let implicit_pages = implicit.pages.as_ref().expect("implicit page payload");
-    let disabled_pages = disabled.pages.as_ref().expect("explicit page payload");
+    let implicit_pages = &implicit.pages;
+    let disabled_pages = &disabled.pages;
     assert_eq!(implicit_pages.len(), 1);
     assert_eq!(implicit_pages[0].content, disabled_pages[0].content);
     let confidence = |page: &xberg::types::PageContent| {
@@ -554,7 +554,7 @@ fn forced_layout_ocr_recovers_the_complete_rotated_financial_table() {
     let config = xberg::ExtractionConfig {
         ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
-        output_format: OutputFormat::Plain,
+        output_format: OutputFormat::Markdown,
         layout: Some(LayoutDetectionConfig {
             strategy: LayoutStrategy::Always,
             acceleration: Some(xberg::AccelerationConfig {
@@ -565,7 +565,7 @@ fn forced_layout_ocr_recovers_the_complete_rotated_financial_table() {
         }),
         ..Default::default()
     };
-    let document = helpers::extract_bytes_document_blocking(bytes, "application/pdf", &config)
+    let mut document = helpers::extract_bytes_document_blocking(bytes, "application/pdf", &config)
         .expect("forced layout OCR of the financial scan");
     assert!(
         layout_acquired.load(Ordering::Relaxed),
@@ -586,6 +586,14 @@ fn forced_layout_ocr_recovers_the_complete_rotated_financial_table() {
         "expected one financial table, got OCR text {:?}",
         document.content
     );
+    // Layout detection refuses plain output, so take the words out of the Markdown rows.
+    document.content = document
+        .content
+        .lines()
+        .filter(|line| line.chars().any(|c| !matches!(c, '|' | '-' | ' ')))
+        .map(|line| line.replace('|', " "))
+        .collect::<Vec<_>>()
+        .join("\n");
     assert_recovered_financial_table(&document);
 
     let disabled = helpers::extract_bytes_document_blocking(
@@ -678,10 +686,10 @@ fn assert_detached_table(
 ) {
     use xberg::types::ExtractionMethod;
 
-    let [native_page, raster_page] = native.pages.as_deref().unwrap() else {
+    let [native_page, raster_page] = native.pages.as_slice() else {
         panic!("two native views")
     };
-    let [kept, recovered] = detached.pages.as_deref().unwrap() else {
+    let [kept, recovered] = detached.pages.as_slice() else {
         panic!("two mixed pages")
     };
     assert!(native_page.content.contains("The archive register"));
@@ -799,7 +807,7 @@ fn assert_recovered_financial_table(recovered: &xberg::ExtractedDocument) {
     assert_eq!(recovered.content.split_whitespace().collect::<Vec<_>>(), words);
     assert!(recovered.processing_warnings.is_empty());
     assert!(
-        recovered.ocr_elements.is_none(),
+        recovered.ocr_elements.is_empty(),
         "internal OCR evidence must stay private"
     );
     assert_rotated_table_box(table.bounding_box.as_ref().expect("table geometry"));

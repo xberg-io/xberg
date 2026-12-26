@@ -840,6 +840,8 @@ mod rgb8_raster_tests;
 mod separation_image_tests;
 #[cfg(test)]
 mod text_ink_tests;
+#[cfg(test)]
+mod walk_tests;
 
 #[tracing::instrument(name = "pdf.render_page", skip_all, fields(page = page_num, dpi = options.dpi))]
 fn render_page_impl(

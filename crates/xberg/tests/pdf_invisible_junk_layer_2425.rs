@@ -115,11 +115,7 @@ async fn automatic_ocr_replaces_the_junk_invisible_layer_over_the_ccitt_scan() {
     assert!(words(&automatic).len() > 2000, "{}", words(&automatic).len());
     // The replacement needs a calibrated score of at least the default 0.75 gate. Record the
     // margin so CI on each architecture shows it.
-    let score = automatic
-        .pages
-        .as_deref()
-        .and_then(|pages| pages[0].ocr_confidence.as_ref())
-        .and_then(|c| c.score);
+    let score = automatic.pages[0].ocr_confidence.as_ref().and_then(|c| c.score);
     eprintln!("NACA 1135 p25 OCR mean confidence score: {score:?}");
     assert!(score.is_some_and(|score| score >= 0.75), "{score:?}");
 }

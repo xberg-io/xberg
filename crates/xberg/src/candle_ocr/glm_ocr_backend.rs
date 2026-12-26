@@ -24,9 +24,9 @@ use crate::candle_ocr::config::{
 };
 use crate::candle_ocr::{engine_error, inherit_ocr_context, ocr_stop_requested};
 use crate::core::config::OcrConfig;
-use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
 use crate::extractors::security::SecurityLimits;
+use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
 use xberg_candle_ocr::CandleOcrError;
@@ -176,7 +176,7 @@ fn get_or_init_engine(
             "Initialising GLM-OCR engine (cold start)"
         );
         GlmOcrEngine::load(GlmOcrTask::default(), device, dtype, Some(&revision), &|request| {
-            crate::model_download::resolve_candle_artifact(&cache_dir, request).map_err(Into::into)
+            crate::models::download::resolve_candle_artifact(&cache_dir, request).map_err(Into::into)
         })
         .map_err(|e| crate::XbergError::Ocr {
             message: format!("GLM-OCR engine initialisation failed: {e}"),

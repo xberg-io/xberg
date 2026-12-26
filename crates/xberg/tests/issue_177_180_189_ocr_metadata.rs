@@ -226,7 +226,7 @@ fn word_language_is_forwarded_per_ocr_element() {
         extract_uri_document_blocking(&file_path, None, &config).expect("should extract test_hello_world.png with OCR");
     let captured_paragraph_skip_events = capture.events.lock().unwrap().clone();
 
-    let elements = result.ocr_elements.expect("OCR should produce public elements");
+    let elements = result.ocr_elements;
     let words: Vec<_> = elements
         .iter()
         .filter(|element| element.level == xberg::OcrElementLevel::Word)
@@ -473,9 +473,7 @@ fn should_retain_and_tag_words_when_parent_block_is_a_graphic_region() {
     let result = extract_bytes_document_blocking(&png, "image/png", &tesseract_full_page_config(OutputFormat::Plain))
         .expect("should OCR the composed text-inside-graphic page");
 
-    let elements = result
-        .ocr_elements
-        .expect("OCR should produce public elements for the composed page");
+    let elements = result.ocr_elements;
     let words: Vec<_> = elements
         .iter()
         .filter(|element| element.level == xberg::OcrElementLevel::Word)
@@ -530,9 +528,7 @@ fn should_omit_non_text_block_word_count_when_every_word_is_in_a_text_block() {
     let result = extract_bytes_document_blocking(&png, "image/png", &tesseract_full_page_config(OutputFormat::Plain))
         .expect("should OCR the composed graphic-free page");
 
-    let elements = result
-        .ocr_elements
-        .expect("OCR should produce public elements for the composed page");
+    let elements = result.ocr_elements;
     let words: Vec<_> = elements
         .iter()
         .filter(|element| element.level == xberg::OcrElementLevel::Word)

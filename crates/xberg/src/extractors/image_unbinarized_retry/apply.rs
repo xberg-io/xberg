@@ -256,7 +256,7 @@ fn apply_element_changes(
         }
     }
     queue_new_line_elements(primary_lines, new_lines, &mut before, &mut after);
-    let elements = primary.ocr_elements.take().unwrap_or_default();
+    let elements = std::mem::take(&mut primary.ocr_elements);
     let mut rebuilt = Vec::with_capacity(elements.len() + changes.len());
     for (index, mut element) in elements.into_iter().enumerate() {
         if let Some(added) = before.remove(&index) {
@@ -279,7 +279,7 @@ fn apply_element_changes(
     for mut remaining in before.into_values().chain(after.into_values()) {
         rebuilt.append(&mut remaining);
     }
-    primary.ocr_elements = Some(rebuilt);
+    primary.ocr_elements = rebuilt;
 }
 
 fn queue_new_line_elements(

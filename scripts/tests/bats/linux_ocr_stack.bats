@@ -6,10 +6,10 @@ setup() {
 	export OCR_PREFIX="$XBERG_WORK/prefix" OCR_BUILD_JOBS=1 OCR_TESSDATA_DIR="$XBERG_WORK/tessdata"
 	mkdir -p "$OCR_PREFIX/bin" "$OCR_TESSDATA_DIR"
 	printf fixture >"$OCR_TESSDATA_DIR/eng.traineddata"
-	xberg_stub pkg-config 'case "$*" in *tesseract*) echo "${MOCK_TESS_VERSION:-5.5.5}" ;; *lept*) echo 1.87.0 ;; esac'
+	xberg_stub pkg-config 'case "$*" in *tesseract*) echo "${MOCK_TESS_VERSION:-5.5.6}" ;; *lept*) echo 1.87.0 ;; esac'
 	cat >"$OCR_PREFIX/bin/tesseract" <<'SH'
 #!/usr/bin/env bash
-if [ "$1" = --version ]; then printf 'tesseract %s\n leptonica-1.87.0\n' "${MOCK_TESS_VERSION:-5.5.5}"; else printf 'List of available languages (1):\neng\n'; fi
+if [ "$1" = --version ]; then printf 'tesseract %s\n leptonica-1.87.0\n' "${MOCK_TESS_VERSION:-5.5.6}"; else printf 'List of available languages (1):\neng\n'; fi
 SH
 	chmod +x "$OCR_PREFIX/bin/tesseract"
 }
@@ -36,11 +36,22 @@ SH
 	[ ! -e "$XBERG_WORK/compiled" ]
 }
 
+@test "linux OCR stack should_stop_before_cmake_when_the_layout_patch_does_not_apply" {
+	xberg_stub curl 'while [ "$1" != -o ]; do shift; done; printf archive >"$2"'
+	xberg_stub sha256sum 'cat >/dev/null'
+	xberg_stub tar 'mkdir -p "$XBERG_WORK/tesseract-5.5.6/src/textord"; echo changed >"$XBERG_WORK/tesseract-5.5.6/src/textord/ccnontextdetect.cpp"'
+	xberg_stub cmake 'touch "$XBERG_WORK/compiled"'
+	run bash -euo pipefail -c 'source "$1"; work_dir="$2"; ocr_build_source tesseract 5.5.6 https://example.invalid/source 00' _ "$SCRIPT" "$XBERG_WORK"
+	[ "$status" -ne 0 ]
+	xberg_assert_output_contains 'ccnontextdetect.cpp'
+	[ ! -e "$XBERG_WORK/compiled" ]
+}
+
 @test "linux OCR stack should_reject_zero_work_install_that_leaves_old_runtime" {
 	export MOCK_TESS_VERSION=5.3.4
 	run bash -euo pipefail -c 'source "$1"; ocr_assert_versions' _ "$SCRIPT"
 	xberg_assert_status 1
-	xberg_assert_output_contains 'expected Tesseract 5.5.5 and Leptonica 1.87.0'
+	xberg_assert_output_contains 'expected Tesseract 5.5.6 and Leptonica 1.87.0'
 }
 
 @test "linux OCR stack should_reject_the_previous_security_patch" {

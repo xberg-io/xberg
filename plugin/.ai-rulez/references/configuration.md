@@ -1,6 +1,6 @@
 # Configuration Reference
 
-Xberg uses a hierarchical configuration system supporting multiple formats and auto-discovery mechanisms. This reference covers the Xberg 2.0.0 `ExtractionConfig` schema, config-file keys, defaults, and loading strategies.
+Xberg uses a hierarchical configuration system supporting multiple formats and auto-discovery mechanisms. This reference covers the Xberg 2.0.0-rc.1 `ExtractionConfig` schema, config-file keys, defaults, and loading strategies.
 
 Every key and default below is backed by the Rust config structs in `crates/xberg/src/core/config/` (the serde field name, after any `#[serde(rename)]`, is the authoritative config-file key) and mirrored by the generated binding option dataclasses in `packages/python/xberg/options.py`.
 

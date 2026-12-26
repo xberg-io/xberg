@@ -131,7 +131,7 @@ async fn embedded_image_ocr_result_keeps_every_backend_field() {
         .await
         .expect("extraction succeeds");
 
-    let images = result.images.expect("markdown data-URI image must be extracted");
+    let images = result.images;
     assert_eq!(images.len(), 1, "exactly one embedded image expected");
     let ocr = images[0].ocr_result.as_ref().expect("image must carry an OCR result");
 
@@ -162,5 +162,5 @@ async fn embedded_image_ocr_result_keeps_every_backend_field() {
 
     // Recursion guard documented on `extraction::image_ocr`: OCR output must never
     // carry nested images. ~keep
-    assert!(ocr.images.is_none(), "OCR result must not carry nested images");
+    assert!(ocr.images.is_empty(), "OCR result must not carry nested images");
 }

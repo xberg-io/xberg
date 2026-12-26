@@ -212,7 +212,7 @@ async fn extract(config: &ExtractionConfig) -> ExtractedDocument {
 }
 
 fn assert_unselected_pages_retained(result: &ExtractedDocument, sent: &BTreeSet<usize>) {
-    let pages = result.pages.as_ref().expect("page output requested");
+    let pages = &result.pages;
     assert_eq!(pages.len(), PAGE_WIDTHS.len());
     for (index, page) in pages.iter().enumerate() {
         let number = index + 1;
@@ -360,6 +360,6 @@ async fn direct_and_always_vlm_keep_reading_every_page() {
         }
         let result = extract(&extraction).await;
         assert_eq!(provider_pages(&server).await, BTreeSet::from([1, 2, 3]));
-        assert_eq!(result.pages.expect("page output requested").len(), 3);
+        assert_eq!(result.pages.len(), 3);
     }
 }

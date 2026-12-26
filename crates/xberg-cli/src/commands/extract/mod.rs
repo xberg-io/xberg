@@ -185,8 +185,8 @@ pub fn extract_command(
 }
 
 fn write_result_images(result: &ExtractedDocument, image_dir: Option<&Path>) -> Result<()> {
-    if let Some(images) = &result.images {
-        write_extracted_images(images, image_dir.unwrap_or(Path::new(".")), "")?;
+    if !result.images.is_empty() {
+        write_extracted_images(&result.images, image_dir.unwrap_or(Path::new(".")), "")?;
     }
     Ok(())
 }

@@ -449,7 +449,7 @@ mod tests {
         assert!(shows_column_structure(&document));
         super::super::mark_leader_rows(&mut document);
         let result = crate::extraction::derive::derive_extraction_result(document, false, OutputFormat::Markdown);
-        let page = &result.pages.as_ref().expect("page output")[0];
+        let page = &result.pages[0];
         for (surface, text) in [("document", &result.content), ("page", &page.content)] {
             let prose = text.trim().split("\n\n").next().unwrap();
             assert_eq!(

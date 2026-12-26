@@ -10842,6 +10842,11 @@ public class ExtractedDocument: ExtractedDocumentRefMut {
         }
     }
 }
+extension ExtractedDocument {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ content: GenericIntoRustString, _ mime_type: GenericIntoRustString, _ metadata: Metadata, _ extraction_method: Optional<ExtractionMethod>, _ tables: RustVec<Table>, _ counts: DocumentCounts, _ detected_languages: RustVec<GenericIntoRustString>, _ detected_language_confidences: RustVec<LanguageConfidence>, _ chunks: RustVec<Chunk>, _ images: RustVec<ExtractedImage>, _ pages: RustVec<PageContent>, _ pdf_page_coordinate_frames: RustVec<PdfPageCoordinateFrame>, _ ocr_page_coordinate_frames: RustVec<OcrPageCoordinateFrame>, _ elements: RustVec<Element>, _ ocr_elements: RustVec<OcrElement>, _ document: Optional<DocumentStructure>, _ extracted_keywords: RustVec<Keyword>, _ quality_score: Optional<Double>, _ processing_warnings: RustVec<ProcessingWarning>, _ annotations: RustVec<PdfAnnotation>, _ children: RustVec<ArchiveEntry>, _ uris: RustVec<ExtractedUri>, _ revisions: RustVec<DocumentRevision>, _ structured_output: Optional<GenericIntoRustString>, _ code_intelligence: Optional<GenericIntoRustString>, _ llm_usage: RustVec<LlmUsage>, _ entities: RustVec<Entity>, _ summary: Optional<DocumentSummary>, _ extraction_confidence: Optional<ExtractionConfidence>, _ translation: Optional<Translation>, _ page_classifications: RustVec<PageClassification>, _ redaction_report: Optional<RedactionReport>, _ formulas: RustVec<Formula>, _ form_fields: RustVec<PdfFormField>, _ ocr_page_failures: RustVec<OcrPageFailure>, _ output_format_downgraded: Bool) {
+        self.init(ptr: __swift_bridge__$ExtractedDocument$new({ let rustString = content.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = mime_type.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), {metadata.isOwned = false; return metadata.ptr;}(), { if let val = extraction_method { val.isOwned = false; return val.ptr } else { return nil } }(), { let val = tables; val.isOwned = false; return val.ptr }(), {counts.isOwned = false; return counts.ptr;}(), { let val = detected_languages; val.isOwned = false; return val.ptr }(), { let val = detected_language_confidences; val.isOwned = false; return val.ptr }(), { let val = chunks; val.isOwned = false; return val.ptr }(), { let val = images; val.isOwned = false; return val.ptr }(), { let val = pages; val.isOwned = false; return val.ptr }(), { let val = pdf_page_coordinate_frames; val.isOwned = false; return val.ptr }(), { let val = ocr_page_coordinate_frames; val.isOwned = false; return val.ptr }(), { let val = elements; val.isOwned = false; return val.ptr }(), { let val = ocr_elements; val.isOwned = false; return val.ptr }(), { if let val = document { val.isOwned = false; return val.ptr } else { return nil } }(), { let val = extracted_keywords; val.isOwned = false; return val.ptr }(), quality_score.intoFfiRepr(), { let val = processing_warnings; val.isOwned = false; return val.ptr }(), { let val = annotations; val.isOwned = false; return val.ptr }(), { let val = children; val.isOwned = false; return val.ptr }(), { let val = uris; val.isOwned = false; return val.ptr }(), { let val = revisions; val.isOwned = false; return val.ptr }(), { if let rustString = optionalStringIntoRustString(structured_output) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(code_intelligence) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let val = llm_usage; val.isOwned = false; return val.ptr }(), { let val = entities; val.isOwned = false; return val.ptr }(), { if let val = summary { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = extraction_confidence { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = translation { val.isOwned = false; return val.ptr } else { return nil } }(), { let val = page_classifications; val.isOwned = false; return val.ptr }(), { if let val = redaction_report { val.isOwned = false; return val.ptr } else { return nil } }(), { let val = formulas; val.isOwned = false; return val.ptr }(), { let val = form_fields; val.isOwned = false; return val.ptr }(), { let val = ocr_page_failures; val.isOwned = false; return val.ptr }(), output_format_downgraded))
+    }
+}
 public class ExtractedDocumentRefMut: ExtractedDocumentRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -10891,12 +10896,12 @@ extension ExtractedDocumentRef {
         RustVec(ptr: __swift_bridge__$ExtractedDocument$chunks(ptr))
     }
 
-    public func images() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$images(ptr))
+    public func __alef_owned_vec_images() -> RustVec<RustString> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$images(ptr))
     }
 
-    public func pages() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$pages(ptr))
+    public func __alef_owned_vec_pages() -> RustVec<PageContent> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$pages(ptr))
     }
 
     public func __alef_owned_vec_pdf_page_coordinate_frames() -> RustVec<PdfPageCoordinateFrame> {
@@ -10911,8 +10916,8 @@ extension ExtractedDocumentRef {
         RustVec(ptr: __swift_bridge__$ExtractedDocument$elements(ptr))
     }
 
-    public func ocrElements() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractedDocument$ocr_elements(ptr))
+    public func __alef_owned_vec_ocr_elements() -> RustVec<OcrElement> {
+        RustVec(ptr: __swift_bridge__$ExtractedDocument$ocr_elements(ptr))
     }
 
     public func document() -> Optional<DocumentStructure> {
@@ -22207,12 +22212,12 @@ extension PageStructureRef {
         RustString(ptr: __swift_bridge__$PageStructure$unit_type(ptr))
     }
 
-    public func boundaries() -> RustString {
-        RustString(ptr: __swift_bridge__$PageStructure$boundaries(ptr))
+    public func __alef_owned_vec_boundaries() -> RustVec<PageBoundary> {
+        RustVec(ptr: __swift_bridge__$PageStructure$boundaries(ptr))
     }
 
-    public func pages() -> RustString {
-        RustString(ptr: __swift_bridge__$PageStructure$pages(ptr))
+    public func __alef_owned_vec_pages() -> RustVec<PageInfo> {
+        RustVec(ptr: __swift_bridge__$PageStructure$pages(ptr))
     }
 }
 extension PageStructure: Vectorizable {

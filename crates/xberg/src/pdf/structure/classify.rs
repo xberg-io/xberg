@@ -1902,6 +1902,77 @@ pub(super) fn level_outline_enumerated_headings(all_pages: &mut [Vec<PdfParagrap
     }
 }
 
+/// Paragraphs of running text that show a font size is a text size on its page. ~keep
+const MIN_RUNNING_PARAGRAPHS_AT_SIZE: usize = 3;
+
+/// Words that make a paragraph running text rather than a label or a symbol. ~keep
+const MIN_RUNNING_PARAGRAPH_WORDS: usize = 5;
+
+/// Points within which two paragraphs are set at one size. ~keep
+const RUNNING_TEXT_SIZE_TOLERANCE_PT: f32 = 0.5;
+
+/// Whether `para` is body text that goes on in lowercase, as a definition or the second line of an entry does.
+fn reads_as_running_text(para: &PdfParagraph) -> bool {
+    para.heading_level.is_none()
+        && !para.is_list_item
+        && !para.is_code_block
+        && !para.is_formula
+        && !para.is_page_furniture
+        && para.word_count >= MIN_RUNNING_PARAGRAPH_WORDS
+        && paragraph_plain_text(para)
+            .chars()
+            .find(|character| character.is_alphabetic())
+            .is_some_and(char::is_lowercase)
+}
+
+/// Clear the heading level of lines larger than the body size whose size also sets running text on their page.
+///
+/// Heading tiers come from font sizes above the body size, and the body size is the one with the most
+/// characters. On a page that is mostly a table in small type (NACA report 1135 page 40) the running text of
+/// the notation list is then "larger than body", and each of its lines that opens with a capital became a
+/// heading. A heading that is bold throughout, all capitals, numbered with digits or an outline marker, or
+/// confirmed by the layout model keeps its level. So does a line at the body size: such a heading did not get
+/// its level from its size. ~keep
+pub(super) fn demote_running_text_size_headings(all_pages: &mut [Vec<PdfParagraph>], body_font_size: Option<f32>) {
+    let Some(body_font_size) = body_font_size else {
+        return;
+    };
+    let above_body = |para: &PdfParagraph| para.dominant_font_size > body_font_size + RUNNING_TEXT_SIZE_TOLERANCE_PT;
+    for page in all_pages {
+        let running_sizes: Vec<f32> = page
+            .iter()
+            .filter(|para| reads_as_running_text(para))
+            .map(|para| para.dominant_font_size)
+            .collect();
+        if running_sizes.len() < MIN_RUNNING_PARAGRAPHS_AT_SIZE {
+            continue;
+        }
+        for para in page
+            .iter_mut()
+            .filter(|para| para.heading_level.is_some() && above_body(para))
+        {
+            let at_size = running_sizes
+                .iter()
+                .filter(|size| (**size - para.dominant_font_size).abs() <= RUNNING_TEXT_SIZE_TOLERANCE_PT)
+                .count();
+            let layout_confirmed = matches!(
+                para.layout_class,
+                Some(super::types::LayoutHintClass::SectionHeader | super::types::LayoutHintClass::Title)
+            );
+            let all_bold = segments_all_emphasized(para.lines.iter().flat_map(|line| &line.segments), |segment| {
+                segment.is_bold
+            });
+            let set_apart_by_text = {
+                let text = paragraph_plain_text(para);
+                is_all_caps_text(&text) || section_number_depth(&text).is_some() || outline_enumerator(&text).is_some()
+            };
+            if at_size >= MIN_RUNNING_PARAGRAPHS_AT_SIZE && !layout_confirmed && !all_bold && !set_apart_by_text {
+                para.heading_level = None;
+            }
+        }
+    }
+}
+
 /// Demote long runs of consecutive same-level headings to body text.
 ///
 /// When the layout model (or font-size classification) produces 4+ consecutive
@@ -3175,6 +3246,78 @@ mod tests {
             segment.text = (*text).to_string();
         }
         paragraph
+    }
+
+    fn sized_line(text: &str, font_size: f32, heading_level: Option<u8>) -> PdfParagraph {
+        let mut paragraph = make_paragraph(font_size, 1);
+        paragraph.lines[0].segments[0].text = text.to_string();
+        paragraph.word_count = text.split_whitespace().count();
+        paragraph.heading_level = heading_level;
+        paragraph
+    }
+
+    fn notation_page() -> Vec<PdfParagraph> {
+        vec![
+            sized_line("P ratio of static pressure to total pressure", 9.0, Some(1)),
+            sized_line("ratio of static density to total density", 9.0, None),
+            sized_line("V ratio of local speed to speed of sound", 9.0, Some(2)),
+            sized_line("sonic stream is turned to expand", 9.0, None),
+            sized_line("T2", 9.0, Some(1)),
+            sized_line("static density ratio across a normal shock wave", 9.0, None),
+        ]
+    }
+
+    fn levels_after_demotion(page: Vec<PdfParagraph>) -> Vec<Option<u8>> {
+        let mut pages = vec![page];
+        super::demote_running_text_size_headings(&mut pages, Some(4.0));
+        pages[0].iter().map(|paragraph| paragraph.heading_level).collect()
+    }
+
+    #[test]
+    fn should_demote_headings_set_in_the_size_of_the_pages_running_text() {
+        assert_eq!(levels_after_demotion(notation_page()), [None; 6]);
+    }
+
+    #[test]
+    fn should_keep_headings_that_their_type_or_number_sets_apart_from_running_text() {
+        let mut page = notation_page();
+        page[0].dominant_font_size = 12.0;
+        page[2].lines[0].segments[0].is_bold = true;
+        page[4].lines[0].segments[0].text = "2.1 Data description".to_string();
+        assert_eq!(
+            levels_after_demotion(page),
+            [Some(1), None, Some(2), None, Some(1), None]
+        );
+
+        let mut page = notation_page();
+        page[0].layout_class = Some(crate::pdf::structure::types::LayoutHintClass::SectionHeader);
+        assert_eq!(levels_after_demotion(page), [Some(1), None, None, None, None, None]);
+    }
+
+    #[test]
+    fn should_keep_headings_in_capitals_or_with_an_outline_marker() {
+        let mut page = notation_page();
+        page[0].lines[0].segments[0].text = "MATERIALS AND METHODS".to_string();
+        page[2].lines[0].segments[0].text = "IV. Results".to_string();
+        assert_eq!(levels_after_demotion(page), [Some(1), None, Some(2), None, None, None]);
+    }
+
+    #[test]
+    fn should_keep_headings_set_at_the_body_size() {
+        let mut pages = vec![notation_page()];
+        super::demote_running_text_size_headings(&mut pages, Some(9.0));
+        let levels: Vec<_> = pages[0].iter().map(|paragraph| paragraph.heading_level).collect();
+        assert_eq!(levels, [Some(1), None, Some(2), None, Some(1), None]);
+    }
+
+    #[test]
+    fn should_keep_headings_on_a_page_with_fewer_than_three_running_paragraphs_at_their_size() {
+        let mut page = notation_page();
+        page[5].lines[0].segments[0].text = "Static density ratio across a normal shock wave".to_string();
+        assert_eq!(
+            levels_after_demotion(page),
+            [Some(1), None, Some(2), None, Some(1), None]
+        );
     }
 
     fn marked_text(text: &str) -> (bool, String) {

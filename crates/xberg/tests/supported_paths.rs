@@ -512,7 +512,7 @@ fn candle_options() {
 #[test]
 fn ort_execution_provider_override() {
     use xberg::ExecutionProviderType;
-    use xberg::ort_discovery::parse_execution_provider_override;
+    use xberg::inference::discovery::parse_execution_provider_override;
 
     assert_eq!(
         parse_execution_provider_override(" CUDA "),

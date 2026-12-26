@@ -45,7 +45,7 @@ fn rgb_has_colored_background(rgb: &[u8]) -> bool {
 
 fn confident_words(result: &ExtractedDocument) -> HashMap<String, usize> {
     let mut words = HashMap::new();
-    for element in result.ocr_elements.iter().flatten() {
+    for element in result.ocr_elements.iter() {
         if element.level == OcrElementLevel::Word && element.confidence.recognition >= CONFIDENT_WORD {
             let word = element.text.trim_matches(|ch: char| !ch.is_alphanumeric());
             if !word.is_empty() {
@@ -139,28 +139,27 @@ mod tests {
     fn document(text: &str) -> ExtractedDocument {
         ExtractedDocument {
             content: text.into(),
-            ocr_elements: Some(
-                text.split_whitespace()
-                    .map(|word| OcrElement {
-                        text: word.into(),
-                        geometry: OcrBoundingGeometry::Rectangle {
-                            left: 0,
-                            top: 0,
-                            width: 10,
-                            height: 10,
-                        },
-                        confidence: OcrConfidence {
-                            detection: None,
-                            recognition: 0.95,
-                        },
-                        level: OcrElementLevel::Word,
-                        rotation: None,
-                        page_number: 1,
-                        parent_id: None,
-                        backend_metadata: Default::default(),
-                    })
-                    .collect(),
-            ),
+            ocr_elements: text
+                .split_whitespace()
+                .map(|word| OcrElement {
+                    text: word.into(),
+                    geometry: OcrBoundingGeometry::Rectangle {
+                        left: 0,
+                        top: 0,
+                        width: 10,
+                        height: 10,
+                    },
+                    confidence: OcrConfidence {
+                        detection: None,
+                        recognition: 0.95,
+                    },
+                    level: OcrElementLevel::Word,
+                    rotation: None,
+                    page_number: 1,
+                    parent_id: None,
+                    backend_metadata: Default::default(),
+                })
+                .collect(),
             ..Default::default()
         }
     }

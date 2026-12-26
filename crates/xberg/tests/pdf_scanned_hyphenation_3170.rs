@@ -20,7 +20,7 @@ fn scanned_lexical_wrap_keeps_hyphen_despite_closed_spelling() {
     let result = extract_bytes_document_blocking(pdf, "application/pdf", &scan_config(Some(6)))
         .expect("OCR of the synthetic image-only PDF must succeed");
     assert!(result.metadata.ocr_used);
-    let pages = result.pages.expect("page extraction requested");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
     let text = pages[0].content.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
@@ -65,7 +65,7 @@ fn assert_witnessed_wraps(psm: Option<i32>) {
     assert!(path.is_file(), "fetch the corpus-pinned scan at {}", path.display());
     let result = extract_uri_document_blocking(path, Some("application/pdf"), &scan_config(psm))
         .expect("OCR of the public image-only PDF must succeed");
-    let pages = result.pages.expect("page extraction requested");
+    let pages = result.pages;
     if psm.is_none() {
         let second_page = pages.get(1).expect("the scan's second page");
         let page_text = second_page.content.split_whitespace().collect::<Vec<_>>().join(" ");

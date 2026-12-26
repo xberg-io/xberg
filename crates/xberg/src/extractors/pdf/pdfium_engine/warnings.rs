@@ -228,7 +228,7 @@ mod tests {
             ("extract_images", |c| {
                 c.pdf_options.as_mut().unwrap().extract_images = true
             }),
-            (" images.extract_images", |c| c.images = Some(Default::default())),
+            (" images.extract_images", |c| c.images = Default::default()),
             ("cannot apply layout;", |c| c.layout = Some(Default::default())),
             ("extract_tables", |c| {
                 c.pdf_options.as_mut().unwrap().extract_tables = true

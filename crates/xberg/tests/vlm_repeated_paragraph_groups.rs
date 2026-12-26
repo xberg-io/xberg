@@ -174,8 +174,6 @@ fn assert_groups_survive(label: &str, combined: &str, pages: &[(u32, &str)]) {
 fn assert_every_group_survives(label: &str, result: &ExtractedDocument) {
     let pages: Vec<(u32, &str)> = result
         .pages
-        .as_ref()
-        .expect("per-page content was requested")
         .iter()
         .map(|page| (page.page_number, page.content.as_str()))
         .collect();

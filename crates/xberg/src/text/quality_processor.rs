@@ -163,16 +163,8 @@ const MIN_OCR_WORDS_FOR_CONFIDENCE_FLOOR: u64 = 20;
 /// even though `ocr_aggregate` itself would report a real number for the same result: the two
 /// floors differ on purpose (see that constant's doc comment).
 fn ocr_confidence_for_cap(result: &ExtractedDocument) -> Option<f64> {
-    let from_elements = result
-        .ocr_elements
-        .as_deref()
-        .and_then(ConfidenceSignals::ocr_confidence_from_elements);
-    confidence_cap(from_elements.or_else(|| {
-        result
-            .pages
-            .as_deref()
-            .and_then(ConfidenceSignals::ocr_confidence_from_pages)
-    }))
+    let from_elements = ConfidenceSignals::ocr_confidence_from_elements(&result.ocr_elements);
+    confidence_cap(from_elements.or_else(|| ConfidenceSignals::ocr_confidence_from_pages(&result.pages)))
 }
 
 /// The cap of a `(mean, total_words)` OCR confidence fold of [`ConfidenceSignals`]: the mean, or
@@ -255,7 +247,7 @@ mod tests {
                       sentences and conventional punctuation throughout the page."
                 .to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            pages: Some(vec![ocrd_page(1, Some(0.81), 248)]),
+            pages: vec![ocrd_page(1, Some(0.81), 248)],
             ..Default::default()
         };
 
@@ -278,7 +270,7 @@ mod tests {
                       sentences and conventional punctuation throughout the page."
                 .to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            pages: Some(vec![ocrd_page(1, Some(0.1), 1)]),
+            pages: vec![ocrd_page(1, Some(0.1), 1)],
             ..Default::default()
         };
 
@@ -301,7 +293,7 @@ mod tests {
                       sentences and conventional punctuation throughout the page."
                 .to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            pages: Some(vec![ocrd_page(1, None, 500)]),
+            pages: vec![ocrd_page(1, None, 500)],
             ..Default::default()
         };
 
@@ -327,8 +319,8 @@ mod tests {
                       sentences and conventional punctuation throughout the page."
                 .to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            ocr_elements: Some(vec![ocrd_element(0.4, 25)]),
-            pages: None,
+            ocr_elements: vec![ocrd_element(0.4, 25)],
+            pages: Vec::new(),
             ..Default::default()
         };
 
@@ -360,8 +352,8 @@ mod tests {
                       sentences and conventional punctuation throughout the page."
                 .to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            ocr_elements: crate::extraction::derive::build_ocr_elements(&doc),
-            pages: Some(vec![ocrd_page(1, None, 40)]),
+            ocr_elements: crate::extraction::derive::build_ocr_elements(&doc).unwrap_or_default(),
+            pages: vec![ocrd_page(1, None, 40)],
             ..Default::default()
         };
 
@@ -398,8 +390,8 @@ mod tests {
                       sentences and conventional punctuation throughout the page."
                 .to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            ocr_elements: Some(elements),
-            pages: None,
+            ocr_elements: elements,
+            pages: Vec::new(),
             ..Default::default()
         };
 
@@ -427,7 +419,7 @@ mod tests {
         let mut below_floor = ExtractedDocument {
             content: content.clone(),
             mime_type: Cow::Borrowed("application/pdf"),
-            pages: Some(vec![ocrd_page(1, Some(0.5), 19)]),
+            pages: vec![ocrd_page(1, Some(0.5), 19)],
             ..Default::default()
         };
         let signals = ConfidenceSignals::from_extraction_result(&below_floor, SchemaCompliance::AllValid, 1.0);
@@ -443,7 +435,7 @@ mod tests {
         let mut at_floor = ExtractedDocument {
             content,
             mime_type: Cow::Borrowed("application/pdf"),
-            pages: Some(vec![ocrd_page(1, Some(0.5), 20)]),
+            pages: vec![ocrd_page(1, Some(0.5), 20)],
             ..Default::default()
         };
 
@@ -455,7 +447,7 @@ mod tests {
     #[test]
     fn ocr_confidence_for_cap_weights_by_word_count() {
         let result = ExtractedDocument {
-            pages: Some(vec![ocrd_page(1, Some(0.9), 100), ocrd_page(2, Some(0.5), 300)]),
+            pages: vec![ocrd_page(1, Some(0.9), 100), ocrd_page(2, Some(0.5), 300)],
             ..Default::default()
         };
 

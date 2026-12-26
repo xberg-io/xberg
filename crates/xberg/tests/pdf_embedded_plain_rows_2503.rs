@@ -68,7 +68,7 @@ async fn assert_ledger(models: &std::path::Path, psm: Option<u8>, elements: Opti
     if retain_image {
         assert_nested_ocr(result, psm, elements);
     }
-    let [page] = result.pages.as_deref().expect("requested pages") else {
+    let [page] = result.pages.as_slice() else {
         panic!("expected one page");
     };
     let mut expected = EXPECTED;
@@ -87,7 +87,7 @@ async fn assert_ledger(models: &std::path::Path, psm: Option<u8>, elements: Opti
 fn assert_nested_ocr(result: &xberg::types::ExtractedDocument, psm: Option<u8>, elements: Option<bool>) {
     use xberg::types::{FormatMetadata, OcrElementLevel};
 
-    let [image] = result.images.as_deref().expect("requested images") else {
+    let [image] = result.images.as_slice() else {
         panic!("expected one embedded image");
     };
     let nested = image.ocr_result.as_deref().expect("embedded OCR result");
@@ -97,10 +97,10 @@ fn assert_nested_ocr(result: &xberg::types::ExtractedDocument, psm: Option<u8>, 
     assert_eq!(metadata.language, "eng");
     assert_eq!(metadata.psm, i32::from(psm.unwrap_or(3)));
     if elements != Some(true) {
-        assert!(nested.ocr_elements.is_none(), "{elements:?}");
+        assert!(nested.ocr_elements.is_empty(), "{elements:?}");
         return;
     }
-    let public = nested.ocr_elements.as_deref().expect("requested nested OCR elements");
+    let public = &nested.ocr_elements;
     assert!(public.iter().all(|element| element.confidence.recognition >= 0.5));
     let words: Vec<_> = public
         .iter()

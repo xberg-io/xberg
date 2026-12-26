@@ -151,6 +151,22 @@ impl CodeExtractor {
         Ok(None)
     }
 
+    /// Fails when the grammar of `language` is neither compiled in nor cached: `process` would download it.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn require_cached_grammar(pack: Option<&tslp::Pack>, language: &str) -> Result<()> {
+        let cached = match pack {
+            Some(pack) => pack.language_cache_only(language),
+            None => tslp::Pack::new().language_cache_only(language),
+        };
+        cached.map(drop).map_err(|e| {
+            crate::XbergError::MissingDependency(format!(
+                "{}; the tree-sitter grammar '{language}' is not cached: {e}. Run `xberg cache warm --all-grammars` \
+                 with network access first.",
+                crate::cache_dir::OFFLINE_MODE_MESSAGE
+            ))
+        })
+    }
+
     /// Extract from source text with a known language.
     fn extract_with_language(source: &str, language: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let ts_config = config.tree_sitter.as_ref();
@@ -160,6 +176,10 @@ impl CodeExtractor {
         }
 
         let grammar_pack = Self::configured_grammar_pack(ts_config)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::cache_dir::offline_mode() {
+            Self::require_cached_grammar(grammar_pack.as_ref(), language)?;
+        }
 
         let process_config = Self::build_process_config(language, config);
         let content_mode = ts_config.map(|c| c.process.content_mode).unwrap_or_default();
@@ -532,6 +552,28 @@ mod tests {
         assert_eq!(pack_config.cache_dir, Some(PathBuf::from("/tmp/my-grammars")));
         assert!(pack_config.languages.is_none());
         assert!(pack_config.groups.is_none());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_grammar_that_is_not_cached_is_refused_without_a_download() {
+        let cache = tempfile::tempdir().expect("temp dir");
+        let pack = tslp::Pack::with_config(tslp::PackConfig {
+            cache_dir: Some(cache.path().to_path_buf()),
+            languages: None,
+            groups: None,
+        })
+        .expect("pack over an empty cache");
+
+        let error = CodeExtractor::require_cached_grammar(Some(&pack), "cobol").expect_err("nothing is cached");
+
+        assert!(matches!(error, crate::XbergError::MissingDependency(_)), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("the tree-sitter grammar 'cobol' is not cached"),
+            "{error}"
+        );
     }
 
     fn code_warnings(doc: &InternalDocument) -> Vec<String> {

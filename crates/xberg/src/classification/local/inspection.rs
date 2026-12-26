@@ -110,7 +110,7 @@ impl LocalClassificationArtifactReport {
     /// Report for a caller-pinned descriptor.
     pub fn for_model(model: &LocalNliModel, cache_directory: Option<&str>) -> crate::Result<Self> {
         use sha2::Digest as _;
-        let client = crate::model_download::hf_client(cache_directory.map(Path::new)).map_err(invalid)?;
+        let client = crate::models::download::hf_client(cache_directory.map(Path::new)).map_err(invalid)?;
         let pins = super::artifacts::pinned_files(model)?;
         // The descriptor has no precision field; the pinned graph names are the selection record
         // (`*_int8.onnx` for dynamic quantization, `*qint8*`/`*quint8*` for the NLI exports).
@@ -129,7 +129,7 @@ impl LocalClassificationArtifactReport {
         let mut staged_bytes = 0u64;
         for pin in pins {
             total_bytes = total_bytes.saturating_add(pin.size_bytes);
-            let state = match crate::model_download::hf_cached_revision_with_client(
+            let state = match crate::models::download::hf_cached_revision_with_client(
                 &client,
                 &model.repository,
                 &pin.path,

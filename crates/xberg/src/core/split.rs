@@ -112,7 +112,7 @@ pub async fn split_and_extract(
         .next()
         .ok_or_else(|| XbergError::validation("split_and_extract: extraction produced no document"))?;
 
-    let total_pages = doc.pages.as_ref().map_or(0, Vec::len) as u32;
+    let total_pages = doc.pages.len() as u32;
     if total_pages == 0 {
         return Err(XbergError::validation(
             "split_and_extract requires a page-addressable PDF with at least one page",
@@ -269,8 +269,6 @@ fn sub_document_for_range(
 
     let pages: Vec<crate::types::PageContent> = source
         .pages
-        .as_deref()
-        .unwrap_or(&[])
         .iter()
         .filter(|page| in_range(page.page_number))
         .cloned()
@@ -298,17 +296,14 @@ fn sub_document_for_range(
 
     let tables = filter_by_page(&source.tables, start, end, |table| table.page_number);
 
-    let images: Option<Vec<crate::types::ExtractedImage>> = source
-        .images
-        .as_ref()
-        .map(|images| filter_by_optional_page(images, start, end, |image| image.page_number));
+    let images = filter_by_optional_page(&source.images, start, end, |image| image.page_number);
 
-    let image_index_map = build_image_index_map(source.images.as_deref().unwrap_or(&[]), start, end);
+    let image_index_map = build_image_index_map(source.images.as_slice(), start, end);
 
     let mut metadata = source.metadata.clone();
     if let Some(page_structure) = metadata.pages.as_mut() {
         page_structure.total_count = pages.len() as u32;
-        page_structure.boundaries = Some(boundaries);
+        page_structure.boundaries = boundaries;
     }
 
     let mut processing_warnings = warnings.to_vec();
@@ -325,7 +320,7 @@ fn sub_document_for_range(
     let counts = DocumentCounts {
         pages: pages.len(),
         tables: tables.len(),
-        images: images.as_ref().map_or(0, Vec::len),
+        images: images.len(),
     };
 
     let document = ExtractedDocument {
@@ -361,7 +356,7 @@ fn sub_document_for_range(
         revisions: if is_first { source.revisions.clone() } else { Vec::new() },
         // Page-attributed collections: filtered to `range`.
         images,
-        pages: source.pages.is_some().then_some(pages),
+        pages,
         pdf_page_coordinate_frames: filter_by_page(&source.pdf_page_coordinate_frames, start, end, |frame| {
             frame.page_number
         }),
@@ -369,10 +364,7 @@ fn sub_document_for_range(
             frame.page_number
         }),
         elements: filter_by_optional_page(&source.elements, start, end, |element| element.metadata.page_number),
-        ocr_elements: source
-            .ocr_elements
-            .as_ref()
-            .map(|elements| filter_by_page(elements, start, end, |element| element.page_number)),
+        ocr_elements: filter_by_page(&source.ocr_elements, start, end, |element| element.page_number),
         annotations: filter_by_page(&source.annotations, start, end, |item| item.page_number),
         uris: filter_by_optional_page(&source.uris, start, end, |item| item.page),
         page_classifications: filter_by_page(&source.page_classifications, start, end, |item| item.page_number),
@@ -460,9 +452,12 @@ fn document_page_spans(source: &ExtractedDocument) -> Option<Vec<PageBoundary>> 
         return None;
     }
     #[cfg(feature = "chunking")]
-    let located = core::pipeline::features::recompute_boundaries_from_pages(&source.content, source.pages.as_deref()?);
+    let located = core::pipeline::features::recompute_boundaries_from_pages(
+        &source.content,
+        Some(source.pages.as_slice()).filter(|pages| !pages.is_empty())?,
+    );
     #[cfg(not(feature = "chunking"))]
-    let located = source.metadata.pages.as_ref()?.boundaries.clone()?;
+    let located = source.metadata.pages.as_ref()?.boundaries.clone();
 
     let usable = located
         .iter()
@@ -835,14 +830,14 @@ mod tests {
                 pages: Some(PageStructure {
                     total_count: 5,
                     unit_type: PageUnitType::Page,
-                    boundaries: None,
-                    pages: None,
+                    boundaries: Vec::new(),
+                    pages: Vec::new(),
                 }),
                 ..Default::default()
             },
             tables: vec![std::sync::Arc::new(table(1)), std::sync::Arc::new(table(4))],
-            images: Some(vec![image(2), image(5)]),
-            pages: Some((1..=5).map(|n| page(n, &format!("page {n} text"))).collect()),
+            images: vec![image(2), image(5)],
+            pages: (1..=5).map(|n| page(n, &format!("page {n} text"))).collect(),
             ..Default::default()
         }
     }
@@ -874,7 +869,7 @@ mod tests {
 
     fn boundaries_of(document: &ExtractedDocument) -> Vec<(usize, usize, u32)> {
         let structure = document.metadata.pages.as_ref().expect("page structure");
-        let boundaries = structure.boundaries.as_ref().expect("boundaries");
+        let boundaries = &structure.boundaries;
         boundaries
             .iter()
             .map(|boundary| (boundary.byte_start, boundary.byte_end, boundary.page_number))
@@ -891,17 +886,15 @@ mod tests {
         let chunk = |range, first, last| chunk_of(content, range, first, last);
         let mut doc = sample_doc();
         doc.content = content.to_string();
-        doc.pages = Some((1..).zip(page_texts).map(|(n, text)| page(n, text)).collect());
-        doc.metadata.pages.as_mut().expect("page structure").boundaries = Some(
-            (1..)
-                .zip(page_texts)
-                .map(|(page_number, text)| PageBoundary {
-                    byte_start: at(text).start,
-                    byte_end: at(text).end,
-                    page_number,
-                })
-                .collect(),
-        );
+        doc.pages = (1..).zip(page_texts).map(|(n, text)| page(n, text)).collect();
+        doc.metadata.pages.as_mut().expect("page structure").boundaries = (1..)
+            .zip(page_texts)
+            .map(|(page_number, text)| PageBoundary {
+                byte_start: at(text).start,
+                byte_end: at(text).end,
+                page_number,
+            })
+            .collect();
         let mut chunks: Vec<Chunk> = (1..).zip(page_texts).map(|(n, text)| chunk(at(text), n, n)).collect();
         chunks.push(chunk(at(page_texts[0]).start + 6..at(page_texts[1]).start + 4, 1, 2));
         doc.chunks = chunks;
@@ -953,11 +946,11 @@ mod tests {
         let texts = ["# One\n\nintro\n\n- alpha", "## Two\n\n- beta", "# Three\n\ngamma"];
         let mut doc = sample_doc();
         doc.content = content.to_string();
-        doc.pages = Some(vec![
+        doc.pages = vec![
             page(1, "One\n\nintro\n\nalpha"),
             page(2, "Two\n\nbeta"),
             page(3, "Three\n\ngamma"),
-        ]);
+        ];
         doc.chunks = (1..)
             .zip(texts)
             .map(|(n, text)| {
@@ -985,15 +978,13 @@ mod tests {
             ["first page body", "second page body", "third page body"],
         );
         let structure = doc.metadata.pages.as_mut().expect("page structure");
-        structure.boundaries = Some(
-            [(0, 5, 1), (5, 20, 2), (20, 40, 3)]
-                .map(|(byte_start, byte_end, page_number)| PageBoundary {
-                    byte_start,
-                    byte_end,
-                    page_number,
-                })
-                .to_vec(),
-        );
+        structure.boundaries = [(0, 5, 1), (5, 20, 2), (20, 40, 3)]
+            .map(|(byte_start, byte_end, page_number)| PageBoundary {
+                byte_start,
+                byte_end,
+                page_number,
+            })
+            .to_vec();
 
         let segment = sub_document_for_range(&doc, &(2..=2), false, &[]).document;
 
@@ -1009,11 +1000,11 @@ mod tests {
         let texts = ["first page body", "SECOND X", "third page body"];
         let mut doc = sample_doc();
         doc.content = content.to_string();
-        doc.pages = Some(vec![
+        doc.pages = vec![
             page(1, "first page body"),
             page(2, "second page body"),
             page(3, "third page body"),
-        ]);
+        ];
         doc.chunks = (1..)
             .zip(texts)
             .map(|(n, text)| {
@@ -1038,11 +1029,11 @@ mod tests {
         let content = "first page body\n\nthird page body";
         let mut doc = sample_doc();
         doc.content = content.to_string();
-        doc.pages = Some(vec![
+        doc.pages = vec![
             page(1, "first page body"),
             page(2, "missing words"),
             page(3, "third page body"),
-        ]);
+        ];
         doc.chunks = vec![chunk_of(content, 0..15, 1, 1)];
 
         let segment = sub_document_for_range(&doc, &(2..=2), false, &[]).document;
@@ -1070,7 +1061,7 @@ mod tests {
             ["first page body", "second page body", "third page body"],
         );
         // A range with a page the source does not hold cannot be sliced out of the content.
-        doc.pages.as_mut().expect("pages").truncate(2);
+        doc.pages.truncate(2);
         let chunks = &mut doc.chunks;
         chunks.remove(2);
         chunks[0].content = "not in any page".to_string();
@@ -1121,12 +1112,12 @@ mod tests {
 
         assert_eq!(segment.page_range, 1..=3);
         let out = &segment.document;
-        let page_numbers: Vec<u32> = out.pages.as_ref().unwrap().iter().map(|p| p.page_number).collect();
+        let page_numbers: Vec<u32> = out.pages.iter().map(|p| p.page_number).collect();
         assert_eq!(page_numbers, vec![1, 2, 3]);
         assert_eq!(out.tables.len(), 1);
         assert_eq!(out.tables[0].page_number, 1);
-        assert_eq!(out.images.as_ref().unwrap().len(), 1);
-        assert_eq!(out.images.as_ref().unwrap()[0].page_number, Some(2));
+        assert_eq!(out.images.len(), 1);
+        assert_eq!(out.images[0].page_number, Some(2));
         assert_eq!(out.content, "page 1 text\n\npage 2 text\n\npage 3 text");
         assert_eq!(boundaries_of(out), vec![(0, 11, 1), (13, 24, 2), (26, 37, 3)]);
         assert_eq!(out.counts.pages, 3);
@@ -1150,11 +1141,11 @@ mod tests {
     #[test]
     fn a_segment_carries_the_kept_text_layer_of_its_pages() {
         let mut doc = sample_doc();
-        doc.pages.as_mut().expect("the sample has pages")[1].native_content = Some("Ref KX-204".to_string());
+        doc.pages[1].native_content = Some("Ref KX-204".to_string());
 
         let segment = sub_document_for_range(&doc, &(1..=3), true, &[]);
 
-        let pages = segment.document.pages.as_ref().expect("the segment has pages");
+        let pages = &segment.document.pages;
         assert_eq!(pages[1].page_number, 2);
         assert_eq!(pages[1].native_content.as_deref(), Some("Ref KX-204"));
         assert_eq!(pages[0].native_content, None);
@@ -1168,7 +1159,7 @@ mod tests {
         let out = &segment.document;
         assert_eq!(out.counts.pages, 2);
         assert_eq!(out.tables[0].page_number, 4);
-        assert_eq!(out.images.as_ref().unwrap()[0].page_number, Some(5));
+        assert_eq!(out.images[0].page_number, Some(5));
     }
 
     #[cfg(feature = "heuristics")]
@@ -1428,8 +1419,8 @@ mod enrichment_preservation_tests {
                 pages: Some(PageStructure {
                     total_count: 6,
                     unit_type: PageUnitType::Page,
-                    boundaries: None,
-                    pages: None,
+                    boundaries: Vec::new(),
+                    pages: Vec::new(),
                 }),
                 ..Default::default()
             },
@@ -1447,10 +1438,10 @@ mod enrichment_preservation_tests {
                 chunk("page 5", Some((5, 6)), Vec::new(), vec![5, 6]),
                 chunk("text", None, Vec::new(), Vec::new()),
             ],
-            images: Some(vec![image(0, Some(2)), image(1, Some(4))]),
-            pages: Some((1..=6).map(page).collect()),
+            images: vec![image(0, Some(2)), image(1, Some(4))],
+            pages: (1..=6).map(page).collect(),
             elements: vec![element("e1", Some(1)), element("e2", Some(4)), element("e3", None)],
-            ocr_elements: Some(vec![ocr_element("o3", 3), ocr_element("o6", 6)]),
+            ocr_elements: vec![ocr_element("o3", 3), ocr_element("o6", 6)],
             document: Some(DocumentStructure {
                 nodes: Vec::new(),
                 source_format: Some("pdf".to_string()),
@@ -1759,13 +1750,7 @@ mod enrichment_preservation_tests {
             vec![1u32]
         );
         assert_eq!(
-            first
-                .images
-                .as_ref()
-                .expect("images")
-                .iter()
-                .map(|i| i.image_index)
-                .collect::<Vec<_>>(),
+            first.images.iter().map(|i| i.image_index).collect::<Vec<_>>(),
             vec![0u32]
         );
         assert_eq!(
@@ -1781,7 +1766,7 @@ mod enrichment_preservation_tests {
             first.formulas.iter().map(|f| f.latex.as_str()).collect::<Vec<_>>(),
             vec!["e=mc^2"]
         );
-        assert_eq!(first.ocr_elements.as_ref().expect("ocr elements").len(), 0);
+        assert_eq!(first.ocr_elements.len(), 0);
         assert_eq!(first.page_classifications, vec![classification(2, "invoice")]);
         assert_eq!(element_texts(first), vec!["e1", "e3"]);
 
@@ -1798,13 +1783,7 @@ mod enrichment_preservation_tests {
         );
         assert_eq!(second.tables.len(), 0);
         assert_eq!(
-            second
-                .images
-                .as_ref()
-                .expect("images")
-                .iter()
-                .map(|i| i.image_index)
-                .collect::<Vec<_>>(),
+            second.images.iter().map(|i| i.image_index).collect::<Vec<_>>(),
             vec![1u32]
         );
         assert_eq!(
@@ -1818,13 +1797,7 @@ mod enrichment_preservation_tests {
         );
         assert_eq!(second.formulas.len(), 0);
         assert_eq!(
-            second
-                .ocr_elements
-                .as_ref()
-                .expect("ocr elements")
-                .iter()
-                .map(|e| e.text.as_str())
-                .collect::<Vec<_>>(),
+            second.ocr_elements.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
             vec!["o3"]
         );
         assert_eq!(second.page_classifications, vec![classification(4, "letter")]);
@@ -1845,20 +1818,14 @@ mod enrichment_preservation_tests {
             third.tables.iter().map(|t| t.page_number).collect::<Vec<_>>(),
             vec![6u32]
         );
-        assert_eq!(third.images.as_ref().expect("images").len(), 0);
+        assert_eq!(third.images.len(), 0);
         assert_eq!(third.annotations.as_slice().len(), 0);
         assert_eq!(
             third.formulas.iter().map(|f| f.latex.as_str()).collect::<Vec<_>>(),
             vec!["a+b"]
         );
         assert_eq!(
-            third
-                .ocr_elements
-                .as_ref()
-                .expect("ocr elements")
-                .iter()
-                .map(|e| e.text.as_str())
-                .collect::<Vec<_>>(),
+            third.ocr_elements.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
             vec!["o6"]
         );
         assert_eq!(third.page_classifications.len(), 0);
@@ -1953,11 +1920,11 @@ mod enrichment_preservation_tests {
         // Whole-document images: [page-less, page 2, page 4]. The page-less image is kept
         // in every segment, so it still occupies split-local index 0 in segment 1..=2 and
         // the page-2 image lands at split-local index 1.
-        source.images = Some(vec![image(7, None), image(0, Some(2)), image(1, Some(4))]);
+        source.images = vec![image(7, None), image(0, Some(2)), image(1, Some(4))];
         source.chunks = vec![chunk("page 1", Some((1, 2)), vec![1], vec![1, 2])];
 
         let split = segment(&source, 1..=2, true);
-        let images = split.document.images.as_ref().expect("images");
+        let images = &split.document.images;
         assert_eq!(
             images.iter().map(|i| i.image_index).collect::<Vec<_>>(),
             vec![7u32, 0],
@@ -2007,10 +1974,10 @@ mod enrichment_preservation_tests {
             }
         );
         assert_eq!(out.tables.len(), 2);
-        assert_eq!(out.images.as_ref().expect("images").len(), 2);
+        assert_eq!(out.images.len(), 2);
         assert_eq!(out.annotations.as_slice().len(), 2);
         assert_eq!(out.formulas.len(), 2);
-        assert_eq!(out.ocr_elements.as_ref().expect("ocr elements").len(), 2);
+        assert_eq!(out.ocr_elements.len(), 2);
         assert_eq!(out.page_classifications.len(), 2);
         assert_eq!(
             uri_urls(out),
@@ -2066,10 +2033,10 @@ mod enrichment_preservation_tests {
             }
         );
         assert_eq!(out.tables.len(), 0);
-        assert_eq!(out.images.as_ref().expect("images").len(), 0);
+        assert_eq!(out.images.len(), 0);
         assert_eq!(out.annotations.as_slice().len(), 0);
         assert_eq!(out.formulas.len(), 0);
-        assert_eq!(out.ocr_elements.as_ref().expect("ocr elements").len(), 0);
+        assert_eq!(out.ocr_elements.len(), 0);
         assert_eq!(out.page_classifications.len(), 0);
 
         // Page-less enrichment still rides along.

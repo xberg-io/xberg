@@ -78,22 +78,20 @@ fn raster_png_to_svg_target_warns_and_preserves_bytes() {
         );
     }
 
-    if let Some(images) = result.images.as_ref() {
-        for img in images {
+    for img in &result.images {
+        assert!(
+            !img.data.is_empty(),
+            "image at index {} must retain non-empty data after skipped re-encode",
+            img.image_index
+        );
+        if img.format.as_ref() == "png" {
             assert!(
-                !img.data.is_empty(),
-                "image at index {} must retain non-empty data after skipped re-encode",
-                img.image_index
-            );
-            if img.format.as_ref() == "png" {
-                assert!(
-                    img.data.starts_with(PNG_MAGIC),
-                    "untouched PNG image at index {} must still start with PNG magic bytes; \
+                img.data.starts_with(PNG_MAGIC),
+                "untouched PNG image at index {} must still start with PNG magic bytes; \
                      got {:02x?}",
-                    img.image_index,
-                    &img.data[..PNG_MAGIC.len().min(img.data.len())]
-                );
-            }
+                img.image_index,
+                &img.data[..PNG_MAGIC.len().min(img.data.len())]
+            );
         }
     }
 }

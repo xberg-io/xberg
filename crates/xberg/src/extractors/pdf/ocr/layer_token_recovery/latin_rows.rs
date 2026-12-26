@@ -44,7 +44,7 @@ pub(in crate::extractors::pdf::ocr) fn recover_latin_rows(
     if (aspect / (frame.media.width / frame.media.height) - 1.0).abs() > MAX_ASPECT_DRIFT {
         return None;
     }
-    let elements = read.ocr_elements.as_deref()?;
+    let elements = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let rows = raster_rows(elements, &frame)?;
     let source = source_rows(pdf, page, &rows)?;
     if !corroborates_latin_body(&source) {
@@ -463,7 +463,7 @@ fn internal_edits(
     edits: &[RowEdit<'_>],
     frame: &Frame,
 ) -> Option<Vec<SpanEdit>> {
-    if !document.tables.is_empty() || document.pre_rendered_content.is_some() || document.prebuilt_pages.is_some() {
+    if !document.tables.is_empty() || document.supplied_content.is_some() || document.prebuilt_pages.is_some() {
         return None;
     }
     // Each row is looked up in the text the rows before it leave behind.

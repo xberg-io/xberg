@@ -414,10 +414,7 @@ async fn should_recover_annotation_into_its_exact_page_and_element() {
     .await
     .expect("two-page annotation-only PDF extraction must succeed");
     let document = result.results.first().expect("one document must be returned");
-    let pages = document
-        .pages
-        .as_deref()
-        .expect("element-based extraction must return pages");
+    let pages = &document.pages;
     let elements = document.elements.as_slice();
 
     assert_eq!(document.content, SECOND_PAGE_TEXT);
@@ -436,10 +433,7 @@ async fn should_recover_annotation_into_its_exact_page_and_element() {
         .pages
         .as_ref()
         .expect("page structure must be retained");
-    let boundaries = page_structure
-        .boundaries
-        .as_deref()
-        .expect("page boundaries must be rebuilt");
+    let boundaries = &page_structure.boundaries;
     assert_eq!(boundaries.len(), 2);
     assert_eq!(boundaries[0].page_number, 1);
     assert_eq!((boundaries[0].byte_start, boundaries[0].byte_end), (0, 0));
@@ -448,10 +442,7 @@ async fn should_recover_annotation_into_its_exact_page_and_element() {
         (boundaries[1].byte_start, boundaries[1].byte_end),
         (0, SECOND_PAGE_TEXT.len())
     );
-    let metadata_pages = page_structure
-        .pages
-        .as_deref()
-        .expect("per-page metadata must be retained");
+    let metadata_pages = &page_structure.pages;
     assert_eq!(metadata_pages[0].is_blank, Some(true));
     assert_eq!(metadata_pages[1].is_blank, Some(false));
     assert!(document.annotations.is_empty());
@@ -706,12 +697,13 @@ async fn should_retain_each_page_from_document_capable_backend_on_byte_input() {
     .await;
     unregister_ocr_backend("tesseract").expect("document OCR backend must unregister");
     let document = &result.expect("per-page OCR for byte input must succeed").results[0];
-    let pages = document.pages.as_deref().expect("pages must remain coherent");
+    let pages = &document.pages;
     let boundaries = document
         .metadata
         .pages
         .as_ref()
-        .and_then(|pages| pages.boundaries.as_deref())
+        .map(|pages| pages.boundaries.as_slice())
+        .filter(|boundaries| !boundaries.is_empty())
         .expect("boundaries must remain coherent");
 
     assert_eq!(document.content.matches(OCR_TEXT).count(), 2);
@@ -761,7 +753,7 @@ async fn should_replace_stale_native_pages_after_actual_document_ocr() {
     let result = extract(ExtractInput::from_uri(path.to_string_lossy()), &config).await;
     unregister_ocr_backend("tesseract").expect("document OCR backend must unregister");
     let document = &result.expect("whole-document OCR must succeed").results[0];
-    let pages = document.pages.as_deref().expect("pages must remain coherent");
+    let pages = &document.pages;
 
     assert!(document_called.load(Ordering::SeqCst), "process_document must run");
     assert!(document.content.contains(OCR_TEXT));

@@ -11,7 +11,7 @@ fn source(text: &str, annotations: Vec<TextAnnotation>) -> DerivedResult {
     let mut builder = InternalDocumentBuilder::new("test");
     builder.push_paragraph(text, annotations, Some(1), None);
     let result = crate::extraction::derive::derive_with_surfaces(builder.build(), false, OutputFormat::Markdown, true);
-    assert_eq!(result.pages.as_ref().unwrap().len(), 1);
+    assert_eq!(result.pages.len(), 1);
     assert!(result.context.as_ref().unwrap().page_markdown(0));
     result
 }
@@ -62,10 +62,7 @@ async fn mask_preserves_generated_syntax_and_reports_only_content() {
         result.formatted_content.as_deref(),
         Some("é<u>[REDACTED]nder</u> secret\n")
     );
-    assert_eq!(
-        result.pages.as_ref().unwrap()[0].content,
-        "é<u>[REDACTED]nder</u> secret\n"
-    );
+    assert_eq!(result.pages[0].content, "é<u>[REDACTED]nder</u> secret\n");
     let report = result.redaction_report.as_ref().unwrap();
     assert_eq!(report.total_redacted, 3);
     assert_eq!(
@@ -83,10 +80,7 @@ async fn tokens_reuse_body_identity_without_allocating_for_tag_names() {
         result.formatted_content.as_deref(),
         Some("é<u>[PRIVATE_1]nder</u> secret\n")
     );
-    assert_eq!(
-        result.pages.as_ref().unwrap()[0].content,
-        "é<u>[PRIVATE_1]nder</u> secret\n"
-    );
+    assert_eq!(result.pages[0].content, "é<u>[PRIVATE_1]nder</u> secret\n");
     let report = result.redaction_report.as_ref().unwrap();
     assert_eq!(report.total_redacted, 3);
     assert!(report.findings.iter().all(|f| f.replacement_token == "[PRIVATE_1]"));
@@ -110,7 +104,7 @@ async fn assert_overlap(strategy: RedactionStrategy, expected: &str) {
         "discard the entire serialized document plan"
     );
     assert_eq!(result.content, expected);
-    let page = &result.pages.as_ref().unwrap()[0];
+    let page = &result.pages[0];
     let html = comrak::markdown_to_html(&page.content, &comrak::Options::default());
     assert!(
         !html.contains("<u>") && html.contains("&lt;u&gt;literal&lt;/u&gt;"),
@@ -178,8 +172,8 @@ async fn stale_rendered_preimages_and_page_identity_fail_before_mutation() {
         let mut result = underlined();
         match route {
             "formatted" => result.formatted_content.as_mut().unwrap().push('!'),
-            "page_text" => result.pages.as_mut().unwrap()[0].content.push('!'),
-            _ => result.pages.as_mut().unwrap()[0].page_number = 2,
+            "page_text" => result.pages[0].content.push('!'),
+            _ => result.pages[0].page_number = 2,
         }
         let before = serde_json::to_value(&*result).unwrap();
         let error = apply(&mut result, term(RedactionStrategy::Mask)).await.unwrap_err();
@@ -221,10 +215,7 @@ async fn unmatched_plain_pages_remain_redaction_data() {
         ..Default::default()
     };
     apply(&mut result, config).await.unwrap();
-    assert_eq!(
-        result.pages.as_ref().unwrap()[0].content,
-        "<[REDACTED]>literal</[REDACTED]>"
-    );
+    assert_eq!(result.pages[0].content, "<[REDACTED]>literal</[REDACTED]>");
 }
 
 #[test]
@@ -235,7 +226,7 @@ fn empty_page_render_does_not_forge_markdown_provenance() {
     doc.prebuilt_pages = Some(vec![literal_page(1)]);
     assert_eq!(crate::rendering::render_markdown(&doc), "");
     let result = crate::extraction::derive::derive_with_surfaces(doc, false, OutputFormat::Markdown, true);
-    assert_eq!(result.pages.as_ref().unwrap()[0].content, "<sup>literal</sup>");
+    assert_eq!(result.pages[0].content, "<sup>literal</sup>");
     assert!(!result.context.as_ref().unwrap().page_markdown(0));
 }
 
@@ -244,7 +235,7 @@ async fn generated_page_context_never_classifies_a_nested_plain_page() {
     let mut result = underlined();
     let child = ExtractedDocument {
         content: "<sup>literal</sup>".into(),
-        pages: Some(vec![literal_page(1)]),
+        pages: vec![literal_page(1)],
         ..Default::default()
     };
     result.children = vec![crate::types::ArchiveEntry {
@@ -259,11 +250,8 @@ async fn generated_page_context_never_classifies_a_nested_plain_page() {
     apply(&mut result, config).await.unwrap();
     let child = &result.children.as_slice()[0].result;
     assert_eq!(child.content, "<[REDACTED]>literal</[REDACTED]>");
-    assert_eq!(
-        child.pages.as_ref().unwrap()[0].content,
-        "<[REDACTED]>literal</[REDACTED]>"
-    );
-    assert_eq!(result.pages.as_ref().unwrap()[0].content, "é<u>under</u> secret\n");
+    assert_eq!(child.pages[0].content, "<[REDACTED]>literal</[REDACTED]>");
+    assert_eq!(result.pages[0].content, "é<u>under</u> secret\n");
 }
 
 #[test]
@@ -280,7 +268,7 @@ fn plain_output_does_not_capture_markdown_surface_context() {
 #[tokio::test]
 async fn pre_rendered_text_cannot_claim_generated_markdown_from_metadata() {
     let mut doc = crate::types::internal::InternalDocument::new("test");
-    doc.pre_rendered_content = Some("<sup>literal</sup>".into());
+    doc.supplied_content = Some("<sup>literal</sup>".into());
     doc.metadata.output_format = Some("markdown".into());
     let mut result = crate::extraction::derive::derive_with_surfaces(doc, false, OutputFormat::Markdown, true);
     assert!(result.context.is_none());
@@ -310,7 +298,7 @@ async fn page_fallback_preserves_newlines_and_reports_plain_utf8_byte_offsets() 
     apply(&mut result, overlap(RedactionStrategy::Mask)).await.unwrap();
     assert_eq!(result.content, "[REDACTED]\né [[REDACTED]]\n<u>literal</u>");
     assert_eq!(
-        result.pages.as_ref().unwrap()[0].content,
+        result.pages[0].content,
         r"\[REDACTED\]
 é \[\[REDACTED\]\]
 \<u\>literal\<\/u\>"
@@ -340,7 +328,7 @@ async fn metadata_and_container_only_placeholders_preserve_the_no_body_literal_p
     let mut results = Vec::new();
     for mut doc in [empty, metadata, containers] {
         assert_eq!(crate::rendering::render_plain(&doc), "");
-        doc.pre_rendered_content = Some("<sup>literal</sup>".into());
+        doc.supplied_content = Some("<sup>literal</sup>".into());
         doc.metadata.output_format = Some("markdown".into());
         let result = crate::extraction::derive::derive_with_surfaces(doc, false, OutputFormat::Markdown, true);
         assert_eq!(result.content, "<sup>literal</sup>");

@@ -991,6 +991,8 @@ impl MarkdownExtractor {
                         code_text.push('\n');
                     } else if in_heading {
                         heading_text.push(' ');
+                    } else if in_image {
+                        image_alt.push(' ');
                     } else if in_list_item > 0 {
                         list_item_text.push(' ');
                     } else if footnote_def_label.is_some() {
@@ -1721,8 +1723,8 @@ nested:
         let result =
             crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
 
-        assert!(result.images.is_some());
-        let imgs = result.images.unwrap();
+        assert!(!result.images.is_empty());
+        let imgs = result.images;
         assert_eq!(imgs.len(), 1);
         assert_eq!(imgs[0].format.as_ref(), "png");
     }
@@ -1771,7 +1773,7 @@ nested:
     /// text instead of vanishing.
     #[tokio::test]
     async fn test_markdown_http_image_reference_preserved_in_output() {
-        let md = "Intro.\n\n![a photo](https://example.com/photo.jpg)\n\nOutro.";
+        let md = "Intro.\n\n![a\nphoto](https://example.com/photo.jpg)\n\nOutro.";
 
         let extractor = MarkdownExtractor::new();
         let doc = extractor
@@ -1798,7 +1800,7 @@ nested:
         let result =
             crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
 
-        assert!(result.images.is_none());
+        assert!(result.images.is_empty());
     }
 
     #[tokio::test]
