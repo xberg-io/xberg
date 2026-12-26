@@ -951,7 +951,7 @@ pub(crate) struct MixedOcrRun {
     pub(crate) formula_layout_inputs: Option<MixedFormulaLayout>,
     /// The layout inputs a hidden-layer probe resolved for its own read, so the selected-page
     /// read that keeps its structured page reuses them instead of running layout again.
-    #[cfg(feature = "layout-detection")]
+    #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) layout_inputs: Option<PreparedLayoutInputs>,
 }
 
@@ -1000,11 +1000,7 @@ pub(crate) type PreparedLayoutInputs = (Vec<image::DynamicImage>, Vec<crate::lay
 /// Prepares layout inputs for the pages a selected-page read or hidden-layer probe will OCR.
 /// Other pages keep an empty placeholder raster and detection so page indices stay aligned
 /// without cloning the full document's rasters and detections.
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf",
-    feature = "layout-detection"
-))]
+#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn prepare_layout_inputs_for_pages(
     images: &[std::sync::Arc<image::RgbImage>],
     detections: &[crate::layout::DetectionResult],
@@ -6388,7 +6384,7 @@ impl MixedOcrContext<'_> {
                 acceleration_override: self.resolved_layout_acceleration.take(),
             })
         };
-        #[cfg(feature = "layout-detection")]
+        #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
         let layout_inputs = if self.pages.hidden_layer_backend.is_some() {
             self.resolved_layout_inputs.take()
         } else {
@@ -6413,7 +6409,7 @@ impl MixedOcrContext<'_> {
             ),
             #[cfg(feature = "formula-recognition")]
             formula_layout_inputs,
-            #[cfg(feature = "layout-detection")]
+            #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
             layout_inputs,
         }
     }
@@ -6437,7 +6433,7 @@ impl MixedOcrRun {
             ),
             #[cfg(feature = "formula-recognition")]
             formula_layout_inputs: None,
-            #[cfg(feature = "layout-detection")]
+            #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
             layout_inputs: None,
         }
     }
