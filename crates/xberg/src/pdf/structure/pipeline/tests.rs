@@ -1204,25 +1204,6 @@ fn furniture_para_with_class(class: LayoutHintClass) -> PdfParagraph {
     }
 }
 
-/// Builds a single-page table-coverage map whose one table's cell text
-/// contains `text`, for tests of the table-gated same-page dedup pass.
-fn table_coverage_with_text(page_index: usize, text: &str) -> ahash::AHashMap<usize, Vec<TableCoverage>> {
-    let mut map = ahash::AHashMap::new();
-    map.insert(
-        page_index,
-        vec![TableCoverage::from_rows(
-            crate::types::BoundingBox {
-                x0: 0.0,
-                y0: 0.0,
-                x1: 1.0,
-                y1: 1.0,
-            },
-            [vec![text]],
-        )],
-    );
-    map
-}
-
 fn dedup_paragraph_at(text: &str, bottom: f32) -> PdfParagraph {
     let mut segment = seg(text, 72.0, 328.0);
     segment.y = bottom;
