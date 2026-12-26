@@ -1059,6 +1059,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### OCR and layout
 
+- **ocr:** a sideways scanned page with two tables keeps both tables when the two reads together hold more words than one captured read may hold, so a scan lying on its side no longer prints only noise (#5189).
 - **ocr:** a camera photo whose Tesseract read is only one or two stray characters, even with word confidences above 0.30, is still handed to the PaddleOCR fallback, so a receipt no longer loses its text to a two-character first read (#5195).
 
 - **ocr:** on a scan that lies on its side, a word that stands upright inside or at the edge of a table is kept: it prints directly after the table (#5162).
