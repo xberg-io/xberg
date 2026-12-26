@@ -239,7 +239,7 @@ async fn every_output_format_accepts_the_same_pages_as_plain_output() {
         xberg::OutputFormat::Djot,
     ] {
         let config = ExtractionConfig {
-            output_format: format,
+            output_format: format.clone(),
             ..baseline.clone()
         };
         let forced = whole_document_control(&bytes, &config).await;
@@ -249,7 +249,11 @@ async fn every_output_format_accepts_the_same_pages_as_plain_output() {
         for (page, plain_page) in actual.pages.iter().zip(&plain.pages) {
             let content = unescaped(&page.content);
             for word in unescaped(&plain_page.content).split_whitespace() {
-                assert!(content.contains(word), "page {} lost {word:?}", page.page_number);
+                assert!(
+                    content.contains(word),
+                    "{format:?} page {} lost {word:?}: {content}",
+                    page.page_number
+                );
             }
         }
     }
