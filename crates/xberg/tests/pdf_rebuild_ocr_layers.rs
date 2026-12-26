@@ -371,10 +371,10 @@ fn touching_words_of_a_right_to_left_ocr_layer_stay_apart() {
 
 /// `text` with each letter and acute accent that has a precomposed form written as that form.
 fn composed(text: &str) -> String {
-    "aceglmnoprsuwyz"
+    "acegklmnoprsuwyz"
         .chars()
         .zip(
-            "\u{E1}\u{107}\u{E9}\u{1F5}\u{13A}\u{1E3F}\u{144}\u{F3}\u{1E55}\u{155}\u{15B}\u{FA}\u{1E83}\u{FD}\u{17A}"
+            "\u{E1}\u{107}\u{E9}\u{1F5}\u{1E31}\u{13A}\u{1E3F}\u{144}\u{F3}\u{1E55}\u{155}\u{15B}\u{FA}\u{1E83}\u{FD}\u{17A}"
                 .chars(),
         )
         .fold(text.to_owned(), |text, (letter, accented)| {
