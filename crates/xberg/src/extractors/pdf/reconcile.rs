@@ -222,6 +222,18 @@ pub(super) async fn build_document(
     let final_pages = assign_page_tables(&mut state);
     let lost_glyphs = remap_boundaries(&mut state, &mut pdf_metadata, config);
     let mut selected = select_document(&mut state, mime_type, config, &coordinate_frames);
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let rejected_text_layer_pages: ahash::AHashSet<u32> = {
+        let specific = &pdf_metadata.pdf_specific;
+        specific
+            .fabricated_text_pages
+            .iter()
+            .flatten()
+            .chain(specific.implausible_text_pages.iter().flatten())
+            .chain(state.routing.refused_layer_pages.iter())
+            .copied()
+            .collect()
+    };
     finalize_metadata(
         &mut selected.doc,
         config,
@@ -266,6 +278,8 @@ pub(super) async fn build_document(
         &ocr_tables,
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
         &state.routing,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        &rejected_text_layer_pages,
     );
 
     let mut doc = selected.doc;
@@ -781,6 +795,7 @@ fn attach_unrepresented_content(
     config: &ExtractionConfig,
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] ocr_tables: &OcrTables,
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] routing: &OcrRoutingState,
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] rejected_text_layer_pages: &ahash::AHashSet<u32>,
 ) {
     let SelectedDocument { doc, is_structured, .. } = selected;
     let document_is_structured = *is_structured;
@@ -805,22 +820,43 @@ fn attach_unrepresented_content(
     let table_source = |_: &crate::types::Table| ElementSource::Native;
     // Before the injection, which appends at the end and leaves the read's lines of the table in place. ~keep
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    let is_plain = config.output_format == crate::core::config::OutputFormat::Plain;
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    let withheld = match selected.origin {
+    let mut withheld = match selected.origin {
         PdfDocumentOrigin::Mixed => match routing.results_map.as_ref() {
-            Some(read_pages) => super::read_page_tables::print_tables_of_read_pages(
-                doc,
-                &|page| read_pages.get(&page).is_some_and(|text| !text.trim().is_empty()),
-                is_plain,
-            ),
+            Some(read_pages) => super::read_page_tables::print_tables_of_read_pages(doc, &|page| {
+                !rejected_text_layer_pages.contains(&page)
+                    && read_pages.get(&page).is_some_and(|text| !text.trim().is_empty())
+            }),
             None => ahash::AHashSet::new(),
         },
         PdfDocumentOrigin::Ocr if !ocr_tables.every_table => {
-            super::read_page_tables::print_tables_of_read_pages(doc, &|page| page > 0, is_plain)
+            super::read_page_tables::print_tables_of_read_pages(doc, &|page| {
+                page > 0 && !rejected_text_layer_pages.contains(&page)
+            })
         }
         PdfDocumentOrigin::Ocr | PdfDocumentOrigin::Native => ahash::AHashSet::new(),
     };
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    {
+        let read_page = |page: u32| match selected.origin {
+            PdfDocumentOrigin::Mixed => routing
+                .results_map
+                .as_ref()
+                .is_some_and(|read| read.get(&page).is_some_and(|text| !text.trim().is_empty())),
+            PdfDocumentOrigin::Ocr => true,
+            PdfDocumentOrigin::Native => false,
+        };
+        withheld.extend(
+            doc.tables
+                .iter()
+                .enumerate()
+                .filter(|(_, table)| {
+                    read_page(table.page_number)
+                        && rejected_text_layer_pages.contains(&table.page_number)
+                        && table_source(table) == ElementSource::Native
+                })
+                .map(|(index, _)| index as u32),
+        );
+    }
     #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
     let withheld = ahash::AHashSet::new();
     inject_unrepresented_table_elements(doc, allow_table_injection, &withheld, table_source);

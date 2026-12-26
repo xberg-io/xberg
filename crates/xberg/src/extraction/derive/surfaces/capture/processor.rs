@@ -70,8 +70,12 @@ impl DerivedResult {
         }
         let context = self.context.as_ref()?;
         let identity = self.identity.as_ref()?;
-        // Observation cannot turn an originally untrusted rendering into literal authority. ~keep
-        let untrusted = (context.capture.formatted.is_some() && !context.capture.tag_exemptions)
+        // Observation cannot turn an originally untrusted markup rendering into literal authority.
+        // A binary package's formatted input is redacted only as literal data and returned as plain
+        // text, so an edit to it is still observed and discarded as a rendered surface. ~keep
+        let untrusted = (context.capture.formatted.is_some()
+            && !context.capture.tag_exemptions
+            && !context.capture.formatted_binary)
             || context
                 .capture
                 .pages
