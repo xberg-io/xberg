@@ -62,6 +62,30 @@ fn words(text: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The words of `read` that are words of `expected`, each occurrence of `expected` matched once.
+fn matched(read: &[&str], expected: &[&str]) -> usize {
+    let mut unmatched = std::collections::HashMap::<&str, usize>::new();
+    for word in expected {
+        *unmatched.entry(word).or_default() += 1;
+    }
+    read.iter()
+        .filter(|word| match unmatched.get_mut(*word) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                true
+            }
+            _ => false,
+        })
+        .count()
+}
+
+#[test]
+fn matched_counts_each_expected_occurrence_once() {
+    let expected = ["der", "Hund", "der"];
+    assert_eq!(matched(&["der", "der", "der", "Katze", "Hund"], &expected), 3);
+    assert_eq!(matched(&["Katze"], &expected), 0);
+}
+
 fn extract(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -111,10 +135,11 @@ fn a_tall_german_scan_recovers_every_source_word_from_its_strips() {
             .iter()
             .any(|warning| warning.message.contains("source-image strips."))
     );
+    let kept = matched(&words(&weak.content), &expected);
     assert!(
-        words(&weak.content).len() < expected.len() / 2,
-        "the blocked read kept {} of {} words",
-        words(&weak.content).len(),
-        expected.len()
+        kept < expected.len() / 2,
+        "the blocked read kept {kept} of {} words:\n{}",
+        expected.len(),
+        weak.content
     );
 }

@@ -1008,9 +1008,15 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** improved stream reading and the recovery of damaged files.
 - **pdf:** images inside Forms report where the page paints them.
 - **pdf:** headers and footers that differ in amounts or other figures that are not page counters are no longer removed as running furniture.
-- **ocr:** a colour page that has to be enlarged for OCR and does not fit the memory limit in colour is enlarged in gray. The small print of a large scanned page was garbled with the default limit (#5151).
+- **ocr:** a colour page of known resolution that has to be enlarged for OCR and does not fit the memory limit in colour is enlarged in gray. The small print of a large scanned page was garbled with the default limit (#5151).
+- **pdf:** a text layer that an OCR read of the page proved wrong is no longer printed beside the OCR text (#2830).
+- **pdf:** forced OCR with layout detection turns a page that lies on its side before it is read, as forced OCR without layout detection does.
 - **ocr:** when the two reads of a scanned page read different numbers at one place, both are printed side by side, the first read first, because a wrong digit does not show in the confidence. A second reading that only lost digits is left out when it is unsure and the first read is sure, or when it lost the first digits and the first read is surer (#4963).
 - **ocr:** a paragraph of three or more lines with wide word spaces is no longer returned as a table (#4816).
+- **docbook:** the volume of a manual page is printed in brackets after its name, as in `ls(1)`.
+- **typst:** an escaped character in a formula is printed as the character.
+- **markdown:** a line break inside the alternative text of an image is read as a space.
+- **ocr:** a number that only the first read of a turned page finds is kept beside the recovered tables.
 - **pdf:** the turned axis titles of a chart, and axis ticks that share a value with a table, are kept (#5156).
 - **pdf:** text that a PDF stretches sideways is no longer cut into single letters (#5158).
 - **pdf:** a table of numbers above a list in two columns keeps each number beside its row label, and a turned word beside a table no longer removes the same word from the table (#5156).

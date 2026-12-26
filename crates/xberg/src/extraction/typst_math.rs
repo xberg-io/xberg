@@ -194,7 +194,7 @@ fn render(node: &SyntaxNode) -> String {
         SyntaxKind::LeftParen => "(".to_string(),
         SyntaxKind::RightParen => ")".to_string(),
         SyntaxKind::Comma => ", ".to_string(),
-        SyntaxKind::Escape => node.leaf_text().trim_start_matches('\\').to_string(),
+        SyntaxKind::Escape => escape(node.leaf_text()),
         // A layout argument, a comment, or a construct with no math meaning.
         SyntaxKind::Hash | SyntaxKind::LineComment | SyntaxKind::BlockComment | SyntaxKind::Error => String::new(),
         _ if node.children().len() > 0 => render_children(node),
@@ -458,6 +458,32 @@ fn escape_text(text: &str) -> String {
     out
 }
 
+/// The LaTeX of the character that a Typst escape stands for. `_` and `^` would start a script.
+fn escape(source: &str) -> String {
+    match parse_escape(source) {
+        Some((ch @ ('_' | '^' | '~'), _)) => text_command(&ch.to_string()),
+        Some((ch, _)) => escape_text(&ch.to_string()),
+        None => escape_text(source.trim_start_matches('\\')),
+    }
+}
+
+/// The character a Typst escape at the start of `s` stands for, and its length in bytes:
+/// `\` and an ASCII punctuation character, or `\u{...}` with a hexadecimal code point.
+pub(crate) fn parse_escape(s: &str) -> Option<(char, usize)> {
+    let rest = s.strip_prefix('\\')?;
+    if let Some(hex) = rest.strip_prefix("u{") {
+        // The hex digits, then the closing brace right after them ~keep
+        let digits = hex.bytes().take_while(u8::is_ascii_hexdigit).count();
+        if hex.as_bytes().get(digits) != Some(&b'}') {
+            return None;
+        }
+        let escaped = char::from_u32(u32::from_str_radix(&hex[..digits], 16).ok()?)?;
+        return Some((escaped, 1 + "u{".len() + digits + 1));
+    }
+    let escaped = rest.chars().next().filter(char::is_ascii_punctuation)?;
+    Some((escaped, 2))
+}
+
 /// Collapse runs of whitespace, which the walk emits freely around commands.
 fn collapse_spaces(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -493,6 +519,14 @@ mod tests {
         assert_eq!(convert_typst_math_to_latex("alpha + beta"), "\\alpha + \\beta");
         assert_eq!(convert_typst_math_to_latex("nabla dot v"), "\\nabla \\cdot v");
         assert_eq!(convert_typst_math_to_latex("a times b"), "a \\times b");
+    }
+
+    #[test]
+    fn should_write_the_character_that_an_escape_stands_for() {
+        assert_eq!(convert_typst_math_to_latex(r"\u{03C2}"), "\u{03C2}");
+        assert_eq!(convert_typst_math_to_latex(r"arrow(\u{1D6A4})"), "\\vec{\u{1D6A4}}");
+        assert_eq!(convert_typst_math_to_latex(r"5 \% \$ \{"), r"5 \% \$ \{");
+        assert_eq!(convert_typst_math_to_latex(r"a\_b"), r"a\text{\_}b");
     }
 
     #[test]

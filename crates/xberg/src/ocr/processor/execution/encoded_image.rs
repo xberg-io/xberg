@@ -314,8 +314,13 @@ impl Preparation<'_> {
             (width, height)
         };
         // The gray route needs about a third of the memory of the colour route, and the engine reads
-        // luminance anyway. A page whose enlargement is too large in colour gets it in gray. ~keep
-        if native_dimensions.0 > width
+        // luminance anyway. A page whose enlargement is too large in colour gets it in gray. A picture of
+        // unknown resolution does not: its 300 DPI size is a guess, and the larger read costs several
+        // times more, so its upscale shrinks in colour instead (#5179). ~keep
+        if self
+            .source_dpi(decoded.original_width, decoded.original_height)
+            .is_some()
+            && native_dimensions.0 > width
             && native_dimensions.1 > height
             && !self.gray_input.get()
             && policy.is_some_and(native_image_budget::releases_source_rgb)
