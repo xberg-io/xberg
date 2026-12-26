@@ -786,13 +786,11 @@
     "kotlin-android/contract/config_quality_enabled.md",
     "kotlin-android/contract/config_security_limits.md",
     "kotlin-android/contract/config_tree_sitter.md",
-    "kotlin-android/contract/embed_multi_vector.md",
     "kotlin-android/contract/embed_texts.md",
     "kotlin-android/contract/metadata_access.md",
     "kotlin-android/contract/ocr_basic_config.md",
     "kotlin-android/contract/output_format_bytes_markdown.md",
     "kotlin-android/contract/output_format_markdown.md",
-    "kotlin-android/contract/rerank.md",
     "kotlin-android/contract/table_access.md",
     "kotlin-android/error/error_captioning_max_images_zero.md",
     "kotlin-android/error/error_empty_bytes.md",
@@ -11303,18 +11301,6 @@
     },
     {
       "key": {
-        "fixture_id": "embed_multi_vector",
-        "language": "kotlin_android"
-      },
-      "path": "kotlin-android/contract/embed_multi_vector.md",
-      "language": "kotlin",
-      "target": "kotlin_android",
-      "session": "kotlin_android",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "embed_texts",
         "language": "kotlin_android"
       },
@@ -11372,18 +11358,6 @@
       "session": "kotlin_android",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "rerank",
-        "language": "kotlin_android"
-      },
-      "path": "kotlin-android/contract/rerank.md",
-      "language": "kotlin",
-      "target": "kotlin_android",
-      "session": "kotlin_android",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -26343,10 +26317,6 @@
     },
     {
       "fixture_id": "embed_multi_vector",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "embed_multi_vector",
       "language": "node"
     },
     {
@@ -30860,10 +30830,6 @@
     {
       "fixture_id": "rerank",
       "language": "java"
-    },
-    {
-      "fixture_id": "rerank",
-      "language": "kotlin_android"
     },
     {
       "fixture_id": "rerank",
@@ -33865,10 +33831,6 @@
     },
     {
       "fixture_id": "embed_multi_vector",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "embed_multi_vector",
       "language": "node"
     },
     {
@@ -38378,10 +38340,6 @@
     {
       "fixture_id": "rerank",
       "language": "java"
-    },
-    {
-      "fixture_id": "rerank",
-      "language": "kotlin_android"
     },
     {
       "fixture_id": "rerank",

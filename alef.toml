@@ -2596,6 +2596,11 @@ exclude_functions = [
   "extract_file",
   "embed_sparse",
   "embed_sparse_async",
+  # Android targets are built without their features. ~keep
+  "embed_multi_vector",
+  "embed_multi_vector_async",
+  "rerank",
+  "rerank_async",
 ]
 
 [crates.jni]
