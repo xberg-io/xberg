@@ -289,7 +289,7 @@ pub(crate) fn resolve_model(repo: &str, filename: &str) -> Option<std::path::Pat
     )
 ))]
 fn download_parity_model(repo: &str, filename: &str) -> std::path::PathBuf {
-    crate::model_download::hf_resolve_file(repo, filename, None, None, None)
+    crate::models::download::hf_resolve_file(repo, filename, None, None, None)
         .expect("XBERG_REQUIRE_TRACT_PARITY is set but the parity model download failed")
 }
 
@@ -403,7 +403,7 @@ mod byte_entry_tests {
 mod tests {
     use super::*;
     use crate::core::config::acceleration::ExecutionProviderType;
-    use crate::inference::ort_backend::OrtBackend;
+    use crate::inference::ort::backend::OrtBackend;
 
     /// The two PP-LCNet CNN classifiers migrated onto the seam in Phase 1. Both are
     /// fixed 224×224 NCHW; tract and ORT must agree within a tight tolerance.

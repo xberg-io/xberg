@@ -93,15 +93,15 @@ fn max_rss() -> u64 {
 #[test]
 #[ignore = "measurement, not a check; run explicitly in release"]
 fn graph_load_peak_rss() {
-    const TEST: &str = "inference::ort_optimized::tests::measure::graph_load_peak_rss";
+    const TEST: &str = "inference::ort::optimized::tests::measure::graph_load_peak_rss";
     if let Ok(mode) = std::env::var(RSS_CHILD) {
-        if crate::ort_discovery::test_ort_environment("graph_load_peak_rss").is_none() {
+        if crate::inference::discovery::test_ort_environment("graph_load_peak_rss").is_none() {
             return;
         }
         let file = PathBuf::from(std::env::var(RSS_FILE).unwrap());
         let accel = cpu();
         let mut builder = with_level(
-            crate::inference::ort_backend::session_builder(Some(&accel), 1, true).unwrap(),
+            crate::inference::ort::backend::session_builder(Some(&accel), 1, true).unwrap(),
             GraphOptimizationLevel::Disable,
         )
         .unwrap();

@@ -12504,7 +12504,7 @@ mod formula_provider_and_warnings {
         }
         Some(Err(format!(
             "stub {} load failed",
-            crate::ort_discovery::provider_name(&provider)
+            crate::inference::discovery::provider_name(&provider)
         )))
     }
 

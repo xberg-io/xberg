@@ -933,7 +933,7 @@ jobs:
       # pyke's default download strategy links a Windows ORT build that always
       # imports DirectML.dll (ort-sys's static_link_prerequisites is
       # unconditional on windows targets), which this repo never ships and
-      # which no arm of ort_discovery.rs ever selects -- so `import xberg`
+      # which no arm of inference/discovery.rs ever selects -- so `import xberg`
       # fails on a clean Windows host before any Rust code runs
       # (xberg-io/xberg#1456). This step forces ORT_STRATEGY=system (the same
       # strategy every other Windows leg in this workflow already uses),
@@ -2666,7 +2666,7 @@ jobs:
           else
             cp "$BINARY_PATH" "$STAGE/xberg"
             # The ort-dynamic CLI loads ONNX Runtime from beside the executable on first
-            # model use (ort_discovery::resolve_ort_library). Prove the binary does not
+            # model use (inference::discovery::resolve_ort_library). Prove the binary does not
             # link it, so text-only extraction never maps the library at startup. ~keep
             if [[ "$TARGET" == *-apple-darwin ]]; then
               linked="$(otool -L "$STAGE/xberg")"

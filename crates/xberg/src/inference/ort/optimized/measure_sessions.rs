@@ -11,7 +11,7 @@ use ort::session::builder::{AutoDevicePolicy, GraphOptimizationLevel, PrepackedW
 use ort::value::{Tensor, TensorElementType, ValueType};
 use tempfile::TempDir;
 
-const TEST: &str = "inference::ort_optimized::tests::measure_sessions::resident_session_cost";
+const TEST: &str = "inference::ort::optimized::tests::measure_sessions::resident_session_cost";
 const CHILD: &str = "XBERG_ORT_SESSION_BENCH_CHILD";
 const MODEL: &str = "XBERG_ORT_SESSION_BENCH_MODEL";
 const SAVED: &str = "XBERG_ORT_SESSION_BENCH_SAVED";
@@ -64,9 +64,9 @@ const LAYOUTS: &[Layout] = &[
 /// xberg's discovery, which also finds versioned names such as `libonnxruntime.so.1` that ort's
 /// own loader would not.
 fn ensure_ort_runtime() {
-    crate::ort_discovery::ensure_ort_available();
+    crate::inference::discovery::ensure_ort_available();
     #[cfg(ort_dynamic_discovery)]
-    crate::ort_discovery::preload_ort_runtime().expect("ONNX Runtime must load");
+    crate::inference::discovery::preload_ort_runtime().expect("ONNX Runtime must load");
 }
 
 fn threads_per_pool() -> usize {

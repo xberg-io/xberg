@@ -17,9 +17,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::model_download::parse_sha256_manifest;
+use crate::models::download::parse_sha256_manifest;
 #[cfg(test)]
-use crate::model_download::verify_sha256;
+use crate::models::download::verify_sha256;
 
 /// A checksum-pinned VLM-OCR model hosted on the Hugging Face Hub.
 struct HfModel {
@@ -177,7 +177,7 @@ pub(crate) fn paddleocr_vl_cached(
     match paddleocr_vl_source(repo_id, revision)? {
         PaddleOcrVlSource::Pinned(model) => pinned_files_cached(model, revision, cache_dir),
         PaddleOcrVlSource::Unverified { revision } => {
-            crate::model_download::hf_files_cached(repo_id, PADDLEOCR_VL_FILES, Some(revision), cache_dir)
+            crate::models::download::hf_files_cached(repo_id, PADDLEOCR_VL_FILES, Some(revision), cache_dir)
                 .map_err(String::from)
         }
     }
@@ -188,7 +188,7 @@ fn pinned_files_cached(model: &HfModel, revision: Option<&str>, cache_dir: Optio
     let files = manifest_files(model.manifest)?;
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     let revision = revision.unwrap_or(model.revision);
-    crate::model_download::hf_files_cached(model.repo, &names, Some(revision), cache_dir).map_err(String::from)
+    crate::models::download::hf_files_cached(model.repo, &names, Some(revision), cache_dir).map_err(String::from)
 }
 
 /// Fetch every file in `files` from `repo_id` via `hf-hub` without checksum
@@ -203,7 +203,7 @@ fn ensure_model_unverified(
 ) -> Result<PathBuf, String> {
     let mut dir: Option<PathBuf> = None;
     for name in files {
-        let path = crate::model_download::hf_resolve_file(repo_id, name, Some(revision), cache_dir, None)?;
+        let path = crate::models::download::hf_resolve_file(repo_id, name, Some(revision), cache_dir, None)?;
         if dir.is_none() {
             dir = path.parent().map(Path::to_path_buf);
         }
@@ -251,7 +251,7 @@ pub(crate) fn deepseek_ocr_cached(
     }
     let revision = revision.ok_or_else(|| format!("custom DeepSeek-OCR model '{repo_id}' requires `hf_revision`"))?;
     let Some(index_path) =
-        crate::model_download::hf_cached_file(repo_id, "model.safetensors.index.json", Some(revision), cache_dir)
+        crate::models::download::hf_cached_file(repo_id, "model.safetensors.index.json", Some(revision), cache_dir)
             .map_err(String::from)?
     else {
         return Ok(false);
@@ -261,7 +261,7 @@ pub(crate) fn deepseek_ocr_cached(
     let shards = index_shard_files(&index)?;
     let mut files = vec!["config.json", "tokenizer.json"];
     files.extend(shards.iter().map(String::as_str));
-    crate::model_download::hf_files_cached(repo_id, &files, Some(revision), cache_dir).map_err(String::from)
+    crate::models::download::hf_files_cached(repo_id, &files, Some(revision), cache_dir).map_err(String::from)
 }
 
 /// Ensure DeepSeek-OCR weights are present locally and return the model directory.
@@ -311,13 +311,13 @@ pub(crate) fn ensure_deepseek_ocr(
 fn ensure_deepseek_ocr_unverified(repo_id: &str, revision: &str, cache_dir: Option<&Path>) -> Result<PathBuf, String> {
     let mut dir: Option<PathBuf> = None;
     for name in ["config.json", "tokenizer.json"] {
-        let path = crate::model_download::hf_resolve_file(repo_id, name, Some(revision), cache_dir, None)?;
+        let path = crate::models::download::hf_resolve_file(repo_id, name, Some(revision), cache_dir, None)?;
         if dir.is_none() {
             dir = path.parent().map(Path::to_path_buf);
         }
     }
 
-    let index_path = crate::model_download::hf_resolve_file(
+    let index_path = crate::models::download::hf_resolve_file(
         repo_id,
         "model.safetensors.index.json",
         Some(revision),
@@ -327,7 +327,7 @@ fn ensure_deepseek_ocr_unverified(repo_id: &str, revision: &str, cache_dir: Opti
     let index_str = std::fs::read_to_string(&index_path)
         .map_err(|e| format!("Failed to read fetched safetensors index for {repo_id}: {e}"))?;
     for shard in index_shard_files(&index_str)? {
-        crate::model_download::hf_resolve_file(repo_id, &shard, Some(revision), cache_dir, None)?;
+        crate::models::download::hf_resolve_file(repo_id, &shard, Some(revision), cache_dir, None)?;
     }
 
     dir.ok_or_else(|| format!("Fetched no files for {repo_id}"))
@@ -368,7 +368,8 @@ fn fetch_pinned(
     if let Some(path) = fake_hub::fetch(repo_id, name, revision, cache_dir, sha256) {
         return path;
     }
-    crate::model_download::hf_resolve_file(repo_id, name, Some(revision), cache_dir, Some(sha256)).map_err(String::from)
+    crate::models::download::hf_resolve_file(repo_id, name, Some(revision), cache_dir, Some(sha256))
+        .map_err(String::from)
 }
 
 /// Stands in for the Hub in tests: a pinned fetch into a registered `cache_dir` is
@@ -565,7 +566,7 @@ mod tests {
             if name == "model.safetensors" {
                 continue;
             }
-            let path = crate::model_download::hf_resolve_file(
+            let path = crate::models::download::hf_resolve_file(
                 PADDLEOCR_VL_18.repo,
                 &name,
                 Some(PADDLEOCR_VL_18.revision),

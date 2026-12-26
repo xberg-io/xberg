@@ -13,7 +13,7 @@ fn isolated(test: &str, run: impl FnOnce()) {
     let output = Command::new(std::env::current_exe().expect("locate route test executable"))
         .args([
             "--exact",
-            &format!("ort_discovery::runtime_route_tests::{test}"),
+            &format!("inference::discovery::runtime_route_tests::{test}"),
             "--include-ignored",
         ])
         .env_remove("ORT_DYLIB_PATH")

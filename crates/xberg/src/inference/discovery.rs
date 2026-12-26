@@ -87,7 +87,7 @@ pub(crate) fn ensure_ort_available() {
 const ORT_DYLIB_PATH_ENV_VAR: &str = "ORT_DYLIB_PATH";
 
 #[cfg(any(test, ort_dynamic_discovery))]
-#[path = "ort_discovery/library.rs"]
+#[path = "discovery/library.rs"]
 mod library;
 
 #[cfg(ort_dynamic_discovery)]
@@ -340,7 +340,7 @@ pub(crate) fn unavailable_gpu_ep_error_message(provider_name: &str, suggestion: 
 /// Mirrors the resolution `apply_execution_providers` performs internally; factored out so
 /// callers that need this decision *before* invoking `apply_execution_providers` — e.g. deciding
 /// whether a failed session build may retry CPU-only, see `OrtBackend::build_session` in
-/// `inference::ort_backend` — do not re-derive it independently and risk it drifting out of sync.
+/// `inference::ort::backend` — do not re-derive it independently and risk it drifting out of sync.
 #[cfg(any(test, ort_session_providers))]
 pub(crate) fn resolve_execution_provider(
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
@@ -466,7 +466,7 @@ static SHARED_POOL_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::
 /// built, else the standard thread budget. Floored at 1.
 #[cfg(not(feature = "sceptre-ocr-ort"))]
 fn shared_pool_threads() -> usize {
-    crate::ort_options::intra_thread_count(&crate::ort_session_options())
+    crate::inference::options::intra_thread_count(&crate::ort_session_options())
 }
 
 #[cfg(all(any(ort_session_providers, feature = "ner-onnx"), not(feature = "sceptre-ocr-ort")))]
@@ -1209,7 +1209,11 @@ mod tests {
         }
 
         let output = std::process::Command::new(std::env::current_exe().expect("locate the test executable"))
-            .args(["--exact", &format!("ort_discovery::tests::{test}"), "--nocapture"])
+            .args([
+                "--exact",
+                &format!("inference::discovery::tests::{test}"),
+                "--nocapture",
+            ])
             .env("XBERG_ORT_EP", "cudaa")
             .env(CHILD, "1")
             .output()
@@ -1275,7 +1279,7 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "ort_discovery/resolution_tests.rs"]
+#[path = "discovery/resolution_tests.rs"]
 mod resolution_tests;
 
 #[cfg(all(
@@ -1336,12 +1340,12 @@ mod shared_environment_tests {
     }
 
     #[cfg(all(not(feature = "sceptre-ocr-ort"), any(ort_session_providers, feature = "ner-onnx")))]
-    struct RestoreOptions(crate::ort_options::OrtSessionOptions);
+    struct RestoreOptions(crate::inference::options::OrtSessionOptions);
 
     #[cfg(all(not(feature = "sceptre-ocr-ort"), any(ort_session_providers, feature = "ner-onnx")))]
     impl Drop for RestoreOptions {
         fn drop(&mut self) {
-            crate::ort_options::set_ort_session_options(&self.0);
+            crate::inference::options::set_ort_session_options(&self.0);
         }
     }
 
@@ -1349,23 +1353,23 @@ mod shared_environment_tests {
     #[test]
     #[serial_test::serial]
     fn shared_pool_size_comes_from_max_threads() {
-        let _restore = RestoreOptions(crate::ort_options::ort_session_options());
+        let _restore = RestoreOptions(crate::inference::options::ort_session_options());
         let default_budget = crate::core::config::concurrency::resolve_thread_budget(None);
         let requested = if default_budget == 1 { 2 } else { default_budget - 1 };
-        let options = crate::ort_options::OrtSessionOptions {
+        let options = crate::inference::options::OrtSessionOptions {
             max_threads: Some(i32::try_from(requested).expect("requested thread count fits i32")),
             ..Default::default()
         };
-        crate::ort_options::set_ort_session_options(&options);
+        crate::inference::options::set_ort_session_options(&options);
         assert_eq!(super::shared_pool_threads(), requested);
         assert_ne!(super::shared_pool_threads(), default_budget);
 
         for (raw, expected) in [(0, 1), (-3, 1)] {
-            let clamped = crate::ort_options::OrtSessionOptions {
+            let clamped = crate::inference::options::OrtSessionOptions {
                 max_threads: Some(raw),
                 ..Default::default()
             };
-            crate::ort_options::set_ort_session_options(&clamped);
+            crate::inference::options::set_ort_session_options(&clamped);
             assert_eq!(super::shared_pool_threads(), expected, "max_threads={raw}");
         }
     }
@@ -1527,11 +1531,11 @@ mod shared_environment_tests {
 }
 
 #[cfg(all(test, feature = "sceptre-ocr-ort", feature = "auto-rotate"))]
-#[path = "ort_discovery/sceptre_tests.rs"]
+#[path = "discovery/sceptre_tests.rs"]
 mod sceptre_tests;
 
 #[cfg(all(test, feature = "sceptre-ocr-ort", ort_dynamic_discovery))]
-#[path = "ort_discovery/dynamic_sceptre_tests.rs"]
+#[path = "discovery/dynamic_sceptre_tests.rs"]
 mod dynamic_sceptre_tests;
 
 #[cfg(all(
@@ -1540,7 +1544,7 @@ mod dynamic_sceptre_tests;
     any(ort_session_providers, feature = "ner-onnx"),
     any(target_os = "linux", target_os = "macos")
 ))]
-#[path = "ort_discovery/unloaded_runtime_tests.rs"]
+#[path = "discovery/unloaded_runtime_tests.rs"]
 mod unloaded_runtime_tests;
 
 #[cfg(all(
@@ -1548,7 +1552,7 @@ mod unloaded_runtime_tests;
     feature = "ort-dynamic",
     any(feature = "sceptre-ocr-ort", feature = "auto-rotate")
 ))]
-#[path = "ort_discovery/runtime_route_tests.rs"]
+#[path = "discovery/runtime_route_tests.rs"]
 mod runtime_route_tests;
 
 #[cfg(test)]

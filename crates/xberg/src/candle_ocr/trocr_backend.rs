@@ -14,9 +14,9 @@ use crate::candle_ocr::config::{
 };
 use crate::candle_ocr::trocr_segmentation::{LineRegion, crop_line, segment_lines};
 use crate::core::config::OcrConfig;
-use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
 use crate::extractors::security::SecurityLimits;
+use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
 use xberg_candle_ocr::models::image_processor::ImageProcessor;
@@ -279,7 +279,7 @@ fn get_or_init_engine(
 
         tracing::info!(variant = ?variant, preference = ?preference, "Initialising TrOCR engine (cold start)");
         TrocrEngine::load(variant, device, Some(&revision), &|request| {
-            crate::model_download::resolve_candle_artifact(&cache_dir, request).map_err(Into::into)
+            crate::models::download::resolve_candle_artifact(&cache_dir, request).map_err(Into::into)
         })
         .map_err(|e| crate::XbergError::Ocr {
             message: format!("TrOCR engine initialisation failed: {e}"),

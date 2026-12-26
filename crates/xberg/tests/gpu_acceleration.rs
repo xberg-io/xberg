@@ -18,7 +18,7 @@
 //! The `ort-dynamic` feature overrides the bundled CPU-only ORT so a
 //! GPU-enabled ONNX Runtime (via `ORT_DYLIB_PATH`) is loaded at runtime. The `cuda`
 //! feature compiles in `ort::ep::CUDA` (gated out of `full` by default — see
-//! `ort_discovery.rs` — since the plain `download-binaries` prebuilt has no CUDA support).
+//! `inference/discovery.rs` — since the plain `download-binaries` prebuilt has no CUDA support).
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![allow(dead_code)]

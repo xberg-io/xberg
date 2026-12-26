@@ -1029,7 +1029,7 @@ traineddata = "traineddata"
 ]
 "crates/xberg/src/layout/models/slanet.rs" = ["cyclomatic-complexity", "function-too-long"]
 "crates/xberg/src/mcp/server.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
-"crates/xberg/src/model_download.rs" = ["file-too-long", "function-too-long"]
+"crates/xberg/src/models/download.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg/src/ocr/hocr_parser.rs" = [
   "cyclomatic-complexity",
   "file-too-long",
@@ -1048,7 +1048,7 @@ traineddata = "traineddata"
 "crates/xberg/src/ocr/processor/execution/quantity_retry.rs" = ["too-many-parameters"]
 "crates/xberg/src/ocr/processor/execution/tests.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg/src/ocr/tesseract_backend.rs" = ["file-too-long", "function-too-long"]
-"crates/xberg/src/onnx/mod.rs" = ["function-too-long", "too-many-parameters"]
+"crates/xberg/src/inference/ort/onnx/mod.rs" = ["function-too-long", "too-many-parameters"]
 "crates/xberg/src/paddle_ocr/backend.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg/src/paddle_ocr/model_manager.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg/src/pdf/native/hierarchy.rs" = ["cyclomatic-complexity", "file-too-long"]
@@ -1438,7 +1438,7 @@ sources = [
   "crates/xberg/src/core/config/html_output.rs",
   "crates/xberg/src/core/config/layout.rs",
   "crates/xberg/src/core/config/acceleration.rs",
-  "crates/xberg/src/ort_options.rs",
+  "crates/xberg/src/inference/options.rs",
   "crates/xberg/src/core/config/llm.rs",
   "crates/xberg/src/core/config/content_filter.rs",
   "crates/xberg/src/core/config/tree_sitter.rs",

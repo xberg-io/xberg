@@ -13,7 +13,7 @@
 //!
 //! A saved graph is executed in place of the model it came from, so it is held to the model's bar:
 //! - it is saved and reused only for a source file this process has just verified against the
-//!   digest its model manager requires ([`crate::model_download::pinned_file`]), and is not
+//!   digest its model manager requires ([`crate::models::download::pinned_file`]), and is not
 //!   published if that file changed while ONNX Runtime read it;
 //! - a sidecar records the graph's size and SHA-256, checked before every load. The graph is
 //!   opened once; it is checked through that descriptor and ONNX Runtime reads it through
@@ -47,8 +47,8 @@ use std::time::Duration;
 use ort::session::Session;
 use ort::session::builder::{GraphOptimizationLevel, SessionBuilder};
 
-use crate::model_download::PinnedFile;
-use crate::ort_discovery::OrtSessionError;
+use crate::inference::discovery::OrtSessionError;
+use crate::models::download::PinnedFile;
 
 /// Changed whenever the key inputs, the sidecar or the file naming change, so older entries miss.
 const CACHE_SCHEMA: &str = "xberg-ort-optimized v3";
@@ -105,8 +105,8 @@ pub(crate) fn commit_from_file(
     }
     // `ort::info()` in the key needs a loaded runtime (`ort-dynamic`); creating the environment
     // loads it.
-    crate::ort_discovery::ort_environment()?;
-    let Some(source) = crate::model_download::pinned_file(model) else {
+    crate::inference::discovery::ort_environment()?;
+    let Some(source) = crate::models::download::pinned_file(model) else {
         tracing::debug!(
             model = %model.display(),
             "ORT saved graph: model not verified against a pinned digest in this process; optimising online"
@@ -866,5 +866,5 @@ fn entries(dir: &Path) -> Vec<(String, PathBuf, std::time::SystemTime)> {
 }
 
 #[cfg(test)]
-#[path = "ort_optimized/tests.rs"]
+#[path = "optimized/tests.rs"]
 mod tests;

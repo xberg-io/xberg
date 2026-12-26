@@ -5,7 +5,7 @@
 //! consumers into one place: `GraphOptimizationLevel::All`, an intra-op thread
 //! budget from the concurrency config, a single inter-op thread, initializers
 //! allocated outside the arena, and the
-//! execution provider selected by [`crate::ort_discovery::apply_execution_providers`],
+//! execution provider selected by [`crate::inference::discovery::apply_execution_providers`],
 //! with a CPU-only retry when the platform EP fails to build — but only for an
 //! auto-detected provider; an explicitly-requested provider that fails to build
 //! surfaces its error instead, since `apply_execution_providers` deliberately
@@ -22,12 +22,12 @@ use ort::value::{DynValue, Tensor, TensorElementType, Value};
 use parking_lot::Mutex;
 
 use crate::core::config::acceleration::AccelerationConfig;
-use crate::ort_discovery::OrtSessionError;
-pub(super) use crate::ort_session::session_builder;
-use crate::ort_session::should_retry_on_cpu;
+use crate::inference::discovery::OrtSessionError;
+pub(super) use crate::inference::ort::session::session_builder;
+use crate::inference::ort::session::should_retry_on_cpu;
 
-use super::backend::{InferenceBackend, InferenceError, InferenceSession};
-use super::tensor::InferenceTensor;
+use crate::inference::backend::{InferenceBackend, InferenceError, InferenceSession};
+use crate::inference::tensor::InferenceTensor;
 
 /// The ONNX Runtime inference backend.
 ///
@@ -57,9 +57,9 @@ impl OrtBackend {
         };
         match source {
             #[cfg(all(model_download, unix))]
-            ModelSource::File(path) => super::ort_optimized::commit_from_file(
+            ModelSource::File(path) => super::optimized::commit_from_file(
                 path,
-                crate::ort_discovery::session_is_cpu_only(accel, with_eps),
+                crate::inference::discovery::session_is_cpu_only(accel, with_eps),
                 SESSION_RECIPE,
                 configure,
             ),
@@ -79,15 +79,15 @@ impl OrtBackend {
         thread_budget: usize,
     ) -> Result<Box<dyn InferenceSession>, InferenceError> {
         // Ahead of the first commit: the CPU retry skips the providers and would hide it. ~keep
-        crate::ort_discovery::validate_execution_provider_override()
+        crate::inference::discovery::validate_execution_provider_override()
             .map_err(|error| InferenceError::Load(error.to_string()))?;
-        crate::ort_discovery::ensure_ort_available();
+        crate::inference::discovery::ensure_ort_available();
         let thread_budget = thread_budget.max(1);
 
         let session = match Self::commit(source, accel, thread_budget, true) {
             Ok(session) => session,
             Err(first_err) => {
-                let explicit_provider_request = crate::ort_discovery::is_explicit_provider_request(accel);
+                let explicit_provider_request = crate::inference::discovery::is_explicit_provider_request(accel);
                 if !should_retry_on_cpu(explicit_provider_request) {
                     // The caller explicitly asked for this provider (e.g. `cuda`, `tensorrt`);
                     // `apply_execution_providers` deliberately hard-errors in that case rather
@@ -105,7 +105,7 @@ impl OrtBackend {
             session: Mutex::new(crate::fork_safety::PidSession::new(session)),
             input_names,
             #[cfg(all(test, feature = "layout-detection"))]
-            profiling_enabled: super::recording::profile_prefix().is_some(),
+            profiling_enabled: crate::inference::recording::profile_prefix().is_some(),
         }))
     }
 }
@@ -310,7 +310,7 @@ mod tests {
         let output = std::process::Command::new(std::env::current_exe().expect("locate the test executable"))
             .args([
                 "--exact",
-                &format!("inference::ort_backend::tests::{test}"),
+                &format!("inference::ort::backend::tests::{test}"),
                 "--nocapture",
             ])
             .env("XBERG_ORT_EP", "cudaa")

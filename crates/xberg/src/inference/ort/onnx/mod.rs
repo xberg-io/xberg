@@ -24,17 +24,17 @@
 
 #[cfg(onnx_retrieval)]
 use crate::core::config::DownloadProgress;
-use crate::ort_options::OrtSessionOptions;
-use crate::ort_options::intra_thread_count;
+use crate::inference::options::OrtSessionOptions;
+use crate::inference::options::intra_thread_count;
 #[cfg(onnx_retrieval)]
-use crate::ort_options::ort_session_options;
+use crate::inference::options::ort_session_options;
 #[cfg(any(test, onnx_retrieval))]
 use std::path::Path;
 #[cfg(onnx_retrieval)]
 use std::path::PathBuf;
 
 #[cfg(onnx_retrieval)]
-pub(crate) use crate::ort_options::OnnxAccelerationCacheKey;
+pub(crate) use crate::inference::options::OnnxAccelerationCacheKey;
 
 #[cfg(onnx_retrieval)]
 pub(crate) mod family;
@@ -155,7 +155,7 @@ fn fetch_companion(
                 continue;
             }
         };
-        match crate::model_download::hf_resolve_file_with_progress(
+        match crate::models::download::hf_resolve_file_with_progress(
             repo_name,
             &candidate,
             revision,
@@ -190,8 +190,8 @@ enum CompanionMiss {
 
 #[cfg(onnx_retrieval)]
 impl CompanionMiss {
-    fn of(error: &crate::model_download::ModelDownloadError) -> Self {
-        use crate::model_download::ModelDownloadError;
+    fn of(error: &crate::models::download::ModelDownloadError) -> Self {
+        use crate::models::download::ModelDownloadError;
         match error {
             ModelDownloadError::Offline(_) => Self::Unverified,
             ModelDownloadError::Transport { source, .. }
@@ -208,7 +208,7 @@ impl CompanionMiss {
 
     /// [`Self::of`], counting a failed request for a file already recorded as absent as `Absent`.
     fn of_candidate(
-        error: &crate::model_download::ModelDownloadError,
+        error: &crate::models::download::ModelDownloadError,
         repo_name: &str,
         candidate: &str,
         revision: Option<&str>,
@@ -234,7 +234,7 @@ fn recorded_absent(repo_name: &str, file_name: &str, revision: Option<&str>, cac
         .map(|root| Some(root.as_path()))
         .chain([cache_directory]);
     caches.any(|cache| {
-        let Ok(client) = crate::model_download::hf_client(cache) else {
+        let Ok(client) = crate::models::download::hf_client(cache) else {
             return false;
         };
         let repository = client.model(owner, name);
@@ -357,7 +357,7 @@ fn verify_downloaded(manifest: &[(String, String)], repo_path: &str, local: &Pat
         return Ok(());
     }
     if let Some((_, sha256)) = manifest.iter().find(|(path, _)| path == repo_path) {
-        crate::model_download::verify_sha256(local, sha256, repo_path).map_err(|e| err(e.to_string()))?;
+        crate::models::download::verify_sha256(local, sha256, repo_path).map_err(|e| err(e.to_string()))?;
     } else if !manifest.is_empty() {
         return Err(err(format!("SHA-256 manifest does not list {repo_path}")));
     }
@@ -386,7 +386,7 @@ fn model_file_manifest(
     let Some(content) = manifest else {
         return Ok(Vec::new());
     };
-    let entries = crate::model_download::parse_sha256_manifest(content)?;
+    let entries = crate::models::download::parse_sha256_manifest(content)?;
     if entries.is_empty() {
         return Err("Supplied SHA-256 manifest lists no artifacts".to_owned());
     }
@@ -423,7 +423,7 @@ fn download_model_files_inner(
         .map_err(|error| err(format!("Invalid sha256 manifest for {repo_name}: {error}")))?;
 
     let model_sha = manifest_checksum(&manifest, model_file).map_err(err)?;
-    let model = crate::model_download::hf_resolve_file_with_progress(
+    let model = crate::models::download::hf_resolve_file_with_progress(
         repo_name,
         model_file,
         revision,
@@ -436,7 +436,7 @@ fn download_model_files_inner(
 
     for sibling in additional_files {
         let sibling_sha = manifest_checksum(&manifest, sibling).map_err(err)?;
-        let sib_path = crate::model_download::hf_resolve_file_with_progress(
+        let sib_path = crate::models::download::hf_resolve_file_with_progress(
             repo_name,
             sibling,
             revision,
@@ -829,7 +829,7 @@ pub(crate) fn select_output_name<'a>(names: &[&'a str], precedence: &[&str]) -> 
 
 /// Re-exported for the engines that hold a [`SessionPool`].
 #[cfg(any(onnx_retrieval, test))]
-pub(crate) use crate::ort_pool::SessionPool;
+pub(crate) use crate::inference::pool::SessionPool;
 
 /// Build [`ort_sessions_per_model`](crate::ort_sessions_per_model) sessions of the model at
 /// `model_path`, sharing one `PrepackedWeights` container and the model's readable initializers
@@ -850,7 +850,7 @@ pub(crate) fn build_session_pool(
     err: ErrCtor,
 ) -> crate::Result<SessionPool> {
     let options = ort_session_options();
-    crate::ort_pool::build_pool(model_path, |weights, shared| {
+    crate::inference::pool::build_pool(model_path, |weights, shared| {
         build_session_with_weights(&options, accel, err, weights, shared, |b| {
             b.commit_from_file(model_path)
         })
@@ -859,13 +859,13 @@ pub(crate) fn build_session_pool(
 
 /// Only a runtime library that could not be loaded is a missing dependency: an [`ort::Error`]
 /// exists only once the runtime is loaded or linked. The message names every path searched.
-fn environment_error(err: ErrCtor, error: crate::ort_discovery::OrtSessionError) -> crate::XbergError {
+fn environment_error(err: ErrCtor, error: crate::inference::discovery::OrtSessionError) -> crate::XbergError {
     match error {
         #[cfg(ort_dynamic_discovery)]
-        crate::ort_discovery::OrtSessionError::Runtime(_) => {
+        crate::inference::discovery::OrtSessionError::Runtime(_) => {
             crate::XbergError::MissingDependency(format!("ONNX Runtime - {error}"))
         }
-        crate::ort_discovery::OrtSessionError::Ort(_) => err(format!("Failed to create ONNX session: {error}")),
+        crate::inference::discovery::OrtSessionError::Ort(_) => err(format!("Failed to create ONNX session: {error}")),
     }
 }
 
@@ -895,15 +895,15 @@ pub(crate) fn build_session_with_weights(
     let thread_budget = intra_thread_count(options);
     // Resolved before any ort call: an unloaded runtime must not become an `ort::Error`, whose
     // construction makes ort retry its own library search. ~keep
-    let environment = crate::ort_discovery::ort_environment().map_err(|e| environment_error(err, e))?;
+    let environment = crate::inference::discovery::ort_environment().map_err(|e| environment_error(err, e))?;
 
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut builder = ort::session::Session::builder(environment)?;
         builder = builder
             .with_optimization_level(ort::session::builder::GraphOptimizationLevel::All)
             .map_err(|e| ort::Error::new(e.message()))?;
-        builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
-        builder = crate::ort_discovery::apply_execution_providers(builder, accel)?;
+        builder = crate::inference::discovery::with_session_threads(builder, thread_budget)?;
+        builder = crate::inference::discovery::apply_execution_providers(builder, accel)?;
         if let Some(weights) = weights {
             builder = builder
                 .with_prepacked_weights(weights)
@@ -913,8 +913,8 @@ pub(crate) fn build_session_with_weights(
                 applied.borrow_mut().push(ort::AsPointer::ptr(weights) as usize);
             });
         }
-        builder = crate::ort_pool::with_shared_initializers(builder, shared_initializers)?;
-        builder = crate::ort_options::apply_memory_options(builder, options)?;
+        builder = crate::inference::pool::with_shared_initializers(builder, shared_initializers)?;
+        builder = crate::inference::options::apply_memory_options(builder, options)?;
         commit(&mut builder)
     }))
     .map_err(|payload| {
@@ -1162,7 +1162,7 @@ mod tests {
     #[cfg(onnx_retrieval)]
     #[test]
     fn only_a_file_the_repository_lacks_counts_as_an_absent_companion() {
-        use crate::model_download::ModelDownloadError;
+        use crate::models::download::ModelDownloadError;
 
         let transport = |source: hf_hub::HFError| ModelDownloadError::Transport {
             context: "Failed to download".to_owned(),
@@ -1194,7 +1194,7 @@ mod tests {
     fn a_recorded_absence_outranks_a_failed_request_for_the_file() {
         const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
         let cache = tempfile::tempdir().expect("temp dir");
-        let error = crate::model_download::ModelDownloadError::Transport {
+        let error = crate::models::download::ModelDownloadError::Transport {
             context: "Failed to download".to_owned(),
             source: Box::new(hf_hub::HFError::Other("connection refused".to_owned())),
         };
@@ -1442,10 +1442,10 @@ mod tests {
     #[test]
     fn an_onnx_runtime_error_stays_a_module_error_whatever_its_text() {
         // Building an `ort::Error` needs the runtime loaded.
-        crate::ort_discovery::ort_environment().expect("ONNX Runtime");
+        crate::inference::discovery::ort_environment().expect("ONNX Runtime");
         let cause = ort::Error::new("ORT: An error occurred while attempting to load libonnxruntime");
 
-        let error = environment_error(embed_err, crate::ort_discovery::OrtSessionError::Ort(cause));
+        let error = environment_error(embed_err, crate::inference::discovery::OrtSessionError::Ort(cause));
 
         assert!(matches!(error, crate::XbergError::Embedding { .. }), "{error:?}");
         assert_eq!(
@@ -1457,8 +1457,10 @@ mod tests {
 
     #[test]
     fn a_failed_session_commit_stays_a_module_error_whatever_its_text() {
-        if crate::ort_discovery::test_ort_environment("a_failed_session_commit_stays_a_module_error_whatever_its_text")
-            .is_none()
+        if crate::inference::discovery::test_ort_environment(
+            "a_failed_session_commit_stays_a_module_error_whatever_its_text",
+        )
+        .is_none()
         {
             return;
         }
@@ -1482,7 +1484,7 @@ mod tests {
 
     #[test]
     fn a_panicking_session_commit_stays_a_module_error_whatever_its_text() {
-        if crate::ort_discovery::test_ort_environment(
+        if crate::inference::discovery::test_ort_environment(
             "a_panicking_session_commit_stays_a_module_error_whatever_its_text",
         )
         .is_none()
@@ -1508,14 +1510,14 @@ mod tests {
     #[cfg(ort_dynamic_discovery)]
     #[test]
     fn an_unresolved_runtime_is_a_missing_dependency() {
-        let cause = crate::ort_discovery::OrtRuntimeError::RelativeOverride {
+        let cause = crate::inference::discovery::OrtRuntimeError::RelativeOverride {
             value: "runtime.so".into(),
         };
         let expected = format!("ONNX Runtime - {cause}");
 
         let error = environment_error(
             embed_err,
-            crate::ort_discovery::OrtSessionError::Runtime(std::sync::Arc::new(cause)),
+            crate::inference::discovery::OrtSessionError::Runtime(std::sync::Arc::new(cause)),
         );
 
         let crate::XbergError::MissingDependency(message) = error else {
@@ -1638,7 +1640,7 @@ mod tests {
         build_tiny_named(options, "X", width)
     }
     fn build_tiny_named(options: &OrtSessionOptions, input: &str, width: u64) -> crate::Result<ort::session::Session> {
-        crate::ort_discovery::ensure_ort_available();
+        crate::inference::discovery::ensure_ort_available();
         let bytes = tiny_model_bytes_with_input(input, width);
         build_session_with(options, Some(&cpu_accel()), embed_err, |b| b.commit_from_memory(&bytes))
     }
@@ -1652,7 +1654,8 @@ mod tests {
 
     #[test]
     fn session_builds_and_runs_for_every_option_combo() {
-        if crate::ort_discovery::test_ort_environment("session_builds_and_runs_for_every_option_combo").is_none() {
+        if crate::inference::discovery::test_ort_environment("session_builds_and_runs_for_every_option_combo").is_none()
+        {
             return;
         }
         for (mp, arena, threads) in [
@@ -1674,8 +1677,10 @@ mod tests {
 
     #[test]
     fn pooled_sessions_share_prepacked_weights_and_run_concurrently() {
-        if crate::ort_discovery::test_ort_environment("pooled_sessions_share_prepacked_weights_and_run_concurrently")
-            .is_none()
+        if crate::inference::discovery::test_ort_environment(
+            "pooled_sessions_share_prepacked_weights_and_run_concurrently",
+        )
+        .is_none()
         {
             return;
         }
@@ -1732,7 +1737,7 @@ mod tests {
 
     #[test]
     fn pooled_acquire_scans_for_a_free_session() {
-        if crate::ort_discovery::test_ort_environment("pooled_acquire_scans_for_a_free_session").is_none() {
+        if crate::inference::discovery::test_ort_environment("pooled_acquire_scans_for_a_free_session").is_none() {
             return;
         }
         let pool = std::sync::Arc::new(SessionPool::new(vec![
@@ -1761,7 +1766,7 @@ mod tests {
 
     #[test]
     fn pooled_acquire_rotates_its_start_point() {
-        if crate::ort_discovery::test_ort_environment("pooled_acquire_rotates_its_start_point").is_none() {
+        if crate::inference::discovery::test_ort_environment("pooled_acquire_rotates_its_start_point").is_none() {
             return;
         }
         let pool = SessionPool::new(vec![
@@ -1815,7 +1820,7 @@ mod tests {
     #[serial_test::serial]
     fn build_session_pool_honours_sessions_per_model_and_shares_weights() {
         let name = "build_session_pool_honours_sessions_per_model_and_shares_weights";
-        if crate::ort_discovery::test_ort_environment(name).is_none() {
+        if crate::inference::discovery::test_ort_environment(name).is_none() {
             return;
         }
         let _restore = RestoreSessions(crate::ort_sessions_per_model());
@@ -1860,7 +1865,7 @@ mod tests {
     #[serial_test::serial]
     fn pooled_sessions_share_initializers_and_run_them() {
         let name = "pooled_sessions_share_initializers_and_run_them";
-        if crate::ort_discovery::test_ort_environment(name).is_none() {
+        if crate::inference::discovery::test_ort_environment(name).is_none() {
             return;
         }
         let _restore = RestoreSessions(crate::ort_sessions_per_model());
@@ -1869,14 +1874,14 @@ mod tests {
         let model_path = directory.path().join("tiny-initializer.onnx");
         std::fs::write(
             &model_path,
-            crate::ort_pool::test_support::tiny_initializer_model_bytes(8, 2.0),
+            crate::inference::pool::test_support::tiny_initializer_model_bytes(8, 2.0),
         )
         .unwrap();
-        crate::ort_pool::clear_applied_shared_initializer_ptrs();
+        crate::inference::pool::clear_applied_shared_initializer_ptrs();
         let pool = build_session_pool(&model_path, Some(&cpu_accel()), embed_err).unwrap();
         assert_eq!(pool.len(), 2);
         assert_eq!(pool.shared_initializer_count(), 1);
-        let applied = crate::ort_pool::applied_shared_initializer_ptrs();
+        let applied = crate::inference::pool::applied_shared_initializer_ptrs();
         assert_eq!(applied.len(), 2, "each session must receive the shared initializer");
         assert_eq!(applied[0], applied[1], "both sessions must share one OrtValue");
         assert_ne!(applied[0], 0);
@@ -1887,11 +1892,11 @@ mod tests {
         assert_eq!(run_batch(&mut second, 17, 8), 3.0, "X + W must use the shared W");
 
         crate::set_ort_sessions_per_model(1);
-        crate::ort_pool::clear_applied_shared_initializer_ptrs();
+        crate::inference::pool::clear_applied_shared_initializer_ptrs();
         let single = build_session_pool(&model_path, Some(&cpu_accel()), embed_err).unwrap();
         assert_eq!(single.len(), 1);
         assert_eq!(single.shared_initializer_count(), 0, "one session shares nothing");
-        assert!(crate::ort_pool::applied_shared_initializer_ptrs().is_empty());
+        assert!(crate::inference::pool::applied_shared_initializer_ptrs().is_empty());
         assert_eq!(run_batch(&mut single.acquire(), 3, 8), 3.0);
     }
 
@@ -1905,7 +1910,7 @@ mod tests {
     #[serial_test::serial]
     fn shared_initializer_failure_falls_back_without_losing_weights_or_inference() {
         let name = "shared_initializer_failure_falls_back_without_losing_weights_or_inference";
-        if crate::ort_discovery::test_ort_environment(name).is_none() {
+        if crate::inference::discovery::test_ort_environment(name).is_none() {
             return;
         }
         let _restore = RestoreSessions(crate::ort_sessions_per_model());
@@ -1914,17 +1919,17 @@ mod tests {
         let model_path = directory.path().join("tiny-initializer.onnx");
         std::fs::write(
             &model_path,
-            crate::ort_pool::test_support::tiny_initializer_model_bytes(8, 2.0),
+            crate::inference::pool::test_support::tiny_initializer_model_bytes(8, 2.0),
         )
         .unwrap();
 
         PREPACKED_WEIGHTS_APPLIED.with(|applied| applied.borrow_mut().clear());
-        crate::ort_pool::clear_applied_shared_initializer_ptrs();
+        crate::inference::pool::clear_applied_shared_initializer_ptrs();
         let options = OrtSessionOptions::default();
         let warnings = WarningLog::default();
         let subscriber = tracing_subscriber::registry().with(warnings.clone());
         let pool = tracing::subscriber::with_default(subscriber, || {
-            crate::ort_pool::build_pool(&model_path, |weights, shared| {
+            crate::inference::pool::build_pool(&model_path, |weights, shared| {
                 if !shared.is_empty() {
                     return Err(embed_err("injected shared initializer failure".to_string()));
                 }
@@ -1952,7 +1957,7 @@ mod tests {
         );
         assert!(pool.prepacked_weights().is_some(), "prepacked weights stay shared");
         assert!(
-            crate::ort_pool::applied_shared_initializer_ptrs().is_empty(),
+            crate::inference::pool::applied_shared_initializer_ptrs().is_empty(),
             "no shared initializer may be applied on the fallback path"
         );
         let applied = PREPACKED_WEIGHTS_APPLIED.with(|applied| applied.borrow().clone());
@@ -1972,7 +1977,7 @@ mod tests {
 
     #[test]
     fn a_single_session_pool_is_a_plain_lock() {
-        if crate::ort_discovery::test_ort_environment("a_single_session_pool_is_a_plain_lock").is_none() {
+        if crate::inference::discovery::test_ort_environment("a_single_session_pool_is_a_plain_lock").is_none() {
             return;
         }
         let pool = SessionPool::new(vec![build_tiny(&OrtSessionOptions::default(), 8).unwrap()]);
@@ -1982,7 +1987,8 @@ mod tests {
 
     #[test]
     fn build_session_rejects_garbage_model_without_panicking() {
-        if crate::ort_discovery::test_ort_environment("build_session_rejects_garbage_model_without_panicking").is_none()
+        if crate::inference::discovery::test_ort_environment("build_session_rejects_garbage_model_without_panicking")
+            .is_none()
         {
             return;
         }
@@ -1994,14 +2000,16 @@ mod tests {
 
     #[test]
     fn sessions_are_committed_without_intra_op_spinning() {
-        if crate::ort_discovery::test_ort_environment("sessions_are_committed_without_intra_op_spinning").is_none() {
+        if crate::inference::discovery::test_ort_environment("sessions_are_committed_without_intra_op_spinning")
+            .is_none()
+        {
             return;
         }
-        crate::ort_discovery::SPINNING_DISABLED.with(|cell| cell.set(false));
+        crate::inference::discovery::SPINNING_DISABLED.with(|cell| cell.set(false));
         let mut disabled_at_commit = None;
         let bytes = tiny_model_bytes(8);
         build_session_with(&OrtSessionOptions::default(), Some(&cpu_accel()), embed_err, |b| {
-            disabled_at_commit = Some(crate::ort_discovery::SPINNING_DISABLED.with(|cell| cell.get()));
+            disabled_at_commit = Some(crate::inference::discovery::SPINNING_DISABLED.with(|cell| cell.get()));
             b.commit_from_memory(&bytes)
         })
         .unwrap();
@@ -2011,8 +2019,10 @@ mod tests {
     #[cfg(not(feature = "cuda"))]
     #[test]
     fn unavailable_provider_errors_before_memory_options_are_applied() {
-        if crate::ort_discovery::test_ort_environment("unavailable_provider_errors_before_memory_options_are_applied")
-            .is_none()
+        if crate::inference::discovery::test_ort_environment(
+            "unavailable_provider_errors_before_memory_options_are_applied",
+        )
+        .is_none()
         {
             return;
         }
@@ -2071,7 +2081,7 @@ mod tests {
             let out = std::process::Command::new(&exe)
                 .args([
                     "--exact",
-                    "onnx::tests::ort_mem_child",
+                    "inference::ort::onnx::tests::ort_mem_child",
                     "--ignored",
                     "--nocapture",
                     "--test-threads=1",

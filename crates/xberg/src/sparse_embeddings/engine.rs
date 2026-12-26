@@ -49,7 +49,7 @@ impl From<ort::Error> for SparseEmbedError {
 #[cfg_attr(alef, alef(skip))]
 pub struct SparseEmbeddingEngine {
     tokenizer: Tokenizer,
-    sessions: crate::onnx::SessionPool,
+    sessions: crate::inference::ort::onnx::SessionPool,
     need_token_type_ids: bool,
 }
 
@@ -57,11 +57,11 @@ impl SparseEmbeddingEngine {
     /// Create a new engine from one pre-built session and tokenizer.
     #[cfg(test)]
     pub(crate) fn new(tokenizer: Tokenizer, session: ort::session::Session) -> Self {
-        Self::pooled(tokenizer, crate::onnx::SessionPool::new(vec![session]))
+        Self::pooled(tokenizer, crate::inference::ort::onnx::SessionPool::new(vec![session]))
     }
 
     /// Create an engine served by several sessions of one model.
-    pub(crate) fn pooled(tokenizer: Tokenizer, sessions: crate::onnx::SessionPool) -> Self {
+    pub(crate) fn pooled(tokenizer: Tokenizer, sessions: crate::inference::ort::onnx::SessionPool) -> Self {
         let need_token_type_ids = sessions.has_input("token_type_ids");
         Self {
             tokenizer,
@@ -86,13 +86,13 @@ impl SparseEmbeddingEngine {
         let batch_size = if batch_size == 0 { 16 } else { batch_size };
 
         let texts: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
-        crate::onnx::run_in_length_order(
+        crate::inference::ort::onnx::run_in_length_order(
             &texts,
             batch_size,
             |batch| {
                 self.tokenizer
                     .encode_batch_fast(batch.to_vec(), true)
-                    .map(|encodings| crate::onnx::token_counts(&encodings))
+                    .map(|encodings| crate::inference::ort::onnx::token_counts(&encodings))
                     .map_err(|e| SparseEmbedError::Tokenizer(e.to_string()))
             },
             |batch| {
@@ -109,11 +109,11 @@ impl SparseEmbeddingEngine {
             .encode_batch(inputs, true)
             .map_err(|e| SparseEmbedError::Tokenizer(e.to_string()))?;
 
-        let crate::onnx::BatchTensors {
+        let crate::inference::ort::onnx::BatchTensors {
             input_ids,
             attention_mask: mask_nd,
             token_type_ids,
-        } = crate::onnx::encoding_tensors(&encodings, self.need_token_type_ids)
+        } = crate::inference::ort::onnx::encoding_tensors(&encodings, self.need_token_type_ids)
             .map_err(|e| SparseEmbedError::Shape(e.to_string()))?;
 
         let mut session_inputs = ort::inputs![
@@ -128,7 +128,8 @@ impl SparseEmbeddingEngine {
             let mut session = self.sessions.acquire();
             let mut outputs = session.run(session_inputs).map_err(SparseEmbedError::Ort)?;
             let names: Vec<&str> = outputs.keys().collect();
-            let selected = crate::onnx::select_output_name(&names, SPARSE_OUTPUT_PRECEDENCE).map(str::to_owned);
+            let selected =
+                crate::inference::ort::onnx::select_output_name(&names, SPARSE_OUTPUT_PRECEDENCE).map(str::to_owned);
             selected.and_then(|name| outputs.remove(name))
         }
         .ok_or(SparseEmbedError::NoOutput)?;
@@ -222,7 +223,7 @@ mod tests {
 
     #[test]
     fn embed_batches_texts_by_length_and_returns_them_in_caller_order() {
-        use crate::onnx::test_models::{
+        use crate::inference::ort::onnx::test_models::{
             LENGTH_ORDER_TEXTS, assert_close, padded_word_tokenizer, session, token_id_and_width_model,
         };
 
@@ -248,7 +249,7 @@ mod tests {
     #[test]
     #[ignore = "needs the default sparse model and ONNX Runtime; prints timings"]
     fn length_order_keeps_default_model_weights_and_prints_timings() {
-        use crate::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
+        use crate::inference::ort::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
 
         let config = crate::core::config::SparseEmbeddingConfig::default();
         let (repo, model_file, additional_files, max_length) =
@@ -304,7 +305,7 @@ mod tests {
 
     #[test]
     fn embed_reads_splade_logits_from_last_hidden_state_when_it_is_not_the_first_output() {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         // "hello" encodes to three tokens. Pooling `pooler_output` would keep term 0,
         // pooling `last_hidden_state` keeps term 2.
@@ -337,7 +338,7 @@ mod tests {
     #[test]
     fn sparse_output_precedence_reads_logits_then_last_hidden_state() {
         fn select(names: &[&'static str]) -> Option<&'static str> {
-            crate::onnx::select_output_name(names, SPARSE_OUTPUT_PRECEDENCE)
+            crate::inference::ort::onnx::select_output_name(names, SPARSE_OUTPUT_PRECEDENCE)
         }
         assert_eq!(
             select(&["pooler_output", "last_hidden_state"]),
@@ -433,7 +434,7 @@ mod tests {
 
     #[test]
     fn pooled_engine_uses_a_free_session_while_another_is_busy() {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let name = "pooled_engine_uses_a_free_session_while_another_is_busy";
         let model = constant_outputs_model(&[("logits", &[1, 3, 3], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0])]);
@@ -445,7 +446,7 @@ mod tests {
         };
         let engine = std::sync::Arc::new(SparseEmbeddingEngine::pooled(
             word_tokenizer(),
-            crate::onnx::SessionPool::new(vec![first, second]),
+            crate::inference::ort::onnx::SessionPool::new(vec![first, second]),
         ));
         let held = engine.sessions.acquire();
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -464,7 +465,7 @@ mod tests {
 
     #[test]
     fn sparse_embed_stops_at_an_expired_deadline() {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let model = constant_outputs_model(&[("logits", &[1, 1, 1], &[1.0])]);
         let Some(session) = session("sparse_embed_stops_at_an_expired_deadline", &model) else {
@@ -499,7 +500,7 @@ mod tests {
     }
 
     fn timed_engine(test: &str) -> Option<std::sync::Arc<SparseEmbeddingEngine>> {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let session = session(
             test,

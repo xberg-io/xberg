@@ -1358,7 +1358,7 @@ pub(crate) fn verify_sha256(path: &Path, expected: &str, label: &str) -> Result<
 
 /// Who the model store manifest is trusted to be written by; there is no store off Unix.
 #[cfg(all(model_download, unix))]
-use crate::model_store::Trust as StoreTrust;
+use crate::models::store::Trust as StoreTrust;
 
 #[cfg(all(model_download, not(unix)))]
 #[derive(Clone, Copy)]
@@ -1398,7 +1398,7 @@ fn verify_sha256_with(
     // The metadata is that of the file the manifest vouched for, not a stat taken before the
     // vouching resolved the path, so what is recorded below is what was checked.
     #[cfg(unix)]
-    if let Some(metadata) = crate::model_store::vouches(path, expected, roots, trust) {
+    if let Some(metadata) = crate::models::store::vouches(path, expected, roots, trust) {
         #[cfg(all(inference_ort, model_download, any(layout_detection, auto_rotate)))]
         record_pinned_file(expected, FileIdentity::of(&metadata));
         // A snapshot consumer needs the record a hash would have left, or it would reject a file
@@ -2408,7 +2408,7 @@ mod hf_cache_tests {
         std::fs::write(&cached_file, payload).unwrap();
 
         run_env_child(
-            "model_download::hf_cache_tests::standard_hf_hub_cache_environment_child",
+            "models::download::hf_cache_tests::standard_hf_hub_cache_environment_child",
             cache.path(),
             None,
         );
@@ -2454,7 +2454,7 @@ mod hf_cache_tests {
 
         for variable in ["XBERG_OFFLINE", "HF_HUB_OFFLINE", "HUGGINGFACE_HUB_OFFLINE"] {
             run_env_child(
-                "model_download::hf_cache_tests::offline_cache_miss_and_corruption_child",
+                "models::download::hf_cache_tests::offline_cache_miss_and_corruption_child",
                 cache.path(),
                 Some(variable),
             );
@@ -3274,7 +3274,7 @@ mod vendored_manifest_registry_tests {
         feature = "static-embeddings"
     )
 ))]
-#[path = "model_download/manifest_validation_tests.rs"]
+#[path = "download/manifest_validation_tests.rs"]
 mod manifest_validation_tests;
 
 #[cfg(all(test, unix, model_download))]
@@ -3350,7 +3350,7 @@ mod model_store_tests {
         let before = tree(store.path());
 
         run_child(
-            "model_download::model_store_tests::resolve_from_store_child",
+            "models::download::model_store_tests::resolve_from_store_child",
             store.path(),
             writable.path(),
         );
@@ -3377,7 +3377,7 @@ mod model_store_tests {
         let before = tree(store.path());
 
         run_child(
-            "model_download::model_store_tests::corrupted_store_child",
+            "models::download::model_store_tests::corrupted_store_child",
             store.path(),
             writable.path(),
         );
@@ -3405,7 +3405,7 @@ mod model_store_tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, payload).unwrap();
         set_modes(store.path(), 0o755, 0o644);
-        crate::model_store::seal_model_store(store.path()).unwrap();
+        crate::models::store::seal_model_store(store.path()).unwrap();
         store
     }
 
@@ -3418,7 +3418,7 @@ mod model_store_tests {
         let store = sealed_store(GOOD);
         let file = store_file(store.path());
         let roots = [store.path().to_path_buf()];
-        let trust = crate::model_store::Trust::standing_in_for_root();
+        let trust = crate::models::store::Trust::standing_in_for_root();
         let before = hashed();
 
         verify_sha256_with(&file, &sha256(GOOD), "model.onnx", &roots, trust).unwrap();
@@ -3442,7 +3442,7 @@ mod model_store_tests {
         let file = store_file(store.path());
         std::fs::write(&file, b"tampered model bytes").unwrap();
         let roots = [store.path().to_path_buf()];
-        let trust = crate::model_store::Trust::standing_in_for_root();
+        let trust = crate::models::store::Trust::standing_in_for_root();
         let before = hashed();
 
         let error = verify_sha256_with(&file, &sha256(GOOD), "model.onnx", &roots, trust)
@@ -3462,7 +3462,7 @@ mod model_store_tests {
         std::fs::write(&repaired, GOOD).unwrap();
 
         run_child(
-            "model_download::model_store_tests::repaired_copy_child",
+            "models::download::model_store_tests::repaired_copy_child",
             store.path(),
             writable.path(),
         );
@@ -3491,7 +3491,7 @@ mod model_store_tests {
         std::fs::write(&repaired, GOOD).unwrap();
 
         run_child(
-            "model_download::model_store_tests::offline_refresh_child",
+            "models::download::model_store_tests::offline_refresh_child",
             store.path(),
             writable.path(),
         );

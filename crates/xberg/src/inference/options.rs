@@ -19,8 +19,11 @@ use serde::{Deserialize, Serialize};
 /// of rebuilding it.
 ///
 /// With `sceptre-ocr-ort` (part of `full`) there is no shared pool, and each session has its own
-/// intra-op threads. `max_threads` is then that count for embedding, reranking, sparse-embedding,
-/// late-interaction, Whisper and GLiNER sessions; other sessions take xberg's thread budget.
+/// intra-op threads. A set `max_threads` is then that count for embedding, reranking,
+/// sparse-embedding, late-interaction, layout detection, table structure and classification, formula
+/// recognition, orientation detection, local classification/captioning, Whisper and GLiNER
+/// sessions, in place of any thread budget of the call. PaddleOCR and Sceptre OCR text sessions
+/// take xberg's thread budget.
 ///
 /// The defaults reproduce the historical behaviour: ORT's memory-pattern planner and
 /// CPU arena stay enabled and the intra-op thread count follows the default thread
@@ -83,10 +86,14 @@ impl Default for OrtSessionOptions {
 // A build whose environment is Sceptre's and builds none of these sessions has no caller. ~keep
 #[allow(dead_code)]
 pub(crate) fn intra_thread_count(options: &OrtSessionOptions) -> usize {
-    match options.max_threads {
-        Some(n) => usize::try_from(n.max(1)).unwrap_or(1),
-        None => crate::core::config::concurrency::resolve_thread_budget(None),
-    }
+    configured_thread_count(options).unwrap_or_else(|| crate::core::config::concurrency::resolve_thread_budget(None))
+}
+
+/// `options.max_threads` raised to at least 1, or `None` when the caller did not set it, so that a
+/// session with a thread budget of its own keeps that budget.
+#[cfg(ort_session_providers)]
+pub(crate) fn configured_thread_count(options: &OrtSessionOptions) -> Option<usize> {
+    options.max_threads.map(|n| usize::try_from(n.max(1)).unwrap_or(1))
 }
 
 /// The execution provider and device a session is built with, as a part of an engine cache key.
@@ -100,7 +107,7 @@ pub(crate) struct OnnxAccelerationCacheKey {
 #[cfg(any(onnx_retrieval, feature = "transcription", feature = "ner-onnx"))]
 impl OnnxAccelerationCacheKey {
     pub(crate) fn new(acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>) -> Self {
-        let provider = crate::ort_discovery::resolve_execution_provider(acceleration);
+        let provider = crate::inference::discovery::resolve_execution_provider(acceleration);
         Self::from_resolved(provider, acceleration.map_or(0, |config| config.device_id))
     }
 
@@ -184,7 +191,7 @@ pub fn set_ort_session_options(options: &OrtSessionOptions) {
         changed
     };
     #[cfg(any(ort_session_providers, feature = "ner-onnx"))]
-    if let Some(pool) = crate::ort_discovery::shared_thread_pool_size() {
+    if let Some(pool) = crate::inference::discovery::shared_thread_pool_size() {
         let requested = options
             .max_threads
             .map_or(pool, |n| usize::try_from(n.max(1)).unwrap_or(1));
@@ -274,6 +281,27 @@ pub fn ort_session_options() -> OrtSessionOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(ort_session_providers)]
+    #[test]
+    fn configured_thread_count_is_none_until_max_threads_is_set() {
+        for (max_threads, expected) in [
+            (None, None),
+            (Some(3), Some(3)),
+            (Some(0), Some(1)),
+            (Some(-4), Some(1)),
+        ] {
+            let options = OrtSessionOptions {
+                max_threads,
+                ..Default::default()
+            };
+            assert_eq!(
+                configured_thread_count(&options),
+                expected,
+                "max_threads={max_threads:?}"
+            );
+        }
+    }
 
     struct RestoreOptions(OrtSessionOptions);
     impl Drop for RestoreOptions {
@@ -414,10 +442,10 @@ mod tests {
     #[serial_test::serial]
     fn a_late_max_threads_change_warns_once_the_pool_exists() {
         let name = "a_late_max_threads_change_warns_once_the_pool_exists";
-        if crate::ort_discovery::test_ort_environment(name).is_none() {
+        if crate::inference::discovery::test_ort_environment(name).is_none() {
             return;
         }
-        let pool = crate::ort_discovery::shared_thread_pool_size().expect("shared pool size");
+        let pool = crate::inference::discovery::shared_thread_pool_size().expect("shared pool size");
         let requested = i32::try_from(if pool == 1 { 2 } else { pool - 1 }).expect("thread count fits i32");
         let _restore = RestoreOptions(ort_session_options());
 

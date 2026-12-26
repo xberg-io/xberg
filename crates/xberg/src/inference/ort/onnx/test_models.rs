@@ -204,9 +204,9 @@ fn test_err(message: String) -> crate::XbergError {
 
 /// A CPU session for `model`, or `None` (the test is skipped) when ONNX Runtime is unavailable.
 pub(crate) fn session(test: &str, model: &[u8]) -> Option<ort::session::Session> {
-    crate::ort_discovery::test_ort_environment(test)?;
+    crate::inference::discovery::test_ort_environment(test)?;
     let session = super::build_session_with(
-        &crate::ort_options::OrtSessionOptions::default(),
+        &crate::inference::options::OrtSessionOptions::default(),
         Some(&cpu()),
         test_err,
         |builder| builder.commit_from_memory(model),

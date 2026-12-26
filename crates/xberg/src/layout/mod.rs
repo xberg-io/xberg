@@ -93,7 +93,7 @@ use crate::core::config::layout::LayoutDetectionConfig;
     feature = "layout-detection",
     any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
 ))]
-use crate::model_cache::{ModelCache, ModelLease};
+use crate::models::cache::{ModelCache, ModelLease};
 
 /// Bound retained layout sessions by model size and primary-path concurrency.
 ///
@@ -162,7 +162,7 @@ impl ModelSessionKey {
     fn new(acceleration: ModelAccelerationKey, thread_budget: usize) -> Self {
         Self {
             acceleration,
-            threads: crate::ort_discovery::session_threads_key(thread_budget),
+            threads: crate::inference::discovery::session_threads_key(thread_budget),
         }
     }
 }
@@ -480,7 +480,7 @@ pub(crate) fn take_or_create_engine(
     let engine = CACHED_ENGINE.take_or_create_matching(
         |engine| engine.matches_config(&desired_config, thread_budget),
         || {
-            crate::ort_discovery::ensure_ort_available();
+            crate::inference::discovery::ensure_ort_available();
             LayoutEngine::from_config_with_thread_budget(create_config, thread_budget)
         },
         LayoutError::pool_wait_timeout,
@@ -520,7 +520,7 @@ pub(crate) fn take_or_create_tatr(
     let result = CACHED_TATR.take_or_create_matching(
         |model| model.matches_session(&session_key),
         || {
-            crate::ort_discovery::ensure_ort_available();
+            crate::inference::discovery::ensure_ort_available();
             let manager = LayoutModelManager::new(None);
             let model_path = manager.ensure_tatr_model()?;
             let model = models::tatr::TatrModel::from_file(
@@ -611,7 +611,7 @@ pub(crate) fn take_or_create_slanet(
     let result = cache.take_or_create_matching(
         |model| model.matches_session(&session_key),
         || {
-            crate::ort_discovery::ensure_ort_available();
+            crate::inference::discovery::ensure_ort_available();
             let manager = LayoutModelManager::new(None);
             let model_path = manager.ensure_slanet_model(variant)?;
             let model = models::slanet::SlanetModel::from_file(
@@ -660,7 +660,7 @@ pub(crate) fn table_model_unavailable_warning(
         "layout detection found table regions but the {model_name} table model is not available; \
          table structure recognition was skipped; check that the model is downloaded"
     );
-    if let Some(note) = crate::ort_discovery::explicit_provider_note(accel) {
+    if let Some(note) = crate::inference::discovery::explicit_provider_note(accel) {
         message.push_str("; ");
         message.push_str(&note);
     }
@@ -722,7 +722,7 @@ pub(crate) fn take_or_create_table_classifier(
     let result = CACHED_TABLE_CLASSIFIER.take_or_create_matching(
         |model| model.matches_session(&session_key),
         || {
-            crate::ort_discovery::ensure_ort_available();
+            crate::inference::discovery::ensure_ort_available();
             let manager = LayoutModelManager::new(None);
             let model_path = manager.ensure_table_classifier()?;
             let model = models::table_classifier::TableClassifier::from_file_with_thread_budget(
@@ -987,7 +987,7 @@ mod availability_tests {
     #[test]
     fn configured_model_pool_is_shared_across_thread_budgets() {
         let name = "configured_model_pool_is_shared_across_thread_budgets";
-        if crate::ort_discovery::test_ort_environment(name).is_none() {
+        if crate::inference::discovery::test_ort_environment(name).is_none() {
             return;
         }
         // Under the shared ONNX Runtime pool the key carries no thread budget, so a session

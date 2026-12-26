@@ -25,7 +25,7 @@ impl LayoutModel for StubModel {
 #[test]
 fn shared_pool_matches_config_across_thread_budgets() {
     let name = "shared_pool_matches_config_across_thread_budgets";
-    if crate::ort_discovery::test_ort_environment(name).is_none() {
+    if crate::inference::discovery::test_ort_environment(name).is_none() {
         return;
     }
     let config = LayoutEngineConfig::default();

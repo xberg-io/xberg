@@ -27,9 +27,9 @@ use super::types::OrientationResult;
 /// Only read by `ensure_model`/`with_acceleration`, the native cache-dir resolution
 /// path; dead on WASM, which receives model bytes from the caller. ~keep
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
-const HF_REPO_ID: &str = crate::model_download::PADDLE_MODELS_REPO_ID;
+const HF_REPO_ID: &str = crate::models::download::PADDLE_MODELS_REPO_ID;
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
-const HF_REPO_REVISION: &str = crate::model_download::PADDLE_MODELS_REVISION;
+const HF_REPO_REVISION: &str = crate::models::download::PADDLE_MODELS_REVISION;
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
 const REMOTE_FILENAME: &str = "v2/classifiers/PP-LCNet_x1_0_doc_ori.onnx";
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
@@ -327,7 +327,7 @@ impl DocOrientationDetector {
     /// `ModelSource::CacheDir` arm of `get_or_init_session`, gated the same way. ~keep
     #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
     fn ensure_model(cache_dir: &std::path::Path) -> Result<PathBuf> {
-        crate::model_download::hf_resolve_file(
+        crate::models::download::hf_resolve_file(
             HF_REPO_ID,
             REMOTE_FILENAME,
             Some(HF_REPO_REVISION),
@@ -479,7 +479,7 @@ pub(crate) fn resolve_cache_dir() -> PathBuf {
 /// Whether the classifier is cached under `cache_dir`. Reads no network.
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
 pub(crate) fn model_cached(cache_dir: &std::path::Path) -> Result<bool> {
-    crate::model_download::hf_files_cached(HF_REPO_ID, &[REMOTE_FILENAME], Some(HF_REPO_REVISION), Some(cache_dir))
+    crate::models::download::hf_files_cached(HF_REPO_ID, &[REMOTE_FILENAME], Some(HF_REPO_REVISION), Some(cache_dir))
         .map_err(|e| XbergError::model_load("auto-rotate", e.to_string()))
 }
 
