@@ -147,6 +147,45 @@ fn is_plain_yaml_string(value: &str) -> bool {
         && !OTHER_TYPES.iter().any(|word| value.eq_ignore_ascii_case(word))
 }
 
+/// Document text with the backslashes the escape settings ask for. A `|` is left to the table
+/// writer, which escapes it in a cell; a second backslash would end the cell.
+pub(super) fn escape_djot_text<'a>(text: &'a str, settings: &RenderSettings) -> Cow<'a, str> {
+    if !escapes_text(settings) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut previous = '\0';
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let asked = if settings.escape_ascii {
+            c.is_ascii_punctuation()
+        } else {
+            (settings.escape_misc
+                && (matches!(c, '&' | '<' | '`' | '[' | ']' | '>' | '~' | '#' | '=' | '+' | '-')
+                    || (matches!(c, '.' | ')') && previous.is_ascii_digit())))
+                || (settings.escape_asterisks && c == '*')
+                || (settings.escape_underscores && c == '_')
+        };
+        // A literal backslash must not take the next character, or a delimiter written after the
+        // text, as its escape.
+        let backslash = c == '\\'
+            && chars
+                .peek()
+                .is_none_or(|&next| next.is_ascii_punctuation() || matches!(next, '\n' | '\r'));
+        if c != '|' && (asked || backslash) {
+            out.push('\\');
+        }
+        out.push(c);
+        previous = c;
+    }
+    Cow::Owned(out)
+}
+
+/// Whether any setting asks for text to be escaped.
+pub(super) fn escapes_text(settings: &RenderSettings) -> bool {
+    settings.escape_ascii || settings.escape_misc || settings.escape_asterisks || settings.escape_underscores
+}
+
 /// `text` broken at spaces into lines of at most `width` characters, each continuation line led by
 /// `indent`. A code span and a link destination are not broken, and a longer word keeps its line.
 pub(super) fn wrap_djot(text: &str, width: usize, first_column: usize, indent: &str) -> String {

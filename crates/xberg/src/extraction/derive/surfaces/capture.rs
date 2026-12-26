@@ -559,7 +559,11 @@ fn html_heading_sources(
 ) -> Option<Vec<HtmlHeadingSource>> {
     use crate::types::{document_structure::AnnotationKind, internal::ElementKind};
 
-    if doc.source_format != "html" {
+    // EPUB headings have no metadata to pair with, so only a delimiter the proof cannot read
+    // calls for the check. ~keep
+    let unreadable_epub_delimiters =
+        doc.source_format == "epub" && markdown_output && (unsupported_superscript || unsupported_subscript);
+    if doc.source_format != "html" && !unreadable_epub_delimiters {
         return None;
     }
     let headings = doc.elements.iter().filter_map(|element| match element.kind {

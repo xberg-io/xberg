@@ -1,6 +1,7 @@
 //! HTML document extractor.
 
 mod encoding;
+mod flattened;
 mod pictures;
 mod tree;
 
@@ -152,16 +153,6 @@ impl SourceTable {
             b.merge_attribute(element, crate::types::internal::NATIVE_TABLE_GRID_ATTRIBUTE, encoded);
         }
         element
-    }
-
-    fn into_table(self) -> crate::types::Table {
-        crate::types::Table {
-            has_header: self.has_header(),
-            cells: self.cells,
-            columns: self.columns,
-            cell_annotations: self.annotations,
-            ..Default::default()
-        }
     }
 }
 
@@ -719,6 +710,7 @@ fn element_tree(
     let settings = tree::TreeSettings {
         inject_placeholders,
         br_in_tables: options.br_in_tables,
+        keep_flattened_tables: matches!(config.output_format, OutputFormat::Markdown | OutputFormat::Djot),
     };
     let mut document = tree::build_tree(&markdown, sources, equations.as_ref(), settings, budget)?;
     if document.elements.is_empty() && !markdown.trim().is_empty() {

@@ -7,7 +7,10 @@ impl HtmlWalker<'_, '_> {
     pub(super) fn handle_open_tag(&mut self, tag: &str, attrs_str: &str, is_self_closing: bool) {
         self.separate_cell_blocks(tag);
         match tag {
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => self.handle_open_heading(attrs_str),
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                self.handle_open_heading(attrs_str);
+                self.in_heading = !is_self_closing;
+            }
             "p" => self.handle_open_p(attrs_str),
             "br" => self.handle_open_br(),
             "strong" | "b" => self.push_inline(InlineKind::Bold),
@@ -108,7 +111,19 @@ impl HtmlWalker<'_, '_> {
     }
 
     fn handle_open_a(&mut self, attrs_str: &str) {
-        let href = decode_attribute(extract_attr(attrs_str, "href").unwrap_or("")).into_owned();
+        let written = extract_attr(attrs_str, "href");
+        let mut href = decode_attribute(written.unwrap_or("")).into_owned();
+        // An empty address is the page itself; a link without one has no address to resolve. ~keep
+        if written.is_some()
+            && let Some(base) = self.base_url.as_ref()
+        {
+            let resolved = if href.is_empty() {
+                Some(base.to_string())
+            } else {
+                selection::resolve_reference(base, &href)
+            };
+            href = resolved.unwrap_or(href);
+        }
         let title = extract_attr(attrs_str, "title").map(|s| decode_attribute(s).into_owned());
         self.push_inline(InlineKind::Link { href, title });
     }
@@ -247,7 +262,7 @@ impl HtmlWalker<'_, '_> {
     }
 
     fn handle_open_img(&mut self, attrs_str: &str) {
-        let alt = extract_attr(attrs_str, "alt");
+        let alt = extract_attr(attrs_str, "alt").map(|s| decode_attribute(s).into_owned());
         let src = extract_attr(attrs_str, "src").map(|s| decode_attribute(s).into_owned());
         let width = extract_attr(attrs_str, "width").map(|s| s.to_string());
         let height = extract_attr(attrs_str, "height").map(|s| s.to_string());
@@ -258,27 +273,19 @@ impl HtmlWalker<'_, '_> {
             .map(|s| decode_attribute(s).into_owned());
 
         if let Some(ref mut fig) = self.figure {
-            fig.img_alt = alt.map(|s| s.to_string());
+            fig.img_alt = alt;
             fig.img_src = src;
             fig.img_title = title;
             fig.img_width = width;
             fig.img_height = height;
         } else {
-            self.flush_paragraph();
-            let idx = self.builder.push_image_with_src(alt, src.as_deref(), None, None, None);
-            if width.is_some() || height.is_some() || title.is_some() {
-                let mut attrs = AHashMap::new();
-                if let Some(title) = title {
-                    attrs.insert("title".to_string(), title);
-                }
-                if let Some(w) = width {
-                    attrs.insert("width".to_string(), w);
-                }
-                if let Some(h) = height {
-                    attrs.insert("height".to_string(), h);
-                }
-                self.builder.set_attributes(idx, attrs);
-            }
+            self.place_image(lines::PendingImage {
+                alt,
+                src,
+                title,
+                width,
+                height,
+            });
         }
     }
 
@@ -627,6 +634,8 @@ impl HtmlWalker<'_, '_> {
         }
         self.text_buf.clear();
         self.inline_stack.clear();
+        self.in_heading = false;
+        self.flush_heading_images();
     }
 
     fn handle_close_pre(&mut self) {

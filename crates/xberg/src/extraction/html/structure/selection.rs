@@ -1,7 +1,31 @@
-//! Which elements the walker leaves out under `ConversionOptions`, following the conversion
-//! library, so that the element tree holds what that conversion would write.
+//! What `ConversionOptions` change in the walk, following the conversion library, so that the
+//! element tree holds what that conversion would write.
 
+use html_to_markdown_rs::options::HiddenContent;
 use html_to_markdown_rs::{ConversionOptions, PreprocessingPreset};
+
+/// The depth the conversion library stops at, by default and at most.
+const MAX_DEPTH: usize = 1024;
+
+/// The elements whose `data-as` attribute counts when `data_as_elements` is unset.
+const DEFAULT_DATA_AS_ELEMENTS: [&str; 2] = ["span", "div"];
+
+/// The elements a `data-as` attribute can name.
+const DATA_AS_TARGETS: [&str; 13] = [
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "li",
+    "ul",
+    "ol",
+    "blockquote",
+    "pre",
+    "div",
+];
 
 /// One attribute of a start tag.
 static ATTRIBUTE_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -80,6 +104,10 @@ pub(super) struct ContentSelection {
     preserve_tags: Vec<String>,
     skip_images: bool,
     excluded: Vec<Vec<Part>>,
+    hidden_content: HiddenContent,
+    max_depth: usize,
+    data_as: Vec<String>,
+    base_url: Option<url::Url>,
 }
 
 impl ContentSelection {
@@ -99,6 +127,69 @@ impl ContentSelection {
                 .flat_map(|selector| selector.split(','))
                 .filter_map(|selector| parse_compound(selector.trim()))
                 .collect(),
+            hidden_content: options.hidden_content,
+            max_depth: options.max_depth.map_or(MAX_DEPTH, |depth| depth.min(MAX_DEPTH)),
+            data_as: options.data_as_elements.clone().unwrap_or_else(|| {
+                DEFAULT_DATA_AS_ELEMENTS
+                    .iter()
+                    .map(|element| (*element).to_string())
+                    .collect()
+            }),
+            base_url: options.base_url.as_deref().and_then(|base| url::Url::parse(base).ok()),
+        }
+    }
+
+    /// The depth, counted from the root element at 0, from which only text is kept.
+    pub(super) fn max_depth(&self) -> usize {
+        self.max_depth
+    }
+
+    /// The address that relative links and pictures are resolved against.
+    pub(super) fn base_url(&self) -> Option<&url::Url> {
+        self.base_url.as_ref()
+    }
+
+    /// The element that the `data-as` attribute of a `tag` element makes it stand for.
+    pub(super) fn data_as(&self, tag: &str, attrs: &str) -> Option<&'static str> {
+        if !self.data_as.iter().any(|element| element.eq_ignore_ascii_case(tag)) {
+            return None;
+        }
+        let value = attribute(attrs, "data-as")?;
+        DATA_AS_TARGETS
+            .into_iter()
+            .find(|target| value.trim_ascii().eq_ignore_ascii_case(target))
+    }
+
+    /// Whether the element is one a browser does not show at first and `hidden_content` drops.
+    /// `content` returns what follows its start tag, up to and including its end tag; finding it
+    /// reads ahead, so it is asked for only where the answer depends on it.
+    pub(super) fn hides<'a>(&self, tag: &str, attrs: &str, content: impl FnOnce() -> &'a str) -> bool {
+        if self.hidden_content != HiddenContent::Drop {
+            return false;
+        }
+        if attribute(attrs, "hidden").is_some() {
+            return true;
+        }
+        let Some(style) = attribute(attrs, "style") else {
+            return false;
+        };
+        let style = Visibility::of(&style);
+        // `font-size: 0` also spaces inline blocks, whose children set a size again. ~keep
+        style.not_rendered || (style.font_size_zero == Some(true) && tag != "img" && !shows_content(content()))
+    }
+
+    /// Whether `tag` is a `<template>` or `<noscript>` whose content is not kept.
+    fn is_inert(&self, tag: &str, attrs: &str) -> bool {
+        match tag {
+            "template" => {
+                self.hidden_content == HiddenContent::Drop
+                    || (self.hidden_content == HiddenContent::Reachable
+                        && !attribute(attrs, "shadowrootmode").is_some_and(|mode| {
+                            mode.eq_ignore_ascii_case("open") || mode.eq_ignore_ascii_case("closed")
+                        }))
+            }
+            "noscript" => self.hidden_content != HiddenContent::All,
+            _ => false,
         }
     }
 
@@ -106,6 +197,7 @@ impl ContentSelection {
     /// is the page's own, not an article's or a section's.
     pub(super) fn drops(&self, tag: &str, attrs: &str, page_header: bool) -> bool {
         (self.skip_images && tag == "img")
+            || (self.is_inert(tag, attrs) && !self.preserves(tag))
             || self.preprocessing_drops(tag, attrs, page_header)
             || self
                 .excluded
@@ -127,7 +219,7 @@ impl ContentSelection {
         if !self.preprocessing {
             return false;
         }
-        if (self.remove_forms && tag == "form") || (self.aggressive && tag == "noscript") {
+        if self.remove_forms && tag == "form" {
             return true;
         }
         if !self.remove_navigation {
@@ -145,6 +237,117 @@ impl ContentSelection {
             }
         }
     }
+}
+
+/// What an inline `style` says about whether its element is rendered.
+struct Visibility {
+    /// `display: none` or `visibility: hidden`.
+    not_rendered: bool,
+    /// Whether the declared `font-size` is zero; `None` when none is declared.
+    font_size_zero: Option<bool>,
+}
+
+impl Visibility {
+    /// The last declaration of a property wins, as in CSS.
+    fn of(style: &str) -> Self {
+        static COMMENT_RE: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"(?s)/\*.*?(?:\*/|$)").unwrap());
+        let style = COMMENT_RE.replace_all(style, "");
+        let (mut display, mut visibility, mut font_size_zero) = (false, false, None);
+        for declaration in style.split(';') {
+            let Some((property, value)) = declaration.split_once(':') else {
+                continue;
+            };
+            let property = property.trim();
+            let value = value.split('!').next().unwrap_or("").trim();
+            if property.eq_ignore_ascii_case("display") {
+                display = value.eq_ignore_ascii_case("none");
+            } else if property.eq_ignore_ascii_case("visibility") {
+                visibility = value.eq_ignore_ascii_case("hidden");
+            } else if property.eq_ignore_ascii_case("font-size") {
+                font_size_zero = Some(is_zero_length(value));
+            }
+        }
+        Self {
+            not_rendered: display || visibility,
+            font_size_zero,
+        }
+    }
+}
+
+fn is_zero_length(value: &str) -> bool {
+    let digits = value
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(value.len());
+    let (number, unit) = value.split_at(digits);
+    let unit = unit.trim().to_ascii_lowercase();
+    number.contains('0')
+        && number.chars().all(|c| c == '0' || c == '.')
+        && number.matches('.').count() <= 1
+        && matches!(
+            unit.as_str(),
+            "" | "px"
+                | "pt"
+                | "pc"
+                | "em"
+                | "rem"
+                | "ex"
+                | "ch"
+                | "vw"
+                | "vh"
+                | "vmin"
+                | "vmax"
+                | "cm"
+                | "mm"
+                | "in"
+                | "q"
+                | "%"
+        )
+}
+
+/// Whether an element of `font-size: 0` still shows something: a picture, or text in a size set
+/// again.
+fn shows_content(content: &str) -> bool {
+    let mut from = 0;
+    while let Some(offset) = content[from..].find('<') {
+        let start = from + offset;
+        if content[start..].starts_with("<!--") {
+            let Some(end) = content[start..].find("-->") else {
+                break;
+            };
+            from = start + end + 3;
+            continue;
+        }
+        let Some(end) = content[start..].find('>') else {
+            break;
+        };
+        let raw = content[start + 1..start + end].trim_end_matches('/').trim();
+        from = start + end + 1;
+        if raw.starts_with('/') {
+            continue;
+        }
+        let (name, attrs) = super::split_tag_name(raw);
+        let style = attribute(attrs, "style").map(|style| Visibility::of(&style));
+        if attribute(attrs, "hidden").is_some() || style.as_ref().is_some_and(|style| style.not_rendered) {
+            if !content[start..from].ends_with("/>") && !super::is_void_element(&name.to_ascii_lowercase()) {
+                from += super::element_end(&content[from..], name);
+            }
+            continue;
+        }
+        if name.eq_ignore_ascii_case("img") || style.is_some_and(|style| style.font_size_zero == Some(false)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `reference` against `base`, or `None` when it stays as written: it is an address of its own or
+/// cannot be joined.
+pub(super) fn resolve_reference(base: &url::Url, reference: &str) -> Option<String> {
+    if url::Url::parse(reference).is_ok() {
+        return None;
+    }
+    base.join(reference).ok().map(String::from)
 }
 
 /// The value of the attribute `name`, decoded; empty for an attribute without one.

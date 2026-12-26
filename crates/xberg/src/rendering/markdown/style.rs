@@ -214,6 +214,9 @@ fn list_marker(rest: &str) -> Option<(usize, bool)> {
     (spaces > 0 || rest.len() == marker).then_some((marker + spaces.max(1), is_bullet))
 }
 
+/// Quotes nested deeper than this keep the lists as written.
+const MAX_QUOTE_DEPTH: usize = 64;
+
 /// Rewrite the bullets and the nesting indentation of the written lists. Fenced code keeps its text
 /// and moves with its item.
 pub(super) fn restyle_lists(output: String, settings: &RenderSettings) -> String {
@@ -223,77 +226,208 @@ pub(super) fn restyle_lists(output: String, settings: &RenderSettings) -> String
     if settings.bullets == "-" && plain_indent {
         return output;
     }
+    let lines: Vec<&str> = output.split('\n').collect();
+    restyle_block(&lines, settings, 0, 0).join("\n")
+}
+
+/// Where a line of `column` blanks goes, moved with the item it continues.
+fn continuation_lead(levels: &[ListLevel], column: usize) -> String {
+    match levels
+        .iter()
+        .rev()
+        .find(|level| level.marker_column + level.marker_width <= column)
+    {
+        Some(level) => {
+            let pad = " ".repeat(column - level.marker_column);
+            format!("{}{pad}", level.indent)
+        }
+        None => " ".repeat(column),
+    }
+}
+
+/// What follows `column` blanks and a `>` on `line`, split after the quote marker.
+fn quoted(line: &str, column: usize) -> Option<(&str, &str)> {
+    let blank = line.get(..column)?.bytes().all(|byte| byte == b' ');
+    let rest = line.get(column..).filter(|rest| blank && rest.starts_with('>'))?;
+    Some(rest.split_at(1 + usize::from(rest[1..].starts_with(' '))))
+}
+
+/// The quote whose first line is `first` and which goes on in `following` at `column`: its
+/// markers, and its lines restyled as a block of their own. `depth` counts the bullet lists around
+/// the quote, which the bullets inside it go on from.
+fn restyle_quote<'a>(
+    first: (&'a str, &'a str),
+    following: &[&'a str],
+    column: usize,
+    settings: &RenderSettings,
+    depth: usize,
+    quote_depth: usize,
+) -> (Vec<&'a str>, Vec<String>) {
+    let (markers, inner): (Vec<&str>, Vec<&str>) = std::iter::once(first)
+        .chain(following.iter().map_while(|&line| quoted(line, column)))
+        .unzip();
+    let restyled = restyle_block(&inner, settings, depth, quote_depth + 1);
+    (markers, restyled)
+}
+
+/// Restyle the lists of one block: the document, or what a quote holds.
+fn restyle_block(lines: &[&str], settings: &RenderSettings, depth: usize, quote_depth: usize) -> Vec<String> {
+    if quote_depth > MAX_QUOTE_DEPTH {
+        return lines.iter().map(|line| (*line).to_string()).collect();
+    }
     let mut levels: Vec<ListLevel> = Vec::new();
-    let mut quote = String::new();
     let mut fence = None;
     let mut after_blank = false;
-    let lines: Vec<String> = output
-        .split('\n')
-        .map(|line| {
-            let mut quoted = 0;
-            while line[quoted..].starts_with('>') {
-                quoted += 1 + usize::from(line[quoted + 1..].starts_with(' '));
+    let mut written = Vec::with_capacity(lines.len());
+    let bullets_around = |levels: &[ListLevel]| depth + levels.iter().filter(|level| level.is_bullet).count();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        let rest = line.trim_start_matches(' ');
+        let column = line.len() - rest.len();
+
+        let content_column = levels
+            .iter()
+            .rev()
+            .map(|level| level.marker_column + level.marker_width)
+            .find(|&content| content <= column)
+            .unwrap_or(0);
+        // Four columns past the item's text make a `>` indented code.
+        if fence.is_none()
+            && column - content_column < 4
+            && let Some(first) = quoted(line, column)
+        {
+            while levels
+                .last()
+                .is_some_and(|level| level.marker_column + level.marker_width > column)
+            {
+                levels.pop();
             }
-            let (prefix, body) = line.split_at(quoted);
-            if prefix.trim_end() != quote {
-                levels.clear();
-                quote = prefix.trim_end().to_string();
-            }
-            let rest = body.trim_start_matches(' ');
-            let column = body.len() - rest.len();
-            let was_fenced = fence.is_some();
-            fence = next_fence_state(fence, line);
-            if rest.is_empty() {
-                after_blank = true;
-                return line.to_string();
-            }
-            let marker = list_marker(rest).filter(|_| !was_fenced);
-            let written = if let Some((width, is_bullet)) = marker {
-                while levels.last().is_some_and(|level| level.marker_column >= column) {
+            let (markers, inner) = restyle_quote(
+                first,
+                &lines[index + 1..],
+                column,
+                settings,
+                bullets_around(&levels),
+                quote_depth,
+            );
+            let lead = continuation_lead(&levels, column);
+            index += markers.len();
+            written.extend(
+                markers
+                    .into_iter()
+                    .zip(inner)
+                    .map(|(marker, inner)| format!("{lead}{marker}{inner}")),
+            );
+            after_blank = false;
+            continue;
+        }
+
+        let was_fenced = fence.is_some();
+        fence = next_fence_state(fence, line);
+        index += 1;
+        if rest.is_empty() {
+            after_blank = true;
+            written.push(line.to_string());
+            continue;
+        }
+        let Some((width, is_bullet)) = list_marker(rest).filter(|_| !was_fenced) else {
+            if after_blank && !was_fenced {
+                while levels
+                    .last()
+                    .is_some_and(|level| level.marker_column + level.marker_width > column)
+                {
                     levels.pop();
                 }
-                let indent = levels.last().map_or_else(String::new, |parent| {
-                    let step = indent_step(settings.list_indent, parent.marker_width);
-                    format!("{}{step}", parent.indent)
-                });
-                let written = if is_bullet {
-                    let depth = levels.iter().filter(|level| level.is_bullet).count();
-                    format!("{prefix}{indent}{}{}", bullet(settings, depth), &rest[1..])
-                } else {
-                    format!("{prefix}{indent}{rest}")
-                };
-                levels.push(ListLevel {
-                    marker_column: column,
-                    marker_width: width,
-                    is_bullet,
-                    indent,
-                });
-                written
-            } else {
-                if after_blank && !was_fenced {
-                    while levels
-                        .last()
-                        .is_some_and(|level| level.marker_column + level.marker_width > column)
-                    {
-                        levels.pop();
-                    }
-                }
-                match levels
-                    .iter()
-                    .rev()
-                    .find(|level| level.marker_column + level.marker_width <= column)
-                {
-                    Some(level) => {
-                        let extra = column - level.marker_column - level.marker_width;
-                        let pad = " ".repeat(level.marker_width + extra);
-                        format!("{prefix}{}{pad}{rest}", level.indent)
-                    }
-                    None => line.to_string(),
-                }
-            };
+            }
+            written.push(format!("{}{rest}", continuation_lead(&levels, column)));
             after_blank = false;
-            written
-        })
-        .collect();
-    lines.join("\n")
+            continue;
+        };
+
+        while levels.last().is_some_and(|level| level.marker_column >= column) {
+            levels.pop();
+        }
+        let indent = levels.last().map_or_else(String::new, |parent| {
+            let step = indent_step(settings.list_indent, parent.marker_width);
+            format!("{}{step}", parent.indent)
+        });
+        let mut marked = if is_bullet {
+            format!("{indent}{}{}", bullet(settings, bullets_around(&levels)), &rest[1..])
+        } else {
+            format!("{indent}{rest}")
+        };
+        levels.push(ListLevel {
+            marker_column: column,
+            marker_width: width,
+            is_bullet,
+            indent,
+        });
+        after_blank = false;
+
+        // A quote that opens the item starts on the marker line.
+        let content = rest.get(width..).unwrap_or_default();
+        let content_column = column + width;
+        if content.starts_with('>') {
+            // The quote's first line opens its own fence, if any.
+            fence = None;
+            let first = content.split_at(1 + usize::from(content[1..].starts_with(' ')));
+            let (markers, inner) = restyle_quote(
+                first,
+                &lines[index..],
+                content_column,
+                settings,
+                bullets_around(&levels),
+                quote_depth,
+            );
+            marked.truncate(marked.len() - content.len());
+            let lead = continuation_lead(&levels, content_column);
+            index += markers.len() - 1;
+            for (position, (marker, inner)) in markers.into_iter().zip(inner).enumerate() {
+                let head = if position == 0 { &marked } else { &lead };
+                written.push(format!("{head}{marker}{inner}"));
+            }
+            continue;
+        }
+        written.push(marked);
+    }
+    written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::render_settings::RenderListIndent;
+
+    fn restyled(markdown: &str) -> String {
+        let settings = RenderSettings {
+            bullets: "*+".to_string(),
+            list_indent: Some(RenderListIndent { tabs: false, width: 4 }),
+            ..Default::default()
+        };
+        restyle_lists(markdown.to_string(), &settings)
+    }
+
+    #[test]
+    fn should_restyle_a_list_inside_a_quote_inside_a_list_item() {
+        assert_eq!(
+            restyled("- a\n\n  > - b\n  >   - c\n\n  d"),
+            "* a\n\n  > + b\n  >     * c\n\n  d"
+        );
+    }
+
+    #[test]
+    fn should_restyle_a_list_inside_a_quote_that_opens_a_list_item() {
+        assert_eq!(restyled("- > - b\n  >   - c\n- d"), "* > + b\n  >     * c\n* d");
+    }
+
+    #[test]
+    fn should_restyle_a_list_inside_nested_quotes() {
+        assert_eq!(restyled("> > - a\n> >   - b"), "> > * a\n> >     + b");
+    }
+
+    #[test]
+    fn should_keep_a_quote_marker_inside_fenced_code() {
+        assert_eq!(restyled("- a\n\n  ```\n  > - b\n  ```"), "* a\n\n  ```\n  > - b\n  ```");
+    }
 }

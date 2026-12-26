@@ -17,7 +17,8 @@ use crate::types::document_structure::{
 };
 use crate::types::extraction::{ExtractedDocument, ExtractionMethod};
 use crate::types::internal::{
-    ADMONITION_BLOCKS_ATTRIBUTE, ElementKind, InternalDocument, InternalElement, RelationshipTarget,
+    ADMONITION_BLOCKS_ATTRIBUTE, ElementKind, InternalDocument, InternalElement, PICTURE_PLACEHOLDER_ATTRIBUTE,
+    RelationshipTarget,
 };
 use crate::types::tables::Table;
 use std::sync::Arc;
@@ -627,6 +628,14 @@ fn push_node(
     push_node_with_annotations(ds, stack, content, elem, elem.annotations.clone(), _index)
 }
 
+/// The public attributes of `elem`, without the picture record of an image placeholder: its
+/// address and title are one encoded string that redaction cannot read a value through.
+fn node_attributes(elem: &InternalElement) -> Option<std::collections::HashMap<String, String>> {
+    let mut attributes = elem.public_attributes()?;
+    let had_record = attributes.remove(PICTURE_PLACEHOLDER_ATTRIBUTE).is_some();
+    (!had_record || !attributes.is_empty()).then_some(attributes)
+}
+
 /// Push a DocumentNode with explicitly provided annotations (avoids cloning when
 /// annotations have already been taken from the element).
 fn push_node_with_annotations(
@@ -651,7 +660,7 @@ fn push_node_with_annotations(
         page_end: None,
         bbox: elem.bbox,
         annotations,
-        attributes: elem.public_attributes(),
+        attributes: node_attributes(elem),
     };
 
     let node_idx = ds.push_node(node);
@@ -973,6 +982,33 @@ fn derive_content_and_mime_type(
     (content, mime_type, spans)
 }
 
+fn is_picture_record(record: &crate::types::TableCellAnnotation) -> bool {
+    crate::types::internal::annotated_picture(&record.annotation.kind).is_some()
+}
+
+/// Drop the records from which the renderers write a picture in a table cell. Each holds the
+/// picture's address and title as one encoded string, which no public output may carry: redaction
+/// cannot read a value through that encoding.
+fn drop_picture_records(table: &mut Table) {
+    table.cell_annotations.retain(|record| !is_picture_record(record));
+}
+
+fn render_json_without_picture_records(doc: &mut InternalDocument) -> String {
+    let has_records = doc
+        .tables
+        .iter()
+        .any(|table| table.cell_annotations.iter().any(is_picture_record));
+    if !has_records {
+        return crate::rendering::render_json(doc);
+    }
+    // The page renderings that follow still need the records. ~keep
+    let tables = doc.tables.clone();
+    doc.tables.iter_mut().for_each(drop_picture_records);
+    let json = crate::rendering::render_json(doc);
+    doc.tables = tables;
+    json
+}
+
 /// Pre-render or render `doc` in `output_format`, reusing an already-matching
 /// `doc.supplied_content` instead of re-rendering. `None` for `Plain`, since plain
 /// content is carried separately as `content`.
@@ -1043,7 +1079,7 @@ fn compute_formatted_content_observed(
             let content = if doc.supplied_content.is_some() && doc.metadata.output_format.as_deref() == Some("json") {
                 doc.supplied_content.take()
             } else {
-                Some(crate::rendering::render_json(doc))
+                Some(render_json_without_picture_records(doc))
             };
             (content, None)
         }
@@ -1094,6 +1130,11 @@ fn compute_registry_formatted_content(
         let (rendered, verified) = crate::rendering::render_html_checked(doc, Some(plain));
         observer.formatted_html(&rendered, verified);
         return Some(rendered);
+    }
+    // A package is laid out from the default Markdown: the source's markup choices would leave
+    // underline and script text unmarked in it and put front matter into its body. ~keep
+    if registry.renders_from_markdown(name) {
+        doc.render_settings = Default::default();
     }
     match registry.render(name, doc) {
         Ok(rendered) => {
@@ -1377,6 +1418,16 @@ fn derive(
     );
 
     let metadata = doc.metadata;
+
+    doc.tables.iter_mut().for_each(drop_picture_records);
+    let pages = pages.map(|mut pages| {
+        for table in pages.iter_mut().flat_map(|page| page.tables.iter_mut()) {
+            if table.cell_annotations.iter().any(is_picture_record) {
+                drop_picture_records(std::sync::Arc::make_mut(table));
+            }
+        }
+        pages
+    });
 
     let extraction_method = metadata
         .additional

@@ -4,7 +4,7 @@ use super::{render_djot, render_markdown, render_plain};
 use crate::core::config::OutputFormat;
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 use crate::types::extraction::ExtractedImage;
-use crate::types::internal::InternalDocument;
+use crate::types::internal::{InternalDocument, MARKDOWN_INLINE_IMAGES_ATTRIBUTE};
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::render_settings::{
     RenderCodeBlockStyle, RenderHeadingStyle, RenderHighlightStyle, RenderLinkStyle, RenderListIndent,
@@ -312,4 +312,108 @@ fn should_write_the_picture_of_a_table_cell_with_its_title() {
         annotation: annotation(0, text.len() as u32, kind),
     }];
     assert_eq!(render_markdown(&doc), "| ![cat](a.png \"T\") |\n| --- |\n");
+}
+
+#[test]
+fn should_write_djot_reference_links_and_images() {
+    let reference = |s: &mut RenderSettings| s.link_style = RenderLinkStyle::Reference;
+    let linked = paragraph(
+        "a b c",
+        vec![
+            link(0, 1, "http://e.x/1", Some("T \"q\"")),
+            link(2, 3, "http://e.x/2", None),
+            link(4, 5, "http://e.x/1", Some("T \"q\"")),
+        ],
+    );
+    assert_eq!(
+        djot(linked, reference),
+        "[a][1] [b][2] [c][1]\n\n{title=\"T \\\"q\\\"\"}\n[1]: http://e.x/1\n[2]: http://e.x/2\n"
+    );
+}
+
+fn sentence_with_an_image() -> InternalDocument {
+    let mut doc = paragraph("see", vec![]);
+    let inline = serde_json::json!({
+        "text": "see \u{fdd8}",
+        "images": [{"alt": "cat", "url": "a b.png", "picture": null, "title": null}],
+    });
+    doc.elements[0]
+        .attributes
+        .get_or_insert_default()
+        .insert(MARKDOWN_INLINE_IMAGES_ATTRIBUTE.to_string(), inline.to_string());
+    doc
+}
+
+#[test]
+fn should_percent_encode_the_address_of_a_djot_image_inside_a_sentence() {
+    let percent = |s: &mut RenderSettings| s.url_escape_style = RenderUrlEscapeStyle::Percent;
+    assert_eq!(djot(sentence_with_an_image(), percent), "see ![cat](a%20b.png)\n");
+    let reference = |s: &mut RenderSettings| s.link_style = RenderLinkStyle::Reference;
+    assert_eq!(
+        djot(sentence_with_an_image(), reference),
+        "see ![cat][1]\n\n[1]: a%20b.png\n"
+    );
+}
+
+#[test]
+fn should_write_djot_autolinks_only_when_asked() {
+    let address = || paragraph("http://e.x", vec![link(0, 10, "http://e.x", None)]);
+    assert_eq!(djot(address(), |_| {}), "[http://e.x](http://e.x)\n");
+    assert_eq!(djot(address(), |s| s.djot_autolinks = true), "<http://e.x>\n");
+    let mail = paragraph("a@e.x", vec![link(0, 5, "mailto:a@e.x", None)]);
+    assert_eq!(djot(mail, |s| s.djot_autolinks = true), "<a@e.x>\n");
+}
+
+#[test]
+fn should_not_write_a_djot_autolink_that_reads_back_as_another_address() {
+    let user = paragraph("http://e.x/@u", vec![link(0, 13, "http://e.x/@u", None)]);
+    assert_eq!(
+        djot(user, |s| s.djot_autolinks = true),
+        "[http://e.x/@u](http://e.x/@u)\n"
+    );
+    let mail = paragraph("mailto:a@e.x", vec![link(0, 12, "mailto:a@e.x", None)]);
+    assert_eq!(
+        djot(mail, |s| s.djot_autolinks = true),
+        "[mailto:a@e.x](mailto:a@e.x)\n"
+    );
+}
+
+#[test]
+fn should_keep_the_words_of_an_escaped_djot_cell_apart() {
+    let table = built(|b| {
+        b.push_table_from_cells(&[vec!["a.\rb".to_string()]], None, None);
+    });
+    assert_eq!(djot(table, |s| s.escape_ascii = true), "| a\\. b |\n| --- |\n");
+}
+
+#[test]
+fn should_keep_the_djot_backslashes_the_escape_settings_ask_for() {
+    let text = |text: &str| paragraph(text, vec![]);
+    assert_eq!(djot(text("a * b"), |_| {}), "a * b\n");
+    assert_eq!(djot(text("a * b"), |s| s.escape_asterisks = true), "a \\* b\n");
+    assert_eq!(djot(text("a_b"), |s| s.escape_underscores = true), "a\\_b\n");
+    assert_eq!(djot(text("a #b"), |s| s.escape_misc = true), "a \\#b\n");
+    assert_eq!(djot(text("a.b"), |s| s.escape_ascii = true), "a\\.b\n");
+    assert_eq!(djot(text("a\\*b"), |s| s.escape_asterisks = true), "a\\\\\\*b\n");
+    let table = built(|b| {
+        b.push_table_from_cells(&[vec!["a*|b".to_string()]], None, None);
+    });
+    assert_eq!(djot(table, |s| s.escape_ascii = true), "| a\\*\\|b |\n| --- |\n");
+}
+
+#[test]
+fn should_write_djot_highlights_in_the_styles_djot_has() {
+    let doc = || paragraph("a b", vec![annotation(2, 3, AnnotationKind::Highlight)]);
+    let written = |style| djot(doc(), |s| s.highlight_style = style);
+    assert_eq!(written(RenderHighlightStyle::DoubleEqual), "a {=b=}\n");
+    assert_eq!(written(RenderHighlightStyle::Html), "a {=b=}\n");
+    assert_eq!(written(RenderHighlightStyle::Bold), "a *b*\n");
+    assert_eq!(written(RenderHighlightStyle::Plain), "a b\n");
+}
+
+#[test]
+fn should_leave_djot_underline_unmarked_when_the_symbol_is_empty() {
+    let doc = || paragraph("a b", vec![annotation(2, 3, AnnotationKind::Underline)]);
+    assert_eq!(djot(doc(), |_| {}), "a [b]{.underline}\n");
+    assert_eq!(djot(doc(), |s| s.underline_symbol = String::new()), "a b\n");
 }

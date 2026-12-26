@@ -28,8 +28,14 @@ use crate::types::metadata::{EpubMetadata, FormatMetadata};
 use crate::types::uri::{ExtractedUri, UriKind, classify_uri};
 #[cfg(feature = "office")]
 use crate::{
-    extraction::html::structure::{THEMATIC_BREAK_FORMAT, TreeOptions, TreeWalk, build_document_structure_for_tree},
-    types::internal::{HARD_LINE_BREAKS_ATTRIBUTE, IMAGE_TITLE_ATTRIBUTE, TASK_STATE_ATTRIBUTE},
+    extraction::html::structure::{
+        InlineLine, THEMATIC_BREAK_FORMAT, TreeOptions, TreeWalk, build_document_structure_for_tree, resolve_address,
+    },
+    rendering::common::safe_image_url,
+    types::internal::{
+        HARD_LINE_BREAKS_ATTRIBUTE, IMAGE_TITLE_ATTRIBUTE, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE,
+        MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, TASK_STATE_ATTRIBUTE,
+    },
     types::render_settings::RenderSettings,
 };
 use ahash::AHashMap;
@@ -153,6 +159,8 @@ impl EpubExtractor {
         });
         let mut inline_formulas = Vec::new();
         let mut warnings: Vec<ProcessingWarning> = Vec::new();
+        // The index in `doc.images` of the next picture pushed.
+        let mut image_count = 0u32;
 
         if let Some(cover_path) = cover_image_path
             && !Self::spine_references_asset(spine_documents, cover_path)
@@ -209,6 +217,7 @@ impl EpubExtractor {
                     qr_codes: Vec::new(),
                 };
                 builder.push_image(Some("Cover"), image, None, None);
+                image_count += 1;
             }
         }
 
@@ -264,6 +273,9 @@ impl EpubExtractor {
                 cell_marks,
                 inline_formulas: chapter_formulas,
                 excluded,
+                depth_limit,
+                base_url,
+                inline_lines,
             } = build_document_structure_for_tree(
                 sanitized,
                 config.security_limits.as_ref().unwrap_or(&default_limits),
@@ -275,6 +287,15 @@ impl EpubExtractor {
                 },
             );
             inline_formulas.extend(chapter_formulas);
+            // Markdown, Djot and DocTags take this warning from the conversion of the chapter.
+            if let Some(max_depth) = depth_limit.filter(|_| !wants_markup) {
+                warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed(EPUB_WARNING_SOURCE),
+                    message: Cow::Owned(format!(
+                        "Spine item '{file_path}' nests past the depth limit of {max_depth}; only the text below it was kept"
+                    )),
+                });
+            }
 
             // The plain-text fallback reads the whole chapter, which would bring back what was
             // left out on purpose. ~keep
@@ -309,6 +330,14 @@ impl EpubExtractor {
                         subtree_end[node_index] = subtree_end[node_index].max(subtree_end[child.0 as usize]);
                     }
                 }
+                // Each line that holds pictures, with its element, and each picture as the line
+                // writes it, by its node.
+                let mut lines_by_node: AHashMap<usize, InlineLine> = inline_lines
+                    .into_iter()
+                    .map(|line| (line.node as usize, line))
+                    .collect();
+                let mut placed_lines: Vec<(u32, InlineLine)> = Vec::new();
+                let mut line_images: AHashMap<u32, Option<MarkdownInlineImage>> = AHashMap::new();
                 // Each open quote or list with the index its subtree ends at, the innermost last.
                 let mut open_containers: Vec<(usize, OpenContainer)> = Vec::new();
                 for (node_index, node) in chapter_structure.nodes.iter().enumerate() {
@@ -343,6 +372,10 @@ impl EpubExtractor {
                                 builder.merge_attribute(idx, HARD_LINE_BREAKS_ATTRIBUTE, "true");
                             }
                             collect_annotation_uris(&node.annotations, text, &mut builder);
+                            if let Some(line) = lines_by_node.remove(&node_index) {
+                                line_images.extend(line.images.iter().map(|(image, _)| (*image, None)));
+                                placed_lines.push((idx, line));
+                            }
                         }
                         // A list with no item holds nothing to bracket.
                         NodeContent::List { ordered } if !node.children.is_empty() => {
@@ -367,6 +400,10 @@ impl EpubExtractor {
                                 builder.merge_attribute(idx, TASK_STATE_ATTRIBUTE, state);
                             }
                             collect_annotation_uris(&node.annotations, text, &mut builder);
+                            if let Some(line) = lines_by_node.remove(&node_index) {
+                                line_images.extend(line.images.iter().map(|(image, _)| (*image, None)));
+                                placed_lines.push((idx, line));
+                            }
                         }
                         NodeContent::Table { grid } => {
                             let placed = crate::extraction::grid_flatten::flatten_positioned_cells_with_roles(
@@ -426,7 +463,10 @@ impl EpubExtractor {
                             builder.push_formula(text, None, None);
                         }
                         NodeContent::Image { description, src, .. } => {
-                            if let Some(img_src) = src
+                            // The archive is read by the address as written; markup names the
+                            // picture by the resolved one.
+                            let address = src.as_deref().map(|src| resolve_address(base_url.as_ref(), src));
+                            if let Some(img_src) = &address
                                 && !img_src.is_empty()
                             {
                                 builder.push_uri(ExtractedUri {
@@ -475,7 +515,13 @@ impl EpubExtractor {
                                 Some((buf, fmt.to_string()))
                             });
 
-                            if let Some((data, format)) = image_data {
+                            let (element, url) = if let Some((data, format)) = image_data {
+                                // The name the renderers give the picture in markup.
+                                let url = match address.as_deref().and_then(safe_image_url) {
+                                    _ if !data.is_empty() => format!("image_{image_count}.{format}"),
+                                    Some(address) if writes_markup => address.to_string(),
+                                    _ => format!("image_{image_count}.bin"),
+                                };
                                 let image = crate::types::ExtractedImage {
                                     data: bytes::Bytes::from(data),
                                     format: Cow::Owned(format),
@@ -490,7 +536,7 @@ impl EpubExtractor {
                                     ocr_result: None,
                                     bounding_box: None,
                                     // Names the picture in markup when its bytes are not kept. ~keep
-                                    source_path: src.clone().filter(|_| writes_markup),
+                                    source_path: address.clone().filter(|_| writes_markup),
                                     image_kind: None,
                                     kind_confidence: None,
                                     cluster_id: None,
@@ -498,14 +544,27 @@ impl EpubExtractor {
                                     qr_codes: Vec::new(),
                                 };
                                 let idx = builder.push_image(description.as_deref(), image, None, None);
+                                image_count += 1;
                                 if let Some(title) = node_attribute(node, "title") {
                                     builder.merge_attribute(idx, IMAGE_TITLE_ATTRIBUTE, title);
                                 }
+                                (idx, url)
                             } else {
                                 let text_val = description.as_deref().unwrap_or("");
                                 let elem =
                                     InternalElement::text(ElementKind::Image { image_index: u32::MAX }, text_val, 0);
-                                builder.push_element(elem);
+                                let url = address.as_deref().and_then(safe_image_url).unwrap_or_default();
+                                (builder.push_element(elem), url.to_string())
+                            };
+                            if let Some(picture) = line_images.get_mut(&(node_index as u32)) {
+                                builder.merge_attribute(element, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, "true");
+                                *picture = Some(MarkdownInlineImage {
+                                    alt: description.clone().unwrap_or_default(),
+                                    url,
+                                    picture: None,
+                                    title: node_attribute(node, "title").map(str::to_string),
+                                    link: None,
+                                });
                             }
                         }
                         NodeContent::Group {
@@ -545,6 +604,7 @@ impl EpubExtractor {
                 for (_, container) in open_containers.into_iter().rev() {
                     container.close(&mut builder);
                 }
+                place_line_images(&mut builder, placed_lines, line_images);
 
                 let _ = first_heading_idx;
             }
@@ -566,6 +626,40 @@ impl EpubExtractor {
         doc.render_settings.front_matter = false;
 
         Ok(doc)
+    }
+}
+
+/// Record on each paragraph or list item where the pictures of its line stand.
+#[cfg(feature = "office")]
+fn place_line_images(
+    builder: &mut InternalDocumentBuilder,
+    lines: Vec<(u32, InlineLine)>,
+    mut pictures: AHashMap<u32, Option<MarkdownInlineImage>>,
+) {
+    for (element, line) in lines {
+        let images = line
+            .images
+            .into_iter()
+            .filter_map(|(node, link)| {
+                let mut picture = pictures.remove(&node).flatten()?;
+                if let Some((url, _)) = &link {
+                    builder.push_uri(ExtractedUri {
+                        url: url.clone(),
+                        label: (!picture.alt.is_empty()).then(|| picture.alt.clone()),
+                        page: None,
+                        kind: classify_uri(url),
+                    });
+                }
+                picture.link = link;
+                Some(picture)
+            })
+            .collect();
+        let value = serde_json::to_string(&MarkdownInlineImages {
+            text: line.marked,
+            images,
+        })
+        .expect("marked text and pictures are always serialisable");
+        builder.merge_attribute(element, MARKDOWN_INLINE_IMAGES_ATTRIBUTE, value);
     }
 }
 
@@ -886,58 +980,4 @@ impl InternalDocumentExtractor for EpubExtractor {
 mod tests;
 
 #[cfg(all(test, feature = "office"))]
-mod part_limit_tests {
-    use super::*;
-    use crate::extraction::package::test_support::{pad_member, tight_limits};
-    use std::io::Write;
-
-    fn epub_with_cover_and_inline_image() -> Vec<u8> {
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = zip::write::SimpleFileOptions::default();
-        for (name, contents) in [
-            (
-                "META-INF/container.xml",
-                r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
-            ),
-            (
-                "OEBPS/content.opf",
-                r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Stock</dc:title></metadata><manifest><item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/><item id="p1" href="label.png" media-type="image/png"/><item id="p2" href="cover.png" media-type="image/png" properties="cover-image"/></manifest><spine><itemref idref="c1"/></spine></package>"#,
-            ),
-            (
-                "OEBPS/chapter.xhtml",
-                r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Stock list</p><img src="label.png"/></body></html>"#,
-            ),
-            ("OEBPS/label.png", "label"),
-            ("OEBPS/cover.png", "cover"),
-        ] {
-            writer.start_file(name, options).expect("start member");
-            writer.write_all(contents.as_bytes()).expect("write member");
-        }
-        writer.finish().expect("finish archive").into_inner()
-    }
-
-    #[test]
-    fn an_oversized_chapter_or_image_is_a_security_error() {
-        let epub = epub_with_cover_and_inline_image();
-        let config = ExtractionConfig {
-            images: Some(crate::core::config::ImageExtractionConfig {
-                extract_images: true,
-                ..Default::default()
-            }),
-            security_limits: Some(tight_limits()),
-            ..Default::default()
-        };
-        let extract = |data: &[u8]| extract_epub_sync(data, "application/epub+zip", &config);
-        let intact = extract(&epub).expect("the book reads under the limit");
-        assert_eq!(intact.images.len(), 2);
-
-        for part in ["OEBPS/chapter.xhtml", "OEBPS/label.png", "OEBPS/cover.png"] {
-            let result = extract(&pad_member(&epub, part));
-            assert!(
-                matches!(result, Err(crate::XbergError::Security { .. })),
-                "{part}: {:?}",
-                result.map(|document| document.elements.len())
-            );
-        }
-    }
-}
+mod part_limit_tests;

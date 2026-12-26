@@ -1,5 +1,8 @@
 use super::*;
 
+/// What `html_options` change in a chapter.
+mod options;
+
 fn epub_with_inline_image() -> Vec<u8> {
     epub_with_image(b"\x89PNG")
 }

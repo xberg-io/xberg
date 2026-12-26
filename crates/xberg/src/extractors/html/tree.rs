@@ -7,13 +7,14 @@
 //! when the elements are rendered. The structure is still read for what Markdown loses: table
 //! spans and header cells, and addresses as the source spells them. ~keep
 
+use super::flattened::place_flattened_tables;
 use super::{SourceTable, push_link_uris_from_annotations};
 use crate::extractors::security::SecurityBudget;
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 use crate::types::internal::{
     HARD_LINE_BREAKS_ATTRIBUTE, INLINE_IMAGE_MARK, InternalDocument, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE,
     MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, PICTURE_PLACEHOLDER_ATTRIBUTE,
-    TASK_STATE_ATTRIBUTE, picture_annotation,
+    TASK_STATE_ATTRIBUTE, annotated_picture, picture_annotation,
 };
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::uri::{ExtractedUri, classify_uri};
@@ -58,7 +59,6 @@ pub(super) fn tree_options(options: &ConversionOptions) -> ConversionOptions {
     options.list_indent_width = 4;
     options.code_language = String::new();
     options.url_escape_style = UrlEscapeStyle::Angle;
-    options.keep_inline_images_in = Vec::new();
     options.extract_metadata = false;
     // The page passed the size limit under the caller's options; the marks must not push it over. ~keep
     options.max_input_size = None;
@@ -222,10 +222,12 @@ struct Inline {
     images: Vec<Picture>,
     /// The picture whose alternative text is being read.
     image: Option<Picture>,
+    /// That picture's alternative text as the page spells it, from [`image_label`].
+    source_alt: Option<String>,
     hard_break: bool,
     /// Where the last equation written ends.
     equation_end: Option<usize>,
-    /// A table cell keeps each picture in its text, as `![alt](url)`.
+    /// A table cell and a heading keep each picture in their text, as `![alt](url)`.
     pictures_in_text: bool,
 }
 
@@ -370,7 +372,10 @@ impl Inline {
                 });
             }
             Event::End(TagEnd::Image) => {
-                if let Some(picture) = self.image.take() {
+                if let Some(mut picture) = self.image.take() {
+                    if let Some(alt) = self.source_alt.take() {
+                        picture.alt = alt;
+                    }
                     if self.pictures_in_text {
                         self.write_picture(picture);
                     } else {
@@ -470,11 +475,54 @@ fn parser(markdown: &str) -> Parser<'_> {
     )
 }
 
+/// The alternative text of the picture that `source` writes. The conversion escapes only
+/// backslashes and brackets there, so reading it as Markdown would drop `*`, `_`, `~` and
+/// backticks. `None` when it spans lines, which can carry the markers of a quote.
+fn image_label(source: &str) -> Option<String> {
+    let label = source.strip_prefix("![")?;
+    let mut depth = 0usize;
+    let mut chars = label.char_indices();
+    let end = loop {
+        let (at, c) = chars.next()?;
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '[' => depth += 1,
+            ']' if depth == 0 => break at,
+            ']' => depth -= 1,
+            _ => {}
+        }
+    };
+    let label = &label[..end];
+    if label.contains(['\n', '\r']) {
+        return None;
+    }
+    let decode = crate::extraction::html::decode_attribute;
+    let mut alt = String::with_capacity(label.len());
+    let mut copied = 0;
+    let mut chars = label.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if c != '\\' {
+            continue;
+        }
+        if let Some((next, escaped)) = chars.next_if(|(_, next)| next.is_ascii_punctuation()) {
+            alt.push_str(&decode(&label[copied..at]));
+            alt.push(escaped);
+            copied = next + escaped.len_utf8();
+        }
+    }
+    alt.push_str(&decode(&label[copied..]));
+    Some(alt.replace('\n', " "))
+}
+
 /// The text and annotations of one table cell of the conversion's structure, which holds it as
 /// Markdown.
 fn parse_cell(cell: &str, equations: Option<&Equations>, br_in_tables: bool) -> (String, Vec<TextAnnotation>) {
     // A character in front keeps a cell that starts like a list or a heading in one paragraph. ~keep
     const LEAD: char = '\u{e012}';
+    // A table row unescapes every `\|` before its cells are read, also inside code. ~keep
+    let cell = cell.replace("\\|", "|");
     let markdown = format!("{LEAD}{}", cell.replace("\r\n", " ").replace(['\r', '\n'], " "));
     let line_break = if br_in_tables { '\n' } else { ' ' };
     let links = Sources::default();
@@ -482,7 +530,10 @@ fn parse_cell(cell: &str, equations: Option<&Equations>, br_in_tables: bool) -> 
         pictures_in_text: true,
         ..Default::default()
     };
-    for event in parser(&markdown) {
+    for (event, range) in parser(&markdown).into_offset_iter() {
+        if matches!(event, Event::Start(Tag::Image { .. })) {
+            inline.source_alt = image_label(&markdown[range]);
+        }
         inline.read(event, &links, equations, line_break);
     }
     if inline.text.starts_with(LEAD) {
@@ -497,6 +548,9 @@ pub(super) struct TreeSettings {
     pub(super) inject_placeholders: bool,
     /// Whether a `<br>` in a table cell stays a line break.
     pub(super) br_in_tables: bool,
+    /// Whether a table that the conversion writes without pipes stays in the tree as that text
+    /// too, which Markdown and Djot write in the place of its table element.
+    pub(super) keep_flattened_tables: bool,
 }
 
 struct ListItem {
@@ -555,18 +609,27 @@ pub(super) fn build_tree(
         rows: None,
         definition: None,
     };
-    for event in parser(markdown) {
-        tree.read(event)?;
+    for (event, range) in parser(markdown).into_offset_iter() {
+        tree.read(event, &markdown[range])?;
     }
     tree.finish()
 }
 
 impl Tree<'_> {
-    fn read(&mut self, event: Event<'_>) -> crate::Result<()> {
+    /// Take one event of the parser, which read it from `source`.
+    fn read(&mut self, event: Event<'_>, source: &str) -> crate::Result<()> {
         self.budget.step()?;
+        if matches!(event, Event::Start(Tag::Image { .. })) {
+            self.inline.source_alt = image_label(source);
+        }
         match event {
             Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) => self.flush()?,
-            Event::Start(Tag::Heading { .. }) => self.start_block()?,
+            Event::Start(Tag::Heading { .. }) => {
+                self.start_block()?;
+                // The conversion writes a picture in a heading only when `keep_inline_images_in`
+                // names it. ~keep
+                self.inline.pictures_in_text = true;
+            }
             Event::End(TagEnd::Heading(level)) => self.heading(level as u8)?,
             Event::Start(Tag::BlockQuote(_)) => {
                 self.start_block()?;
@@ -746,8 +809,74 @@ impl Tree<'_> {
         }
         push_link_uris_from_annotations(&inline.annotations, &inline.text, &mut self.b);
         let element = self.b.push_heading(level, &inline.text, None, None);
+        let pictures: Vec<_> = inline
+            .annotations
+            .iter()
+            .filter_map(|annotation| annotated_picture(&annotation.kind))
+            .collect();
         self.b.set_annotations(element, inline.annotations);
-        self.pictures(inline.images, false)
+        for written in pictures {
+            self.heading_picture(written);
+        }
+        Ok(())
+    }
+
+    /// Record the addresses of a picture that stands in its heading's text.
+    fn heading_picture(&mut self, written: MarkdownInlineImage) {
+        let mut picture = Picture {
+            offset: 0,
+            alt: written.alt,
+            url: written.url,
+            title: written.title,
+            link: None,
+        };
+        self.take_source(&mut picture);
+        // The annotation of a link around the picture covers its text and already records it. ~keep
+        picture.link = None;
+        let description = (!picture.alt.is_empty()).then(|| picture.alt.clone());
+        self.picture_uris(&picture, description);
+    }
+
+    /// Give `picture` the address and link of its `<img>`, and mark that one as written.
+    fn take_source(&mut self, picture: &mut Picture) {
+        let key = address_key(&picture.url);
+        let same_address = |(image, written): &(SourceImage, bool)| {
+            !written
+                && !image.in_table
+                && match &image.src {
+                    Some(src) => address_key(&crate::extraction::html::decode_attribute(src)) == key,
+                    None => image.alt.as_deref().unwrap_or("") == picture.alt,
+                }
+        };
+        let images = &self.sources.images;
+        let found = images
+            .iter()
+            .position(|entry| same_address(entry) && entry.0.alt.as_deref().unwrap_or("") == picture.alt)
+            .or_else(|| images.iter().position(same_address));
+        if let Some(at) = found {
+            let (image, written) = &mut self.sources.images[at];
+            *written = true;
+            if let Some(src) = &image.src {
+                picture.url.clone_from(src);
+            }
+            if image.link.is_some() {
+                picture.link.clone_from(&image.link);
+            }
+        }
+    }
+
+    fn picture_uris(&mut self, picture: &Picture, description: Option<String>) {
+        if !picture.url.is_empty() {
+            self.b.push_uri(ExtractedUri::image(picture.url.as_str(), description));
+        }
+        if let Some(link) = &picture.link {
+            self.b.push_uri(ExtractedUri {
+                kind: classify_uri(&link.0),
+                url: link.0.clone(),
+                label: (!picture.alt.is_empty()).then(|| picture.alt.clone()),
+                page: None,
+            });
+        }
     }
 
     fn close_sections(&mut self) {
@@ -854,30 +983,7 @@ impl Tree<'_> {
     /// for a picture in a line.
     fn pictures(&mut self, pictures: Vec<Picture>, in_sentence: bool) -> crate::Result<()> {
         for mut picture in pictures {
-            let key = address_key(&picture.url);
-            let same_address = |(image, written): &(SourceImage, bool)| {
-                !written
-                    && !image.in_table
-                    && match &image.src {
-                        Some(src) => address_key(&crate::extraction::html::decode_attribute(src)) == key,
-                        None => image.alt.as_deref().unwrap_or("") == picture.alt,
-                    }
-            };
-            let images = &self.sources.images;
-            let found = images
-                .iter()
-                .position(|entry| same_address(entry) && entry.0.alt.as_deref().unwrap_or("") == picture.alt)
-                .or_else(|| images.iter().position(same_address));
-            if let Some(at) = found {
-                let (image, written) = &mut self.sources.images[at];
-                *written = true;
-                if let Some(src) = &image.src {
-                    picture.url.clone_from(src);
-                }
-                if image.link.is_some() {
-                    picture.link.clone_from(&image.link);
-                }
-            }
+            self.take_source(&mut picture);
             let description = (!picture.alt.is_empty()).then(|| picture.alt.clone());
             self.picture(&picture, description, in_sentence)?;
         }
@@ -923,17 +1029,7 @@ impl Tree<'_> {
                     .merge_attribute(element, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, "true");
             }
         }
-        if !picture.url.is_empty() {
-            self.b.push_uri(ExtractedUri::image(picture.url.as_str(), description));
-        }
-        if let Some(link) = &picture.link {
-            self.b.push_uri(ExtractedUri {
-                kind: classify_uri(&link.0),
-                url: link.0.clone(),
-                label: (!alt.is_empty()).then(|| alt.to_string()),
-                page: None,
-            });
-        }
+        self.picture_uris(picture, description);
         Ok(())
     }
 
@@ -986,8 +1082,8 @@ impl Tree<'_> {
     fn finish(mut self) -> crate::Result<InternalDocument> {
         self.flush()?;
         self.close_sections();
-        // A heading holds only the alternative text of its picture, and a cell's pictures have no
-        // block of their own. ~keep
+        // A heading can hold only the alternative text of its picture, and a cell's pictures have
+        // no block of their own. ~keep
         for (image, written) in std::mem::take(&mut self.sources.images) {
             if written {
                 continue;
@@ -1022,14 +1118,16 @@ impl Tree<'_> {
             // The line that names it is already written, so only outputs without markup add it. ~keep
             self.picture(&picture, image.alt, true)?;
         }
-        let tables = std::mem::take(&mut self.sources.tables);
-        let mut document = self.b.build();
-        // A table the Markdown flattens into other text is still one of the page's tables, with no
-        // element, so that its text is not written twice. ~keep
-        for (table, written) in tables {
+        let mut appended = None;
+        for (table, written) in std::mem::take(&mut self.sources.tables) {
             if !written {
-                document.push_table(table.into_table());
+                let element = table.push(&mut self.b);
+                appended.get_or_insert(element as usize);
             }
+        }
+        let mut document = self.b.build();
+        if let Some(first) = appended {
+            place_flattened_tables(&mut document, first, self.settings.keep_flattened_tables);
         }
         Ok(document)
     }
@@ -1050,6 +1148,6 @@ fn marked_text(inline: &Inline) -> String {
 }
 
 /// The characters of a table's cells, without blanks.
-fn table_key<'a>(cells: impl Iterator<Item = &'a str>) -> String {
+pub(super) fn table_key<'a>(cells: impl Iterator<Item = &'a str>) -> String {
     cells.flat_map(str::chars).filter(|c| !c.is_whitespace()).collect()
 }

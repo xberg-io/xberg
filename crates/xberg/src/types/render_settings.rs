@@ -4,7 +4,8 @@
 //! nothing. The settings travel on [`InternalDocument::render_settings`](super::internal::InternalDocument).
 //!
 //! Djot has one spelling for most constructs, so it reads only the list, code block, code language,
-//! front matter, URL escaping, wrapping and hard line break settings.
+//! front matter, link, autolink, URL escaping, text escaping, wrapping and hard line break
+//! settings, and of the highlight and underline settings the choices Djot can write.
 
 /// How a heading is written.
 #[cfg_attr(alef, alef(skip))]
@@ -130,6 +131,8 @@ pub struct RenderSettings {
     pub front_matter: bool,
     /// Write hard line breaks in Djot too.
     pub djot_hard_breaks: bool,
+    /// Write a link whose text is its address as `<address>` in Djot too.
+    pub djot_autolinks: bool,
 }
 
 impl Default for RenderSettings {
@@ -158,6 +161,7 @@ impl Default for RenderSettings {
             url_escape_style: RenderUrlEscapeStyle::Angle,
             front_matter: false,
             djot_hard_breaks: false,
+            djot_autolinks: false,
         }
     }
 }
@@ -225,6 +229,7 @@ impl RenderSettings {
             },
             front_matter: options.extract_metadata && !options.convert_as_inline,
             djot_hard_breaks: true,
+            djot_autolinks: options.autolinks,
         }
     }
 }
@@ -291,6 +296,7 @@ mod tests {
             url_escape_style: RenderUrlEscapeStyle::Percent,
             front_matter: true,
             djot_hard_breaks: true,
+            djot_autolinks: false,
         };
         assert_eq!(RenderSettings::from_conversion_options(&options), expected);
     }
