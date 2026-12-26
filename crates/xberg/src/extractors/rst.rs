@@ -5037,7 +5037,7 @@ Second paragraph.
             "See [A. Writer. (2015). Solvers.](https://arxiv.org/abs/1505.03410), \
              [J Stat 33(1)](https://doi.org/10.18637/jss.v033.i01), [10.1000/182](https://doi.org/10.1000/182), \
              [8](https://peps.python.org/pep-0008/), [HTTP](https://datatracker.ietf.org/doc/html/rfc9110), \
-             8#naming and the guide."
+             8\\#naming and the guide."
         );
     }
 

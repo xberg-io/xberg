@@ -1,3 +1,5 @@
+#[path = "../source_hash.rs"]
+mod source_hash;
 #[path = "../build_support/source_patch.rs"]
 mod source_patch;
 
@@ -45,4 +47,19 @@ fn should_parse_every_hunk_of_the_shipped_patch() {
     let root = tempfile::tempdir().expect("temporary source tree");
     let error = apply_patch(root.path(), SHIPPED_PATCH).expect_err("an empty tree has no source file");
     assert!(error.contains("baseapi.cpp"), "{error}");
+}
+
+#[test]
+fn should_hash_the_shipped_patches_into_the_cache_generation() {
+    let inputs = [
+        "src",
+        "build_support",
+        "patches/layout-regressions.diff",
+        "patches/tesseract.diff",
+        "Cargo.toml",
+        "build.rs",
+        "source_hash.rs",
+    ];
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert_eq!(xberg_tesseract::SOURCE_HASH, source_hash::source_hash(root, &inputs));
 }

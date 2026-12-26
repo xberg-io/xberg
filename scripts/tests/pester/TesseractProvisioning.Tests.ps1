@@ -156,10 +156,13 @@ Describe 'Published Tesseract source build orchestration' {
     }
 
     It 'should stop when Leptonica provisioning fails' {
-        Mock Invoke-TesseractBuildCommand { throw 'native dependency exit 7' }
+        Mock Invoke-TesseractBuildCommand {
+            param($Executable)
+            if ($Executable -ne 'git') { throw 'native dependency exit 7' }
+        }
         { Build-TesseractSource -SourceArchive 'verified-source.zip' -VcpkgRoot $TestDrive -InstallRoot $script:InstallRoot } |
             Should -Throw '*exit 7*'
-        Should -Invoke Invoke-TesseractBuildCommand -Exactly -Times 1
+        Should -Invoke Invoke-TesseractBuildCommand -Exactly -Times 2
         $env:VCPKG_MAX_CONCURRENCY | Should -BeExactly '13'
     }
 }

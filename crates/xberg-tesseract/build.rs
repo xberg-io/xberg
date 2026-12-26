@@ -2087,6 +2087,7 @@ fn emit_source_hash() {
     const INPUTS: &[&str] = &[
         "src",
         "build_support",
+        "patches/layout-regressions.diff",
         "patches/tesseract.diff",
         "Cargo.toml",
         "build.rs",

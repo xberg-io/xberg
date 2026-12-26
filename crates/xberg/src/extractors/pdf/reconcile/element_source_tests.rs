@@ -135,6 +135,62 @@ fn should_replace_the_native_tables_only_of_pages_where_ocr_found_tables() {
     }
 }
 
+/// Specks at the edge of a scan can read as a table; the native tables elsewhere on the page stay.
+#[test]
+fn a_read_table_replaces_only_the_native_tables_whose_place_it_covers() {
+    let table = |cell: &str, y0: f64, y1: f64| crate::types::Table {
+        cells: vec![vec![cell.to_string()]],
+        page_number: 1,
+        bounding_box: Some(ocr_box(y0, y1)),
+        ..Default::default()
+    };
+    let tables_after = |read_table: crate::types::Table| {
+        let mut native = InternalDocument::new("pdf");
+        for (index, (cell, y0, y1)) in [("upper", 400.0, 700.0), ("lower", 50.0, 350.0)]
+            .into_iter()
+            .enumerate()
+        {
+            native.push_table(table(cell, y0, y1));
+            let table_index = index as u32;
+            native.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0));
+        }
+        let mut read = InternalDocument::new("pdf");
+        read.push_table(read_table);
+        read.push_element(InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0).with_page(1));
+        let (doc, _, _) = select_pdf_document(
+            ExtractionMethod::Mixed,
+            "read",
+            "application/pdf",
+            Some(native),
+            None,
+            Some(&ahash::AHashMap::from([(1, "read".to_string())])),
+            Some(&ahash::AHashMap::from([(1, read)])),
+            None,
+            &crate::core::config::OutputFormat::Markdown,
+        );
+        let cells: Vec<String> = doc.tables.iter().map(|table| table.cells[0][0].clone()).collect();
+        let mut printed: Vec<String> = doc
+            .elements
+            .iter()
+            .filter_map(|element| match element.kind {
+                ElementKind::Table { table_index } => Some(cells[table_index as usize].clone()),
+                _ => None,
+            })
+            .collect();
+        printed.sort();
+        (cells.join(" "), printed.join(" "))
+    };
+    let expected = |tables: &str, printed: &str| (tables.to_string(), printed.to_string());
+    assert_eq!(
+        tables_after(table("specks", 720.0, 725.0)),
+        expected("upper lower specks", "lower specks upper")
+    );
+    assert_eq!(
+        tables_after(table("ocr", 395.0, 690.0)),
+        expected("lower ocr", "lower ocr")
+    );
+}
+
 #[test]
 fn should_tag_an_appended_form_field_paragraph_as_native() {
     let mut doc = InternalDocument::new("pdf");

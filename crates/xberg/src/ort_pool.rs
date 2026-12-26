@@ -33,12 +33,20 @@ pub(crate) struct SessionPool {
 #[cfg(any(onnx_retrieval, feature = "transcription", test))]
 impl SessionPool {
     /// Pool over `sessions`, which must not be empty.
-    #[cfg(all(test, onnx_retrieval))]
+    #[cfg(test)]
+    #[cfg_attr(
+        not(onnx_retrieval),
+        allow(dead_code, reason = "only the tests of the ONNX module call it")
+    )]
     pub(crate) fn new(sessions: Vec<Session>) -> Self {
         Self::from_parts(sessions, None, Vec::new())
     }
 
-    #[cfg(all(test, onnx_retrieval))]
+    #[cfg(test)]
+    #[cfg_attr(
+        not(onnx_retrieval),
+        allow(dead_code, reason = "only the tests of the ONNX module call it")
+    )]
     pub(crate) fn with_weights(sessions: Vec<Session>, weights: Option<PrepackedWeights>) -> Self {
         Self::from_parts(sessions, weights, Vec::new())
     }
