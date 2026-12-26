@@ -40,6 +40,13 @@ pub(crate) mod ocr_markdown;
 pub mod plan_geometry;
 pub mod structured;
 pub mod transform;
+#[cfg(all(
+    feature = "pdf",
+    feature = "ocr",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+pub(crate) mod value_signs;
 
 #[cfg(feature = "hwp")]
 pub mod hwp;
