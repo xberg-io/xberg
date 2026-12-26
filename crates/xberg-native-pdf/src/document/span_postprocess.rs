@@ -97,6 +97,22 @@ impl PdfDocument {
         crate::geometry::Rect::new(ax.min(bx), ay.min(by), (ax - bx).abs(), (ay - by).abs())
     }
 
+    /// `rect`, given in the user space of the page, in the frame the page displays. The words of
+    /// rotated content on a `/Rotate`d page have their boxes in that frame.
+    #[doc(hidden)]
+    pub fn rect_as_displayed(&self, page_index: usize, rect: crate::geometry::Rect) -> Result<crate::geometry::Rect> {
+        let (llx, lly, urx, ury) = self.get_page_media_box(page_index)?;
+        let rot = self.get_page_rotation(page_index)?.rem_euclid(360);
+        let from_origin = crate::geometry::Rect::new(rect.x - llx, rect.y - lly, rect.width, rect.height);
+        let shown = Self::rotate_span_bbox(from_origin, rot, urx - llx, ury - lly);
+        Ok(crate::geometry::Rect::new(
+            llx + shown.x,
+            lly + shown.y,
+            shown.width,
+            shown.height,
+        ))
+    }
+
     /// The map `postprocess_spans` applies to content spans on a `/Rotate`d page,
     /// for callers that compare positions against its output.
     pub(super) fn map_spans_into_displayed_frame(&self, page_index: usize, spans: &mut [crate::layout::TextSpan]) {
@@ -124,7 +140,14 @@ impl PdfDocument {
     /// [`Self::extract_spans_filtered_with_reading_order`] (see that function's
     /// doc comment). Anything reading `page_rotation_applied` off a span must
     /// know which of the two extraction paths produced it.
-    fn map_span_into_rotated_frame(s: &mut crate::layout::TextSpan, rot: i32, llx: f32, lly: f32, w: f32, h: f32) {
+    pub(super) fn map_span_into_rotated_frame(
+        s: &mut crate::layout::TextSpan,
+        rot: i32,
+        llx: f32,
+        lly: f32,
+        w: f32,
+        h: f32,
+    ) {
         let rel = crate::geometry::Rect::new(s.bbox.x - llx, s.bbox.y - lly, s.bbox.width, s.bbox.height);
         let m = Self::rotate_span_bbox(rel, rot, w, h);
         s.bbox.x = llx + m.x;

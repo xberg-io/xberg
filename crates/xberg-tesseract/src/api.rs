@@ -313,13 +313,18 @@ impl TesseractAPI {
     /// created from the result about to be replaced. The post-call probe keeps the flag equal to
     /// the native recognition state, including after an empty or failed recognition. The caller
     /// holds the handle lock.
-    fn with_lazy_recognition<T>(&self, handle: *mut c_void, get: impl FnOnce() -> Result<T>) -> Result<T> {
-        if !self.recognized.swap(true, Ordering::SeqCst) {
+    pub(crate) fn with_lazy_recognition<T>(&self, handle: *mut c_void, get: impl FnOnce() -> Result<T>) -> Result<T> {
+        let was_recognized = self.recognized.swap(true, Ordering::SeqCst);
+        if !was_recognized {
             self.results_epoch.fetch_add(1, Ordering::SeqCst);
         }
         let outcome = get();
-        self.recognized
-            .store(native_result_has_blocks(handle), Ordering::SeqCst);
+        let has_blocks = native_result_has_blocks(handle);
+        self.recognized.store(has_blocks, Ordering::SeqCst);
+        // The shim discards the results after a C++ exception, which ends their iterators. ~keep
+        if was_recognized && !has_blocks {
+            self.results_epoch.fetch_add(1, Ordering::SeqCst);
+        }
         outcome
     }
 
@@ -463,7 +468,7 @@ impl TesseractAPI {
             // The held handle lock keeps the engine live and unchanged for the call.
             let confidences_ptr = unsafe { TessBaseAPIAllWordConfidences(*handle) };
             if confidences_ptr.is_null() {
-                return Ok(Vec::new());
+                return Err(TesseractError::OcrError);
             }
             let mut confidences = Vec::new();
             let mut i = 0;
@@ -2863,6 +2868,7 @@ ffi_extern! {
     fn TessBaseAPIEnd(handle: *mut c_void);
     #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIIsValidWord")]
     fn TessBaseAPIIsValidWord(handle: *mut c_void, word: *const c_char) -> c_int;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetTextDirection")]
     fn TessBaseAPIGetTextDirection(handle: *mut c_void, out_offset: *mut c_int, out_slope: *mut c_float) -> c_int;
     pub fn TessDeleteText(text: *mut c_char);
 
@@ -2954,6 +2960,12 @@ mod live_engine_tests {
 
     fn is_registered(handle: usize) -> bool {
         LIVE_ENGINES.lock().unwrap().iter().any(|engine| engine.addr == handle)
+    }
+
+    #[test]
+    fn should_report_an_error_when_word_confidences_cannot_be_read() {
+        let api = TesseractAPI::new().expect("create engine");
+        assert!(matches!(api.get_word_confidences(), Err(TesseractError::OcrError)));
     }
 
     #[test]

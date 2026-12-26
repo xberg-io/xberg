@@ -451,7 +451,7 @@ impl<'doc> TextExtractor<'doc> {
                                 TextElement::Offset(offset) => {
                                     // Adjust text position by offset (in thousandths of em) ~keep
                                     let state = self.state_stack.current();
-                                    let tx = -offset / 1000.0 * state.font_size * state.horizontal_scaling / 100.0;
+                                    let tx = self.tj_offset_advance(*offset);
                                     if tx != 0.0
                                         && let Some(restarts) = paint_restarts.as_deref_mut()
                                     {
@@ -630,6 +630,13 @@ impl<'doc> TextExtractor<'doc> {
                 self.state_stack.current_mut().text_rise = rise;
             }
             Operator::Tr { render } => {
+                // ~keep A run takes the mode of its first glyph. Under a layout tag the mode says whether the
+                // page shows the text, so a change between shown and unpainted ends the run.
+                if matches!(self.state_stack.current().render_mode, 3 | 7) != matches!(render, 3 | 7)
+                    && self.current_artifact_type() == Some(ArtifactType::Layout)
+                {
+                    self.flush_tj_span_buffer()?;
+                }
                 self.state_stack.current_mut().render_mode = render;
             }
 

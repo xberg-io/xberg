@@ -16,6 +16,28 @@ const MODEL_CACHE_PATH: &str = concat!(
 );
 const MODEL_HASH: &str = "6b742aebce6f0f7f71f747931ac7becfc7c96c51641e14943b291eeb334e7947";
 
+/// Names the output format of a child run: `plain`, or `default` for the format of a caller that asks for none.
+const FORMAT: &str = "XBERG_TABLES_2497_FORMAT";
+
+fn output_format() -> xberg::OutputFormat {
+    match env::var(FORMAT).as_deref() {
+        Ok("plain") => xberg::OutputFormat::Plain,
+        _ => ExtractionConfig::default().output_format,
+    }
+}
+
+/// The words of the page text, without the marks that Markdown sets around headings and cells.
+fn page_words(document: &xberg::ExtractedDocument) -> Vec<&str> {
+    let markdown = output_format() != xberg::OutputFormat::Plain;
+    let mark = |word: &str| {
+        word == "|"
+            || word.chars().all(|sign| sign == '#')
+            || (word.contains("---") && word.chars().all(|sign| "|-:".contains(sign)))
+    };
+    let words = document.content.split_whitespace();
+    words.filter(|word| !(markdown && mark(word))).collect()
+}
+
 fn in_pinned_child(case: &str) -> bool {
     if env::var(CHILD).as_deref() == Ok(case) {
         return true;
@@ -43,22 +65,25 @@ fn in_pinned_child(case: &str) -> bool {
         "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
     );
     fs::write(tessdata.join("eng.traineddata"), english).unwrap();
-    let output = Command::new(env::current_exe().unwrap())
-        .args(["--exact", case, "--nocapture"])
-        .env(CHILD, case)
-        .env("HF_HOME", temp.path())
-        .env("HF_HUB_CACHE", hub)
-        .env("HF_HUB_OFFLINE", "1")
-        .env("TESSDATA_PREFIX", tessdata)
-        .env("XBERG_CACHE_DIR", temp.path().join("xberg"))
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr),
-    );
+    for format in ["plain", "default"] {
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", case, "--nocapture"])
+            .env(FORMAT, format)
+            .env(CHILD, case)
+            .env("HF_HOME", temp.path())
+            .env("HF_HUB_CACHE", &hub)
+            .env("HF_HUB_OFFLINE", "1")
+            .env("TESSDATA_PREFIX", &tessdata)
+            .env("XBERG_CACHE_DIR", temp.path().join("xberg"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"),
+            "{format}: {stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
     false
 }
 
@@ -100,6 +125,7 @@ async fn automatic_two_tables_and_heading_preserve_every_source_word() {
         let pdf = grayscale_scan_pdf(&raster);
         let config = ExtractionConfig {
             use_cache: false,
+            output_format: output_format(),
             pages: Some(xberg::core::config::PageConfig {
                 extract_pages: true,
                 ..Default::default()
@@ -147,7 +173,7 @@ async fn automatic_two_tables_and_heading_preserve_every_source_word() {
     assert_eq!(readings.len(), 8);
     for (route, angle, document) in readings {
         assert!(document.metadata.ocr_used);
-        let actual = document.content.split_whitespace().collect::<Vec<_>>();
+        let actual = page_words(&document);
         assert_source_words(actual, &words, &route);
         assert_eq!(document.tables.len(), 2, "two source tables at {route}");
         for ((table, cells), region) in document.tables.iter().zip(&expected).zip(source_table_regions(angle)) {
@@ -229,6 +255,7 @@ async fn automatic_upright_tables_stay_in_source_drawing_regions() {
     let pdf = grayscale_scan_pdf(&two_tables_with_source_heading());
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: output_format(),
         pages: Some(xberg::core::config::PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -290,6 +317,7 @@ async fn detached_mixed_tables_keep_source_words_structure_and_frames() {
                 ocr,
                 ocr_mode: xberg::OcrMode::Force,
                 use_cache: false,
+                output_format: output_format(),
                 include_document_structure: true,
                 pages: Some(xberg::core::config::PageConfig {
                     extract_pages: true,
@@ -305,7 +333,7 @@ async fn detached_mixed_tables_keep_source_words_structure_and_frames() {
             .unwrap();
             assert!(output.errors.is_empty(), "angle {angle}: {:?}", output.errors);
             let [document] = <[_; 1]>::try_from(output.results).unwrap();
-            let actual = document.content.split_whitespace().collect::<Vec<_>>();
+            let actual = page_words(&document);
             assert_source_words(actual, &expected, &format!("angle {angle}"));
             assert_eq!(document.tables.len(), 2);
             for ((table, expected), source) in document.tables.iter().zip(&cells).zip(source_table_regions(angle)) {
@@ -447,6 +475,7 @@ async fn mixed_tables_keep_primary_words_outside_the_corrected_proof() {
     let pdf = grayscale_scan_pdf(&image::imageops::rotate270(&source));
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: output_format(),
         ..Default::default()
     };
     let mut enabled = config.clone();
@@ -529,10 +558,11 @@ async fn single_table_heading_recovers_both_sideways_source_poses() {
         let pdf = grayscale_scan_pdf(&raster);
         let config = ExtractionConfig {
             use_cache: false,
+            output_format: output_format(),
             ..Default::default()
         };
         let document = read_pdf(&pdf, &config).await;
-        let actual = document.content.split_whitespace().collect::<Vec<_>>();
+        let actual = page_words(&document);
         assert_source_words(actual, &expected, &format!("angle {angle}"));
         let [table] = document.tables.as_slice() else {
             panic!("one source table");

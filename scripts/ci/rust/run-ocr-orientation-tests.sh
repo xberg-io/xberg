@@ -17,6 +17,8 @@ fi
 log=$(mktemp)
 list=$(mktemp)
 trap 'rm -f "$log" "$list"' EXIT
+# Every test below runs; a red one is recorded and fails the script at its end, so it hides no later test.
+failed=0
 cargo test --locked -p xberg --no-default-features --features "${TRACT_FEATURES:?Tract-only features required}" \
   --test ocr_auto_rotate -- implicit_ --list --color never >"$list"
 expected=$(grep -cE ': test$' "$list" || true)
@@ -25,10 +27,10 @@ if [ "$expected" -eq 0 ]; then
   exit 1
 fi
 cargo test --locked -p xberg --no-default-features --features "${TRACT_FEATURES:?Tract-only features required}" \
-  --test ocr_auto_rotate -- implicit_ --color never 2>&1 | tee "$log"
+  --test ocr_auto_rotate -- implicit_ --color never 2>&1 | tee "$log" || failed=1
 if ! grep -qF "test result: ok. ${expected} passed; 0 failed; 0 ignored;" "$log"; then
   echo "Expected ${expected} executed PDF orientation tests" >&2
-  exit 1
+  failed=1
 fi
 
 # Keep the Tract certificate and the Paddle-enabled detached pipeline in separate feature closures.
@@ -38,11 +40,11 @@ executed=0
 run_exact() {
   local features=$1 test_target=$2 case_name=$3
   cargo test --locked -p xberg --no-default-features --features "$features" \
-    --test "$test_target" -- --exact "$case_name" --color never 2>&1 | tee "$log"
+    --test "$test_target" -- --exact "$case_name" --color never 2>&1 | tee "$log" || failed=1
   if ! grep -qF "test $case_name ... ok" "$log" ||
     ! grep -qF 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"; then
-    echo "Expected the pinned orientation test $case_name to execute" >&2
-    exit 1
+    echo "Expected the pinned orientation test $case_name to pass" >&2
+    failed=1
   fi
   executed=$((executed + 1))
 }
@@ -60,14 +62,25 @@ for target_case in \
 done
 run_exact "$paddle_features" ocr_mixed_tables_2497 detached_mixed_tables_keep_source_words_structure_and_frames
 
-# The cached model is ready and the hub gets no request. The unit test reads the model from XBERG_ORIENTATION_TEST_MODEL.
-control=extractors::pdf::ocr::orientation_retry::tests::first_use::a_cached_model_is_ready_with_no_hub_request
-cargo test --locked -p xberg --lib --no-default-features --features "$direct_features" \
-  -- --exact "$control" --color never 2>&1 | tee "$log"
-if ! grep -qF "test $control ... ok" "$log" ||
-  ! grep -qF 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"; then
-  echo "Expected the cached-model control test to execute" >&2
-  exit 1
-fi
-executed=$((executed + 1))
-test "$executed" -eq 10
+# With `quality` a poor scan is read a second time; the two tests of that read exist only in this closure.
+for case_name in \
+  implicit_pdf_ocr_reads_the_270_degree_scan_a_second_time_without_a_cached_model \
+  implicit_pdf_ocr_keeps_the_270_degree_scan_whole_with_a_cached_model; do
+  run_exact "$direct_features,quality" ocr_auto_rotate "$case_name"
+done
+
+# The cached model is ready and the hub gets no request, and an upright page is recognized once.
+# These unit tests read the model from XBERG_ORIENTATION_TEST_MODEL.
+for control in a_cached_model_is_ready_with_no_hub_request only_a_turned_page_is_recognized_a_second_time; do
+  control=extractors::pdf::ocr::orientation_retry::tests::first_use::$control
+  cargo test --locked -p xberg --lib --no-default-features --features "$direct_features" \
+    -- --exact "$control" --color never 2>&1 | tee "$log" || failed=1
+  if ! grep -qF "test $control ... ok" "$log" ||
+    ! grep -qF 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"; then
+    echo "Expected the cached-model test $control to pass" >&2
+    failed=1
+  fi
+  executed=$((executed + 1))
+done
+test "$executed" -eq 13
+test "$failed" -eq 0

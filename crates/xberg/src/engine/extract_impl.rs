@@ -15,6 +15,8 @@ use std::path::PathBuf;
 use tracing::Instrument;
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+use crate::core::extractor::time_limit;
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use std::future::Future;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use std::sync::Arc;
@@ -684,7 +686,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                         index,
                         source,
                         uri,
-                        config: resolved_config,
+                        config: Arc::unwrap_or_clone(scope_item_timer(Arc::new(resolved_config))),
                     });
                     continue;
                 }
@@ -732,6 +734,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                             };
                         }
                     };
+                let resolved_config = scope_item_timer(resolved_config);
                 let timeout_secs = resolved_config.extraction_timeout_secs;
                 let cancel_token = resolved_config.cancel_token.clone();
                 let item = run_batch_item(index, source, timeout_secs, cancel_token, || async move {
@@ -1370,10 +1373,16 @@ where
     Fut: Future<Output = Result<ExtractionResult>>,
 {
     let conversion_started = Instant::now();
-    let future = Box::pin(crate::core::batch_mode::with_batch_mode(conversion));
+    let mut future = Box::pin(crate::core::batch_mode::with_batch_mode(conversion));
 
     let mut result = match shared.config.extraction_timeout_secs {
-        Some(secs) => match tokio::time::timeout(std::time::Duration::from_secs(secs), future).await {
+        Some(secs) => match time_limit::await_outer(
+            &mut future,
+            std::time::Duration::from_secs(secs),
+            shared.config.cancel_token.as_ref(),
+        )
+        .await
+        {
             Ok(inner) => inner,
             Err(_elapsed) => {
                 if let Some(ref token) = shared.config.cancel_token {
@@ -1433,10 +1442,16 @@ where
     Fut: Future<Output = Result<ExtractionResult>>,
 {
     let start = Instant::now();
-    let extraction_future = Box::pin(crate::core::batch_mode::with_batch_mode(Box::pin(extract_fn())));
+    let mut extraction_future = Box::pin(crate::core::batch_mode::with_batch_mode(Box::pin(extract_fn())));
 
     let mut result = match timeout_secs {
-        Some(secs) => match tokio::time::timeout(std::time::Duration::from_secs(secs), extraction_future).await {
+        Some(secs) => match time_limit::await_outer(
+            &mut extraction_future,
+            std::time::Duration::from_secs(secs),
+            cancel_token.as_ref(),
+        )
+        .await
+        {
             Ok(inner) => inner,
             Err(_elapsed) => {
                 if let Some(ref token) = cancel_token {
@@ -1607,6 +1622,19 @@ fn resolve_batch_input_config<I: BatchInputRef>(
     }
     resolved.ensure_cancel_token();
     Ok(Arc::new(resolved))
+}
+
+/// The config of one batch input that has a timer of its own, with a token scoped to that timer.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn scope_item_timer(mut config: Arc<ExtractionConfig>) -> Arc<ExtractionConfig> {
+    if config.extraction_timeout_secs.is_some() {
+        let config = Arc::make_mut(&mut config);
+        config.cancel_token = config
+            .cancel_token
+            .as_ref()
+            .map(crate::cancellation::CancellationToken::timer_scope);
+    }
+    config
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

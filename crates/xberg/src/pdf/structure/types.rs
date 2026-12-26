@@ -15,6 +15,19 @@ pub(crate) struct PdfLine {
     #[allow(dead_code)]
     pub is_bold: bool,
     pub is_monospace: bool,
+    pub end: LineEnd,
+}
+
+/// How a line ends, for the join with the line after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum LineEnd {
+    /// The text goes on in the next line, or nothing is known about the end.
+    #[default]
+    Wrap,
+    /// The printed line ended inside a word: the hyphen repair moved the rest of the word up to it.
+    InsideWord,
+    /// The line ends its paragraph by its layout: the paragraph line join prints a break after it.
+    Hard,
 }
 
 impl PdfLine {

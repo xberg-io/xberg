@@ -225,3 +225,89 @@ async fn faint_line_recovers_in_markdown_html_and_djot_output() {
         assert!(page.content.contains(MISSING), "{output_format:?} page lost the line");
     }
 }
+
+/// The strong lines of the panel: the baseline of each on the page, and where each word starts in the picture.
+const STRONG_LINES: [(&str, u32, &[u32]); 2] = [
+    (FIRST, 314, &[55, 121, 216, 284, 317, 399, 428]),
+    (LAST, 250, &[56, 122, 147, 245, 271, 328]),
+];
+
+/// The panel over a text layer that holds its two strong lines, each word at its place, and not the faint line.
+fn panel_over_its_strong_lines() -> Vec<u8> {
+    let mut pdf = Document::load_mem(&panel_pdf(false, false)).unwrap();
+    let page = *pdf.get_pages().get(&1).unwrap();
+    let mut drawing = Vec::new();
+    for (line, baseline, starts) in STRONG_LINES {
+        assert_eq!(line.split(' ').count(), starts.len());
+        for (word, start) in line.split(' ').zip(starts) {
+            drawing.extend(format!("BT /F1 17 Tf 1.1 0 0 1 {start} {baseline} Tm ({word}) Tj ET\n").into_bytes());
+        }
+    }
+    drawing.extend(pdf.get_page_content(page));
+    pdf.change_page_content(page, drawing).unwrap();
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+/// The page prints the strong lines from its text layer, and only the picture holds the faint line.
+#[tokio::test]
+async fn a_faint_line_recovers_once_beside_the_lines_that_the_layer_prints() {
+    let mut wrong = Vec::new();
+    for output_format in [
+        OutputFormat::Markdown,
+        OutputFormat::Plain,
+        OutputFormat::Html,
+        OutputFormat::Djot,
+    ] {
+        let mut config = config(None, false);
+        config.output_format = output_format.clone();
+        let result = extract(panel_over_its_strong_lines(), &config).await;
+        let [page] = result.pages.as_deref().expect("tracked page") else {
+            panic!("expected one page");
+        };
+        for (place, content) in [("document", &result.content), ("page", &page.content)] {
+            let text = content.split_whitespace().collect::<Vec<_>>().join(" ");
+            for line in [FIRST, MISSING, LAST].into_iter().chain(NATIVE) {
+                let count = text.matches(line).count();
+                if count != 1 {
+                    wrong.push(format!("{output_format:?} {place}: {count} times {line:?} in {text:?}"));
+                }
+            }
+        }
+        let [image] = result.images.as_deref().expect("retained image") else {
+            panic!("expected one image");
+        };
+        let read = &image.ocr_result.as_ref().expect("read of the panel").content;
+        if !read.contains(FIRST) || !read.contains(LAST) {
+            wrong.push(format!(
+                "{output_format:?}: the picture lost a part of its read: {read:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The text layer holds a line under the panel that shares words with the panel's faint line.
+#[tokio::test]
+async fn a_recovered_line_keeps_the_words_that_the_layer_holds_under_the_panel() {
+    let mut pdf = Document::load_mem(&panel_pdf(false, false)).unwrap();
+    let page = *pdf.get_pages().get(&1).unwrap();
+    let mut drawing = b"BT /F1 12 Tf 1 0 0 1 72 60 Tm (Monday service notes) Tj ET\n".to_vec();
+    drawing.extend(pdf.get_page_content(page));
+    pdf.change_page_content(page, drawing).unwrap();
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+
+    let mut plain = config(6, false);
+    plain.output_format = xberg::core::config::OutputFormat::Plain;
+    let result = extract(bytes, &plain).await;
+    for line in [FIRST, MISSING, LAST, "Monday service notes"] {
+        assert_eq!(
+            result.content.matches(line).count(),
+            1,
+            "{line:?} in {:?}",
+            result.content
+        );
+    }
+}

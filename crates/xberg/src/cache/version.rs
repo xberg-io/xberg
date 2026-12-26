@@ -248,6 +248,7 @@
 /// Invalidate cached PDFs whose turned CTM with a flipped Tm dropped a vertical pagination-tagged label in the page body (#4859). ~keep
 /// Invalidate cached RST results that lacked the text on a directive's line, or that ended a comment or a directive in the wrong place (#4784), and those that read a line right under a simple table as a row, or whose plain text lacked the source line of a link target or the label of a citation (#4602). ~keep
 /// Invalidate cached RST results that read a heading underlined with colons as text (#4839). ~keep
+/// Invalidate cached OCR results of turned scans whose long first read was kept as noise (#4849). ~keep
 /// Invalidate cached spreadsheets whose final view expanded far-apart cells into a dense table (#4869). ~keep
 /// Invalidate cached PDFs that lost a vertical-writing text column near the left edge of its page (#4866). ~keep
 /// Invalidate cached PDFs whose sideways line in a column gutter was measured by its flattened box and split the next column's sentence (#4864). ~keep
@@ -262,6 +263,7 @@
 /// Invalidate cached PDFs that lost a vertical-writing text column whose lower end fell past the page bottom or into the bottom margin (#4908). ~keep
 /// Invalidate cached results whose forced-OCR request was served with the native text layer by a build without OCR support (#4880). ~keep
 /// Invalidate cached OCR results of scanned pages whose unbinarized retry hid a whole second-read word behind a fragmented or weaker default-read box (#4910). ~keep
+/// Invalidate cached OCR results of scanned pages that lost a printed line when the unbinarized retry added a word to it (#4949). ~keep
 /// Invalidate cached PDFs whose hidden form-field widget values were printed or whose default-off optional-content layers rendered in Markdown, Djot, and HTML (#4924, #4940). ~keep
 /// Invalidate cached PDFs whose vertical-writing columns were read in an order or joined in plain text by the column's lower end/length rather than its top and font size (#4944, #4945). ~keep
 /// Invalidate cached spreadsheets whose final view padded or truncated sparse rows/columns by blank rendered cells or kept far-apart cells dense, and whose default view skipped tall sparse sheets (#4930, #4931, #4932). ~keep
@@ -275,9 +277,15 @@
 /// Invalidate cached PDFs whose clipped form lost a word after a glyph with no text, whose small `TJ` offset split a touching word, or whose spacing accent changed order (#4977). ~keep
 /// Invalidate cached PDFs whose trailer literal /ID or in-place /Encrypt strings with non-UTF-8 bytes were lossily decoded before key derivation (#4980). ~keep
 /// Invalidate cached OCR results of declined Plain pages that omitted a table's dropped section label or another line only the page elements held (#4971). ~keep
+/// Invalidate cached PDFs that printed the words of a picture over a text layer a second time (#4897). ~keep
 /// Invalidate cached tagged PDFs whose reading order or roles ignored marked-content streams and /RoleMap chains. ~keep
 /// Invalidate cached PDFs whose layout reading order changed with the docling head and predecessor sorting. ~keep
 /// Invalidate cached PDFs that extracted text from a hidden optional content group. ~keep
+/// Invalidate cached PDFs whose scan text layer printed with glued words (#4803). ~keep
+/// Invalidate cached PDFs that lacked the text under a layout artifact tag (#4796). ~keep
+/// Invalidate cached PDFs whose list lines joined after an end mark, or whose custom markup format name gave text without headings, lists and tables (#4609). ~keep
+/// Invalidate cached PDFs whose hidden text layer of one symbol was returned in place of the text of the page (#4720). ~keep
+/// Invalidate cached PDF results that lacked the captions of push buttons (#4792). ~keep
 /// Invalidate cached spreadsheets that cut a sparse sheet of up to a million positions at 1,000 rows or 50 columns (#4995). ~keep
 /// Invalidate cached LaTeX tables that dropped empty cells and shifted later values left (#5011). ~keep
 /// Invalidate cached Org tables whose row padding exceeded `security_limits.max_table_cells` (#5015). ~keep
@@ -315,8 +323,14 @@
 /// Invalidate cached RST tables that dropped empty cells, shifted later values left or ended at a bare list-table dash. ~keep
 /// Invalidate cached PDFs whose table cells lost digits or nil markers, took in a caption or scattered turned text, whose hyphenated or right-to-left words joined wrongly, whose visible soft hyphens were deleted, or whose right-to-left columns read left first. ~keep
 /// Invalidate cached OCR results whose German, Polish or other-language lines the dictionary-noise filter removed below the English confidence floor (#5028). ~keep
+/// Invalidate cached PDFs whose tagged tables lost a column because the tags left out the empty cells (#4856). ~keep
+/// Invalidate cached OCR results and PDFs whose transparent pictures with dark and light ink lack the words that only white or black shows (#4937). ~keep
+/// Invalidate cached PDFs that lacked a layout-tagged line number in a page margin (#5021). ~keep
+/// Invalidate cached PDFs that printed only the hidden text layer of a scanned table page (#4994). ~keep
+/// Invalidate cached OCR results of scanned pages with two turned tables that printed noise instead of the tables (#4679). ~keep
+/// Invalidate cached PDFs whose characters after a `TJ` offset in vertical writing were placed with the horizontal scaling applied. ~keep
 /// Invalidate cached OCR results that Tesseract 5.5.6 reads differently. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 213;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 227;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -551,7 +565,11 @@ mod tests {
         (132, "d70bcc46a1580a51536b127cce32359326f0e8074cd6a6fc0be1f0a12699cde4"),
         (133, "ef8cbb5e0ea2bb00e6504d5700eacb56b16b322477d3b7db19e2b8dd388d23eb"),
         (137, "0366676bd5b8dcd0f1aae7a49d07da0d6f203611d7851d3d3ff114db9b154386"),
+        (166, "f2fdd36791b2e5a399358a971420762591daf1155902f88546c8e31b8477bd41"),
+        (167, "f6a5fc88bab9bbb034833a57d1384005cddfcb6cd025d851c917b92a453d1a70"),
         (172, "e58154fc88f374dfa084b51882a096ba8bc6686123797b81bf3de67b1d573fcc"),
+        (183, "4031fd9ba18d2e7266bfbd1473cbb3c2b521447f82dd2567c0fce348dd04a688"),
+        (223, "ea32a79efa6c1c5b1c16963e09929fe7102cd9aee07f762c5020d84aa5a2f30a"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

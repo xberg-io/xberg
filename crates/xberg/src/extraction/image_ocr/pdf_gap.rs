@@ -2,9 +2,7 @@ use crate::cancellation::check_cancelled;
 use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat, VlmFallbackPolicy};
 use crate::extractors::security::SecurityLimits;
 use crate::plugins::OcrBackend;
-use crate::types::{
-    ExtractedImage, ImageDpiConfig, ImagePreprocessingConfig, OcrElementConfig, OcrElementLevel, TesseractConfig,
-};
+use crate::types::{ExtractedImage, ImageDpiConfig, ImagePreprocessingConfig, TesseractConfig};
 use std::cell::RefCell;
 use std::future::Future;
 use xberg_tesseract::TessPageSegMode;
@@ -30,6 +28,8 @@ pub(crate) struct Published {
     /// The resolution that the placement of each picture gives it, by `image_index`. A picture with
     /// no entry has no known placement.
     pub(crate) dpis: std::collections::HashMap<u32, f64>,
+    /// The words of the text layer under each picture, by `image_index`.
+    pub(crate) layer_words: std::collections::HashMap<u32, super::layer_words::LayerWords>,
 }
 
 const MAX_NATIVE_TEXT_BYTES: usize = 64 * 1024;
@@ -235,6 +235,7 @@ pub(crate) async fn process(
     backend: super::ResolvedOcrBackend,
     config: &ExtractionConfig,
     native: &str,
+    word_boxes: &mut super::WordBoxes,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<(ExtractedImage, Option<String>)> {
     check_cancelled(config.cancel_token.as_ref())?;
@@ -244,6 +245,7 @@ pub(crate) async fn process(
         super::build_pending_ocr_tasks(&images, &std::collections::HashMap::new(), ocr, config, &backend).pop_front();
     let Some(super::PendingOcrTask {
         indices: index,
+        page,
         data: bytes,
         config: mut primary_config,
         second_read: _,
@@ -254,20 +256,20 @@ pub(crate) async fn process(
         return Ok((image, None));
     };
     let backend = backend.backend()?;
-    primary_config.element_config = Some(OcrElementConfig {
-        include_elements: true,
-        min_level: OcrElementLevel::Word,
-        ..Default::default()
-    });
+    super::backgrounds::ask_for_words(&mut primary_config);
     let limits = primary_config.security_limits.clone().unwrap_or_default();
-    let bytes = crate::extraction::image_decode::flatten_alpha_for_ocr(&bytes, &limits);
-    let primary = backend.process_image(&bytes, &primary_config).await;
+    let reads = super::backgrounds::PictureReads::new(&bytes, &limits);
+    let read = |bytes: bytes::Bytes| {
+        let (backend, primary_config) = (backend.as_ref(), &primary_config);
+        async move { backend.process_image(&bytes, primary_config).await }
+    };
+    let mut primary = reads.first(page, read).await;
     check_cancelled(config.cancel_token.as_ref())?;
     let addition = if let Ok(primary) = &primary {
         Box::pin(retry(
             &placement,
             backend.as_ref(),
-            primary_config,
+            primary_config.clone(),
             primary,
             native,
             config,
@@ -277,7 +279,8 @@ pub(crate) async fn process(
         crate::core::extractor::cacheability::invalidate_current();
         None
     };
-    super::apply_ocr_result(&mut images, &index, primary, ocr, warnings);
+    reads.add_others(&mut primary, read).await;
+    super::apply_ocr_result(&mut images, &index, primary, ocr, word_boxes, warnings);
     let [image] = images;
     Ok((image, addition))
 }
@@ -299,11 +302,7 @@ pub(crate) async fn recover_addition(
         retry_config.security_limits = Some(limits);
     }
     retry_config.inherit_output_format(&config.output_format);
-    retry_config.element_config = Some(OcrElementConfig {
-        include_elements: true,
-        min_level: OcrElementLevel::Word,
-        ..Default::default()
-    });
+    retry_config.element_config = Some(super::word_elements());
     let backend = backend.backend()?;
     retry(placement, backend.as_ref(), retry_config, primary, native, config).await
 }
@@ -392,7 +391,7 @@ mod tests {
                 scaled: (2, 2),
                 dpi: 72.0,
             }),
-            dpis: std::collections::HashMap::new(),
+            ..Default::default()
         }
     }
 
@@ -520,7 +519,7 @@ mod tests {
 
     use crate::extraction::image_ocr::test_support::{PixelsBackend, SHAPED_PIXELS_FLATTENED, shaped_png};
     use crate::types::{
-        ExtractedDocument, FormatMetadata, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrMetadata,
+        ExtractedDocument, FormatMetadata, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel, OcrMetadata,
     };
 
     fn flattened_pixels() -> Vec<u8> {
@@ -611,9 +610,17 @@ mod tests {
             ..Default::default()
         };
 
-        let (image, _) = process(image, shaped_placement(), resolved, &config, "", &mut Vec::new())
-            .await
-            .expect("primary read");
+        let (image, _) = process(
+            image,
+            shaped_placement(),
+            resolved,
+            &config,
+            "",
+            &mut Default::default(),
+            &mut Vec::new(),
+        )
+        .await
+        .expect("primary read");
 
         assert_eq!(*backend.seen.lock().unwrap(), [flattened_pixels()]);
         assert_eq!(image.ocr_result.expect("ocr result").content, SHAPED_PIXELS_FLATTENED);
