@@ -178,7 +178,7 @@ async fn the_direct_route_prunes_content_pages_and_elements_with_one_warning() {
     let pages = document.pages.as_ref().expect("pages");
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].content.trim(), TITLE, "{:?}", pages[0].content);
-    let elements = document.elements.as_ref().expect("elements");
+    let elements = document.elements.as_slice();
     let joined = elements
         .iter()
         .map(|element| element.text.as_str())

@@ -37,14 +37,12 @@ fn config_with_normalization(normalize_shaded_rows: bool) -> ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
-            tesseract_config: Some(TesseractConfig {
-                use_cache: false,
-                preprocessing: Some(ImagePreprocessingConfig {
-                    normalize_shaded_rows,
-                    ..Default::default()
-                }),
+            tesseract_config: Some(TesseractConfig::default()),
+            preprocessing: Some(ImagePreprocessingConfig {
+                normalize_shaded_rows,
                 ..Default::default()
             }),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ocr_mode: xberg::OcrMode::Force,

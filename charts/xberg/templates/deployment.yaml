@@ -43,6 +43,7 @@ spec:
       {{- end }}
       serviceAccountName: {{ include "xberg.serviceAccountName" . }}
       enableServiceLinks: {{ .Values.enableServiceLinks }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | int64 }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- $initChown := and .Values.cache.enabled .Values.cache.initChown }}
@@ -51,7 +52,7 @@ spec:
       {{- $gid := (.Values.podSecurityContext).runAsGroup | default (.Values.podSecurityContext).fsGroup | default 10001 | int }}
       initContainers:
         - name: init-cache
-          image: busybox:1.37-glibc
+          image: {{ include "xberg.helperImage" .Values.initImage | quote }}
           command: ['sh', '-c', 'mkdir -p /app/.xberg && chown -R {{ $uid }}:{{ $gid }} /app/.xberg']
           securityContext:
             runAsUser: 0
@@ -101,6 +102,15 @@ spec:
                   key: {{ .key | default "token" | quote }}
             {{- end }}
             {{- end }}
+            {{- with .Values.xberg.adminTokenSecret }}
+            {{- if .name }}
+            - name: XBERG_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .name | quote }}
+                  key: {{ .key | default "token" | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.xberg.warm }}
             - name: XBERG_WARM
               value: {{ . | quote }}
@@ -108,6 +118,9 @@ spec:
             {{- if .Values.xberg.allowUnauthenticated }}
             - name: XBERG_ALLOW_UNAUTHENTICATED
               value: "true"
+            {{- end }}
+            {{- with include "xberg.limitsEnv" . | trim }}
+            {{- . | nindent 12 }}
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}

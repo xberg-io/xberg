@@ -99,6 +99,17 @@ fn should_keep_the_last_second_of_the_calendar_in_both_date_systems() {
 }
 
 #[test]
+fn should_round_a_half_second_up_at_the_end_of_the_calendar() {
+    // 12:00:14.5 on 9999-12-31, which the serial holds about 30 microseconds short of the half.
+    let past_noon = 43_214.5 / 86_400.0;
+    assert_eq!(
+        cell(2_958_465.0 + past_noon, ExcelDateTimeType::DateTime),
+        "9999-12-31 12:00:15"
+    );
+    assert_eq!(cell_1904(2_957_003.0 + past_noon), "9999-12-31 12:00:15");
+}
+
+#[test]
 fn should_round_only_once_just_below_half_a_second() {
     // 0.4996 of a second past noon, which rounding to milliseconds first would turn into a half.
     assert_eq!(
@@ -132,7 +143,10 @@ fn should_round_times_in_the_final_view_in_both_date_systems() {
     let cells = r#"<c r="A1" s="3"><v>0.64604166</v></c><c r="B1" s="3"><v>0.5000057870370371</v></c><c r="C1" s="3"><v>0.99999999</v></c>"#;
     for date1904 in [false, true] {
         let bytes = xlsx_with_zero_row(cells, date1904);
-        let options = SpreadsheetOptions { final_view: true };
+        let options = SpreadsheetOptions {
+            final_view: true,
+            ..Default::default()
+        };
         let (workbook, _) =
             read_excel_bytes_with_options(&bytes, ".xlsx", &SecurityLimits::default(), options).unwrap();
         assert_eq!(

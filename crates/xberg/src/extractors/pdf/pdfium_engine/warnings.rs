@@ -49,6 +49,14 @@ const GAPS: &[Gap] = &[
         message: "the pdfium backend cannot apply pdf_options.extract_images; no images were extracted",
     },
     Gap {
+        requested: |config| config.images.as_ref().is_some_and(|images| images.extract_images),
+        message: "the pdfium backend cannot apply images.extract_images; no images were extracted",
+    },
+    Gap {
+        requested: |config| config.layout.is_some(),
+        message: "the pdfium backend cannot apply layout; no layout detection was run",
+    },
+    Gap {
         requested: |config| config.pdf_options.as_ref().is_none_or(|pdf| pdf.extract_tables),
         message: "the pdfium backend cannot apply pdf_options.extract_tables; no tables were detected",
     },
@@ -206,7 +214,7 @@ mod tests {
     #[test]
     fn should_warn_for_exactly_the_option_that_is_requested() {
         type Mutate = fn(&mut ExtractionConfig);
-        let cases: [(&str, Mutate); 15] = [
+        let cases: [(&str, Mutate); 17] = [
             ("force_ocr;", |c| c.ocr_mode = crate::OcrMode::Force),
             ("force_ocr_pages", |c| {
                 c.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] }
@@ -220,6 +228,8 @@ mod tests {
             ("extract_images", |c| {
                 c.pdf_options.as_mut().unwrap().extract_images = true
             }),
+            (" images.extract_images", |c| c.images = Some(Default::default())),
+            ("cannot apply layout;", |c| c.layout = Some(Default::default())),
             ("extract_tables", |c| {
                 c.pdf_options.as_mut().unwrap().extract_tables = true
             }),

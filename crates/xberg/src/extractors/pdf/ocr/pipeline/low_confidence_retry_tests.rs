@@ -1,9 +1,8 @@
 use super::*;
 use crate::core::config::{OcrConfig, OcrQualityThresholds};
 use crate::extractors::security::SecurityLimits;
-use crate::plugins::{
-    ConfidenceSemantics, OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend,
-};
+use crate::plugins::set::PluginSet;
+use crate::plugins::{ConfidenceSemantics, OcrBackend, OcrBackendType, Plugin};
 use std::sync::Arc;
 
 const BACKEND: &str = "low-confidence-retry-backend";
@@ -58,16 +57,8 @@ impl OcrBackend for LowConfidenceBackend {
     }
 }
 
-struct BackendGuard;
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(BACKEND);
-    }
-}
-
 async fn read_refused_scan(with_pipeline: bool, discard: bool) -> OcrRunResult<MixedOcrRun> {
-    register_ocr_backend(Arc::new(LowConfidenceBackend)).unwrap();
-    let _guard = BackendGuard;
+    let plugins = PluginSet::with_ocr_backends([Arc::new(LowConfidenceBackend)]);
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: BACKEND.to_owned(),
@@ -88,6 +79,7 @@ async fn read_refused_scan(with_pipeline: bool, discard: bool) -> OcrRunResult<M
         use_cache: false,
         ..Default::default()
     };
+    let config = config.with_plugin_set(plugins.clone());
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
         byte_end: 0,
@@ -120,13 +112,16 @@ async fn read_refused_scan(with_pipeline: bool, discard: bool) -> OcrRunResult<M
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_low_confidence_retry_read_keeps_the_only_page_on_both_routes() {
     for with_pipeline in [false, true] {
         let run = read_refused_scan(with_pipeline, false)
             .await
             .unwrap_or_else(|failed| panic!("pipeline={with_pipeline}: {:?}", failed.error));
-        let (_, pages, .., failures) = run.output;
+        let MixedOcrPages {
+            results_map: pages,
+            page_failures: failures,
+            ..
+        } = run.pages;
         assert_eq!(
             pages.get(&1).map(String::as_str),
             Some(PROSE),
@@ -144,7 +139,6 @@ async fn a_low_confidence_retry_read_keeps_the_only_page_on_both_routes() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_caller_who_discards_noise_loses_the_low_confidence_retry_read_on_both_routes() {
     for with_pipeline in [false, true] {
         let Err(failed) = read_refused_scan(with_pipeline, true).await else {
@@ -183,17 +177,15 @@ fn page_retry_config(discard: bool) -> ExtractionConfig {
 /// The detached-page recovery of an all-stages-failed pipeline judges its read by the caller's
 /// thresholds: kept with the low-confidence warning by default, refused when noise is discarded.
 #[tokio::test]
-#[serial_test::serial]
 async fn the_detached_page_recovery_follows_the_callers_policy_for_a_low_confidence_read() {
-    register_ocr_backend(Arc::new(LowConfidenceBackend)).unwrap();
-    let _guard = BackendGuard;
+    let plugins = PluginSet::with_ocr_backends([Arc::new(LowConfidenceBackend)]);
+    let config = |discard| page_retry_config(discard).with_plugin_set(plugins.clone());
     let doc = xberg_native_pdf::PdfDocument::from_bytes(REFUSED_SCAN.to_vec()).unwrap();
 
-    let kept =
-        recover_pipeline_page_from_image_xobjects(&doc, 0, &page_retry_config(false), &OcrConfig::default(), BACKEND)
-            .await
-            .unwrap()
-            .expect("the default policy keeps the read");
+    let kept = recover_pipeline_page_from_image_xobjects(&doc, 0, &config(false), &OcrConfig::default(), BACKEND)
+        .await
+        .unwrap()
+        .expect("the default policy keeps the read");
     assert_eq!(kept.page_texts, vec![PROSE.to_owned()]);
     assert!(kept.page_failures.is_empty(), "{:?}", kept.page_failures);
     let noise_warnings = kept
@@ -212,10 +204,9 @@ async fn the_detached_page_recovery_follows_the_callers_policy_for_a_low_confide
         noise_warnings[0]
     );
 
-    let refused =
-        recover_pipeline_page_from_image_xobjects(&doc, 0, &page_retry_config(true), &OcrConfig::default(), BACKEND)
-            .await
-            .unwrap();
+    let refused = recover_pipeline_page_from_image_xobjects(&doc, 0, &config(true), &OcrConfig::default(), BACKEND)
+        .await
+        .unwrap();
     assert!(refused.is_none(), "a discarded read left recovered content");
 }
 
@@ -276,24 +267,15 @@ fn fragmented_read() -> String {
     "ab ".repeat(FRAGMENTED_WORDS).trim().to_owned()
 }
 
-struct ClampedBackendGuard;
-impl Drop for ClampedBackendGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(CLAMPED_BACKEND);
-    }
-}
-
 /// Unlike the stage-level retry, which refuses a noisy read from a dimension-clamped render so the
 /// source strips can read the page, this route runs after every stage failed and has nothing left
 /// to try. It follows `discard_suspected_ocr_noise` alone: a caller who keeps suspected noise keeps
 /// the clamped read, with the retained-noise warning.
 #[tokio::test]
-#[serial_test::serial]
 async fn the_detached_page_recovery_keeps_a_clamped_noise_read_when_noise_is_kept() {
-    register_ocr_backend(Arc::new(ClampedFragmentedBackend)).unwrap();
-    let _guard = ClampedBackendGuard;
+    let plugins = PluginSet::with_ocr_backends([Arc::new(ClampedFragmentedBackend)]);
     let doc = xberg_native_pdf::PdfDocument::from_bytes(REFUSED_SCAN.to_vec()).unwrap();
-    let mut config = page_retry_config(false);
+    let mut config = page_retry_config(false).with_plugin_set(plugins);
     config.ocr.as_mut().unwrap().backend = CLAMPED_BACKEND.to_owned();
 
     let kept = recover_pipeline_page_from_image_xobjects(&doc, 0, &config, &OcrConfig::default(), CLAMPED_BACKEND)

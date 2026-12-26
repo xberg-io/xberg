@@ -110,7 +110,6 @@ fn hash_preprocessing(hasher: &mut blake3::Hasher, config: &TesseractConfig) {
             hasher.update(&[1]);
             hasher.update(&preprocessing.target_dpi.to_le_bytes());
             hasher.update(&[
-                preprocessing.auto_rotate as u8,
                 preprocessing.deskew as u8,
                 preprocessing.denoise as u8,
                 preprocessing.contrast_enhance as u8,
@@ -188,8 +187,15 @@ fn hash_bytes(hasher: &mut blake3::Hasher, value: &[u8]) {
 ///
 /// `Ok(())` if all variables were set successfully, otherwise an error
 pub(super) fn apply_tesseract_variables(api: &TesseractAPI, config: &TesseractConfig) -> Result<(), OcrError> {
-    for (name, value) in tesseract_variable_set(config) {
-        api.set_variable(name, &value)
+    set_tesseract_variables(api, &tesseract_variable_set(config))
+}
+
+pub(super) fn set_tesseract_variables(
+    api: &TesseractAPI,
+    variables: &[(&'static str, String)],
+) -> Result<(), OcrError> {
+    for (name, value) in variables {
+        api.set_variable(name, value)
             .map_err(|e| OcrError::InvalidConfiguration(format!("Failed to set {name}: {e}")))?;
     }
 
@@ -208,7 +214,7 @@ pub(super) fn apply_tesseract_variables(api: &TesseractAPI, config: &TesseractCo
 /// Sorted by variable name so the result — and therefore the cache key — does not depend on
 /// insertion order, in case a future change builds this list from an unordered source (e.g. a
 /// `HashMap`) instead of literal pushes.
-fn tesseract_variable_set(config: &TesseractConfig) -> Vec<(&'static str, String)> {
+pub(super) fn tesseract_variable_set(config: &TesseractConfig) -> Vec<(&'static str, String)> {
     let mut variables = vec![
         (
             "classify_use_pre_adapted_templates",

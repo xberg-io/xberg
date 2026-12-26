@@ -336,6 +336,18 @@ def assert_merge_patterns_select_one_variant(text: str) -> None:
     assert len(artifacts) == 10, artifacts
 
 
+def test_floating_tags_move_only_for_the_highest_stable_release() -> None:
+    steps = load_workflow(PUBLISH_DOCKER.read_text())["jobs"]["merge-docker"]["steps"]
+    names = [step.get("name") for step in steps]
+    check = named_step(steps, "Check whether this version moves the floating tags")
+    assert check["run"] == "scripts/publish/check-highest-stable.sh"
+    assert names.index(check["name"]) < names.index("Extract Docker metadata")
+    tags = named_step(steps, "Extract Docker metadata")["with"]["tags"].splitlines()
+    floating = [tag for tag in tags if "matrix.extra_tag" in tag]
+    assert len(floating) == 1
+    assert f"steps.{check['id']}.outputs.highest == 'true'" in floating[0]
+
+
 def cosign_release(steps: Sequence[dict[str, object]]) -> str:
     """Return the cosign version the job's installer step pins."""
     return named_step(steps, "Install cosign")["with"]["cosign-release"]

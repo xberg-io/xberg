@@ -53,6 +53,9 @@ pub(crate) const MARKDOWN_LINE_BREAKS_ATTRIBUTE: &str = "xberg:internal:markdown
 pub(crate) const NATIVE_MATH_FORMULA_ATTRIBUTE: &str = "xberg:internal:native-math-formula";
 pub(crate) const MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE: &str = "xberg:internal:markdown-image-reference";
 pub(crate) const RETAINED_FURNITURE_RENDER_ATTRIBUTE: &str = "xberg:internal:render-retained-furniture";
+/// Marks a raw block that HTML output writes as it is. Only the pipeline sets it; every other raw
+/// block is escaped.
+pub(crate) const VERBATIM_HTML_ATTRIBUTE: &str = "xberg:internal:verbatim-html";
 /// The text the heading map counts for an OCR element of a merged page, one line for each line of the
 /// element: the first read's text where the second read reworded it, empty where only the second read
 /// holds the element. An element without it counts its own text.
@@ -231,13 +234,14 @@ pub struct InternalDocument {
     #[serde(skip)]
     pub ocr_text_pages: Vec<u32>,
 
-    /// Pre-rendered formatted content produced by the extractor itself.
+    /// Content that the element renderers did not produce.
     ///
-    /// When an extractor has direct access to high-quality formatted output (e.g.,
-    /// html-to-markdown produces GFM markdown), it can store that here to bypass
-    /// the lossy InternalDocument → renderer round-trip. `derive_extraction_result`
-    /// will use this directly when the requested output format matches
-    /// `metadata.output_format`.
+    /// Extractors whose markup comes from their own converter set it (HTML and EPUB take it from
+    /// html-to-markdown), and it is returned when the requested format matches
+    /// `metadata.output_format`. `From<ExtractedDocument>` also sets it, to carry the text of a
+    /// plugin result that has no elements.
+    ///
+    /// The elements come from a separate walk of the source, so the two can differ in markup.
     pub pre_rendered_content: Option<String>,
 
     /// Pre-built OCR element list (set by extractors that have direct access to
@@ -286,6 +290,22 @@ pub struct InternalDocument {
     /// a second representation of an element. An entry here is not.
     #[serde(skip)]
     pub recorded_formulas: Vec<crate::types::Formula>,
+
+    /// Set on a document an OCR route built from its own page structure, which is kept as
+    /// built and takes its page ranges from its own pages.
+    #[serde(skip)]
+    pub adopted_ocr_document: bool,
+
+    /// Picture text the pipeline left out of prebuilt pages because the output format's renderer
+    /// keeps none of it, as `[page number, text]` pairs. A render that falls back to plain text
+    /// writes it back.
+    #[serde(skip)]
+    pub withheld_picture_text: Option<serde_json::Value>,
+
+    /// The full source-code analysis result, published as
+    /// `ExtractedDocument::code_intelligence`.
+    #[serde(skip)]
+    pub code_intelligence: Option<serde_json::Value>,
 
     /// When `true`, image OCR results are rendered as plain text without the
     /// `![...](...)` markdown placeholder. Set by the pipeline from
@@ -390,8 +410,14 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
         doc.mime_type = result.mime_type.into_owned();
         doc.metadata = result.metadata;
         let legacy = super::coordinate_frame::legacy_coordinate_frames(&doc.metadata);
-        doc.pdf_page_coordinate_frames = result.pdf_page_coordinate_frames.unwrap_or_else(|| legacy.1.clone());
-        doc.ocr_page_coordinate_frames = result.ocr_page_coordinate_frames.unwrap_or(legacy.0);
+        doc.pdf_page_coordinate_frames = result.pdf_page_coordinate_frames;
+        if doc.pdf_page_coordinate_frames.is_empty() {
+            doc.pdf_page_coordinate_frames = legacy.1;
+        }
+        doc.ocr_page_coordinate_frames = result.ocr_page_coordinate_frames;
+        if doc.ocr_page_coordinate_frames.is_empty() {
+            doc.ocr_page_coordinate_frames = legacy.0;
+        }
         super::coordinate_frame::dual_write_coordinate_frames(
             &mut doc.metadata,
             &doc.ocr_page_coordinate_frames,
@@ -399,18 +425,18 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
         );
         if let Some(extraction_method) = extraction_method {
             doc.metadata.additional.insert(
-                std::borrow::Cow::Borrowed("extraction_method"),
+                std::borrow::Cow::Borrowed(super::metadata_keys::EXTRACTION_METHOD),
                 serde_json::Value::String(extraction_method.as_str().to_string()),
             );
         }
         doc.tables = result.tables.into_iter().map(std::sync::Arc::unwrap_or_clone).collect();
         doc.images = result.images.unwrap_or_default();
-        doc.uris = result.uris.unwrap_or_default();
-        doc.children = result.children;
-        doc.annotations = result.annotations;
+        doc.uris = result.uris;
+        doc.children = Some(result.children).filter(|children| !children.is_empty());
+        doc.annotations = Some(result.annotations).filter(|annotations| !annotations.is_empty());
         doc.processing_warnings = result.processing_warnings;
-        doc.ocr_page_failures = result.ocr_page_failures.unwrap_or_default();
-        doc.llm_usage = result.llm_usage;
+        doc.ocr_page_failures = result.ocr_page_failures;
+        doc.llm_usage = Some(result.llm_usage).filter(|usage| !usage.is_empty());
         let ocr_method = matches!(extraction_method, Some(crate::types::extraction::ExtractionMethod::Ocr));
         if let Some(pages) = result.pages.as_ref() {
             doc.ocr_text_pages = pages
@@ -421,9 +447,10 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
         }
         doc.prebuilt_pages = result.pages;
         doc.prebuilt_ocr_elements = result.ocr_elements;
-        doc.revisions = result.revisions;
+        doc.revisions = Some(result.revisions).filter(|revisions| !revisions.is_empty());
         doc.form_fields = result.form_fields;
         doc.formulas = result.formulas;
+        doc.code_intelligence = result.code_intelligence;
         doc.pre_rendered_content = if result.content.is_empty() {
             None
         } else {
@@ -566,6 +593,9 @@ impl InternalDocument {
             form_fields: Vec::new(),
             formulas: Vec::new(),
             recorded_formulas: Vec::new(),
+            adopted_ocr_document: false,
+            withheld_picture_text: None,
+            code_intelligence: None,
             pdf_page_coordinate_frames: Vec::new(),
             ocr_page_coordinate_frames: Vec::new(),
             #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -587,6 +617,14 @@ impl InternalDocument {
     /// Push a relationship.
     pub fn push_relationship(&mut self, relationship: Relationship) {
         self.relationships.push(relationship);
+    }
+
+    /// Records `source` on every element that has none.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn tag_untagged_sources(&mut self, source: ElementSource) {
+        for element in &mut self.elements {
+            element.source.get_or_insert(source);
+        }
     }
 
     /// Push a table and return its index (for use in `ElementKind::Table`).
@@ -664,6 +702,22 @@ pub(crate) struct OcrGapInsertion {
     pub(crate) text: String,
 }
 
+/// Which read an element's text, or a table's cells, came from.
+#[cfg_attr(alef, alef(skip))]
+#[cfg_attr(
+    not(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))),
+    allow(dead_code)
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ElementSource {
+    /// The document's own text layer or structure.
+    Native,
+    /// An OCR read of the page image.
+    Ocr,
+    /// A vision-language model's read of the page image.
+    Vlm,
+}
+
 /// A single element in the internal flat document.
 ///
 /// Elements are appended in reading order during extraction. The `depth` field
@@ -716,6 +770,12 @@ pub struct InternalElement {
     #[serde(skip)]
     pub(crate) ocr_source_spans: Vec<OcrSourceSpan>,
 
+    /// `None` where no step recorded the read, as in every non-PDF format and on PDF elements added
+    /// after the reads are reconciled, such as tables, images and formulas.
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "pdf"), allow(dead_code))]
+    pub(crate) source: Option<ElementSource>,
+
     /// OCR confidence scores (detection + recognition).
     pub ocr_confidence: Option<OcrConfidence>,
 
@@ -741,6 +801,7 @@ impl InternalElement {
             anchor: None,
             ocr_geometry: None,
             ocr_source_spans: Vec::new(),
+            source: None,
             ocr_confidence: None,
             ocr_rotation: None,
         }
@@ -975,6 +1036,7 @@ pub(crate) fn is_internal_only_attribute(key: &str) -> bool {
         || key == NATIVE_MATH_FORMULA_ATTRIBUTE
         || key == MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE
         || key == RETAINED_FURNITURE_RENDER_ATTRIBUTE
+        || key == VERBATIM_HTML_ATTRIBUTE
         || key == SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE
         || key == IMAGE_OCR_TEXT_ANCHOR_ATTRIBUTE
         || key == MEASURED_FONT_SIZE_ATTRIBUTE
@@ -986,8 +1048,6 @@ pub(crate) fn is_internal_only_attribute(key: &str) -> bool {
         || key == MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE
         || key == KML_FIELD_NAME_ATTRIBUTE
         || key == DOC_NESTED_TABLE_PARENT_ATTRIBUTE
-        || key == crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE
-        || key == crate::rendering::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE
 }
 
 /// [`InternalElement::list_item_source_label`], for renderers that flatten an

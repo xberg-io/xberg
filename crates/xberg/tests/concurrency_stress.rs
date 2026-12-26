@@ -23,10 +23,10 @@ use std::sync::Arc;
 use xberg::Result;
 use xberg::core::config::{ExtractInput, ExtractionConfig, PostProcessorConfig};
 use xberg::core::pipeline::run_pipeline;
-use xberg::internal::{ElementKind, InternalDocument, InternalElement};
 use xberg::plugins::registry::{get_document_extractor_registry, get_post_processor_registry};
 use xberg::plugins::{DocumentExtractor, Plugin, PostProcessor, ProcessingStage};
 use xberg::types::ExtractedDocument;
+use xberg::types::internal::{ElementKind, InternalDocument, InternalElement};
 
 #[cfg(feature = "ocr")]
 use xberg::core::config::OcrConfig;
@@ -155,8 +155,6 @@ async fn test_concurrent_extractions_with_cache() {
             enabled: false,
             enabled_processors: None,
             disabled_processors: None,
-            enabled_set: None,
-            disabled_set: None,
         }),
         ..Default::default()
     };
@@ -377,8 +375,6 @@ async fn test_concurrent_pipeline_processing() {
             enabled: true,
             enabled_processors: Some(vec!["concurrent-test".to_string()]),
             disabled_processors: None,
-            enabled_set: None,
-            disabled_set: None,
         }),
         ..Default::default()
     };

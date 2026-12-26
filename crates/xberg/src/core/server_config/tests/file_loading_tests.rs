@@ -315,3 +315,112 @@ port = 6000
     assert_eq!(config.host, "192.168.1.1");
     assert_eq!(config.port, 6000);
 }
+
+fn load_error(name: &str, content: &str) -> String {
+    let dir = tempdir().unwrap();
+    let config_path = dir.path().join(name);
+    fs::write(&config_path, content).unwrap();
+    ServerConfig::from_file(&config_path).unwrap_err().to_string()
+}
+
+#[test]
+fn should_name_the_key_when_a_server_section_value_has_the_wrong_type() {
+    for (name, content) in [
+        ("xberg.toml", "[server]\nport = \"9000\"\n"),
+        ("xberg.yaml", "server:\n  port: \"9000\"\n"),
+        ("xberg.json", r#"{"server": {"port": "9000"}}"#),
+    ] {
+        let error = load_error(name, content);
+        assert!(
+            error.ends_with("key `port`: invalid type: string \"9000\", expected u16"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn should_name_the_key_when_a_server_section_key_is_unknown() {
+    for (name, content) in [
+        ("xberg.toml", "[server]\nprot = 1\n"),
+        ("xberg.yaml", "server:\n  prot: 1\n"),
+        ("xberg.json", r#"{"server": {"prot": 1}}"#),
+    ] {
+        let error = load_error(name, content);
+        assert!(error.contains("key `prot`: unknown field `prot`"), "{error}");
+    }
+}
+
+#[test]
+fn should_reject_a_server_entry_that_is_not_a_table() {
+    for (name, content) in [
+        ("xberg.toml", "server = 3\n"),
+        ("xberg.yaml", "server: 3\n"),
+        ("xberg.json", r#"{"server": 3}"#),
+    ] {
+        let error = load_error(name, content);
+        assert!(error.ends_with("`server` must be a table"), "{error}");
+    }
+}
+
+#[test]
+fn should_return_the_defaults_for_an_extraction_only_file() {
+    let dir = tempdir().unwrap();
+    for (name, content) in [
+        ("xberg.toml", "use_cache = false\n\n[ocr]\nbackend = \"tesseract\"\n"),
+        ("xberg.yaml", "use_cache: false\nocr:\n  backend: tesseract\n"),
+        ("xberg.json", r#"{"use_cache": false, "ocr": {"backend": "tesseract"}}"#),
+        ("empty.yaml", ""),
+    ] {
+        let config_path = dir.path().join(name);
+        fs::write(&config_path, content).unwrap();
+
+        let config = ServerConfig::from_file(&config_path).unwrap();
+
+        assert_eq!(config.listen_addr(), "127.0.0.1:8000", "{name}");
+        assert!(config.cors_origins.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn should_list_every_server_config_field_in_the_flat_file_keys() {
+    let serialized = serde_json::to_value(ServerConfig::default()).unwrap();
+    let mut fields: Vec<&str> = serialized.as_object().unwrap().keys().map(String::as_str).collect();
+    let mut keys = crate::core::server_config::loader::SERVER_KEYS.to_vec();
+    fields.sort_unstable();
+    keys.sort_unstable();
+
+    assert_eq!(keys, fields);
+}
+
+#[test]
+fn should_reject_a_repeated_key_and_name_it() {
+    let dir = tempdir().unwrap();
+    for (name, content, key) in [
+        ("nested-port.yaml", "server:\n  port: 3000\n  port: 4000\n", "port"),
+        ("flat-port.yaml", "port: 3000\nport: 4000\n", "port"),
+        (
+            "two-tables.yaml",
+            "server:\n  port: 3000\nserver:\n  host: 0.0.0.0\n",
+            "server",
+        ),
+        (
+            "nested-port.json",
+            r#"{"server": {"port": 3000, "port": 4000}}"#,
+            "port",
+        ),
+        ("flat-port.json", r#"{"port": 3000, "port": 4000}"#, "port"),
+        (
+            "two-tables.json",
+            r#"{"server": {"port": 3000}, "server": {"host": "0.0.0.0"}}"#,
+            "server",
+        ),
+    ] {
+        let config_path = dir.path().join(name);
+        fs::write(&config_path, content).unwrap();
+
+        let error = ServerConfig::from_file(&config_path).unwrap_err().to_string();
+
+        let expected = format!("duplicate entry with key \"{key}\"");
+        assert!(error.contains(&expected), "{name}: {error}");
+    }
+}

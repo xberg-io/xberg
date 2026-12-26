@@ -1,0 +1,61 @@
+{
+	"id": "rerank",
+	"description": "Rerank two documents, the one that answers the query first",
+	"docs": {
+		"topic": "contract",
+		"title": "Rerank two documents, the one that answers the query first",
+		"description": "Rerank two documents, the one that answers the query first",
+		"side_effects": "safe",
+		"coverage_exceptions": {
+			"wasm": {
+				"reason": "The WASM binding leaves out this function: its target is built without the feature",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			},
+			"dart": {
+				"reason": "The Dart binding leaves out this function: its target is built without the feature",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			},
+			"kotlin_android": {
+				"reason": "The Android binding leaves out this function: its target is built without the feature",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			}
+		}
+	},
+	"tags": [
+		"contract",
+		"reranking"
+	],
+	"skip": {
+		"languages": ["wasm", "swift", "dart", "kotlin_android"],
+		"reason": "These bindings leave out this function: their targets are built without the feature"
+	},
+	"call": "rerank",
+	"input": {
+		"query": "What is the capital of France?",
+		"documents": [
+			"Bananas are rich in potassium.",
+			"Paris is the capital of France."
+		],
+		"config": {
+			"model": {
+				"type": "preset",
+				"name": "jina-reranker-v1-turbo-en"
+			}
+		}
+	},
+	"assertions": [
+		{
+			"type": "not_error"
+		},
+		{
+			"type": "count_equals",
+			"value": 2
+		},
+		{
+			"type": "equals",
+			"field": "[0].index",
+			"skip": { "kind": "not_representable", "reason": "alef cannot name an element of a list result (xberg-io/alef#1256)" },
+			"value": 1
+		}
+	]
+}

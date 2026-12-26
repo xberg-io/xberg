@@ -68,7 +68,7 @@ fn numbered_chapters_in_untagged_pdf_become_headings() {
     };
 
     let result = extract_bytes_document_blocking(&bytes, "application/pdf", &config).expect("extraction failed");
-    let elements = result.elements.unwrap_or_default();
+    let elements = result.elements;
 
     let chapter_list_items: Vec<_> = elements
         .iter()

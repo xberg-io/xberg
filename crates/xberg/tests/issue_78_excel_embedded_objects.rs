@@ -133,10 +133,7 @@ async fn should_attach_embedded_object_as_child_document() {
         .await
         .expect("workbook with an embedded object must still extract successfully");
 
-    let children = result
-        .children
-        .as_ref()
-        .expect("embedded object under xl/embeddings/ must be attached as a child document");
+    let children = result.children.as_slice();
     assert_eq!(children.len(), 1, "exactly one embedded object expected");
     assert_eq!(children[0].path, "oleObject1.txt");
     assert!(
@@ -159,11 +156,11 @@ async fn should_attach_embedded_object_as_child_document() {
             .and_then(serde_json::Value::as_str)
             .unwrap();
         assert!(comments.contains("Check this"));
-        let revisions = extracted.revisions.as_ref().unwrap();
+        let revisions = extracted.revisions.as_slice();
         assert_eq!(revisions.len(), 1);
         assert_eq!(revisions[0].author.as_deref(), Some("Reviewer"));
     }
-    let path_children = from_path.children.as_ref().unwrap();
+    let path_children = from_path.children.as_slice();
     assert_eq!(path_children.len(), 1);
     assert_eq!(path_children[0].path, children[0].path);
     assert_eq!(path_children[0].result.content, children[0].result.content);
@@ -173,7 +170,7 @@ async fn should_attach_embedded_object_as_child_document() {
     std::fs::write(&disabled_path, &bytes).unwrap();
     let disabled = extract_uri_document(&disabled_path, None, &config).await.unwrap();
     assert_eq!(disabled.content, from_path.content);
-    assert!(disabled.children.is_none());
+    assert!(disabled.children.is_empty());
 }
 
 #[tokio::test]
@@ -242,7 +239,7 @@ async fn should_extract_normally_when_no_embedded_objects_present() {
         .expect("workbook without embedded objects must extract normally");
 
     assert!(
-        result.children.is_none(),
+        result.children.is_empty(),
         "no children expected when there are no embedded objects"
     );
     assert!(result.content.contains("Plain"));

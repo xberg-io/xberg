@@ -25,6 +25,16 @@ Authentication comes from your own environment settings, which must provide XBER
 XBERG_ALLOW_UNAUTHENTICATED. The server exits at startup with neither.
 {{- end }}
 
+{{ if (.Values.xberg.adminTokenSecret).name -}}
+The admin token for the /admin routes is read from key "{{ .Values.xberg.adminTokenSecret.key | default "token" }}" of Secret "{{ .Values.xberg.adminTokenSecret.name }}".
+{{- else -}}
+The /admin routes (cache and metrics) answer 403 until XBERG_ADMIN_TOKEN is set: set xberg.adminTokenSecret.name.
+{{- end }}
+
+NOTE: without an [ocr] table in the config file (xberg.config or xberg.existingConfigMap), images embedded in
+documents are not OCR'd, the PDF OCR fallback runs only for a PDF with no native text at all, and
+xberg.ocrLanguage={{ .Values.xberg.ocrLanguage }} is ignored (OCR reads English). Add [ocr] to restore them.
+
 Reach the API from your machine:
 
   kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "xberg.fullname" . }} 8000:{{ .Values.service.port }}

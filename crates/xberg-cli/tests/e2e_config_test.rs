@@ -3,7 +3,7 @@
 //! This test suite validates the new configuration features including:
 //! - `--config-json` for inline JSON configuration
 //! - `--config-json-base64` for base64-encoded JSON configuration
-//! - `--output-format` flag with all variants (plain, markdown, djot, html)
+//! - `--content-format` flag with all variants (plain, markdown, djot, html)
 //! - Flag precedence (CLI args > JSON config > file > defaults)
 //! - Config merge scenarios and conflict detection
 //! - Error handling for invalid inputs
@@ -174,7 +174,7 @@ max_chars = 1024
 }
 
 #[test]
-fn test_cli_output_format_all_variants() {
+fn test_cli_content_format_all_variants() {
     let test_file = get_test_file("text/simple.txt");
     if skip_if_missing(Path::new(&test_file)) {
         return;
@@ -184,13 +184,13 @@ fn test_cli_output_format_all_variants() {
 
     for format in formats {
         let output = Command::new(get_binary_path())
-            .args(["extract", test_file.as_str(), "--output-format", format])
+            .args(["extract", test_file.as_str(), "--content-format", format])
             .output()
-            .unwrap_or_else(|_| panic!("Failed to execute extract with --output-format {}", format));
+            .unwrap_or_else(|_| panic!("Failed to execute extract with --content-format {}", format));
 
         assert!(
             output.status.success(),
-            "Extract command with --output-format {} failed: {}",
+            "Extract command with --content-format {} failed: {}",
             format,
             String::from_utf8_lossy(&output.stderr)
         );
@@ -280,32 +280,23 @@ fn test_cli_content_format_deprecated_warning() {
     );
 }
 
-#[test]
-fn test_cli_config_merge_scenarios() {
-    let test_file = get_test_file("text/simple.txt");
-    if skip_if_missing(Path::new(&test_file)) {
-        return;
-    }
-
+/// Extract 400 distinct words under `chunking.max_size = 200, overlap = 0` from a config file
+/// merged with `config_json`, and return each chunk's byte range.
+fn chunk_ranges_with_override(config_json: &str) -> Vec<(u64, u64)> {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-
-    let config_content = r#"
-use_cache = true
-
-[chunking]
-max_chars = 1024
-"#;
-    let config_path = create_test_config(&temp_dir, "base.toml", config_content);
+    let input_path = temp_dir.path().join("words.txt");
+    let words: Vec<String> = (0..400).map(|index| format!("w{index:04}")).collect();
+    std::fs::write(&input_path, words.join(" ")).expect("Failed to write input file");
+    let config_path = create_test_config(
+        &temp_dir,
+        "base.toml",
+        "use_cache = false\n\n[chunking]\nmax_size = 200\noverlap = 0\n",
+    );
 
     let output = Command::new(get_binary_path())
-        .args([
-            "extract",
-            test_file.as_str(),
-            "--config",
-            config_path.to_string_lossy().as_ref(),
-            "--config-json",
-            r#"{"use_cache": false}"#,
-        ])
+        .args(["extract", &input_path.to_string_lossy(), "--format", "json", "--config"])
+        .arg(&config_path)
+        .args(["--config-json", config_json])
         .output()
         .expect("Failed to merge configs");
 
@@ -313,6 +304,33 @@ max_chars = 1024
         output.status.success(),
         "Config merge failed: {}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).expect("output is JSON");
+    envelope["result"]["chunks"]
+        .as_array()
+        .expect("chunks array")
+        .iter()
+        .map(|chunk| {
+            let offset = |key: &str| chunk["metadata"][key].as_u64().expect("byte offset");
+            (offset("byte_start"), offset("byte_end"))
+        })
+        .collect()
+}
+
+#[test]
+fn test_cli_config_merge_scenarios() {
+    let ranges = chunk_ranges_with_override(r#"{"chunking": {"overlap": 50}}"#);
+
+    assert!(ranges.len() > 1, "expected several chunks, got {ranges:?}");
+    assert!(
+        ranges.iter().all(|(start, end)| end - start <= 200),
+        "the file's max_size must survive the override: {ranges:?}"
+    );
+    assert!(
+        ranges
+            .windows(2)
+            .all(|pair| pair[1].0 < pair[0].1 && pair[0].1 - pair[1].0 <= 50),
+        "the override's overlap must apply: {ranges:?}"
     );
 }
 
@@ -386,7 +404,7 @@ fn test_cli_real_extraction() {
             test_file.as_str(),
             "--format",
             "json",
-            "--output-format",
+            "--content-format",
             "markdown",
             "--config-json",
             r#"{"use_cache": false, "disable_ocr": true}"#,
@@ -438,45 +456,36 @@ fn test_cli_empty_config_json() {
 }
 
 #[test]
-fn test_cli_multiple_output_format_variants() {
+fn test_cli_content_format_value_case() {
     let test_file = get_test_file("text/simple.txt");
     if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
     let output = Command::new(get_binary_path())
-        .args(["extract", test_file.as_str(), "--output-format", "MARKDOWN"])
+        .args(["extract", test_file.as_str(), "--content-format", "MARKDOWN"])
         .output()
         .expect("Failed to execute");
 
-    let _ = output.status.success();
+    assert_eq!(output.status.code(), Some(2), "content format values are lowercase");
 }
 
 #[test]
 fn test_cli_config_json_with_nested_objects() {
-    let test_file = get_test_file("text/simple.txt");
-    if skip_if_missing(Path::new(&test_file)) {
-        return;
-    }
-
-    let complex_config = r#"
-{
-    "use_cache": false,
-    "chunking": {"max_chars": 512},
-    "language_detection": {
-        "enabled": true,
-        "confidence_threshold": 0.8
-    }
-}
-"#;
-
-    let output = Command::new(get_binary_path())
-        .args(["extract", test_file.as_str(), "--config-json", complex_config])
-        .output()
-        .expect("Failed to execute with nested JSON config");
+    let ranges = chunk_ranges_with_override(
+        r#"{"chunking": {"max_chars": 300}, "language_detection": {"enabled": true, "min_confidence": 0.8}}"#,
+    );
 
     assert!(
-        output.status.success() || !String::from_utf8_lossy(&output.stderr).is_empty(),
-        "Complex config should either work or provide error"
+        ranges.iter().all(|(start, end)| end - start <= 300),
+        "chunk too long: {ranges:?}"
+    );
+    assert!(
+        ranges.iter().any(|(start, end)| end - start > 200),
+        "the override's max_chars must replace the file's max_size: {ranges:?}"
+    );
+    assert!(
+        ranges.windows(2).all(|pair| pair[1].0 >= pair[0].1),
+        "the file's overlap = 0 must survive the override: {ranges:?}"
     );
 }

@@ -6,11 +6,13 @@
 //!
 //! Two properties of the format drive the design:
 //!
-//! - **There is no escaping.** Real Docling output carries literal `<` inside
+//! - **The format defines no escaping.** Real Docling output carries literal `<` inside
 //!   prose: a caption in the vendored `2203.01017v2` corpus discusses
 //!   `' < td > '`. Scanning for the next `>` would swallow the `</caption>`
 //!   that follows it. So only *recognised* tag names are treated as tags and
 //!   everything else is content, which is how Docling's own tokenizer behaves.
+//!   Only content that spells a recognised tag is written with `&lt;` for its `<`
+//!   ([`escape_tags`]), and [`unescape_tags`] reads it back.
 //! - **Location tokens are page-relative.** `<loc_*>` values are normalised
 //!   onto a 0–500 grid, and the original page size is not recoverable from the
 //!   stream. Pages are therefore reconstructed as `LOC_GRID` squares, which
@@ -19,6 +21,8 @@
 //! OTSL merge tokens are expanded into the flat cell grid `Table` uses: `lcel`
 //! repeats the cell to its left, `ucel` the cell above, `xcel` either. The
 //! merge itself is not preserved, because `Table::cells` has nowhere to put it.
+
+use std::borrow::Cow;
 
 use crate::types::document_structure::{ContentLayer, RelationshipKind};
 use crate::types::extraction::{BoundingBox, ExtractedImage};
@@ -130,6 +134,77 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token<'_>> {
     out
 }
 
+/// Byte length of a `<` at the start of `text`, written literally or as `&lt;` under any number
+/// of `amp;` levels.
+fn less_than_len(text: &str) -> Option<usize> {
+    if text.starts_with('<') {
+        return Some(1);
+    }
+    let mut rest = text.strip_prefix('&')?;
+    while let Some(inner) = rest.strip_prefix("amp;") {
+        rest = inner;
+    }
+    let rest = rest.strip_prefix("lt;")?;
+    Some(text.len() - rest.len())
+}
+
+/// Whether the content at `from`, just after a `<`, would be read as a tag. A location or
+/// section-header prefix counts without its `>`, which a following tag would supply.
+/// `next_close` keeps the last `>` found, so content full of `<` is searched once.
+fn reads_as_tag(text: &str, from: usize, next_close: &mut Option<usize>) -> bool {
+    let rest = &text[from..];
+    let name = rest.strip_prefix('/').unwrap_or(rest);
+    if name.starts_with("loc_") || name.starts_with("section_header_level_") {
+        return true;
+    }
+    let start = text.len() - name.len();
+    let end = match *next_close {
+        Some(end) if end >= start => end,
+        _ => name.find('>').map_or(text.len(), |offset| start + offset),
+    };
+    *next_close = Some(end);
+    end < text.len() && (is_standalone(&text[start..end]) || is_paired(&text[start..end]))
+}
+
+/// Add or remove one level of entity escaping on every `<` that opens a recognised tag name.
+fn map_tag_openers<'a>(text: &'a str, markers: &[char], replacement: impl Fn(&str) -> String) -> Cow<'a, str> {
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut next_close = None;
+    for (at, _) in text.match_indices(markers) {
+        let Some(len) = less_than_len(&text[at..]) else {
+            continue;
+        };
+        if !reads_as_tag(text, at + len, &mut next_close) {
+            continue;
+        }
+        out.push_str(&text[copied..at]);
+        out.push_str(&replacement(&text[at..at + len]));
+        copied = at + len;
+    }
+    if copied == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[copied..]);
+    Cow::Owned(out)
+}
+
+/// Write document content so that none of it is read as a DocTags tag.
+pub(crate) fn escape_tags(text: &str) -> Cow<'_, str> {
+    map_tag_openers(text, &['<', '&'], |opener| match opener.strip_prefix('&') {
+        Some(rest) => format!("&amp;{rest}"),
+        None => "&lt;".to_string(),
+    })
+}
+
+/// The inverse of [`escape_tags`].
+pub(crate) fn unescape_tags(text: &str) -> Cow<'_, str> {
+    map_tag_openers(text, &['&'], |opener| match opener.strip_prefix("&amp;") {
+        Some(rest) => format!("&{rest}"),
+        None => "<".to_string(),
+    })
+}
+
 /// Index of the `Close` matching the `Open` at `open_at`, or the slice end.
 ///
 /// Tracks a stack of open tag *names*, not just nesting depth: a `Close`
@@ -203,7 +278,7 @@ fn text_of(tokens: &[Token<'_>]) -> String {
             out.push_str(text);
         }
     }
-    out.trim().to_string()
+    unescape_tags(out.trim()).into_owned()
 }
 
 /// Locate a nested `<caption>` within an element's inner tokens.
@@ -247,7 +322,7 @@ fn parse_otsl_cells(tokens: &[Token<'_>]) -> Vec<Vec<String>> {
             }
             Token::Open(name) if OTSL_CELLS.contains(&name) => {
                 let content = match tokens.get(index + 1) {
-                    Some(Token::Text(text)) => text.trim().to_string(),
+                    Some(Token::Text(text)) => unescape_tags(text.trim()).into_owned(),
                     _ => String::new(),
                 };
                 let above = || rows.last().and_then(|previous| previous.get(row.len()));
@@ -304,6 +379,7 @@ pub(crate) fn parse_doctags(input: &str) -> InternalDocument {
     let mut pages_seen: u32 = 1;
     let mut index = 0;
     let mut stray_text_warned = false;
+    let mut footnotes = 0;
 
     while index < tokens.len() {
         let token = tokens[index];
@@ -336,7 +412,7 @@ pub(crate) fn parse_doctags(input: &str) -> InternalDocument {
             _ if is_paired(name) => {
                 let close = matching_close(&tokens, index);
                 let inner = &tokens[index + 1..close.min(tokens.len())];
-                push_element(&mut builder, name, inner, page);
+                push_element(&mut builder, name, inner, page, &mut footnotes);
                 index = close + 1;
             }
             _ => index += 1,
@@ -393,7 +469,7 @@ fn push_stray_text(builder: &mut InternalDocumentBuilder, text: &str, page: u32,
     if trimmed.is_empty() {
         return;
     }
-    builder.push_paragraph(trimmed, Vec::new(), Some(page), None);
+    builder.push_paragraph(&unescape_tags(trimmed), Vec::new(), Some(page), None);
     if !*warned {
         builder.add_warning(crate::core::diagnostics::warning(
             DOCTAGS_WARNING_SOURCE,
@@ -413,6 +489,7 @@ fn push_element_body(
     content: &[Token<'_>],
     page: Option<u32>,
     bbox: Option<BoundingBox>,
+    footnotes: &mut u32,
 ) -> Option<u32> {
     match name {
         "otsl" => {
@@ -441,7 +518,10 @@ fn push_element_body(
         "title" => Some(builder.push_title(&text_of(content), page, bbox)),
         "list_item" => Some(builder.push_list_item(&text_of(content), false, Vec::new(), page, bbox)),
         "footnote" => {
-            let index = builder.push_footnote_definition(&text_of(content), "", page);
+            // Each footnote needs its own key: DocTags names none.
+            *footnotes += 1;
+            let key = format!("footnote-{footnotes}");
+            let index = builder.push_footnote_definition(&text_of(content), &key, page);
             builder.set_layer(index, ContentLayer::Footnote);
             Some(index)
         }
@@ -481,7 +561,13 @@ fn push_element_body(
 }
 
 /// Push one parsed element, plus its caption when it has one.
-fn push_element(builder: &mut InternalDocumentBuilder, name: &str, inner: &[Token<'_>], page: u32) {
+fn push_element(
+    builder: &mut InternalDocumentBuilder,
+    name: &str,
+    inner: &[Token<'_>],
+    page: u32,
+    footnotes: &mut u32,
+) {
     let (bbox, consumed) = take_location(inner);
     let body = &inner[consumed..];
     let page = Some(page);
@@ -494,7 +580,7 @@ fn push_element(builder: &mut InternalDocumentBuilder, name: &str, inner: &[Toke
     let content_end = find_caption(body).map(|(start, _)| start).unwrap_or(body.len());
     let content = &body[..content_end];
 
-    let element = push_element_body(builder, name, content, page, bbox);
+    let element = push_element_body(builder, name, content, page, bbox, footnotes);
 
     if let Some((caption_text, caption_bbox)) = caption
         && !caption_text.is_empty()
@@ -528,6 +614,38 @@ mod tests {
     }
 
     #[test]
+    fn literal_tag_text_survives_a_round_trip() {
+        let literal = "a </text> b <nl> c &lt;caption> d &amp;lt;/otsl> e <loc_";
+        let mut builder = InternalDocumentBuilder::new("test");
+        builder.push_paragraph(literal, Vec::new(), None, None);
+        builder.push_code(literal, None, None, None);
+        builder.push_table_from_cells(&[vec![literal.to_string()]], None, None);
+
+        let rendered = render_doctags(&builder.build());
+
+        let written = "a &lt;/text> b &lt;nl> c &amp;lt;caption> d &amp;amp;lt;/otsl> e &lt;loc_";
+        assert_eq!(
+            rendered,
+            format!(
+                "<doctag><text>{written}</text>\n<code><_unknown_>{written}</code>\n\
+                 <otsl><ched>{written}<nl></otsl>\n</doctag>"
+            )
+        );
+        let parsed = parse_doctags(&rendered);
+        let texts: Vec<&str> = parsed.elements.iter().take(2).map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, [literal, literal]);
+        assert_eq!(parsed.tables[0].cells, vec![vec![literal.to_string()]]);
+    }
+
+    #[test]
+    fn ordinary_angle_brackets_are_written_unchanged() {
+        for text in ["a < b > c", "' < td > '", "AT&T &lt; 3", "x <y> z"] {
+            assert_eq!(escape_tags(text), text);
+            assert_eq!(unescape_tags(text), text);
+        }
+    }
+
+    #[test]
     fn test_parse_text_and_headings() {
         let doc = parse_doctags(
             "<doctag><title>Doc</title>\n<section_header_level_2>Sec</section_header_level_2>\n<text>Body.</text>\n</doctag>",
@@ -546,6 +664,15 @@ mod tests {
         assert_eq!(doc.elements[0].layer, ContentLayer::Header);
         assert_eq!(doc.elements[1].layer, ContentLayer::Footer);
         assert_eq!(doc.elements[2].layer, ContentLayer::Footnote);
+    }
+
+    #[test]
+    fn should_keep_every_footnote_in_rendered_output() {
+        let doc = parse_doctags("<doctag><footnote>Alpha</footnote>\n<footnote>Beta</footnote>\n</doctag>");
+        assert_eq!(doc.elements[0].anchor.as_deref(), Some("footnote-1"));
+        assert_eq!(doc.elements[1].anchor.as_deref(), Some("footnote-2"));
+        let djot = crate::rendering::render_djot(&doc);
+        assert_eq!(djot.trim(), "[^1]: Alpha\n\n[^2]: Beta");
     }
 
     #[test]

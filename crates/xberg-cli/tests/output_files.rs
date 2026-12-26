@@ -204,7 +204,7 @@ fn batch_output_writes_one_converted_file_per_input() {
             "text",
             "--content-format",
             "markdown",
-            "--output",
+            "--output-dir",
             &destination.to_string_lossy(),
         ])
         .output()
@@ -250,7 +250,7 @@ fn batch_output_refuses_colliding_input_names_without_writing_files() {
             "text",
             "--content-format",
             "markdown",
-            "--output",
+            "--output-dir",
             &destination.to_string_lossy(),
         ])
         .output()

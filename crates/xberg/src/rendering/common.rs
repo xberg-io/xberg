@@ -12,7 +12,7 @@ use crate::types::internal::{
     STYLE_NAME_ATTRIBUTE, is_internal_only_attribute,
 };
 
-const MAX_INLINE_ANNOTATION_DEPTH: usize = 32;
+pub(super) const MAX_INLINE_ANNOTATION_DEPTH: usize = 32;
 
 pub(crate) fn annotated_math<'a>(span: &'a str, kind: &AnnotationKind) -> Option<(&'a str, bool)> {
     let display = kind.math_display()?;
@@ -345,7 +345,7 @@ pub(crate) fn render_annotated_text(
     render_annotated_text_with_plain(text, annotations, emit, |s| s.to_string())
 }
 
-#[cfg(any(feature = "html", test))]
+#[cfg(test)]
 pub(crate) fn render_annotated_text_with_plain(
     text: &str,
     annotations: &[TextAnnotation],
@@ -505,13 +505,15 @@ impl FootnoteCollector {
             }
         }
 
-        let referenced_numbers = anchor_to_number.clone();
+        let referenced_numbers = anchor_to_number;
 
         // A definition that no reference points at is still authored content.
         // `definitions` was previously populated only from inside the FootnoteRef
         // loop above, so an unreferenced definition never reached any renderer and
         // was silently lost. Append the orphans after the referenced ones, in
         // document order, continuing the same numbering. See #68.
+        // Definitions can share an anchor, so what was emitted is told apart by element.
+        let emitted: ahash::AHashSet<usize> = definitions.iter().filter_map(|entry| entry.element_index).collect();
         for (element_index, elem) in doc.elements.iter().enumerate() {
             if elem.kind != ElementKind::FootnoteDefinition {
                 continue;
@@ -519,12 +521,15 @@ impl FootnoteCollector {
             let Some(anchor) = elem.anchor.as_ref() else {
                 continue;
             };
-            if anchor_to_number.contains_key(anchor) {
+            // A source can repeat a referenced definition word for word; it is one note.
+            let repeats_referenced = def_by_anchor
+                .get(anchor)
+                .is_some_and(|(_, text)| referenced_numbers.contains_key(anchor) && *text == elem.text);
+            if emitted.contains(&element_index) || repeats_referenced {
                 continue;
             }
             let number = next_number;
             next_number += 1;
-            anchor_to_number.insert(anchor.clone(), number);
             definitions.push(FootnoteEntry {
                 text: elem.text.clone(),
                 annotations: elem.annotations.clone(),

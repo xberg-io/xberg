@@ -95,8 +95,8 @@ fn should_unite_the_ink_of_merged_spans_and_keep_it_across_a_blank_one() {
     let blank = measured(" ", 132.0, 6.0, None);
     let unmeasured = measured("s", 138.0, 5.0, None);
 
-    assert_eq!(merged_ink_x_range(&base, &unit, 2), Some((100.5, 125.8)));
-    assert_eq!(merged_ink_x_range(&unit, &blank, 2), Some((118.0, 125.8)));
-    assert_eq!(merged_ink_x_range(&blank, &unit, 1), Some((118.0, 125.8)));
-    assert_eq!(merged_ink_x_range(&unit, &unmeasured, 2), None);
+    assert_eq!(merged_ink_x_range(&base, &unit, false), Some((100.5, 125.8)));
+    assert_eq!(merged_ink_x_range(&unit, &blank, false), Some((118.0, 125.8)));
+    assert_eq!(merged_ink_x_range(&blank, &unit, true), Some((118.0, 125.8)));
+    assert_eq!(merged_ink_x_range(&unit, &unmeasured, false), None);
 }

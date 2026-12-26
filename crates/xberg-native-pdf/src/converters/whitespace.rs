@@ -185,41 +185,6 @@ pub fn remove_duplicate_words(text: &str) -> String {
     result
 }
 
-/// Apply full whitespace cleanup pipeline to markdown text.
-///
-/// This is a convenience function that applies all cleanup steps including
-/// artifact removal, bold marker merging, duplicate word removal, and
-/// whitespace normalization in the correct order.
-///
-/// # Arguments
-///
-/// * `text` - The markdown text to clean
-///
-/// # Returns
-///
-/// Fully cleaned and normalized markdown text
-///
-/// # Examples
-///
-/// ```
-/// use xberg_native_pdf::converters::whitespace::cleanup_markdown;
-///
-/// let input = "Content\n\n\n\n\nPage 1\n\n\n\n\nMore content";
-/// let output = cleanup_markdown(input);
-/// assert!(!output.contains("Page 1"));
-/// // Should have max 2 consecutive blank lines
-/// assert!(!output.contains("\n\n\n\n"));
-/// ```
-pub fn cleanup_markdown(text: &str) -> String {
-    // Apply PDF spec-compliant cleanup pipeline:
-    // 1. Remove page artifacts (headers, footers, page numbers)
-    // 2. Normalize whitespace (limit excessive blank lines)
-    // NOTE: We do NOT apply heuristics like duplicate word removal or bold marker merging
-    // because they are not spec-compliant and can corrupt legitimate text. ~keep
-    let without_artifacts = remove_page_artifacts(text);
-    normalize_whitespace(&without_artifacts)
-}
-
 /// Normalize horizontal whitespace for plain text output.
 ///
 /// Reduces excessive consecutive spaces while preserving intentional spacing:
@@ -468,33 +433,5 @@ mod tests {
         let output = remove_page_artifacts(input);
         assert!(!output.contains("-----------"));
         assert!(!output.contains("==========="));
-    }
-
-    #[test]
-    fn test_cleanup_markdown_full_pipeline() {
-        let input = "Content\n\n\n\n\n\nPage 1\n\n\n\n\n\nMore content\n\n-----------\n\n\n\n\nEnd";
-        let output = cleanup_markdown(input);
-
-        assert!(!output.contains("Page 1"));
-        assert!(!output.contains("-----------"));
-
-        assert!(!output.contains("\n\n\n\n"));
-
-        assert!(output.contains("Content"));
-        assert!(output.contains("More content"));
-        assert!(output.contains("End"));
-    }
-
-    #[test]
-    fn test_cleanup_markdown_empty_string() {
-        let output = cleanup_markdown("");
-        assert_eq!(output, "");
-    }
-
-    #[test]
-    fn test_cleanup_markdown_no_changes_needed() {
-        let input = "Line 1\n\nLine 2\n\nLine 3";
-        let output = cleanup_markdown(input);
-        assert_eq!(output, input);
     }
 }

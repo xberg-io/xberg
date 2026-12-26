@@ -73,14 +73,14 @@ fn page(content: &str) -> PageContent {
         image_preprocessing: None,
         hierarchy: None,
         is_blank: None,
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: Some(format!("Notes about {SUBJECT}")),
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
     }
 }
 
@@ -93,7 +93,7 @@ fn redacted_document() -> ExtractedDocument {
         bounding_box: None,
         ..Default::default()
     })];
-    document.chunks = Some(vec![chunk(&format!("Chunk mentions {SUBJECT}."))]);
+    document.chunks = vec![chunk(&format!("Chunk mentions {SUBJECT}."))];
     document.pages = Some(vec![page(&format!("Page mentions {EMPLOYER}."))]);
     document.form_fields = vec![PdfFormField {
         name: "employee".to_string(),
@@ -162,7 +162,7 @@ fn should_redact_ner_person_in_page_speaker_notes() {
 #[test]
 fn should_redact_ner_person_in_chunk_content_and_heading_path() {
     let document = redacted_document();
-    let chunks = document.chunks.expect("chunks present");
+    let chunks = document.chunks;
     assert_eq!(chunks[0].content, "Chunk mentions [REDACTED].");
     assert_eq!(chunks[0].metadata.heading_path, vec![MASK.to_string()]);
 }

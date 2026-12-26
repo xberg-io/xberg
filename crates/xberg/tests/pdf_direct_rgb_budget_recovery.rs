@@ -18,12 +18,16 @@ const SCAN: &[u8] = include_bytes!("../../../fixtures/repros/label-scan-over-ima
 const RECOVERED: &str = "was recovered from the page's embedded image XObjects";
 
 fn config() -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     serde_json::from_value(serde_json::json!({
         "use_cache": false,
         "ocr": {"backend": "tesseract", "language": ["eng"]},
         "pages": {"extract_pages": true},
         "security_limits": {"max_content_size": 80 * 1024 * 1024},
-        "concurrency": {"max_threads": 1},
     }))
     .expect("automatic direct Tesseract with default recognition thresholds")
 }

@@ -83,10 +83,10 @@ peak_kib() {
   stdout_file="$(mktemp)"
   status=0
   if [ "$time_mode" = bsd ]; then
-    /usr/bin/time -l "$bin" extract --no-cache true "$file" >"$stdout_file" 2>"$log" || status=$?
+    /usr/bin/time -l "$bin" extract --no-cache "$file" >"$stdout_file" 2>"$log" || status=$?
     rss="$(awk '/maximum resident set size/ { print int($1 / 1024) }' "$log")"
   else
-    /usr/bin/time -v "$bin" extract --no-cache true "$file" >"$stdout_file" 2>"$log" || status=$?
+    /usr/bin/time -v "$bin" extract --no-cache "$file" >"$stdout_file" 2>"$log" || status=$?
     rss="$(awk -F': ' '/Maximum resident set size/ { print $2 }' "$log")"
   fi
   if [ "$status" -ne 0 ]; then

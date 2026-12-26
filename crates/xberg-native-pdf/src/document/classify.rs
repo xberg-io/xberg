@@ -278,6 +278,8 @@ impl PdfDocument {
             page_is_empty,
         };
         let gate = crate::extractors::auto::text_quality_gate(&word_text);
+        // Each signal above falls back to an empty value, on a cancelled read too. ~keep
+        self.limits().check_interrupt()?;
         Ok((signals, gate))
     }
 
@@ -320,9 +322,8 @@ impl PdfDocument {
     ///
     /// Fails closed on an encrypted-unauthenticated document
     /// (`Error::EncryptedPdf`) — a security op must never be silently
-    /// degraded to a benign `Empty`. Any *non-security*
-    /// per-page failure degrades to `Empty` (graceful — only security
-    /// ops fail closed).
+    /// degraded to a benign `Empty`. A cancelled run ends with
+    /// `Error::Cancelled`. Any other per-page failure degrades to `Empty`.
     pub fn classify_document(&self) -> Result<crate::extractors::auto::DocumentClassification> {
         use crate::extractors::auto::{DocumentClassification, PageKind, summarise};
         let n = self.page_count()?;
@@ -331,7 +332,7 @@ impl PdfDocument {
         for p in 0..n {
             let k = match self.classify_page(p) {
                 Ok(c) => c.kind,
-                Err(e @ Error::EncryptedPdf) => return Err(e),
+                Err(e @ (Error::EncryptedPdf | Error::Cancelled)) => return Err(e),
                 Err(_) => PageKind::Empty,
             };
             if matches!(k, PageKind::Scanned | PageKind::ImageText | PageKind::Mixed) {

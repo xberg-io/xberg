@@ -3267,7 +3267,7 @@ fn cut_styles_at(annotations: &mut Vec<TextAnnotation>, text: &str, cuts: impl I
     *annotations = cut;
 }
 
-fn paragraph_has_scripts(para: &PdfParagraph) -> bool {
+pub(super) fn paragraph_has_scripts(para: &PdfParagraph) -> bool {
     let segments: Vec<_> = para.lines.iter().flat_map(|line| &line.segments).collect();
     para.lines.iter().any(|line| !line.valid_native_scripts().is_empty())
         || (0..segments.len()).any(|index| segment_script_kind(&segments, index).is_some())
@@ -6448,7 +6448,7 @@ mod tests {
             source_path: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
             image_kind: None,
             kind_confidence: None,
         }];
@@ -6497,7 +6497,7 @@ mod tests {
             source_path: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
             image_kind: None,
             kind_confidence: None,
         }

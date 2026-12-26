@@ -3,7 +3,7 @@
 use super::config::{KeywordConfig, RakeParams};
 use super::types::{Keyword, KeywordAlgorithm};
 use crate::Result;
-use crate::stopwords::{get_stopwords, language_stopwords};
+use crate::stopwords::{get_stopwords, language_stopwords, normalize_language};
 use rake::*;
 use std::collections::HashSet;
 
@@ -29,11 +29,10 @@ use std::collections::HashSet;
 pub(crate) fn extract_keywords_rake(text: &str, config: &KeywordConfig) -> Result<Vec<Keyword>> {
     let params = config.rake_params.as_ref().cloned().unwrap_or_default();
     let lang = config.language.as_deref().unwrap_or("en");
-    let normalized_lang = normalize_language_code(lang);
 
     let mut keywords = run_rake_with_stopwords(text, config, &params, stopwords_for_language(lang));
 
-    if keywords.is_empty() && normalized_lang != "en" {
+    if keywords.is_empty() && normalize_language(lang) != Some("en") {
         keywords = run_rake_with_stopwords(text, config, &params, stopwords_for_language("en"));
     }
 
@@ -66,7 +65,10 @@ fn run_rake_with_stopwords(
         .filter_map(|keyword_score| {
             let keyword = keyword_score.keyword.clone();
 
-            if keyword.len() < params.min_word_length {
+            if keyword
+                .split_whitespace()
+                .any(|word| word.chars().count() < params.min_word_length)
+            {
                 return None;
             }
 
@@ -134,24 +136,14 @@ fn finalize_rake_keywords(
         keywords.retain(|k| k.score >= config.min_score);
     }
 
-    keywords.sort_by(|a, b| b.score.total_cmp(&a.score));
+    // `rake` collects its candidates from a `HashMap`, so equal scores arrive in a random order.
+    keywords.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.text.cmp(&b.text)));
 
     keywords.truncate(config.max_keywords);
 
     super::types::locate_all(&mut keywords, source_text);
 
     keywords
-}
-
-fn normalize_language_code(lang: &str) -> String {
-    let lower = lang.to_lowercase();
-    if let Some(pos) = lower.find(['-', '_']) {
-        lower[..pos].to_string()
-    } else if lower.len() >= 2 {
-        lower[..2].to_string()
-    } else {
-        lower
-    }
 }
 
 #[cfg(test)]
@@ -209,6 +201,24 @@ mod tests {
 
         assert_eq!(keywords.len(), 1);
         assert_eq!(keywords[0].text, "alpha");
+    }
+
+    #[test]
+    fn should_order_and_cut_equally_scored_keywords_by_their_text() {
+        let filtered = vec![
+            ("gamma".to_string(), 1.0),
+            ("alpha".to_string(), 1.0),
+            ("beta".to_string(), 1.0),
+        ];
+        let config = KeywordConfig {
+            max_keywords: 2,
+            ..KeywordConfig::rake()
+        };
+
+        let keywords = finalize_rake_keywords(filtered, &config, "gamma alpha beta");
+
+        let texts: Vec<&str> = keywords.iter().map(|k| k.text.as_str()).collect();
+        assert_eq!(texts, ["alpha", "beta"]);
     }
 
     #[test]
@@ -291,6 +301,20 @@ mod tests {
     }
 
     #[test]
+    fn should_apply_the_minimum_word_length_to_each_word_in_characters() {
+        let params = RakeParams {
+            min_word_length: 3,
+            max_words_per_phrase: 3,
+        };
+        let config = KeywordConfig::rake().with_rake_params(params);
+
+        let keywords = extract_keywords_rake("qx zv, éé, neural networks", &config).unwrap();
+
+        let texts: Vec<&str> = keywords.iter().map(|k| k.text.as_str()).collect();
+        assert_eq!(texts, ["neural networks"]);
+    }
+
+    #[test]
     fn test_rake_extraction_empty_text() {
         let config = KeywordConfig::rake();
         let keywords = extract_keywords_rake("", &config).unwrap();
@@ -346,6 +370,24 @@ mod tests {
             !keywords.is_empty(),
             "Should fall back to English stopwords and extract keywords"
         );
+    }
+
+    #[test]
+    fn should_give_iso_639_3_and_iso_639_1_codes_the_same_keywords() {
+        let text = "El idioma español es una lengua romance que se habla en muchos países.";
+        // Sorted because RAKE orders equal scores arbitrarily. ~keep
+        let extract = |language: &str| -> Vec<String> {
+            let mut keywords: Vec<String> = extract_keywords_rake(text, &KeywordConfig::rake().with_language(language))
+                .unwrap()
+                .into_iter()
+                .map(|keyword| keyword.text)
+                .collect();
+            keywords.sort();
+            keywords
+        };
+
+        assert_eq!(extract("spa"), extract("es"));
+        assert_ne!(extract("spa"), extract("en"));
     }
 
     #[test]

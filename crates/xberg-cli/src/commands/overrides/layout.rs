@@ -15,23 +15,34 @@ impl ExtractionOverrides {
         {
             bail!("Invalid layout confidence: {conf}. Value must be between 0.0 and 1.0.");
         }
-        if self.layout == Some(false)
+        if self.layout.value() == Some(false)
             && (self.layout_confidence.is_some() || self.layout_table_model.is_some() || self.layout_model.is_some())
         {
-            bail!("--layout false cannot be combined with --layout-confidence, --layout-table-model or --layout-model");
+            bail!("--no-layout cannot be combined with --layout-confidence, --layout-table-model or --layout-model");
         }
-        if self.layout == Some(false) && self.layout_strategy.is_some() {
-            bail!("--layout false cannot be combined with --layout-strategy");
+        if self.layout.value() == Some(false) && self.layout_strategy.is_some() {
+            bail!("--no-layout cannot be combined with --layout-strategy");
         }
         if let Some(ref strategy) = self.layout_strategy
             && strategy.parse::<xberg::LayoutStrategy>().is_err()
         {
             bail!("Invalid layout strategy: '{strategy}'. Valid: always, auto.");
         }
+        if let Some(ref table_model) = self.layout_table_model
+            && let Err(error) = table_model.parse::<xberg::TableModel>()
+        {
+            bail!("Invalid layout table model: {error}");
+        }
         if let Some(ref model) = self.layout_model
             && let Err(error) = model.parse::<xberg::LayoutDetectionModel>()
         {
             bail!("Invalid layout model: {error}");
+        }
+        #[cfg(feature = "formula-recognition")]
+        if let Some(ref formula_model) = self.layout_formula_model
+            && let Err(error) = formula_model.parse::<xberg::core::config::layout::FormulaModel>()
+        {
+            bail!("Invalid layout formula model: {error}");
         }
         Ok(())
     }
@@ -40,7 +51,7 @@ impl ExtractionOverrides {
     pub(super) fn apply_layout(&self, config: &mut ExtractionConfig) {
         #[cfg(feature = "layout-detection")]
         {
-            if self.layout == Some(false) {
+            if self.layout.value() == Some(false) {
                 config.layout = None;
                 return;
             }
@@ -49,7 +60,7 @@ impl ExtractionOverrides {
             let has_formula_flag = self.layout_formula_model.is_some();
             #[cfg(not(feature = "formula-recognition"))]
             let has_formula_flag = false;
-            let has_layout_flag = self.layout == Some(true)
+            let has_layout_flag = self.layout.value() == Some(true)
                 || self.layout_confidence.is_some()
                 || self.layout_table_model.is_some()
                 || self.layout_model.is_some()

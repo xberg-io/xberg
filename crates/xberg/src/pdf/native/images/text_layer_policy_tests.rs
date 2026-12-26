@@ -24,6 +24,7 @@ fn skip_action_drops_every_image_on_the_page_without_decoding() {
         None,
         &std::collections::HashMap::new(),
         &actions,
+        usize::MAX,
     )
     .expect("extraction must not error");
 
@@ -46,6 +47,7 @@ fn downscale_action_resizes_oversized_images_on_the_page() {
         None,
         &std::collections::HashMap::new(),
         &actions,
+        usize::MAX,
     )
     .expect("extraction must not error");
 
@@ -71,6 +73,7 @@ fn downscale_action_leaves_images_within_the_bound_unchanged() {
         None,
         &std::collections::HashMap::new(),
         &actions,
+        usize::MAX,
     )
     .expect("extraction must not error");
 
@@ -95,6 +98,7 @@ fn downscale_action_also_applies_to_capped_extraction_path() {
         None,
         &std::collections::HashMap::new(),
         &actions,
+        usize::MAX,
     )
     .expect("capped extraction must not error");
 
@@ -123,6 +127,7 @@ fn downscale_action_resizes_composited_soft_mask_images() {
         None,
         &std::collections::HashMap::new(),
         &actions,
+        usize::MAX,
     )
     .expect("extraction must not error");
 
@@ -155,6 +160,7 @@ fn skip_action_on_corrupt_handle_returns_before_decoding() {
         None,
         &std::collections::HashMap::new(),
         &actions,
+        usize::MAX,
     )
     .expect("skipping a corrupt image must not error");
 
@@ -169,6 +175,7 @@ fn skip_action_on_corrupt_handle_returns_before_decoding() {
         None,
         &std::collections::HashMap::new(),
         &TextLayerImageActions::new(),
+        usize::MAX,
     )
     .expect("a corrupt image handle must not fail extraction");
     assert!(

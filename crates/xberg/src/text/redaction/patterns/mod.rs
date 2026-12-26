@@ -73,7 +73,9 @@ impl PatternMatch {
 /// Scan `text` for every PII category in `categories` and return all matches
 /// in source-byte order.
 ///
-/// When `categories` is empty every supported regex-detectable category fires.
+/// When `categories` is empty the default set is scanned: email, phone, SSN, credit card,
+/// postal code, IP address, IBAN and SWIFT/BIC. Date of birth and the national identifier
+/// categories are opt-in and run only when listed.
 /// Person / Organization / Location are *not* covered by the pattern engine —
 /// they must be supplied by a NER backend through the redaction engine.
 pub fn scan_text(text: &str, categories: &[PiiCategory]) -> Vec<PatternMatch> {

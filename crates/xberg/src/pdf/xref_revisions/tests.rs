@@ -613,10 +613,14 @@ fn corpus_revisions(relative: &str) -> Option<Option<Vec<DocumentRevision>>> {
         eprintln!("SKIP: {relative} not available");
         return None;
     };
-    let native = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(bytes::Bytes::from(bytes), &[])
-        .unwrap_or_else(|e| panic!("{relative}: native engine must open it: {e:?}"));
+    let native = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(
+        bytes::Bytes::from(bytes),
+        &[],
+        Default::default(),
+    )
+    .unwrap_or_else(|e| panic!("{relative}: native engine must open it: {e:?}"));
     let graph = object_graph::NativeObjectGraph::new(&native.doc);
-    Some(extract_pdf_xref_revisions(&native.doc.source_bytes, &graph))
+    Some(extract_pdf_xref_revisions(native.doc.source_bytes(), &graph))
 }
 
 /// A linearized file with a classic first-page trailer: its `/Prev` was reported as a

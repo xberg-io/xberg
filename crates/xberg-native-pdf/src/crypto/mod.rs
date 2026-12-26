@@ -1,37 +1,23 @@
 //! Cryptographic provider abstraction.
 //!
-//! This module decouples PDF encryption and signature paths from any
-//! one cryptography crate so deployments can choose between:
+//! This module decouples PDF encryption paths from any one cryptography
+//! crate. The one provider is:
 //!
-//! - **`RustCryptoProvider`** (default) — built on `sha2`, `sha1`,
+//! - **`RustCryptoProvider`** — built on `sha2`, `sha1`,
 //!   `md-5`, `aes`, `rsa`, `p256`, `p384`, `getrandom`. Permits all
 //!   PDF-spec-required algorithms including the legacy MD5+RC4 path
 //!   needed for ISO 32000-1 R≤4 documents.
 //!
-//! Downstream consumers can also implement [`CryptoProvider`] for
-//! HSM/PKCS#11 backends, sovereign-jurisdiction algorithms (GOST,
-//! SM2/3/4), or hardware-rooted Cloud KMS providers.
-//!
 //! Tracking issue: upstream issue #236.
 
 mod active;
-mod cbom;
 mod error;
-mod policy;
 mod provider;
 mod rust_provider;
 mod types;
 
-pub use active::{
-    SetPolicyError, SetProviderError, active, active_policy, inventory, is_policy_set, is_set, record_algorithm_use,
-    set_policy, set_provider,
-};
-pub use cbom::cbom_json;
+pub use active::active;
 pub use error::{AlgorithmKind, Error, Result, not_permitted};
-pub use policy::{
-    AlgorithmId, AlgorithmUse, AuditEvent, AuditSink, Decision, LogAuditSink, NoopAuditSink, PolicyMode,
-    PolicyParseError, SecurityPolicy, SecurityPolicyBuilder,
-};
 pub use provider::{CryptoProvider, Hasher, SignatureVerifier, Signer, SigningKeyMaterial, SymmetricCipher};
 pub use rust_provider::RustCryptoProvider;
 pub use types::{

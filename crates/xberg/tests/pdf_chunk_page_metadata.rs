@@ -37,7 +37,7 @@ fn chunks_from_multi_page_pdf_all_have_page_metadata() {
     let result = extract_uri_document_blocking(get_test_file_path("pdf/multi_page.pdf"), None, &config)
         .expect("multi_page.pdf extraction should succeed");
 
-    let chunks = result.chunks.expect("chunking was configured — chunks must be present");
+    let chunks = result.chunks;
 
     assert!(!chunks.is_empty(), "multi-page PDF should produce at least one chunk");
 
@@ -82,7 +82,8 @@ fn chunks_from_multi_page_pdf_have_monotonic_page_numbers() {
     let result = extract_uri_document_blocking(get_test_file_path("pdf/multi_page.pdf"), None, &config)
         .expect("multi_page.pdf extraction should succeed");
 
-    let chunks = result.chunks.expect("chunking was configured — chunks must be present");
+    let chunks = result.chunks;
+    assert!(!chunks.is_empty(), "chunks must be populated");
 
     assert!(
         chunks.iter().all(|c| c.metadata.first_page.is_some()),
@@ -128,9 +129,7 @@ fn chunks_from_single_page_pdf_are_not_null() {
     let result = extract_uri_document_blocking(get_test_file_path(FIXTURE), None, &config)
         .expect("single-page fixture extraction should succeed");
 
-    let chunks = result
-        .chunks
-        .expect("chunks must be Some([...]) for a single-page PDF with chunking configured, not null");
+    let chunks = result.chunks;
 
     assert!(
         !chunks.is_empty(),
@@ -232,7 +231,7 @@ fn chunks_of_a_page_that_opens_with_a_list_item_report_their_own_page() {
             ..Default::default()
         };
         let result = extract_bytes_document_blocking(&pdf, "application/pdf", &config).expect("extraction");
-        let chunks = result.chunks.expect("chunking was configured");
+        let chunks = result.chunks;
         assert!(chunks.len() > 2, "{format}: {}", chunks.len());
         for chunk in &chunks {
             let holds = |markers: &[&str]| markers.iter().any(|marker| chunk.content.contains(marker));

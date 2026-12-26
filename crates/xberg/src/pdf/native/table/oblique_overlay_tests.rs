@@ -70,6 +70,7 @@ fn table_cells(bytes: &[u8]) -> Vec<Vec<Vec<String>>> {
         &HashSet::new(),
         Default::default(),
         &mut TablePagePaths::default(),
+        None,
     )
     .expect("heuristic extraction")
     .tables

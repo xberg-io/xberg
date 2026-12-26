@@ -20,7 +20,7 @@ setup() {
 	dd if=/dev/zero of="$REPO_ROOT/target/tessdata/osd.traineddata" bs=100000 count=1 2>/dev/null
 	export RUNNER_OS=fixture GITHUB_WORKSPACE="$REPO_ROOT" TMPDIR="$XBERG_WORK/tmp"
 	unset BUNDLE_PATH BUNDLE_GEMFILE PIP_STATUS PYTHON_STATUS BUNDLE_STATUS VENDOR_STATUS WASM_STATUS CC_STATUS POSIX_STATUS \
-		RUST_MIN_STACK XBERG_TEST_PHASES XBERG_TEST_SHARD CARGO_FAILURE_MATCH CARGO_LINKS_NOTHING JPEG_EMPTY_LIST TESSERACT_LISTED NODE_PATH RUSTFLAGS CARGO_ENCODED_RUSTFLAGS XBERG_PDFIUM_PREBUILT
+		RUST_MIN_STACK XBERG_TEST_PHASES XBERG_TEST_SHARD CARGO_FAILURE_MATCH CARGO_FAILURE_OUTPUT CARGO_LINKS_NOTHING JPEG_EMPTY_LIST TESSERACT_LISTED NODE_PATH RUSTFLAGS CARGO_ENCODED_RUSTFLAGS XBERG_PDFIUM_PREBUILT
 	export METADATA_FIXTURE="$XBERG_WORK/metadata.json"
 	printf '{"target_directory":"%s/target","packages":[{"name":"xberg","targets":[{"name":"only-case","kind":["test"]}]}]}\n' \
 		"$REPO_ROOT" >"$METADATA_FIXTURE"
@@ -33,7 +33,7 @@ setup() {
 	xberg_stub cargo \
 		'printf "cargo %s\n" "$*" >>"$XBERG_TRACE"' \
 		'if [ "$1" = metadata ]; then cat "$METADATA_FIXTURE"; exit 0; fi' \
-		'case "$*" in *"${CARGO_FAILURE_MATCH:-__never__}"*) exit 17 ;; esac' \
+		'case "$*" in *"${CARGO_FAILURE_MATCH:-__never__}"*) printf "%s\n" "${CARGO_FAILURE_OUTPUT:-}"; exit 17 ;; esac' \
 		'if [ "$1" = test ]; then printf "live=%s stack=%s backtrace=%s\n" "${XBERG_SKIP_LIVE_HF:-}" "${RUST_MIN_STACK:-}" "${RUST_BACKTRACE:-}" >>"$XBERG_WORK/cargo-env"; fi' \
 		'if [ "$1" = test ] && [ -z "${CARGO_LINKS_NOTHING:-}" ]; then prev=; for arg in "$@"; do if [ "$prev" = --test ]; then out="$REPO_ROOT/target/debug/build/xberg/0123456789abcdef/out"; mkdir -p "$out"; printf "binary\n" >"$out/${arg//-/_}-0123456789abcdef"; printf "data\n" >"$out/${arg//-/_}-0123456789abcdef.d"; fi; prev=$arg; done; fi' \
 		'tests=1' \
@@ -136,7 +136,7 @@ bundle install --jobs 4"
 	[ "$(grep -c '^live=1 stack=33554432 backtrace=' "$XBERG_WORK/cargo-env")" -eq 17 ]
 	[ "$(grep -c '^live=1 stack=33554432 backtrace=full$' "$XBERG_WORK/cargo-env")" -eq 5 ]
 	xberg_assert_output_contains 'JPEG recovery model tests expected 9, passed 9'
-	local features='full,formula-recognition,classification-onnx,bundle-tessdata-eng'
+	local features='full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng'
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --lib --benches --verbose" "$XBERG_TRACE"
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --test only-case --verbose" "$XBERG_TRACE"
 	refute_trace_pattern '-p xberg --features [^ ]+ --all-targets'
@@ -156,7 +156,7 @@ bundle install --jobs 4"
 	xberg_assert_status 0
 	xberg_assert_output_contains 'integration-test targets: 2 (chunks of 1)'
 	[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 17 ]
-	local features='full-no-candle,formula-recognition,classification-onnx,bundle-tessdata-eng'
+	local features='full-no-candle,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng'
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --lib --benches --verbose" "$XBERG_TRACE"
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --test first-case --verbose" "$XBERG_TRACE"
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --test second_case --verbose" "$XBERG_TRACE"
@@ -344,4 +344,13 @@ prepare_chunk_metadata() {
 		xberg_assert_output_contains 'XBERG_TEST_SHARD'
 	done
 	[ ! -s "$XBERG_TRACE" ]
+}
+
+@test "Rust unit runner should name the failed tests of a red leg" {
+	export CARGO_FAILURE_MATCH='-p xberg-gliner' CARGO_FAILURE_OUTPUT='test model::tests::loads_the_model ... FAILED'
+	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
+	xberg_assert_status 1
+	local named="${output#*Failed tests and build errors:}"
+	[ "$named" != "$output" ]
+	[[ "${named%%Last 50 lines*}" == *'test model::tests::loads_the_model ... FAILED'* ]]
 }

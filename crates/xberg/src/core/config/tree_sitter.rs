@@ -53,7 +53,7 @@ pub struct TreeSitterConfig {
     /// When `None`, uses the default: `~/.cache/tree-sitter-language-pack/v{version}/libs/`.
     ///
     /// Consumed both by the CLI (`tree-sitter download --from-config`,
-    /// `cache warm`) and by [`crate::extractors::code::CodeExtractor`] at
+    /// `cache warm`) and by `CodeExtractor` at
     /// extraction time, so that a configured cache directory is honoured
     /// wherever grammars are looked up or downloaded, not only during an
     /// explicit CLI download.
@@ -166,6 +166,7 @@ fn default_true() -> bool {
 /// Convert xberg's process config to TSLP's `ProcessConfig`.
 ///
 /// The language field is left empty — callers must set it before use.
+#[cfg(feature = "tree-sitter")]
 impl From<&TreeSitterProcessConfig> for tree_sitter_language_pack::ProcessConfig {
     fn from(p: &TreeSitterProcessConfig) -> Self {
         use tree_sitter_language_pack::Feature;

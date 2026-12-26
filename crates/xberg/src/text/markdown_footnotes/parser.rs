@@ -103,17 +103,13 @@ pub(crate) fn find_unmarked_claims(markdown: &str) -> Vec<String> {
     let inference_offsets = find_inference_markers(markdown);
     let footnote_anchors = find_footnote_anchors(markdown);
 
-    let mut lines_with_markers = std::collections::HashSet::new();
-    for anchor in &footnote_anchors {
-        if let Some(line_num) = char_offset_to_line(markdown, anchor.offset) {
-            lines_with_markers.insert(line_num);
-        }
-    }
-    for offset in &inference_offsets {
-        if let Some(line_num) = char_offset_to_line(markdown, *offset) {
-            lines_with_markers.insert(line_num);
-        }
-    }
+    let line_starts = line_starts(markdown);
+    let lines_with_markers: std::collections::HashSet<usize> = footnote_anchors
+        .iter()
+        .map(|anchor| anchor.offset)
+        .chain(inference_offsets)
+        .map(|offset| line_of_offset(&line_starts, offset))
+        .collect();
 
     for (line_num, line) in markdown.lines().enumerate() {
         if citation_block_start.is_some_and(|block_start_line| line_num >= block_start_line) {
@@ -163,22 +159,20 @@ fn find_citation_block_start(markdown: &str) -> Option<usize> {
     None
 }
 
-/// Convert a byte offset to a line number.
-fn char_offset_to_line(text: &str, offset: usize) -> Option<usize> {
-    if offset > text.len() {
-        return None;
-    }
+/// The byte offset at which each line of `text` starts, numbered as [`str::lines`] numbers them.
+fn line_starts(text: &str) -> Vec<usize> {
+    text.split_inclusive('\n')
+        .scan(0, |next_start, line| {
+            let start = *next_start;
+            *next_start += line.len();
+            Some(start)
+        })
+        .collect()
+}
 
-    let mut current_offset = 0;
-
-    for (line_num, line) in text.lines().enumerate() {
-        if current_offset + line.len() >= offset {
-            return Some(line_num);
-        }
-        current_offset += line.len() + 1;
-    }
-
-    None
+/// The number of the line that holds the byte at `offset`.
+fn line_of_offset(line_starts: &[usize], offset: usize) -> usize {
+    line_starts.partition_point(|&start| start <= offset).saturating_sub(1)
 }
 
 /// Check if a line is markup-only (no substantial content).
@@ -315,4 +309,16 @@ pub(crate) fn verify_excerpt(excerpt: &str, source_text: &str) -> bool {
     let normalized_source = crate::utils::normalize_whitespace(source_text);
 
     normalized_source.contains(normalized_excerpt.as_ref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_attribute_markers_to_their_lines_with_crlf_endings() {
+        let markdown = format!("{}b[^1].\r\nc [*inference*].\r\n", "a.\r\n".repeat(10));
+
+        assert_eq!(find_unmarked_claims(&markdown), vec!["a."; 10]);
+    }
 }

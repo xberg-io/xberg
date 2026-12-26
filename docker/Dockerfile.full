@@ -278,8 +278,10 @@ USER 10001:10001
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD ["/usr/local/bin/xberg", "--version"]
+# Probes the server the default CMD starts. A container that runs another command, or serves on
+# another port, needs --no-healthcheck or its own check. ~keep
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["curl", "-fsS", "--noproxy", "*", "http://127.0.0.1:8000/health"]
 
 ENTRYPOINT ["/usr/bin/tini", "--", "xberg"]
 CMD ["serve", "--host", "0.0.0.0", "--port", "8000"]

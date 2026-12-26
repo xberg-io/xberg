@@ -7,7 +7,7 @@
 
 use std::sync::Mutex;
 
-use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionMethod, extract as extract_public};
+use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionMethod, ExtractionResult};
 
 const TALL_JPEG: &[u8] = include_bytes!("../../../fixtures/repros/tall-scan-strips/jpeg-tall.pdf");
 const MIXED_JPEG: &[u8] = include_bytes!("../../../fixtures/repros/tall-scan-strips/jpeg-mixed.pdf");
@@ -20,7 +20,7 @@ const SHORT: &[u8] = include_bytes!("../../../fixtures/repros/tall-scan-strips/s
 const ORACLE: &str = include_str!("../../../fixtures/repros/tall-scan-strips/expected.txt");
 const STRIP_WARNING: &str = "source-image strips.";
 
-/// The extraction configs pin Tesseract to one recognition session for the whole process, so
+/// The process is sized to one Tesseract recognition session, so
 /// overlapping test extractions would queue inside that limit and count the wait toward the
 /// per-extraction timeout. Run one extraction at a time and do the waiting outside it.
 fn acquire_ocr_slot() -> std::sync::MutexGuard<'static, ()> {
@@ -28,13 +28,28 @@ fn acquire_ocr_slot() -> std::sync::MutexGuard<'static, ()> {
     OCR_SLOT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+fn size_process() {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
+}
+
+/// Every public extraction of this binary goes through here: one that built the pools unsized would
+/// make [`size_process`] fail in the tests that run after it.
+async fn extract_public(input: ExtractInput, config: &ExtractionConfig) -> xberg::Result<ExtractionResult> {
+    size_process();
+    xberg::extract(input, config).await
+}
+
 fn extraction_config() -> ExtractionConfig {
+    size_process();
     serde_json::from_value(serde_json::json!({
         "use_cache": false,
         "output_format": "plain",
         "ocr": {"backend": "tesseract", "language": ["eng"]},
         "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1},
     }))
     .expect("one-thread Tesseract configuration")
 }
@@ -404,11 +419,8 @@ fn assert_noisy_retry_read_is_a_page_failure(config: &ExtractionConfig) {
     let pages = document.pages.as_ref().expect("two original PDF pages");
     assert_eq!(pages.len(), 2);
     assert!(pages[1].content.trim().is_empty(), "{:?}", pages[1].content);
-    let failures = document
-        .ocr_page_failures
-        .as_ref()
-        .expect("the refused page is recorded");
-    let [failure] = failures.as_slice() else {
+    let failures = document.ocr_page_failures.as_slice();
+    let [failure] = failures else {
         panic!("expected one page failure, got {failures:?}");
     };
     assert_eq!(failure.page, 2);
@@ -434,9 +446,8 @@ fn explicit_pipeline_reports_a_noisy_retry_read_as_a_page_failure_too() {
             "pipeline": {"stages": [{"backend": "tesseract", "backend_options": {"use_cache": false}}]},
         },
         "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1},
     }))
-    .expect("one-thread explicit-pipeline Tesseract configuration");
+    .expect("explicit-pipeline Tesseract configuration");
     assert_noisy_retry_read_is_a_page_failure(&config);
 }
 

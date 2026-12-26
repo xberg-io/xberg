@@ -62,7 +62,7 @@ pub(super) fn without_leading_titles(region: &[HocrWord], page_height: f32, rule
     if ruled {
         return None;
     }
-    let median_height = super::median_region_word_height(region).max(1);
+    let median_height = super::median_word_height(region).max(1);
     let rows = super::numeric_rows(region, (median_height / 2).max(MIN_ROW_TOLERANCE));
     if rows.len() < MIN_TABLE_ROWS + 1 {
         return None;
@@ -98,25 +98,19 @@ pub(super) fn without_leading_titles(region: &[HocrWord], page_height: f32, rule
         return None;
     }
     let (left, right) = extent(table.iter().flatten().copied())?;
-    let table_centre = (left + right) / 2;
+    let table_centre = left.midpoint(right);
     let table_width = right.saturating_sub(left);
     let centred = titles.iter().all(|row| {
         extent(row.iter().copied()).is_some_and(|(start, end)| {
-            ((start + end) / 2).abs_diff(table_centre) <= median_height.saturating_mul(CENTRE_TOLERANCE_HEIGHTS)
+            start.midpoint(end).abs_diff(table_centre) <= median_height.saturating_mul(CENTRE_TOLERANCE_HEIGHTS)
                 && end.saturating_sub(start).saturating_mul(100) >= table_width.saturating_mul(MIN_TITLE_WIDTH_PERCENT)
         })
     });
     if !centred || !title_stands_apart(titles, table) || split_titled_region(region, page_height).is_some() {
         return None;
     }
-    let cutoff = titles.iter().flatten().map(|word| word.top + word.height / 2).max()?;
-    Some(
-        region
-            .iter()
-            .filter(|word| word.top + word.height / 2 > cutoff)
-            .cloned()
-            .collect(),
-    )
+    let cutoff = titles.iter().flatten().map(|word| word.mid_y()).max()?;
+    Some(region.iter().filter(|word| word.mid_y() > cutoff).cloned().collect())
 }
 
 /// Whether the words of `line` all lie between the leftmost and rightmost edge of `other`.
@@ -146,7 +140,7 @@ fn sits_over_cells(line: &[&HocrWord], below: &[&HocrWord]) -> bool {
     for word in line {
         let Some(cell) = below
             .iter()
-            .position(|cell| (cell.left..=cell.right()).contains(&((word.left + word.right()) / 2)))
+            .position(|cell| (cell.left..=cell.right()).contains(&word.mid_x()))
         else {
             return false;
         };
@@ -169,7 +163,7 @@ fn extent<'a>(words: impl Iterator<Item = &'a HocrWord> + Clone) -> Option<(u32,
 /// Whether the gap from the last title line to the header is wider than the table's row pitch.
 fn title_stands_apart(titles: &[Vec<&HocrWord>], table: &[Vec<&HocrWord>]) -> bool {
     let centre = |row: &[&HocrWord]| {
-        let sum: u64 = row.iter().map(|word| u64::from(word.top + word.height / 2)).sum();
+        let sum: u64 = row.iter().map(|word| u64::from(word.mid_y())).sum();
         (sum / row.len().max(1) as u64) as u32
     };
     let mut pitches: Vec<u32> = table
@@ -246,6 +240,28 @@ mod tests {
             "{texts:?}"
         );
         assert_eq!(texts.iter().filter(|text| **text == "Number").count(), 2);
+    }
+
+    #[test]
+    fn title_centres_are_exact_at_the_coordinate_limit() {
+        let offset = u32::MAX - 400;
+        let shifted: Vec<HocrWord> = log_table()
+            .into_iter()
+            .map(|word| HocrWord {
+                left: word.left + offset,
+                ..word
+            })
+            .collect();
+
+        let rest = without_leading_titles(&shifted, 792.0, false).expect("both title lines are found");
+
+        let geometry = |words: &[HocrWord]| -> Vec<(String, u32, u32)> {
+            words
+                .iter()
+                .map(|word| (word.text.clone(), word.left, word.top))
+                .collect()
+        };
+        assert_eq!(geometry(&rest), geometry(&shifted[13..]));
     }
 
     #[test]

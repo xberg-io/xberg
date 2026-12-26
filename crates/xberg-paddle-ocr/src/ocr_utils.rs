@@ -23,7 +23,11 @@ impl OcrUtils {
     ///   LLVM auto-vectorization (NEON on ARM64, SSE/AVX on x86-64). The previous
     ///   approach used `tensor[[0, ch, r, c]]` which scattered writes across planes
     ///   and prevented any vectorization.
-    pub fn substract_mean_normalize(img_src: &image::RgbImage, mean_vals: &[f32], norm_vals: &[f32]) -> Array4<f32> {
+    pub(crate) fn substract_mean_normalize(
+        img_src: &image::RgbImage,
+        mean_vals: &[f32],
+        norm_vals: &[f32],
+    ) -> Array4<f32> {
         let cols = img_src.width() as usize;
         let rows = img_src.height() as usize;
         let pixel_count = rows * cols;
@@ -85,47 +89,11 @@ impl OcrUtils {
     }
 
     pub fn get_rotate_crop_image(img_src: &image::RgbImage, box_points: &[Point]) -> image::RgbImage {
-        let fallback = Self::bounding_crop(img_src, box_points);
-        if box_points.len() < 4 {
-            return fallback;
-        }
-
-        let edge_length = |first: Point, second: Point| {
-            let dx = first.x as f32 - second.x as f32;
-            let dy = first.y as f32 - second.y as f32;
-            (dx * dx + dy * dy).sqrt()
-        };
-        let img_crop_width =
-            edge_length(box_points[0], box_points[1]).max(edge_length(box_points[2], box_points[3])) as u32;
-        let img_crop_height =
-            edge_length(box_points[0], box_points[3]).max(edge_length(box_points[1], box_points[2])) as u32;
-
-        if img_crop_width == 0 || img_crop_height == 0 {
-            return fallback;
-        }
-
-        let src_points = [
-            (box_points[0].x as f32, box_points[0].y as f32),
-            (box_points[1].x as f32, box_points[1].y as f32),
-            (box_points[2].x as f32, box_points[2].y as f32),
-            (box_points[3].x as f32, box_points[3].y as f32),
-        ];
-
-        let dst_points = [
-            (0.0, 0.0),
-            (img_crop_width as f32, 0.0),
-            (img_crop_width as f32, img_crop_height as f32),
-            (0.0, img_crop_height as f32),
-        ];
-
-        let projection = match Projection::from_control_points(src_points, dst_points) {
-            Some(proj) => proj,
-            None => {
-                return fallback;
-            }
+        let Some((projection, width, height)) = Self::crop_plan(box_points) else {
+            return Self::bounding_crop(img_src, box_points);
         };
 
-        let mut part_img = image::RgbImage::new(img_crop_width, img_crop_height);
+        let mut part_img = image::RgbImage::new(width, height);
         imageproc::geometric_transformations::warp_into(
             img_src,
             projection,
@@ -134,7 +102,7 @@ impl OcrUtils {
             &mut part_img,
         );
 
-        if part_img.height() as f32 / part_img.width() as f32 >= VERTICAL_TEXT_ASPECT_RATIO {
+        if Self::is_vertical(width, height) {
             let mut rotated = image::RgbImage::new(part_img.height(), part_img.width());
 
             for (x, y, pixel) in part_img.enumerate_pixels() {
@@ -147,9 +115,62 @@ impl OcrUtils {
         }
     }
 
-    fn bounding_crop(img_src: &image::RgbImage, points: &[Point]) -> image::RgbImage {
+    /// Dimensions [`Self::get_rotate_crop_image`] returns, without copying any pixels.
+    pub(crate) fn crop_dimensions(img_src: &image::RgbImage, box_points: &[Point]) -> (u32, u32) {
+        match Self::crop_plan(box_points) {
+            Some((_, width, height)) if Self::is_vertical(width, height) => (height, width),
+            Some((_, width, height)) => (width, height),
+            None => {
+                let (_, _, width, height) = Self::bounding_rect(img_src, box_points);
+                (width, height)
+            }
+        }
+    }
+
+    fn is_vertical(width: u32, height: u32) -> bool {
+        height as f32 / width as f32 >= VERTICAL_TEXT_ASPECT_RATIO
+    }
+
+    /// The perspective correction for a quadrilateral and the size it warps to, or `None` when
+    /// the region has to be cut out by its bounding rectangle instead.
+    fn crop_plan(box_points: &[Point]) -> Option<(Projection, u32, u32)> {
+        if box_points.len() < 4 {
+            return None;
+        }
+
+        let edge_length = |first: Point, second: Point| {
+            let dx = first.x as f32 - second.x as f32;
+            let dy = first.y as f32 - second.y as f32;
+            (dx * dx + dy * dy).sqrt()
+        };
+        let width = edge_length(box_points[0], box_points[1]).max(edge_length(box_points[2], box_points[3])) as u32;
+        let height = edge_length(box_points[0], box_points[3]).max(edge_length(box_points[1], box_points[2])) as u32;
+
+        if width == 0 || height == 0 {
+            return None;
+        }
+
+        let src_points = [
+            (box_points[0].x as f32, box_points[0].y as f32),
+            (box_points[1].x as f32, box_points[1].y as f32),
+            (box_points[2].x as f32, box_points[2].y as f32),
+            (box_points[3].x as f32, box_points[3].y as f32),
+        ];
+
+        let dst_points = [
+            (0.0, 0.0),
+            (width as f32, 0.0),
+            (width as f32, height as f32),
+            (0.0, height as f32),
+        ];
+
+        Projection::from_control_points(src_points, dst_points).map(|projection| (projection, width, height))
+    }
+
+    /// `(left, top, width, height)` of the points' bounding rectangle, clipped to the image.
+    fn bounding_rect(img_src: &image::RgbImage, points: &[Point]) -> (u32, u32, u32, u32) {
         let Some(first) = points.first() else {
-            return image::RgbImage::new(0, 0);
+            return (0, 0, 0, 0);
         };
         let (min_x, min_y, max_x, max_y) = points.iter().skip(1).fold(
             (first.x, first.y, first.x, first.y),
@@ -166,6 +187,11 @@ impl OcrUtils {
         let top = min_y.min(img_src.height());
         let width = max_x.min(img_src.width()).saturating_sub(left);
         let height = max_y.min(img_src.height()).saturating_sub(top);
+        (left, top, width, height)
+    }
+
+    fn bounding_crop(img_src: &image::RgbImage, points: &[Point]) -> image::RgbImage {
+        let (left, top, width, height) = Self::bounding_rect(img_src, points);
         imageops::crop_imm(img_src, left, top, width, height).to_image()
     }
 
@@ -177,6 +203,24 @@ impl OcrUtils {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crop_dimensions_match_the_crop_for_every_kind_of_region() {
+        let source = image::RgbImage::new(40, 40);
+        let quad = |points: [(u32, u32); 4]| points.map(|(x, y)| Point { x, y }).to_vec();
+        let regions = [
+            (quad([(2, 2), (30, 2), (30, 12), (2, 12)]), (28, 10)),
+            (quad([(2, 2), (12, 2), (12, 32), (2, 32)]), (30, 10)),
+            (quad([(5, 5), (5, 5), (5, 5), (5, 5)]), (0, 0)),
+            (vec![Point { x: 1, y: 2 }, Point { x: 11, y: 8 }], (10, 6)),
+            (Vec::new(), (0, 0)),
+        ];
+
+        for (points, expected) in regions {
+            assert_eq!(OcrUtils::crop_dimensions(&source, &points), expected, "{points:?}");
+            assert_eq!(OcrUtils::get_rotate_crop_image(&source, &points).dimensions(), expected);
+        }
+    }
 
     #[test]
     fn test_rotate_crop_uses_longest_opposing_edges() {

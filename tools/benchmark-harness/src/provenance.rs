@@ -953,12 +953,10 @@ mod tests {
     }
 
     #[test]
-    fn steady_native_provenance_uses_embedded_thread_budget_and_build_identity() {
+    fn steady_native_provenance_uses_the_adapter_thread_budget_and_build_identity() {
         use crate::adapters::native::NativeAdapter;
 
-        let mut extraction = xberg::ExtractionConfig::default();
-        extraction.concurrency.get_or_insert_with(Default::default).max_threads = Some(3);
-        let adapter = NativeAdapter::with_config(extraction);
+        let adapter = NativeAdapter::with_config(xberg::ExtractionConfig::default()).with_max_threads(Some(3));
 
         assert_eq!(
             configured_thread_budget(BenchmarkMode::SingleFile, None, &adapter),

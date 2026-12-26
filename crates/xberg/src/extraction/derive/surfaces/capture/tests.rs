@@ -247,17 +247,17 @@ async fn generated_page_context_never_classifies_a_nested_plain_page() {
         pages: Some(vec![literal_page(1)]),
         ..Default::default()
     };
-    result.children = Some(vec![crate::types::ArchiveEntry {
+    result.children = vec![crate::types::ArchiveEntry {
         path: "child".into(),
         mime_type: "text/plain".into(),
         result: Box::new(child),
-    }]);
+    }];
     let config = RedactionConfig {
         custom_terms: vec![RedactionTerm::labeled("private", "sup")],
         ..Default::default()
     };
     apply(&mut result, config).await.unwrap();
-    let child = &result.children.as_ref().unwrap()[0].result;
+    let child = &result.children.as_slice()[0].result;
     assert_eq!(child.content, "<[REDACTED]>literal</[REDACTED]>");
     assert_eq!(
         child.pages.as_ref().unwrap()[0].content,

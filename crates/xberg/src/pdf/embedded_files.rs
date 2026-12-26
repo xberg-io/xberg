@@ -1,4 +1,7 @@
-//! PDF embedded file (portfolio/attachment) extraction using lopdf.
+//! PDF embedded file (portfolio/attachment) extraction.
+//!
+//! Attachments are listed from the document extraction already opened, so reading the objects
+//! is bounded by the limits of that open.
 //!
 //! Attachment streams are listed first and inflated one at a time, each with an output limit of
 //! `min(max_compression_ratio x compressed size, max_embedded_file_bytes)`, so a Flate bomb is
@@ -11,11 +14,15 @@
 #[cfg(feature = "tokio-runtime")]
 use crate::extractors::security::SecurityLimits;
 #[cfg(feature = "tokio-runtime")]
+use crate::pdf::object_graph::{self, NativeObjectGraph, ObjectGraph};
+#[cfg(feature = "tokio-runtime")]
 use crate::types::{ArchiveEntry, ProcessingWarning};
 #[cfg(feature = "tokio-runtime")]
-use lopdf::{Document, Object};
+use lopdf::Object;
 #[cfg(feature = "tokio-runtime")]
 use std::borrow::Cow;
+#[cfg(feature = "tokio-runtime")]
+use std::ops::ControlFlow;
 
 /// Maximum recursion depth when walking the `/EmbeddedFiles` name tree's `/Kids`
 /// chain. Mirrors `bookmarks.rs`'s `MAX_NAME_TREE_DEPTH`: without a depth cap, a
@@ -30,6 +37,10 @@ const MAX_EMBEDDED_NAME_TREE_DEPTH: usize = 50;
 /// a wide (rather than deep) malformed tree cannot force unbounded work either.
 #[cfg(feature = "tokio-runtime")]
 const MAX_EMBEDDED_NAME_TREE_NODES: usize = 500;
+
+/// The type that names no format.
+#[cfg(feature = "tokio-runtime")]
+const OCTET_STREAM_MIME_TYPE: &str = "application/octet-stream";
 
 /// Embedded file descriptor extracted from the PDF name tree.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -160,13 +171,101 @@ impl CollectionBudget {
     }
 }
 
-/// List the attachment streams of a PDF document loaded via lopdf, without decoding them.
+/// The attachments of one document, listed but not decoded.
+#[cfg(feature = "tokio-runtime")]
+#[derive(Default)]
+pub(crate) struct AttachmentSources {
+    sources: Vec<AttachmentSource>,
+    warnings: Vec<ProcessingWarning>,
+}
+
+/// List the attachments of the opened `document`. A document that is encrypted and was not
+/// authenticated lists none, as its attachment streams are still ciphertext.
+#[cfg(feature = "tokio-runtime")]
+pub(crate) fn collect_embedded_files(
+    document: &xberg_native_pdf::PdfDocument,
+    config: &crate::core::config::ExtractionConfig,
+) -> AttachmentSources {
+    if config.max_archive_depth == 0 || !document.is_authenticated() {
+        return AttachmentSources::default();
+    }
+    let limits = AttachmentCollectionLimits::from_config(config);
+    let graph = ListingGraph::new(document);
+    let (sources, limit_warning) = collect_attachment_sources(&graph, limits);
+    let warnings = limit_warning.into_iter().chain(graph.load_warning()).collect();
+    AttachmentSources { sources, warnings }
+}
+
+/// A [`NativeObjectGraph`] that keeps the first load failure, which the [`ObjectGraph`] methods
+/// report only as `None`.
+#[cfg(feature = "tokio-runtime")]
+struct ListingGraph<'a> {
+    document: &'a xberg_native_pdf::PdfDocument,
+    graph: NativeObjectGraph<'a>,
+    load_error: std::cell::RefCell<Option<String>>,
+}
+
+#[cfg(feature = "tokio-runtime")]
+impl<'a> ListingGraph<'a> {
+    fn new(document: &'a xberg_native_pdf::PdfDocument) -> Self {
+        Self {
+            document,
+            graph: NativeObjectGraph::new(document),
+            load_error: std::cell::RefCell::new(None),
+        }
+    }
+
+    /// `loaded`, after recording why the object `id` could not be loaded when it is `None`.
+    fn noting_failure<T>(&self, (number, generation): lopdf::ObjectId, loaded: Option<T>) -> Option<T> {
+        if loaded.is_none() {
+            let reference = xberg_native_pdf::object::ObjectRef::new(number, generation);
+            if let Err(error) = self.document.load_object(reference) {
+                self.load_error.borrow_mut().get_or_insert_with(|| error.to_string());
+            }
+        }
+        loaded
+    }
+
+    fn load_warning(&self) -> Option<ProcessingWarning> {
+        self.load_error.borrow().as_ref().map(|error| ProcessingWarning {
+            source: Cow::Borrowed("pdf_embedded_files"),
+            message: Cow::Owned(format!(
+                "Embedded files may be missing: a PDF object could not be loaded: {error}"
+            )),
+        })
+    }
+}
+
+#[cfg(feature = "tokio-runtime")]
+impl ObjectGraph for ListingGraph<'_> {
+    fn trailer_entry(&self, key: &[u8]) -> Option<Object> {
+        self.graph.trailer_entry(key)
+    }
+
+    fn stored_object(&self, id: lopdf::ObjectId) -> Option<Object> {
+        self.noting_failure(id, self.graph.stored_object(id))
+    }
+
+    fn stored_stream(&self, id: lopdf::ObjectId) -> Option<(lopdf::Dictionary, bytes::Bytes)> {
+        self.noting_failure(id, self.graph.stored_stream(id))
+    }
+
+    fn object_count(&self) -> usize {
+        self.graph.object_count()
+    }
+
+    fn xref_start(&self) -> usize {
+        self.graph.xref_start()
+    }
+}
+
+/// List the attachment streams of a PDF's object graph, without decoding them.
 ///
 /// Walks the `/Names` → `/EmbeddedFiles` name tree in the catalog.
 /// Returns an empty `Vec` if the document has no embedded files.
 #[cfg(feature = "tokio-runtime")]
-fn collect_attachment_sources(
-    document: &Document,
+fn collect_attachment_sources<G: ObjectGraph>(
+    document: &G,
     limits: AttachmentCollectionLimits,
 ) -> (Vec<AttachmentSource>, Option<ProcessingWarning>) {
     let mut files = Vec::new();
@@ -182,8 +281,8 @@ fn collect_attachment_sources(
 }
 
 #[cfg(feature = "tokio-runtime")]
-fn embedded_files_name_tree(document: &Document) -> Option<lopdf::Dictionary> {
-    let catalog = document.catalog().ok()?;
+fn embedded_files_name_tree<G: ObjectGraph>(document: &G) -> Option<lopdf::Dictionary> {
+    let catalog = object_graph::catalog(document)?;
     let names_obj = resolve_object(document, catalog.get(b"Names").ok()?);
     let Some(Object::Dictionary(names_dict)) = names_obj else {
         return None;
@@ -200,8 +299,8 @@ fn embedded_files_name_tree(document: &Document) -> Option<lopdf::Dictionary> {
 /// `MAX_EMBEDDED_NAME_TREE_DEPTH`/`MAX_EMBEDDED_NAME_TREE_NODES`) so a
 /// malformed or cyclic `/Kids` chain cannot recurse indefinitely.
 #[cfg(feature = "tokio-runtime")]
-fn collect_from_name_tree(
-    document: &Document,
+fn collect_from_name_tree<G: ObjectGraph>(
+    document: &G,
     dict: &lopdf::Dictionary,
     files: &mut Vec<AttachmentSource>,
     visited_nodes: &mut usize,
@@ -261,8 +360,8 @@ fn collect_from_name_tree(
 /// - `/EF` → `/F`: reference to the embedded file stream
 /// - `/AFRelationship`: optional relationship type
 #[cfg(feature = "tokio-runtime")]
-fn attachment_from_filespec(
-    document: &Document,
+fn attachment_from_filespec<G: ObjectGraph>(
+    document: &G,
     tree_name: &str,
     fs_dict: &lopdf::Dictionary,
     budget: &mut CollectionBudget,
@@ -286,18 +385,14 @@ fn attachment_from_filespec(
     let stream_obj = ef_dict.get(b"F").or_else(|_| ef_dict.get(b"UF")).ok()?;
     let stream_id = stream_obj.as_reference().ok()?;
 
-    let stream = match document.get_object(stream_id) {
-        Ok(Object::Stream(s)) => s,
-        _ => return None,
-    };
-    if !budget.reserve_encoded_bytes(stream.content.len()) {
+    let (stream_dict, content) = object_graph::get_stream(document, stream_id)?;
+    if !budget.reserve_encoded_bytes(content.len()) {
         return None;
     }
 
-    let encoding = stream_encoding(&stream.dict);
+    let encoding = stream_encoding(&stream_dict);
 
-    let mime_type = stream
-        .dict
+    let mime_type = stream_dict
         .get(b"Subtype")
         .ok()
         .and_then(|obj| obj.as_name().ok())
@@ -313,8 +408,8 @@ fn attachment_from_filespec(
     Some(AttachmentSource {
         name: display_name,
         mime_type,
-        encoded: stream.content.clone(),
-        dict: stream.dict.clone(),
+        encoded: content.to_vec(),
+        dict: stream_dict,
         encoding,
     })
 }
@@ -345,9 +440,8 @@ fn stream_encoding(dict: &lopdf::Dictionary) -> StreamEncoding {
 
 /// Decode `source`. A plain Flate stream is inflated to an output limit of
 /// `min(ratio x compressed, cap)` plus one byte, enough to tell that the limit was exceeded
-/// without producing the rest. Any other filter chain goes through lopdf, which cannot bound its
-/// output, so it is attempted only when the compressed length is within the byte cap, and the
-/// ratio and size checks then apply to the decoded result.
+/// without producing the rest. Any other filter chain goes through lopdf under the same output
+/// limit, and is attempted only when the compressed length is within the byte cap.
 #[cfg(feature = "tokio-runtime")]
 fn decode_attachment(source: AttachmentSource, limits: &AttachmentLimits) -> Result<EmbeddedFile, ProcessingWarning> {
     use std::io::Read;
@@ -404,7 +498,23 @@ fn decode_attachment(source: AttachmentSource, limits: &AttachmentLimits) -> Res
                 });
             }
             let stream = lopdf::Stream::new(dict, encoded);
-            stream.decompressed_content().unwrap_or_else(|_| stream.content.clone())
+            let decoded = match limit {
+                Some(limit) => stream.decompressed_content_with_limit(usize::try_from(limit).unwrap_or(usize::MAX)),
+                None => stream.decompressed_content(),
+            };
+            match decoded {
+                Ok(data) => data,
+                Err(lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded { limit: stopped_at })) => {
+                    return Err(limit_reached_warning(
+                        &name,
+                        compressed_size,
+                        stopped_at,
+                        limits,
+                        ratio_limit.is_some_and(|ratio| Some(ratio) == limit),
+                    ));
+                }
+                Err(_) => stream.content.clone(),
+            }
         }
     };
 
@@ -420,7 +530,7 @@ fn decode_attachment(source: AttachmentSource, limits: &AttachmentLimits) -> Res
     }
 }
 
-/// The skip warning for a Flate stream whose bounded decode reached its output limit: the real
+/// The skip warning for a stream whose bounded decode reached its output limit: the real
 /// decoded size is unknown, so it reports the limit and where decoding stopped.
 #[cfg(feature = "tokio-runtime")]
 fn limit_reached_warning(
@@ -448,11 +558,8 @@ fn limit_reached_warning(
 
 /// Resolve a PDF object through references.
 #[cfg(feature = "tokio-runtime")]
-fn resolve_object<'a>(document: &'a Document, obj: &'a Object) -> Option<Object> {
-    match obj {
-        Object::Reference(id) => document.get_object(*id).ok().cloned(),
-        other => Some(other.clone()),
-    }
+fn resolve_object<G: ObjectGraph>(document: &G, obj: &Object) -> Option<Object> {
+    object_graph::dereference(document, obj).map(|(_, object)| object.into_owned())
 }
 
 /// Check an embedded file against the decompression-ratio and size caps.
@@ -499,68 +606,28 @@ fn embedded_file_skip_warning(
     None
 }
 
-/// Load a PDF with lopdf: the empty password first, then the configured passwords in order,
-/// mirroring the native reopens. Without a password an encrypted document's attachment streams
-/// stay ciphertext and read as empty.
-#[cfg(feature = "tokio-runtime")]
-fn load_document_with_passwords(pdf_bytes: &[u8], passwords: &[String]) -> Option<Document> {
-    if let Ok(document) = Document::load_mem(pdf_bytes)
-        && !document.is_encrypted()
-    {
-        return Some(document);
-    }
-    passwords.iter().find_map(|password| {
-        Document::load_mem_with_options(pdf_bytes, lopdf::LoadOptions::with_password(password))
-            .ok()
-            .filter(|document| !document.is_encrypted())
-    })
-}
-
-/// Extract embedded files from PDF bytes and recursively process them.
+/// Recursively process the attachments [`collect_embedded_files`] listed.
 ///
 /// Returns `(children, warnings)`. The children are `ArchiveEntry` values
 /// suitable for attaching to `InternalDocument.children`.
 ///
-/// The lopdf parse and every stream inflate run on the blocking pool, and attachments are
-/// inflated one at a time under [`AttachmentLimits`].
+/// Every stream inflate runs on the blocking pool, and attachments are inflated one at a time
+/// under [`AttachmentLimits`].
 #[cfg(feature = "tokio-runtime")]
-pub(crate) async fn extract_and_process_embedded_files(
-    pdf_bytes: &[u8],
+pub(crate) async fn process_embedded_files(
+    attachments: AttachmentSources,
     config: &crate::core::config::ExtractionConfig,
 ) -> (Vec<ArchiveEntry>, Vec<ProcessingWarning>) {
     let mut children = Vec::new();
-    let mut warnings = Vec::new();
-
-    if config.max_archive_depth == 0 {
-        return (children, warnings);
-    }
-
-    let collection_limits = AttachmentCollectionLimits::from_config(config);
-    let passwords = crate::extractors::pdf::configured_passwords(config).to_vec();
-    let owned = pdf_bytes.to_vec();
-    let (sources, collection_warning) = match run_blocking_work(move || {
-        load_document_with_passwords(&owned, &passwords)
-            .map(|document| collect_attachment_sources(&document, collection_limits))
-            .unwrap_or_default()
-    })
-    .await
-    {
-        Ok(collected) => collected,
-        Err(error) => {
-            warnings.push(embedded_scan_failure(&error));
-            return (children, warnings);
-        }
-    };
-    warnings.extend(collection_warning);
+    let AttachmentSources { sources, mut warnings } = attachments;
     if sources.is_empty() {
         return (children, warnings);
     }
 
-    let mut child_config = config.clone();
-    if let Some(token) = child_config.cancel_token.as_mut() {
+    let mut child_config = config.child_for_container();
+    if let Some(token) = child_config.runtime.cancel_token.as_mut() {
         token.pdf_page_limit = None;
     }
-    child_config.max_archive_depth = config.max_archive_depth.saturating_sub(1);
 
     let limits = AttachmentLimits {
         max_ratio: config
@@ -572,6 +639,14 @@ pub(crate) async fn extract_and_process_embedded_files(
     };
 
     for source in sources {
+        if crate::extractors::security::is_cancelled(config) {
+            warnings.push(ProcessingWarning {
+                source: Cow::Borrowed("pdf_embedded_files"),
+                message: Cow::Borrowed("Extraction cancelled; remaining embedded files were not processed"),
+            });
+            break;
+        }
+
         let name = source.name.clone();
         let decoded = match run_blocking_work(move || decode_attachment(source, &limits)).await {
             Ok(decoded) => decoded,
@@ -591,34 +666,51 @@ pub(crate) async fn extract_and_process_embedded_files(
             }
         };
 
-        process_attachment(file, &child_config, &mut children, &mut warnings).await;
+        if process_attachment(file, &child_config, &mut children, &mut warnings)
+            .await
+            .is_break()
+        {
+            break;
+        }
     }
 
     (children, warnings)
 }
 
+/// Extract one attachment into `children`. `Break` once the output budget the attachments
+/// share is exhausted.
 #[cfg(feature = "tokio-runtime")]
 async fn process_attachment(
     file: EmbeddedFile,
     child_config: &crate::core::config::ExtractionConfig,
     children: &mut Vec<ArchiveEntry>,
     warnings: &mut Vec<ProcessingWarning>,
-) {
-    let mime = file.mime_type.unwrap_or_else(|| {
-        std::path::Path::new(&file.name)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .and_then(|ext| mime_guess::from_ext(ext).first())
-            .map(|m| m.to_string())
-            .unwrap_or_else(|| "application/octet-stream".to_string())
-    });
-
-    if mime == "application/octet-stream" {
-        return;
-    }
+) -> ControlFlow<()> {
+    let declared = file.mime_type.filter(|mime| mime != OCTET_STREAM_MIME_TYPE);
+    let Some(mime) = declared.or_else(|| undeclared_mime_type(&file.name, &file.data, child_config)) else {
+        warnings.push(ProcessingWarning {
+            source: Cow::Borrowed("pdf_embedded_files"),
+            message: Cow::Owned(format!(
+                "Skipped embedded file '{}': its file type was not recognised",
+                file.name
+            )),
+        });
+        return ControlFlow::Continue(());
+    };
 
     match crate::core::extractor::extract_bytes(&file.data, &mime, child_config).await {
         Ok(result) => {
+            if let Err(error) = crate::extractors::security::charge_child_output(child_config, result.content.len()) {
+                warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed("pdf_embedded_files"),
+                    message: Cow::Owned(format!(
+                        "Skipped '{}' and the remaining embedded files: extracted output across the container \
+                         exceeds the max_content_size budget ({error})",
+                        file.name
+                    )),
+                });
+                return ControlFlow::Break(());
+            }
             children.push(ArchiveEntry {
                 path: file.name,
                 mime_type: mime,
@@ -632,6 +724,22 @@ async fn process_attachment(
             });
         }
     }
+    ControlFlow::Continue(())
+}
+
+/// The type of an attachment that declares none: what its file name says, else what its bytes
+/// show. The name comes first because content detection cannot tell textual formats apart.
+#[cfg(feature = "tokio-runtime")]
+fn undeclared_mime_type(name: &str, data: &[u8], config: &crate::core::config::ExtractionConfig) -> Option<String> {
+    use crate::core::mime;
+
+    let known = |mime: &String| mime != OCTET_STREAM_MIME_TYPE;
+    mime::detect_mime_type(name, false).ok().filter(known).or_else(|| {
+        let limits = config.security_limits.clone().unwrap_or_default();
+        mime::detect_mime_type_from_bytes_with_limits(data, &limits)
+            .ok()
+            .filter(known)
+    })
 }
 
 /// Run synchronous work on the blocking pool.
@@ -647,14 +755,6 @@ async fn run_blocking_work<T: Send + 'static>(
 #[cfg(all(feature = "tokio-runtime", target_arch = "wasm32"))]
 async fn run_blocking_work<T>(work: impl FnOnce() -> T) -> Result<T, std::convert::Infallible> {
     Ok(work())
-}
-
-#[cfg(feature = "tokio-runtime")]
-fn embedded_scan_failure(error: &impl std::fmt::Display) -> ProcessingWarning {
-    ProcessingWarning {
-        source: Cow::Borrowed("pdf_embedded_files"),
-        message: Cow::Owned(format!("Embedded file scan failed: {error}")),
-    }
 }
 
 #[cfg(all(test, feature = "tokio-runtime"))]

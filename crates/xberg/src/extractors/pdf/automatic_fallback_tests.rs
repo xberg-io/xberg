@@ -512,7 +512,7 @@ fn assert_registered_backend_identity() {
         fn drop(&mut self) {
             crate::plugins::registry::get_ocr_backend_registry()
                 .write()
-                .register(self.0.clone())
+                .replace(self.0.clone())
                 .expect("restore the original built-in backend");
         }
     }
@@ -526,7 +526,7 @@ fn assert_registered_backend_identity() {
     let original = RestoreBackend(registry.read().get("tesseract").unwrap());
     registry
         .write()
-        .register(std::sync::Arc::new(
+        .replace(std::sync::Arc::new(
             crate::ocr::tesseract_backend::TesseractBackend::new(),
         ))
         .unwrap();

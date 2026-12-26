@@ -5,7 +5,7 @@
 # tests that must report `ok`, so a renamed or re-gated test fails the leg instead of dropping out of it. ~keep
 set -euo pipefail
 
-leg="${1:?expected mcp-http, plan-regions, ocr-wasm, tract-parity, no-tokio, no-optional, captioning-onnx, ner-candle, prometheus, no-paddle-pdf, installed-tessdata or cli-config}"
+leg="${1:?expected mcp-http, plan-regions, ocr-wasm, tract-parity, no-tokio, no-optional, captioning-onnx, ner-candle, prometheus, no-paddle-pdf, installed-tessdata or cli}"
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 
 log="$(mktemp)"
@@ -21,8 +21,11 @@ mcp-http)
   required=(
     mcp_http_requires_the_token_when_set
     mcp_http_refuses_off_loopback_without_token
+    should_serve_the_native_routes_under_v2_only
+    should_document_the_compat_routes_only_with_api_compat_and_never_info
   )
-  xberg_test --features mcp-http,api --lib -- mcp::
+  # No `api-compat` here: the router and document tests also check that the compat routes are absent. ~keep
+  xberg_test --features mcp-http,api --lib -- mcp:: api::router::tests:: api::openapi::tests::
   ;;
 plan-regions)
   required=(
@@ -55,13 +58,13 @@ tract-parity)
   ;;
 no-tokio)
   required=(
-    configured_redaction_fails_closed_on_sync_pipeline
+    configured_redaction_fails_closed_without_post_processing
     source_bound_redaction_path_works_without_tokio
     repeated_styled_terms_are_redacted_through_public_extraction_without_tokio
-    the_synchronous_pipeline_keeps_page_ranges_on_their_page_text_after_nfc
-    synchronous_canonical_normalization_preserves_rendered_heading_and_script
-    test_extract_bytes_timeout_without_tokio_returns_validation_error
-    test_extract_file_timeout_without_tokio_returns_validation_error
+    the_pipeline_keeps_page_ranges_on_their_page_text_after_nfc
+    canonical_normalization_without_a_runtime_feature_preserves_rendered_heading_and_script
+    test_extract_bytes_timeout_without_tokio_is_ignored
+    test_extract_file_timeout_without_tokio_reports_the_path
   )
   xberg_test --no-default-features --features pdf,redaction,quality --lib -- core::pipeline::
   xberg_test --no-default-features --features pdf,redaction,quality --test extraction_timeout_tests
@@ -92,7 +95,7 @@ captioning-onnx)
     staged_captioning_candidates_expose_the_files_the_adapter_loads
     pixel_capped_rgb_decode_refuses_an_image_over_the_pixel_cap
   )
-  xberg_test --features captioning-onnx --lib -- local_captioning:: extraction::image_decode::
+  xberg_test --features captioning-onnx --lib -- captioning::local:: extraction::image_decode::
   ;;
 ner-candle)
   required=(
@@ -131,15 +134,39 @@ installed-tessdata)
     --test pdf_script_language_route_2536 --test pdf_wrong_script_tounicode_2830 \
     --test pdf_tall_scan_language_2502 -- --ignored
   ;;
-cli-config)
+cli)
+  # The only run of the whole crate. One name per test binary that compiles here, so a target
+  # that stops being built or a filter that matches nothing fails the leg. ~keep
   required=(
-    test_extract_json_has_result_and_timing
-    test_batch_json_has_results_and_timing
+    extract_writes_a_pdf_file_to_stdout
+    cache_stats_and_clear_default_to_the_xberg_cache_directory
+    extract_text_keeps_stdout_free_of_envelope_output
+    test_extract_text_file
+    test_discover_xberg_toml_in_current_directory
+    test_regression_773_env_override_loading
+    should_log_the_path_of_the_named_config_file
+    should_start_mcp_when_the_discovered_file_only_sets_server_settings
+    should_start_serve_when_the_discovered_file_only_sets_mcp_settings
+    test_output_format_default_is_markdown
+    test_cli_config_json_flag_basic_parsing
     test_cli_config_json_inline
     test_cli_real_extraction
+    test_extract_json_has_result_and_timing
+    test_batch_json_has_results_and_timing
+    extract_json_has_result_and_extraction_time_ms
+    extract_pdf_page_limit_keeps_the_original_page_count
+    extract_applies_the_limits_of_inline_json
+    should_redact_findings_read_from_stdin
+    test_ocr_default_language_tesseract
+    should_enable_ocr_when_cli_true_overrides_loaded_disable
+    test_extract_pages_applied
+    tessdata_only_warm_reports_only_tessdata_and_no_hugging_face_cache
+    cli_scanned_page_node_boxes_are_in_page_points_for_every_structured_format
+    extract_allows_no_force_ocr_without_ocr_support
+    a_missing_llm_key_warning_of_extract_names_every_key_source
+    test_serve_command_help
   )
-  cargo test --locked -p xberg-cli --no-fail-fast --test extract_envelope --test e2e_config_test 2>&1 |
-    tee -a "$log"
+  cargo test --locked -p xberg-cli --no-fail-fast --features api,mcp,mcp-http 2>&1 | tee -a "$log"
   ;;
 *)
   echo "unknown feature test leg: $leg" >&2

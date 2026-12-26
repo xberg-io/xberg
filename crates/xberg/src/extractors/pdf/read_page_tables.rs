@@ -1,8 +1,9 @@
 //! The native tables of a document whose every page the quality gate sent to OCR.
 
+use super::InternalDocument;
 use super::mixed_tables::is_read_again;
-use super::{InternalDocument, element_token_multiset, table_is_represented};
-use crate::types::internal::{ElementKind, InternalElement, RelationshipTarget};
+use super::reconcile::{element_token_buckets, table_is_represented};
+use crate::types::internal::{ElementKind, ElementSource, InternalElement, RelationshipTarget};
 
 /// Prints the native tables of the pages that a read replaced.
 ///
@@ -24,13 +25,15 @@ pub(super) fn print_tables_of_read_pages(doc: &mut InternalDocument, read_pages:
         .zip(&doc.tables)
         .filter_map(|(printed, table)| printed.then_some(table))
         .collect();
-    let mut represented = element_token_multiset(doc);
+    let mut represented = element_token_buckets(doc);
     let lost: Vec<(u32, u32)> = (0..doc.tables.len())
         .filter(|&index| !printed[index])
         .map(|index| (index as u32, doc.tables[index].page_number))
         .filter(|(_, page)| read_pages.get(page).is_some_and(|text| !text.trim().is_empty()))
         .filter(|(index, _)| !is_read_again(&doc.tables[*index as usize], read.iter().copied()))
-        .filter(|(index, _)| !table_is_represented(&doc.tables[*index as usize], &mut represented))
+        .filter(|(index, _)| {
+            !table_is_represented(&doc.tables[*index as usize], ElementSource::Native, &mut represented)
+        })
         .collect();
     for (table_index, page) in lost {
         let after_page = doc

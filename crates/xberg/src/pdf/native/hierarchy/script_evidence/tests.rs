@@ -603,7 +603,7 @@ fn record_actual_ambiguous_native_owner_context(output: &std::path::Path) {
         assert_eq!(hex::encode(Sha256::digest(&bytes)), hash);
         let doc = crate::pdf::native::NativeDocument::open_bytes(&bytes).expect("native source");
         let (pages, used_tree) =
-            extract_all_segment_carriers(&doc, ArtifactRetention::default()).expect("actual native carriers");
+            extract_all_segment_carriers(&doc, ArtifactRetention::default(), None).expect("actual native carriers");
         assert_eq!(pages.len(), 1);
         assert!(!pages[0].segments.is_empty(), "the actual final spans must be present");
         let neighbors =
@@ -733,7 +733,7 @@ fn should_read_every_page_as_a_page_by_page_loop_does() {
     const PAGES: usize = 12;
     let bytes = raised_mark_pages_pdf(PAGES);
     let doc = crate::pdf::native::NativeDocument::open_bytes(&bytes).expect("fixture must parse");
-    let (pages, used_tree) = extract_all_segment_carriers(&doc, ArtifactRetention::default()).expect("carriers");
+    let (pages, used_tree) = extract_all_segment_carriers(&doc, ArtifactRetention::default(), None).expect("carriers");
     assert!(!used_tree);
     assert_eq!(pages.len(), PAGES);
     assert!(

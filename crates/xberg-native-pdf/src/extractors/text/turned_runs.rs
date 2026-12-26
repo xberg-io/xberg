@@ -3,6 +3,9 @@
 //! A run is read in its own frame. Its spans are found here; `merge_adjacent_spans` folds them
 //! along the run's baseline with the fold upright text uses. ~keep
 
+use std::cmp::Ordering;
+use std::ops::RangeInclusive;
+
 use super::*;
 
 /// How far apart across the line two spans of one line can sit, in points. The page fold and the
@@ -61,6 +64,65 @@ impl RunAnchor {
     }
 }
 
+/// The anchors of a run ordered by their distance along it, so the anchor nearest a joined span
+/// is found without reading them all. ~keep
+pub(super) struct AnchorsAlong<'anchors> {
+    anchors: &'anchors [RunAnchor],
+    /// Positions in `anchors` by distance, equal distances in the order of the run; `None` when a
+    /// distance is not finite and so has no order.
+    order: Option<Vec<usize>>,
+}
+
+impl<'anchors> AnchorsAlong<'anchors> {
+    pub(super) fn new(anchors: &'anchors [RunAnchor]) -> Self {
+        let order = anchors.iter().all(|anchor| anchor.along.is_finite()).then(|| {
+            let mut order: Vec<usize> = (0..anchors.len()).collect();
+            // Not `total_cmp`: -0.0 and 0.0 are one distance and keep the order of the run. ~keep
+            order.sort_by(|&left, &right| {
+                anchors[left]
+                    .along
+                    .partial_cmp(&anchors[right].along)
+                    .unwrap_or(Ordering::Equal)
+            });
+            order
+        });
+        Self { anchors, order }
+    }
+
+    /// The anchor nearest to `along`, the first of the run among equally near ones.
+    pub(super) fn nearest(&self, along: f32) -> Option<&'anchors RunAnchor> {
+        let distance = |position: usize| (self.along_of(position) - along).abs();
+        let nearer = |left: &usize, right: &usize| {
+            distance(*left)
+                .total_cmp(&distance(*right))
+                .then_with(|| left.cmp(right))
+        };
+        let position = match &self.order {
+            Some(order) if along.is_finite() => {
+                let after = order.partition_point(|&position| self.along_of(position) < along);
+                let before = after.checked_sub(1).map(|last| {
+                    let below = self.along_of(order[last]);
+                    order[order.partition_point(|&position| self.along_of(position) < below)]
+                });
+                [before, order.get(after).copied()].into_iter().flatten().min_by(nearer)
+            }
+            _ => (0..self.anchors.len()).min_by(nearer),
+        };
+        position.map(|position| &self.anchors[position])
+    }
+
+    fn along_of(&self, position: usize) -> f32 {
+        #[cfg(test)]
+        ANCHOR_READS.with(|reads| reads.set(reads.get() + 1));
+        self.anchors[position].along
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static ANCHOR_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The turned runs of `spans`, as index lists in content order.
 ///
 /// A span continues the span drawn before it when it continues that span's pen: a `TJ` array left
@@ -93,7 +155,8 @@ pub(super) fn turned_runs(spans: &[TextSpan], marks: &[FoldMarks]) -> Vec<Vec<us
     let loose: Vec<usize> = (0..spans.len())
         .filter(|&index| !in_run[index] && draws_ink(&spans[index]))
         .collect();
-    runs.retain(|run| !loose.iter().any(|&index| breaks_run(run, &spans[index], spans)));
+    let mut loose = LooseSpans::new(spans, loose);
+    runs.retain(|run| !loose.any_breaks(run));
     runs
 }
 
@@ -102,30 +165,167 @@ fn draws_ink(span: &TextSpan) -> bool {
     span.wmode == 0 && !span.text.trim().is_empty()
 }
 
-/// Whether the span `other`, which is in no run, keeps `run` from folding. The fold sets a joined
-/// span at the start of its run, so a span that starts inside a piece would land after the whole
-/// run. That breaks the line for a span at another angle, such as an upright index drawn over a
-/// turned label, and for a span below the piece's baseline, such as a subscript. A script above
-/// the baseline at the run's angle reads after the run as its own word, so the run still folds.
-/// A span in a run of its own is another line, so it never counts. The run that does not fold
-/// reaches the page as it does without runs. A span on the baseline, such as a mark drawn over a
-/// glyph, is not below it: the rounding of the two positions moves it by less than
-/// [`PEN_TOLERANCE_EM`] to either side. ~keep
-fn breaks_run(run: &[usize], other: &TextSpan, spans: &[TextSpan]) -> bool {
-    let Some(piece) = run
-        .iter()
-        .map(|&index| &spans[index])
-        .find(|piece| starts_inside(piece, other))
-    else {
+/// The side of a [`LooseSpans`] grid cell, in median font sizes of the loose spans. ~keep
+const CELL_EM: f32 = 4.0;
+
+/// The spans that are in no run, bucketed by origin, so a run tests only the spans near its
+/// pieces. ~keep
+struct LooseSpans<'spans> {
+    spans: &'spans [TextSpan],
+    loose: Vec<usize>,
+    cell: f32,
+    /// Positions in `loose`, by grid cell of the span origin.
+    cells: AHashMap<(i64, i64), Vec<usize>>,
+    /// Per position in `loose`, the number of the last run that had a piece the span starts
+    /// inside: the first such piece decides.
+    decided: Vec<usize>,
+    run_number: usize,
+}
+
+impl<'spans> LooseSpans<'spans> {
+    fn new(spans: &'spans [TextSpan], loose: Vec<usize>) -> Self {
+        let mut sizes: Vec<f32> = loose
+            .iter()
+            .map(|&index| spans[index].font_size)
+            .filter(|size| size.is_finite())
+            .collect();
+        let middle = sizes.len() / 2;
+        let median = if sizes.is_empty() {
+            1.0
+        } else {
+            *sizes.select_nth_unstable_by(middle, f32::total_cmp).1
+        };
+        let cell = CELL_EM * median.max(1.0);
+        let mut cells: AHashMap<(i64, i64), Vec<usize>> = AHashMap::new();
+        for (position, &index) in loose.iter().enumerate() {
+            let (x, y) = (spans[index].bbox.x, spans[index].bbox.y);
+            // A span at a non-finite position starts inside no piece. ~keep
+            if x.is_finite() && y.is_finite() {
+                cells
+                    .entry(((x / cell).floor() as i64, (y / cell).floor() as i64))
+                    .or_default()
+                    .push(position);
+            }
+        }
+        let decided = vec![0; loose.len()];
+        Self {
+            spans,
+            loose,
+            cell,
+            cells,
+            decided,
+            run_number: 0,
+        }
+    }
+
+    /// Whether any loose span keeps `run` from folding.
+    fn any_breaks(&mut self, run: &[usize]) -> bool {
+        self.run_number += 1;
+        let spans = self.spans;
+        run.iter().any(|&index| self.any_breaks_at(&spans[index]))
+    }
+
+    fn any_breaks_at(&mut self, piece: &TextSpan) -> bool {
+        let Some((columns, rows)) = self.cells_around(piece) else {
+            return (0..self.loose.len()).any(|position| {
+                breaks(
+                    self.spans,
+                    &self.loose,
+                    &mut self.decided,
+                    self.run_number,
+                    piece,
+                    position,
+                )
+            });
+        };
+        for column in columns {
+            for row in rows.clone() {
+                let Some(positions) = self.cells.get(&(column, row)) else {
+                    continue;
+                };
+                for &position in positions {
+                    if breaks(
+                        self.spans,
+                        &self.loose,
+                        &mut self.decided,
+                        self.run_number,
+                        piece,
+                        position,
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// The grid columns and rows that hold every origin [`starts_inside`] can accept for
+    /// `piece`, or `None` when reading the loose spans one by one is no more work. ~keep
+    fn cells_around(&self, piece: &TextSpan) -> Option<(RangeInclusive<i64>, RangeInclusive<i64>)> {
+        let (sin, cos) = piece.rotation_degrees.to_radians().sin_cos();
+        let along = [-PEN_TOLERANCE_EM * piece.font_size, piece.bbox.width];
+        let across = [-INSIDE_LINE_EM * piece.font_size, INSIDE_LINE_EM * piece.font_size];
+        let (mut low_x, mut high_x) = (f32::INFINITY, f32::NEG_INFINITY);
+        let (mut low_y, mut high_y) = (f32::INFINITY, f32::NEG_INFINITY);
+        for a in along {
+            for c in across {
+                let x = piece.bbox.x + a * cos - c * sin;
+                let y = piece.bbox.y + a * sin + c * cos;
+                if !x.is_finite() || !y.is_finite() {
+                    return None;
+                }
+                (low_x, high_x) = (low_x.min(x), high_x.max(x));
+                (low_y, high_y) = (low_y.min(y), high_y.max(y));
+            }
+        }
+        // The corners and `offset_to` round differently, so the box is taken a little wide. ~keep
+        let pad = 1.0 + (piece.bbox.x.abs() + piece.bbox.y.abs()) * f32::EPSILON * 8.0;
+        let cell_of = |value: f32| (value / self.cell).floor() as i64;
+        let columns = cell_of(low_x - pad)..=cell_of(high_x + pad);
+        let rows = cell_of(low_y - pad)..=cell_of(high_y + pad);
+        let count = |range: &RangeInclusive<i64>| range.end().abs_diff(*range.start()).saturating_add(1);
+        (count(&columns).saturating_mul(count(&rows)) <= self.loose.len() as u64).then_some((columns, rows))
+    }
+}
+
+/// Whether the loose span at `position`, which is in no run, keeps the run of `piece` from
+/// folding. The fold sets a joined span at the start of its run, so a span that starts inside a
+/// piece would land after the whole run. That breaks the line for a span at another angle, such
+/// as an upright index drawn over a turned label, and for a span below the piece's baseline, such
+/// as a subscript. A script above the baseline at the run's angle reads after the run as its own
+/// word, so the run still folds. A span in a run of its own is another line, so it never counts.
+/// The run that does not fold reaches the page as it does without runs. A span on the baseline,
+/// such as a mark drawn over a glyph, is not below it: the rounding of the two positions moves it
+/// by less than [`PEN_TOLERANCE_EM`] to either side. The first piece of the run a span starts
+/// inside decides it. ~keep
+fn breaks(
+    spans: &[TextSpan],
+    loose: &[usize],
+    decided: &mut [usize],
+    run_number: usize,
+    piece: &TextSpan,
+    position: usize,
+) -> bool {
+    let other = &spans[loose[position]];
+    if decided[position] == run_number || !starts_inside(piece, other) {
         return false;
-    };
+    }
+    decided[position] = run_number;
     let (_, across) = RunAnchor::of(piece, 0.0).offset_to(other);
     turn_between(piece.rotation_degrees, other.rotation_degrees) > SAME_TURN_DEGREES
         || across < -PEN_TOLERANCE_EM * piece.font_size
 }
 
+#[cfg(test)]
+thread_local! {
+    static STARTS_INSIDE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Whether `other` starts inside `piece`, on the piece's line. ~keep
 fn starts_inside(piece: &TextSpan, other: &TextSpan) -> bool {
+    #[cfg(test)]
+    STARTS_INSIDE_CALLS.with(|calls| calls.set(calls.get() + 1));
     let (along, across) = RunAnchor::of(piece, 0.0).offset_to(other);
     along >= -PEN_TOLERANCE_EM * piece.font_size
         && along < piece.bbox.width
@@ -171,4 +371,117 @@ pub(super) fn move_span_origin(span: &mut TextSpan, x: f32, y: f32) {
         *offset += shift;
     }
     span.set_ink_x_range(ink.map(|(start, end)| (start + shift, end + shift)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RUNS: usize = 3000;
+
+    fn span(sequence: usize, x: f32, y: f32, rotation_degrees: f32) -> TextSpan {
+        TextSpan {
+            text: "ab".to_string(),
+            bbox: Rect::new(x, y, 10.0, 12.0),
+            font_size: 12.0,
+            sequence,
+            rotation_degrees,
+            ..TextSpan::default()
+        }
+    }
+
+    /// [`RUNS`] two-span runs up the page, side by side, and as many upright spans far above them.
+    fn runs_and_distant_spans() -> Vec<TextSpan> {
+        let mut spans = Vec::with_capacity(3 * RUNS + 1);
+        for run in 0..RUNS {
+            let x = 40.0 * run as f32;
+            spans.push(span(spans.len(), x, 100.0, 90.0));
+            spans.push(span(spans.len(), x, 110.0, 90.0));
+        }
+        for loose in 0..RUNS {
+            spans.push(span(spans.len(), 40.0 * loose as f32, 10_000.0, 0.0));
+        }
+        spans
+    }
+
+    fn runs_and_tests(spans: &[TextSpan]) -> (usize, usize) {
+        STARTS_INSIDE_CALLS.with(|calls| calls.set(0));
+        let runs = turned_runs(spans, &vec![FoldMarks::default(); spans.len()]);
+        (runs.len(), STARTS_INSIDE_CALLS.with(std::cell::Cell::get))
+    }
+
+    #[test]
+    fn should_test_only_nearby_spans_against_each_run() {
+        let (runs, tests) = runs_and_tests(&runs_and_distant_spans());
+
+        assert_eq!(runs, RUNS);
+        assert!(tests < 20_000, "{tests} span tests for {RUNS} runs");
+    }
+
+    #[test]
+    fn should_leave_unfolded_only_the_run_that_a_loose_span_starts_inside() {
+        let mut spans = runs_and_distant_spans();
+        spans.push(span(spans.len(), 40.0 * 1500.0, 105.0, 0.0));
+
+        let (runs, tests) = runs_and_tests(&spans);
+
+        assert_eq!(runs, RUNS - 1);
+        assert!(tests < 20_000, "{tests} span tests for {RUNS} runs");
+    }
+
+    fn anchors(alongs: &[f32]) -> Vec<RunAnchor> {
+        alongs
+            .iter()
+            .enumerate()
+            .map(|(position, &along)| RunAnchor {
+                x: position as f32,
+                y: 0.0,
+                rotation_degrees: 90.0,
+                along,
+            })
+            .collect()
+    }
+
+    /// The `x` of the nearest anchor, which is its position in the run.
+    fn nearest_position(anchors: &[RunAnchor], along: f32) -> Option<f32> {
+        AnchorsAlong::new(anchors).nearest(along).map(|anchor| anchor.x)
+    }
+
+    #[test]
+    fn should_pick_the_first_anchor_of_the_run_among_equally_near_ones() {
+        let anchors = anchors(&[20.0, 10.0, 0.0, 10.0, -0.0]);
+
+        assert_eq!(nearest_position(&anchors, 10.0), Some(1.0));
+        assert_eq!(nearest_position(&anchors, 15.0), Some(0.0));
+        assert_eq!(nearest_position(&anchors, 5.0), Some(1.0));
+        assert_eq!(nearest_position(&anchors, 0.0), Some(2.0));
+        assert_eq!(nearest_position(&anchors, -7.0), Some(2.0));
+        assert_eq!(nearest_position(&anchors, 90.0), Some(0.0));
+        assert_eq!(nearest_position(&anchors, f32::NAN), Some(0.0));
+    }
+
+    #[test]
+    fn should_still_find_the_nearest_anchor_beside_one_with_no_distance() {
+        let anchors = anchors(&[f32::NAN, 30.0, 10.0]);
+
+        assert_eq!(nearest_position(&anchors, 12.0), Some(2.0));
+    }
+
+    #[test]
+    fn should_read_few_anchors_to_find_each_nearest_one() {
+        let alongs: Vec<f32> = (0..RUNS).map(|position| 5.0 * position as f32).collect();
+        let anchors = anchors(&alongs);
+        let ordered = AnchorsAlong::new(&anchors);
+        ANCHOR_READS.with(|reads| reads.set(0));
+
+        let found: Vec<f32> = alongs
+            .iter()
+            .filter_map(|&along| ordered.nearest(along))
+            .map(|anchor| anchor.along)
+            .collect();
+        let reads = ANCHOR_READS.with(std::cell::Cell::get);
+
+        assert_eq!(found, alongs);
+        assert!(reads < 40 * RUNS, "{reads} anchor reads for {RUNS} lookups");
+    }
 }

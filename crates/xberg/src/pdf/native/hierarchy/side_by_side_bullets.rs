@@ -8,12 +8,10 @@
 
 use xberg_native_pdf::layout::TextSpan;
 
-use super::super::span_geometry::is_unrotated;
 use super::super::text::span_has_ink;
+use super::rows::{Row, is_upright, median, sequence_rows};
 use crate::pdf::table_reconstruct::opens_bulleted_item;
 
-/// Baseline difference, as a fraction of the glyph height, within which spans share a row.
-const SAME_ROW_FRACTION: f32 = 0.2;
 /// Narrowest corridor between columns, in median glyph heights of the page.
 const MIN_CORRIDOR_HEIGHTS: f32 = 1.0;
 /// Fewest filled lines a column needs before it counts as a bullet-list column.
@@ -27,10 +25,28 @@ const MAX_BAND_ROWS: usize = 128;
 /// Slack around a column interval, in points, a continuation line's span centre may sit in.
 const MIN_COLUMN_TOLERANCE_PTS: f32 = 4.0;
 
+#[cfg(test)]
+thread_local! {
+    /// Span extents added to a band's columns on this thread, for the operation-count test.
+    static EXTENTS_ADDED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The length of the column list after each of those additions, summed.
+    static COLUMN_ENTRIES_HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Read every side-by-side band of bullet-list columns in `spans` column by column, left to
 /// right, each column top to bottom; every other span keeps its place.
 pub(super) fn read_side_by_side_bullet_columns(spans: &mut [TextSpan]) {
     let rows = sequence_rows(spans);
+    // `marked[i]` counts the rows before row `i` that can open a bulleted line. ~keep
+    let mut marked = vec![0_usize];
+    for row in &rows {
+        let opens = spans[row.start..row.end].iter().any(may_open_bulleted_line);
+        marked.push(marked[marked.len() - 1] + usize::from(opens));
+    }
+    // A list column takes its bulleted lines from that many different rows. ~keep
+    if marked[rows.len()] < MIN_BULLET_LINES {
+        return;
+    }
     let heights: Vec<f32> = spans
         .iter()
         .filter(|span| span_has_ink(span) && is_upright(span))
@@ -42,6 +58,10 @@ pub(super) fn read_side_by_side_bullet_columns(spans: &mut [TextSpan]) {
     let min_corridor = median_height * MIN_CORRIDOR_HEIGHTS;
     let mut first = 0;
     while first < rows.len() {
+        if marked[rows.len().min(first + MAX_BAND_ROWS)] - marked[first] < MIN_BULLET_LINES {
+            first += 1;
+            continue;
+        }
         match bullet_band(spans, &rows, first, min_corridor) {
             Some((start, end, columns)) => {
                 read_band_columns(&mut spans[rows[start].start..rows[end].end], &columns);
@@ -52,83 +72,42 @@ pub(super) fn read_side_by_side_bullet_columns(spans: &mut [TextSpan]) {
     }
 }
 
-/// A run of consecutive spans on one baseline.
-struct Row {
-    start: usize,
-    end: usize,
-}
-
-/// Split `spans` into runs of ink spans sharing a baseline; a whitespace span joins the row it
-/// follows.
-fn sequence_rows(spans: &[TextSpan]) -> Vec<Row> {
-    let mut rows: Vec<Row> = Vec::new();
-    let mut row_anchor: Option<usize> = None;
-    for (index, span) in spans.iter().enumerate() {
-        if !span_has_ink(span)
-            && let Some(row) = rows.last_mut()
-        {
-            row.end = index + 1;
-            continue;
-        }
-        let joins = row_anchor.is_some_and(|anchor| {
-            let anchor = &spans[anchor];
-            (span.bbox.y - anchor.bbox.y).abs() <= SAME_ROW_FRACTION * anchor.bbox.height.min(span.bbox.height)
-        });
-        if joins && let Some(row) = rows.last_mut() {
-            row.end = index + 1;
-            continue;
-        }
-        rows.push(Row {
-            start: index,
-            end: index + 1,
-        });
-        row_anchor = span_has_ink(span).then_some(index);
-    }
-    rows
-}
-
-fn is_upright(span: &TextSpan) -> bool {
-    is_unrotated(span)
-        && span.bbox.x.is_finite()
-        && span.bbox.y.is_finite()
-        && span.bbox.width.is_finite()
-        && span.bbox.height.is_finite()
-        && span.bbox.height > 0.0
-}
-
-/// The columns of `extents`, split wherever an empty x-corridor at least `min_corridor` wide
-/// separates them.
-fn split_columns(extents: &[(f32, f32)], min_corridor: f32) -> Vec<(f32, f32)> {
-    let mut sorted = extents.to_vec();
-    sorted.sort_by(|left, right| left.0.total_cmp(&right.0));
-    let mut columns: Vec<(f32, f32)> = Vec::new();
-    for (left, right) in sorted {
-        match columns.last_mut() {
-            Some(column) if left - column.1 < min_corridor => column.1 = column.1.max(right),
-            _ => columns.push((left, right)),
-        }
-    }
-    columns
-}
-
-/// The column containing `x`, or the nearest column when `x` sits in a corridor.
-fn column_index(columns: &[(f32, f32)], x: f32) -> usize {
-    columns
-        .iter()
-        .position(|&(left, right)| x >= left && x <= right)
-        .or_else(|| {
-            columns
-                .iter()
-                .enumerate()
-                .min_by(|(_, left), (_, right)| {
-                    let distance = |(l, r): &(f32, f32)| {
-                        if x < *l { *l - x } else { x - *r }
-                    };
-                    distance(left).total_cmp(&distance(right))
-                })
-                .map(|(index, _)| index)
+/// Whether `span` can be the first of a line that opens a bulleted item.
+fn may_open_bulleted_line(span: &TextSpan) -> bool {
+    span_has_ink(span)
+        && is_upright(span)
+        && span.text.trim().chars().next().is_some_and(|character| {
+            crate::pdf::structure::is_bullet_glyph(character) || matches!(character, '-' | '\u{2013}' | '\u{2014}')
         })
-        .unwrap_or(0)
+}
+
+/// Add one span's extent to `columns`, which stay sorted left to right with an empty x-corridor
+/// at least `min_corridor` wide between neighbours.
+fn add_extent(columns: &mut Vec<(f32, f32)>, (left, right): (f32, f32), min_corridor: f32) {
+    #[cfg(test)]
+    EXTENTS_ADDED.set(EXTENTS_ADDED.get() + 1);
+    let start = columns.partition_point(|&(_, end)| left - end >= min_corridor);
+    let end = start + columns[start..].partition_point(|&(begin, _)| begin - right < min_corridor);
+    if start == end {
+        columns.insert(start, (left, right));
+    } else {
+        let merged = (left.min(columns[start].0), right.max(columns[end - 1].1));
+        columns.splice(start..end, [merged]);
+    }
+    #[cfg(test)]
+    COLUMN_ENTRIES_HELD.set(COLUMN_ENTRIES_HELD.get() + columns.len());
+}
+
+/// The column of the sorted, disjoint `columns` containing `x`, or the nearest one when `x` sits
+/// in a corridor, the left one on a tie.
+fn column_index(columns: &[(f32, f32)], x: f32) -> usize {
+    let after = columns.partition_point(|&(_, right)| right < x);
+    match (after.checked_sub(1), columns.get(after)) {
+        (_, Some(&(left, _))) if x >= left => after,
+        (Some(before), Some(&(left, _))) if left - x < x - columns[before].1 => after,
+        (Some(before), _) => before,
+        (None, _) => 0,
+    }
 }
 
 type BandColumns = Vec<(f32, f32)>;
@@ -137,24 +116,27 @@ type Band = (usize, usize, BandColumns);
 /// The maximal band of rows starting at `start` that still has an empty corridor between its
 /// columns and reads as side-by-side bullet columns; returns its first and last row and columns.
 fn bullet_band(spans: &[TextSpan], rows: &[Row], start: usize, min_corridor: f32) -> Option<Band> {
-    let mut occupied: Vec<(f32, f32)> = Vec::new();
-    let mut band: Option<(usize, BandColumns)> = None;
+    let mut columns: BandColumns = Vec::new();
+    let mut raw_end = None;
     let end_limit = rows.len().min(start + MAX_BAND_ROWS);
     for (row_index, row) in rows.iter().enumerate().take(end_limit).skip(start) {
         for span in &spans[row.start..row.end] {
             if !span_has_ink(span) || !is_upright(span) {
                 continue;
             }
-            occupied.push((span.bbox.x, span.bbox.x + span.bbox.width.max(0.0)));
+            add_extent(
+                &mut columns,
+                (span.bbox.x, span.bbox.x + span.bbox.width.max(0.0)),
+                min_corridor,
+            );
         }
-        let columns = split_columns(&occupied, min_corridor);
         if columns.len() >= 2 {
-            band = Some((row_index, columns));
-        } else if band.is_some() {
+            raw_end = Some(row_index);
+        } else if raw_end.is_some() {
             break;
         }
     }
-    accept_band(spans, rows, start, band, min_corridor)
+    accept_band(spans, rows, start, raw_end?, min_corridor)
 }
 
 fn row_has_bullet_marker(spans: &[TextSpan], row: &Row) -> bool {
@@ -173,18 +155,10 @@ fn row_has_bullet_marker(spans: &[TextSpan], row: &Row) -> bool {
         })
 }
 
-fn accept_band(
-    spans: &[TextSpan],
-    rows: &[Row],
-    start: usize,
-    band: Option<(usize, BandColumns)>,
-    min_corridor: f32,
-) -> Option<Band> {
-    let (raw_end, _) = band?;
+fn accept_band(spans: &[TextSpan], rows: &[Row], start: usize, raw_end: usize, min_corridor: f32) -> Option<Band> {
     let first = (start..=raw_end).find(|&row| row_has_bullet_marker(spans, &rows[row]))?;
-    let mut occupied: Vec<(f32, f32)> = Vec::new();
     let mut end = first;
-    let mut columns: Vec<(f32, f32)> = Vec::new();
+    let mut columns: BandColumns = Vec::new();
     for (row_index, row) in rows.iter().enumerate().take(raw_end + 1).skip(first) {
         let upright: Vec<&TextSpan> = spans[row.start..row.end]
             .iter()
@@ -194,9 +168,10 @@ fn accept_band(
         if !bullet_row && !upright.is_empty() && !columns.is_empty() {
             let inside = upright.iter().all(|span| {
                 let center = span.bbox.x + span.bbox.width * 0.5;
-                columns.iter().any(|&(left, right)| {
-                    center >= left - MIN_COLUMN_TOLERANCE_PTS && center <= right + MIN_COLUMN_TOLERANCE_PTS
-                })
+                let reaching = columns.partition_point(|&(_, right)| right + MIN_COLUMN_TOLERANCE_PTS < center);
+                columns
+                    .get(reaching)
+                    .is_some_and(|&(left, _)| center >= left - MIN_COLUMN_TOLERANCE_PTS)
             });
             if !inside {
                 break;
@@ -205,12 +180,13 @@ fn accept_band(
         if upright.is_empty() && !bullet_row {
             continue;
         }
-        occupied.extend(
-            upright
-                .iter()
-                .map(|span| (span.bbox.x, span.bbox.x + span.bbox.width.max(0.0))),
-        );
-        columns = split_columns(&occupied, min_corridor);
+        for span in &upright {
+            add_extent(
+                &mut columns,
+                (span.bbox.x, span.bbox.x + span.bbox.width.max(0.0)),
+                min_corridor,
+            );
+        }
         end = row_index;
     }
     if columns.len() < 2 {
@@ -272,12 +248,6 @@ fn read_band_columns(band: &mut [TextSpan], columns: &[(f32, f32)]) {
     for (slot, (_, span)) in band.iter_mut().zip(keyed) {
         *slot = span;
     }
-}
-
-fn median(values: &[f32]) -> Option<f32> {
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f32::total_cmp);
-    sorted.get(sorted.len() / 2).copied()
 }
 
 #[cfg(test)]
@@ -364,6 +334,52 @@ mod tests {
             expected,
             "the page reading-order pass must apply the bullet-column order"
         );
+    }
+
+    #[test]
+    fn rows_without_enough_markers_build_no_columns() {
+        let mut spans = rows(
+            (0..10_000)
+                .flat_map(|row| {
+                    let y = 200_000.0 - row as f32 * ROW_STEP;
+                    [span("left words", 100.0, y, 60.0), span("right words", 300.0, y, 60.0)]
+                })
+                .collect(),
+        );
+        EXTENTS_ADDED.set(0);
+
+        read_side_by_side_bullet_columns(&mut spans);
+
+        assert_eq!(EXTENTS_ADDED.get(), 0);
+    }
+
+    #[test]
+    fn a_long_single_column_list_is_scanned_a_bounded_number_of_times_per_row() {
+        const ROWS: usize = 2_000;
+        let mut spans = rows(
+            (0..ROWS)
+                .map(|row| span("• item", 100.0, 200_000.0 - row as f32 * ROW_STEP, 60.0))
+                .collect(),
+        );
+        EXTENTS_ADDED.set(0);
+        COLUMN_ENTRIES_HELD.set(0);
+
+        read_side_by_side_bullet_columns(&mut spans);
+
+        // One span added for each row of each window that holds enough bulleted lines. ~keep
+        let expected: usize = (0..=ROWS - MIN_BULLET_LINES)
+            .map(|first| MAX_BAND_ROWS.min(ROWS - first))
+            .sum();
+        assert_eq!(EXTENTS_ADDED.get(), expected);
+        assert_eq!(COLUMN_ENTRIES_HELD.get(), expected, "one column holds every span");
+    }
+
+    #[test]
+    fn a_point_in_a_corridor_takes_the_nearer_column_and_the_left_one_on_a_tie() {
+        let columns = [(10.0, 20.0), (40.0, 50.0)];
+        let picked = [0.0, 15.0, 29.0, 30.0, 31.0, 45.0, 90.0].map(|x| column_index(&columns, x));
+
+        assert_eq!(picked, [0, 0, 0, 0, 1, 1, 1]);
     }
 
     #[test]

@@ -66,7 +66,7 @@ impl Drop for RegisteredExtractor {
 async fn submit_job(app: &Router) -> String {
     let request = Request::builder()
         .method("POST")
-        .uri("/extract-async")
+        .uri("/v2/extract-async")
         .header("content-type", "application/json")
         .body(Body::from(
             serde_json::json!({"inputs": [{"text": CONTENT, "mime_type": MIME}]}).to_string(),
@@ -83,7 +83,7 @@ async fn submit_job(app: &Router) -> String {
 
 async fn poll_job(app: &Router, job_id: &str) -> serde_json::Value {
     let request = Request::builder()
-        .uri(format!("/jobs/{job_id}"))
+        .uri(format!("/v2/jobs/{job_id}"))
         .body(Body::empty())
         .expect("valid poll");
     let response = app.clone().oneshot(request).await.expect("poll responded");
@@ -137,11 +137,6 @@ async fn should_report_running_while_extractor_is_held_then_complete_after_relea
     .expect("job must start and complete within deadline");
 }
 
-/// Router with authentication pinned off, so the test does not depend on `XBERG_API_TOKEN`.
 fn create_router(config: ExtractionConfig) -> axum::Router {
-    xberg::api::create_router_with_auth(
-        config,
-        xberg::api::ApiSizeLimits::default(),
-        xberg::api::ApiAuth::new(None, false),
-    )
+    xberg::api::router(config, xberg::ServerConfig::default()).expect("valid server configuration")
 }

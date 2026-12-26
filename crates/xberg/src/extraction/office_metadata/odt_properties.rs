@@ -89,13 +89,16 @@ pub struct OdtProperties {
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub fn extract_odt_properties<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> Result<OdtProperties> {
-    let xml_content = match super::read_zip_entry_to_string(archive, "meta.xml", "meta.xml")? {
-        Some(content) => content,
-        None => return Ok(OdtProperties::default()),
-    };
+    match super::read_zip_entry_to_string(archive, "meta.xml", "meta.xml")? {
+        Some(xml) => parse_odt_properties(&xml),
+        None => Ok(OdtProperties::default()),
+    }
+}
 
-    let doc = roxmltree::Document::parse(&xml_content)
-        .map_err(|e| XbergError::parsing(format!("Failed to parse meta.xml: {}", e)))?;
+/// Parse the text of an OpenDocument `meta.xml`.
+pub(crate) fn parse_odt_properties(xml: &str) -> Result<OdtProperties> {
+    let doc =
+        roxmltree::Document::parse(xml).map_err(|e| XbergError::parsing(format!("Failed to parse meta.xml: {}", e)))?;
 
     let root = doc.root_element();
 

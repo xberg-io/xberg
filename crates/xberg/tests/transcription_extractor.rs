@@ -29,7 +29,7 @@ fn config_with_transcription() -> ExtractionConfig {
             timestamps: false,
             max_duration_ms: None,
             max_bytes: None,
-            timeout_ms: None,
+            transcription_timeout_secs: 0,
             model_cache_dir: None,
             allow_network: true,
             verify_hash: false,

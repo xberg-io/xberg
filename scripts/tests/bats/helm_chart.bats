@@ -77,6 +77,14 @@ assert_images() {
 	assert_images latest
 }
 
+@test "chart should reject a -best image tag with fast models" {
+	for tag in latest-best core-best "$APP_VERSION-best"; do
+		render_deployment --set "image.tag=$tag"
+		xberg_assert_status 1
+		xberg_assert_output_contains 'a -best image tag needs ocr.tesseractModelSet=best'
+	done
+}
+
 @test "chart should reject TESSDATA_PREFIX with best models" {
 	render_deployment --set ocr.tesseractModelSet=best --set xberg.tessdataPrefix=/opt/tessdata
 	xberg_assert_status 1
@@ -128,6 +136,22 @@ assert_images() {
                 secretKeyRef:
                   name: "my-secret"
                   key: "my-key"'
+}
+
+@test "chart should read the admin token from the named Secret" {
+	render_deployment --set xberg.adminTokenSecret.name=admin-secret --set xberg.adminTokenSecret.key=admin-key
+	xberg_assert_status 0
+	xberg_assert_output_contains '- name: XBERG_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: "admin-secret"
+                  key: "admin-key"'
+}
+
+@test "chart should render no admin token by default" {
+	render_deployment
+	xberg_assert_status 0
+	[ "$(printf '%s\n' "$output" | grep -c 'XBERG_ADMIN_TOKEN')" -eq 0 ]
 }
 
 @test "chart should render the unauthenticated opt-out" {
@@ -339,7 +363,7 @@ render_chart() {
 
 @test "chart schema should describe every top-level values key" {
 	keys="$(awk -F: '/^[A-Za-z]/ {print $1}' "$CHART/values.yaml" | sort)"
-	[ "$(printf '%s\n' "$keys" | wc -l)" -eq 27 ]
+	[ "$(printf '%s\n' "$keys" | wc -l)" -eq 31 ]
 	missing="$(comm -23 <(printf '%s\n' "$keys") <(jq -r '.properties | keys[]' "$CHART/values.schema.json" | sort))"
 	[ -z "$missing" ]
 }
@@ -367,4 +391,120 @@ render_chart() {
 	grep -qF '#  - name: XBERG_MAX_REQUEST_BODY_BYTES' "$CHART/values.yaml"
 	run grep -F XBERG_MAX_UPLOAD_SIZE_MB "$CHART/values.yaml"
 	xberg_assert_status 1
+}
+
+LIMIT_ENV_NAMES=(
+	XBERG_REQUEST_TIMEOUT_SECS
+	XBERG_MAX_INPUTS_PER_REQUEST
+	XBERG_MAX_CONCURRENT_REQUESTS
+	XBERG_MAX_QUEUED_JOB_BYTES
+	XBERG_MAX_REQUEST_BODY_BYTES
+	XBERG_MAX_MULTIPART_FIELD_BYTES
+	XBERG_JOB_TIMEOUT_SECS
+)
+
+@test "chart should render no limit variables by default" {
+	render_deployment
+	xberg_assert_status 0
+	for name in "${LIMIT_ENV_NAMES[@]}"; do
+		[ "$(printf '%s\n' "$output" | grep -c "name: $name\$")" -eq 0 ]
+	done
+}
+
+@test "chart should render each set limit as its variable, including zero and large values" {
+	printf '%s\n' 'xberg:' '  limits:' \
+		'    requestTimeoutSecs: 0' \
+		'    maxInputsPerRequest: 16' \
+		'    maxConcurrentRequests: 8' \
+		'    maxQueuedJobBytes: 2147483648' \
+		'    maxRequestBodyBytes: 209715200' \
+		'    maxMultipartFieldBytes: 104857600' \
+		'    jobTimeoutSecs: 900' >"$BATS_TEST_TMPDIR/values.yaml"
+	render_deployment -f "$BATS_TEST_TMPDIR/values.yaml"
+	xberg_assert_status 0
+	deployment="$output"
+	expected=(0 16 8 2147483648 209715200 104857600 900)
+	for index in "${!LIMIT_ENV_NAMES[@]}"; do
+		output="$deployment"
+		[ "$(env_value "${LIMIT_ENV_NAMES[$index]}")" = "${expected[$index]}" ]
+	done
+}
+
+@test "chart should render only the limit that is set" {
+	render_deployment --set xberg.limits.maxInputsPerRequest=5
+	xberg_assert_status 0
+	[ "$(env_value XBERG_MAX_INPUTS_PER_REQUEST)" = 5 ]
+	[ "$(printf '%s\n' "$output" | grep -c 'name: XBERG_REQUEST_TIMEOUT_SECS$')" -eq 0 ]
+}
+
+@test "chart should render one entry, from extraEnv, for a limit set in both places" {
+	render_deployment --set xberg.limits.maxInputsPerRequest=5 --set xberg.limits.jobTimeoutSecs=900 \
+		--set 'extraEnv[0].name=XBERG_MAX_INPUTS_PER_REQUEST' --set-string 'extraEnv[0].value=9'
+	xberg_assert_status 0
+	[ "$(printf '%s\n' "$output" | grep -c 'name: XBERG_MAX_INPUTS_PER_REQUEST$')" -eq 1 ]
+	[ "$(env_value XBERG_MAX_INPUTS_PER_REQUEST)" = 9 ]
+	[ "$(env_value XBERG_JOB_TIMEOUT_SECS)" = 900 ]
+}
+
+@test "chart should reject an unknown limit and a zero job timeout" {
+	render_deployment --set xberg.limits.maxInputs=5
+	xberg_assert_status 1
+	xberg_assert_output_contains '/xberg/limits'
+	render_deployment --set xberg.limits.jobTimeoutSecs=0
+	xberg_assert_status 1
+	xberg_assert_output_contains '/xberg/limits/jobTimeoutSecs'
+}
+
+@test "chart should set the termination grace period above the shutdown drain" {
+	render_deployment
+	xberg_assert_status 0
+	xberg_assert_output_contains 'terminationGracePeriodSeconds: 45'
+	render_deployment --set terminationGracePeriodSeconds=90
+	xberg_assert_status 0
+	xberg_assert_output_contains 'terminationGracePeriodSeconds: 90'
+}
+
+@test "chart should use the default and overridden helper images" {
+	digest="sha256:$(printf 'a%.0s' {1..64})"
+	render_chart
+	xberg_assert_status 0
+	[ "$(printf '%s\n' "$output" | grep -c 'image: "busybox:1.37-glibc"$')" -eq 2 ]
+	render_chart --set initImage.repository=mirror.local/busybox --set-string initImage.tag=1 \
+		--set testImage.repository=mirror.local/wget --set testImage.tag= --set "testImage.digest=$digest"
+	xberg_assert_status 0
+	xberg_assert_output_contains 'image: "mirror.local/busybox:1"'
+	xberg_assert_output_contains "image: \"mirror.local/wget@$digest\""
+}
+
+@test "chart should render no NetworkPolicy by default" {
+	render_chart
+	xberg_assert_status 0
+	[ "$(printf '%s\n' "$output" | grep -c '^kind: NetworkPolicy$')" -eq 0 ]
+}
+
+@test "chart should render an ingress-only NetworkPolicy when enabled" {
+	render_chart --show-only templates/networkpolicy.yaml --set networkPolicy.enabled=true
+	xberg_assert_status 0
+	xberg_assert_output_contains '  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: http
+          protocol: TCP'
+	[ "$(printf '%s\n' "$output" | grep -cE 'from:|Egress|egress:')" -eq 0 ]
+}
+
+@test "chart should pass NetworkPolicy sources and egress rules through" {
+	render_chart --show-only templates/networkpolicy.yaml --set networkPolicy.enabled=true \
+		--set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=client' \
+		--set 'networkPolicy.egress[0].ports[0].port=53'
+	xberg_assert_status 0
+	xberg_assert_output_contains '      from:
+        - podSelector:
+            matchLabels:
+              app: client'
+	xberg_assert_output_contains '    - Egress'
+	xberg_assert_output_contains '  egress:
+    - ports:
+      - port: 53'
 }

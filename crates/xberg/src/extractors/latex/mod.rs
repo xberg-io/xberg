@@ -791,7 +791,7 @@ impl LatexExtractor {
             let cells = utilities::split_table_rows(&inner, macros);
             if !cells.is_empty() {
                 let has_header = Self::declares_header(env_name, &inner);
-                table = Some(b.push_table_from_cells_with_header(&cells, has_header, None, None));
+                table = Some(b.push_table_from_cells_with_header(&cells, has_header, None, None, None));
             }
             emit(b, &body[span.end..]);
         } else {
@@ -966,7 +966,7 @@ impl LatexExtractor {
                             let caption = Self::extract_caption(&env_content);
                             let label = Self::extract_label(&env_content);
                             let has_header = Self::declares_header(&env_name, &env_content);
-                            let idx = b.push_table_from_cells_with_header(&cells, has_header, None, None);
+                            let idx = b.push_table_from_cells_with_header(&cells, has_header, None, None, None);
                             if let Some(lbl) = label {
                                 b.set_anchor(idx, &lbl);
                             }
@@ -1124,7 +1124,7 @@ impl LatexExtractor {
                             let caption = Self::extract_caption(&env_content);
                             let label = Self::extract_label(&env_content);
                             let has_header = Self::declares_header(&env_name, &env_content);
-                            let idx = b.push_table_from_cells_with_header(&cells, has_header, None, None);
+                            let idx = b.push_table_from_cells_with_header(&cells, has_header, None, None, None);
                             if let Some(lbl) = label {
                                 b.set_anchor(idx, &lbl);
                             }
@@ -1741,14 +1741,6 @@ impl Plugin for LatexExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Native Rust LaTeX document extractor with metadata and table support"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -1790,8 +1782,12 @@ impl InternalDocumentExtractor for LatexExtractor {
         crate::core::path_resolver::extract_file_with_image_resolution(self, path, mime_type, config).await
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/x-latex", "text/x-tex"]
+        &["application/x-latex"]
     }
 
     fn priority(&self) -> i32 {

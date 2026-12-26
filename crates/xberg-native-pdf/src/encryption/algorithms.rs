@@ -97,11 +97,7 @@ pub fn compute_encryption_key(
 ///
 /// PDF 2.0 Spec: For AES-256, the file encryption key is randomly
 /// generated (ISO 32000-2 §7.6.4.4). Routes through the active
-/// [`crate::crypto::CryptoProvider`]'s `random_bytes` so the FIPS
-/// provider can supply OS RNG via `aws_lc_rs::rand::SystemRandom`
-/// instead of the previous `SHA-256(uuid_v4 || uuid_v4 ||
-/// timestamp_ns)` cascade — the latter is not cryptographically
-/// suitable as a key generator and is rejected by FIPS auditors.
+/// [`crate::crypto::CryptoProvider`]'s `random_bytes`.
 /// Issue #236.
 fn generate_random_encryption_key(key_length: usize) -> crate::Result<Vec<u8>> {
     generate_random_bytes(key_length)
@@ -621,10 +617,8 @@ pub fn compute_o_and_oe(
 }
 
 /// Generate cryptographically strong random bytes from the active
-/// [`crypto::CryptoProvider`]. Both shipped providers source this
-/// from the OS entropy pool — `getrandom::fill()` for the default
-/// `RustCryptoProvider` and `aws_lc_rs::rand::SystemRandom` for the
-/// FIPS provider. Issue #236.
+/// [`crypto::CryptoProvider`], which sources them from the OS entropy
+/// pool through `getrandom::fill()`. Issue #236.
 ///
 /// Returns [`crate::Error::InvalidPdf`] if the OS RNG fails. Modern
 /// Linux (`getrandom(2)` since 3.17) and BSDs / macOS / Windows all

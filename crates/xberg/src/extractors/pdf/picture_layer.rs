@@ -40,7 +40,13 @@ pub(super) fn visible_text_over_picture(
         return None;
     }
     let budget = super::ocr::preview_byte_limit(config);
-    let cancelled = || config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled());
+    let cancelled = || {
+        config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+    };
     let Ok(Some(rasters)) = xberg_native_pdf::rendering::render_text_ink_rasters(
         document,
         page_index,
@@ -95,6 +101,16 @@ pub(super) struct RetainedPicturePage {
 }
 
 impl RetainedPicturePage {
+    /// A page with no painted words, for tests outside this module.
+    #[cfg(test)]
+    pub(super) fn visible_only(visible: &str) -> Self {
+        Self {
+            visible: visible.to_string(),
+            raster: None,
+            words: Vec::new(),
+        }
+    }
+
     pub(super) fn transcript(&self) -> String {
         self.raster.as_ref().map_or_else(
             || self.visible.clone(),
@@ -124,7 +140,7 @@ pub(super) async fn read_retained_picture_pages(
     if eligible.peek().is_none() {
         return Ok(additions);
     }
-    let document = match super::pdf_reopen(config).open(content.clone()) {
+    let document = match super::pdf_reopen(config).open_shared(content) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "could not open PDF for picture-layer OCR");

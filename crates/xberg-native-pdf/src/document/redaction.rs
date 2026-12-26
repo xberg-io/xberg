@@ -18,7 +18,6 @@ impl PdfDocument {
             .push(rect);
         // Redaction changes a page's spans; drop the span cache. ~keep
         self.page_spans_cache.lock_or_recover().clear();
-        self.search_index.lock_or_recover().clear();
         Ok(())
     }
 
@@ -26,7 +25,6 @@ impl PdfDocument {
     pub fn clear_erase_regions(&self, page_index: usize) -> Result<()> {
         self.erase_regions.lock_or_recover().remove(&page_index);
         self.page_spans_cache.lock_or_recover().clear();
-        self.search_index.lock_or_recover().clear();
         Ok(())
     }
 
@@ -311,11 +309,11 @@ impl PdfDocument {
     /// Filter leaked PDF internal metadata from extracted text.
     ///
     /// Some PDFs embed inline ColorSpace definitions (CalRGB, CalGray, Lab) that
-    /// get parsed as text content. This removes known metadata patterns like
-    /// "WhitePoint [ ... ]", "BlackPoint [ ... ]", "Gamma [ ... ]", "Matrix [ ... ]".
+    /// get parsed as text content. This removes the lines that hold nothing but
+    /// entries of those dictionaries with their whole number arrays, such as
+    /// "WhitePoint [ 0.95 1 1.09 ]". A line that only names a key, or says anything
+    /// else, is page text and stays.
     pub(super) fn filter_leaked_metadata(text: &str) -> String {
-        // Known PDF metadata keys that should never appear in extracted text.
-        // These come from CalRGB/CalGray/Lab color space dictionaries. ~keep
         const METADATA_PATTERNS: &[&str] = &["WhitePoint", "BlackPoint", "Gamma", "Matrix", "CalRGB", "CalGray"];
 
         if !METADATA_PATTERNS.iter().any(|p| text.contains(p)) {
@@ -325,14 +323,8 @@ impl PdfDocument {
         let mut result = String::with_capacity(text.len());
         for line in text.lines() {
             let trimmed = line.trim();
-            let is_metadata = METADATA_PATTERNS.iter().any(|pattern| {
-                if let Some(rest) = trimmed.strip_prefix(pattern) {
-                    let rest = rest.trim_start();
-                    rest.is_empty() || rest.starts_with('[') || rest.starts_with('/') || rest.starts_with('<')
-                } else {
-                    false
-                }
-            });
+            let is_metadata = METADATA_PATTERNS.iter().any(|pattern| trimmed.starts_with(pattern))
+                && Self::is_colour_space_entries(trimmed);
 
             if !is_metadata {
                 if !result.is_empty() {
@@ -343,5 +335,58 @@ impl PdfDocument {
         }
 
         result
+    }
+
+    /// Whether `line` is one or more colour space dictionary entries, each with its complete
+    /// number array (or the single number of a gray `/Gamma`), optionally behind the family name
+    /// and inside `<< >>`.
+    fn is_colour_space_entries(line: &str) -> bool {
+        // Each key with the array lengths it takes. ~keep
+        const ENTRIES: &[(&str, &[usize])] = &[
+            ("WhitePoint", &[3]),
+            ("BlackPoint", &[3]),
+            ("Gamma", &[3]),
+            ("Matrix", &[6, 9]),
+        ];
+        let gray = line.starts_with("CalGray");
+        let mut rest = line
+            .strip_prefix("CalRGB")
+            .or_else(|| line.strip_prefix("CalGray"))
+            .unwrap_or(line)
+            .trim();
+        rest = rest.strip_prefix("<<").unwrap_or(rest);
+        rest = rest.strip_suffix(">>").unwrap_or(rest).trim();
+        let mut entries = 0;
+        while !rest.is_empty() {
+            let name = rest.strip_prefix('/').unwrap_or(rest);
+            let Some((after_key, lengths)) = ENTRIES
+                .iter()
+                .find_map(|(key, lengths)| name.strip_prefix(key).map(|after| (after, lengths)))
+            else {
+                return false;
+            };
+            let value = after_key.trim_start();
+            // CalGray's /Gamma is one number (ISO 32000-1 §8.6.5.2). ~keep
+            if name.starts_with("Gamma") && (gray || entries > 0) && !value.starts_with('[') {
+                let (number, tail) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
+                if number.parse::<f32>().is_err() {
+                    return false;
+                }
+                rest = tail.trim_start();
+                entries += 1;
+                continue;
+            }
+            let Some((array, tail)) = value.strip_prefix('[').and_then(|array| array.split_once(']')) else {
+                return false;
+            };
+            if !lengths.contains(&array.split_whitespace().count())
+                || !array.split_whitespace().all(|number| number.parse::<f32>().is_ok())
+            {
+                return false;
+            }
+            rest = tail.trim_start();
+            entries += 1;
+        }
+        entries > 0
     }
 }

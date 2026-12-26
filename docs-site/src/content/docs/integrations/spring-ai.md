@@ -22,7 +22,7 @@ Add the dependency to your `pom.xml`. Requires Java 21+ and Spring AI 2.0.0.
 <dependency>
     <groupId>io.xberg</groupId>
     <artifactId>spring-ai-xberg</artifactId>
-    <version>1.2.5</version>
+    <version>2.0.0</version>
 </dependency>
 ```
 
@@ -64,12 +64,12 @@ A `FileSystemResource` is read directly by Xberg; other resource types are read 
 
 The reader picks the highest-granularity output available, in priority order.
 
-|         | Produces | Best for |
-| ------- | -------- | -------- |
-| Chunks  | One `Document` per chunk, with `heading_path`, page range, and token count | RAG and semantic search |
-| Elements | One `Document` per structural element, with type and bounding box | Layout-aware processing |
-| Pages   | One `Document` per page | Page-level retrieval |
-| Whole   | A single `Document` | Keyword search over full text |
+|          | Produces                                                                   | Best for                      |
+| -------- | -------------------------------------------------------------------------- | ----------------------------- |
+| Chunks   | One `Document` per chunk, with `heading_path`, page range, and token count | RAG and semantic search       |
+| Elements | One `Document` per structural element, with type and bounding box          | Layout-aware processing       |
+| Pages    | One `Document` per page                                                    | Page-level retrieval          |
+| Whole    | A single `Document`                                                        | Keyword search over full text |
 
 Chunks are only produced when chunking is enabled in `ExtractionConfig`; otherwise the reader falls back to elements, pages, then the whole document.
 
@@ -82,7 +82,7 @@ import io.xberg.ChunkingConfig;
 import io.xberg.ExtractionConfig;
 
 var config = ExtractionConfig.builder()
-        .withChunking(ChunkingConfig.builder().withMaxCharacters(1000L).build())
+        .withChunking(ChunkingConfig.builder().withMaxSize(1000L).build())
         .build();
 
 var reader = XbergDocumentReader.builder()

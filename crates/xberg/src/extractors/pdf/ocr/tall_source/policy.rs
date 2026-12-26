@@ -2,7 +2,7 @@
 
 use super::{MAX_TILE_SIDE, MIN_STANDARD_SOURCE_DPI, read_geometry};
 use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat, PdfBackend, PdfConfig};
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+use crate::ocr_receipt::OcrReadReceipt;
 use crate::plugins::OcrBackend;
 use crate::types::{ExtractedDocument, ProcessingWarning};
 use std::borrow::Cow;
@@ -60,10 +60,7 @@ pub(in super::super) fn standalone_unsupported_reason(
 }
 
 fn unsupported_ocr_options(ocr: &OcrConfig) -> Option<&'static str> {
-    if ocr
-        .tesseract_config
-        .as_ref()
-        .is_some_and(|tesseract| tesseract.preprocessing.is_some())
+    if ocr.preprocessing.is_some()
         || ocr.element_config.is_some()
         || ocr.output_format.is_some()
         || ocr.pipeline.is_some()
@@ -77,7 +74,7 @@ fn unsupported_ocr_options(ocr: &OcrConfig) -> Option<&'static str> {
 }
 
 fn unsupported_language(ocr: &OcrConfig, backend: &dyn OcrBackend) -> Option<&'static str> {
-    ocr.effective_tesseract_language()
+    ocr.tesseract_languages()
         .iter()
         .any(|language| !backend.supports_language_for(ocr, language))
         .then_some("the OCR backend does not support every requested language")
@@ -219,12 +216,7 @@ pub(in super::super) fn note_unrecovered(
 
 fn reduced_ocr_height(original: &ExtractedDocument, raster: (u32, u32)) -> Option<u32> {
     let resize = original.metadata.image_preprocessing.as_ref()?;
-    let metadata = &original.metadata.additional;
-    let dimension = |key| u32::try_from(metadata.get(key)?.as_u64()?).ok();
-    let processed = (
-        dimension(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)?,
-        dimension(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)?,
-    );
+    let processed = OcrReadReceipt::from_metadata(&original.metadata).processed_size?;
     // Require the selected read's dimensions and rotation, not just an intermediate resize. ~keep
     (resize.scale_factor < 1.0
         && !resize.skipped_resize
@@ -238,6 +230,7 @@ fn reduced_ocr_height(original: &ExtractedDocument, raster: (u32, u32)) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 
     const TALL_PAGE: &[u8] = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -521,16 +514,12 @@ mod tests {
         };
         assert_eq!(allowed(&ExtractionConfig::default(), &german), None);
         let mut tesseract_language = ocr.clone();
-        tesseract_language.tesseract_config = Some(crate::types::TesseractConfig {
-            language: vec!["deu".into()],
-            ..Default::default()
-        });
+        tesseract_language.tesseract_config = Some(crate::types::TesseractConfig::default());
+        tesseract_language.language = vec!["deu".into()];
         assert_eq!(allowed(&ExtractionConfig::default(), &tesseract_language), None);
         let mut preprocessed = ocr.clone();
-        preprocessed.tesseract_config = Some(crate::types::TesseractConfig {
-            preprocessing: Some(Default::default()),
-            ..Default::default()
-        });
+        preprocessed.tesseract_config = Some(crate::types::TesseractConfig::default());
+        preprocessed.preprocessing = Some(Default::default());
         assert!(allowed(&ExtractionConfig::default(), &preprocessed).is_some());
     }
 
@@ -581,10 +570,8 @@ mod tests {
         assert!(!supports_for(&ExtractionConfig::default(), &german, &english_only));
 
         let mut preprocessed = german.clone();
-        preprocessed.tesseract_config = Some(crate::types::TesseractConfig {
-            preprocessing: Some(Default::default()),
-            ..Default::default()
-        });
+        preprocessed.tesseract_config = Some(crate::types::TesseractConfig::default());
+        preprocessed.preprocessing = Some(Default::default());
         assert_eq!(
             unsupported_reason_for(&ExtractionConfig::default(), &preprocessed, &bilingual),
             Some("OCR preprocessing, element or pipeline options are set")
@@ -671,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn route_owned_page_hints_are_not_caller_tuning() {
+    fn per_call_page_hints_are_not_caller_tuning() {
         let hinted = OcrConfig {
             language: vec!["eng".into()],
             backend_options: Some(serde_json::json!({
@@ -679,9 +666,12 @@ mod tests {
                 "page_number": 2,
                 "source_dpi": 150.0,
                 "page_rotation_degrees": 90,
-                "known_full_page_scan": true,
-                "automatic_segmentation_retry": true,
             })),
+            call_context: crate::core::config::OcrCallContext {
+                known_full_page_scan: true,
+                automatic_segmentation_retry: true,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let backend = Languages(&["eng"]);

@@ -26,8 +26,9 @@ pub(super) fn round_to_second(dt: &ExcelDateTime) -> ExcelDateTime {
     if serial >= day_after_last {
         return *dt;
     }
-    // The 10 microseconds over the half keep a half second that the serial holds as slightly less.
-    let seconds = (serial * 86_400.0 + 0.500_01)
+    // Near year 9999 a serial is only exact to about 40 microseconds, so a half second can be held as
+    // that much less; the 50 microseconds over the half keep it rounding up.
+    let seconds = (serial * 86_400.0 + 0.500_05)
         .floor()
         .min(day_after_last * 86_400.0 - 1.0);
     ExcelDateTime::new(seconds / 86_400.0, ExcelDateTimeType::DateTime, is_1904)

@@ -254,7 +254,7 @@ mod tests {
             order.warnings,
             vec![
                 "ppt/_rels/presentation.xml.rels could not be parsed; it was ignored: \
-                 Parsing error: Failed to parse presentation rels: the root node was opened but never closed",
+                 Parsing error: Failed to parse rels XML: the part ends inside an element",
                 "The slide list in ppt/presentation.xml cannot be resolved without the presentation \
                  relationships; slides were ordered by file number",
             ]

@@ -553,10 +553,7 @@ mod jats_extractor_tests {
     #[test]
     fn test_jats_supported_mime_types() {
         let extractor = JatsExtractor;
-        let mime_types = extractor.supported_mime_types();
-
-        assert!(mime_types.contains(&"application/x-jats+xml"));
-        assert!(mime_types.contains(&"text/jats"));
+        assert_eq!(extractor.supported_mime_types(), &["application/x-jats+xml"]);
     }
 
     /// Test extractor priority value

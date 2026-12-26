@@ -50,12 +50,18 @@ fn native_batch_rejects_multiple_results_without_honest_child_accounting() {
     let second = tempfile::NamedTempFile::new().unwrap();
     let mut first_child = ExtractedDocument::default();
     first_child.content = "page one".to_string();
-    first_child.metadata.additional.insert("source_index".into(), 0.into());
+    first_child.metadata.source = Some(xberg::SourceInfo {
+        index: 0,
+        ..Default::default()
+    });
     let mut second_child = first_child.clone();
     second_child.content = "page two".to_string();
     let mut other = ExtractedDocument::default();
     other.content = "other".to_string();
-    other.metadata.additional.insert("source_index".into(), 1.into());
+    other.metadata.source = Some(xberg::SourceInfo {
+        index: 1,
+        ..Default::default()
+    });
     let output = xberg::ExtractionResult {
         results: vec![first_child, second_child, other],
         ..Default::default()

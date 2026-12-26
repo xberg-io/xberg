@@ -71,7 +71,7 @@ async fn abstractive_summary_runs_against_real_provider() {
     let mut result = ExtractedDocument::default();
     result.content = FIXTURE_TEXT.to_string();
     result.mime_type = Cow::Borrowed("text/plain");
-    result.detected_languages = Some(vec!["en".to_string()]);
+    result.detected_languages = vec!["en".to_string()];
 
     processor
         .process(&mut result, &config)
@@ -84,8 +84,7 @@ async fn abstractive_summary_runs_against_real_provider() {
 
     let usage = result
         .llm_usage
-        .as_ref()
-        .expect("LLM usage recorded")
+        .as_slice()
         .iter()
         .find(|u| u.source == xberg::text::summarization::llm::USAGE_SOURCE)
         .expect("summarisation usage entry present");

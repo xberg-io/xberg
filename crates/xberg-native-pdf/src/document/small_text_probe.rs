@@ -1,4 +1,5 @@
 use super::*;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
 use crate::content::{Operator, parser::visit_strict_content_stream};
 use crate::extractors::TextExtractor;
 use crate::fonts::FontInfo;
@@ -37,6 +38,80 @@ impl Default for PaintState {
 impl PaintState {
     fn paints_text(self) -> bool {
         (matches!(self.mode, 0 | 2) && self.fill > 0.0) || (matches!(self.mode, 1 | 2) && self.stroke > 0.0)
+    }
+}
+
+/// The page content stream of one probe.
+struct ProbeStream<'p, 'a, 'e> {
+    probe: &'p mut DensityProbe<'a>,
+    resources: &'p Object,
+    extractor: TextExtractor<'e>,
+    font_names: HashSet<String>,
+    font_resources: Option<Object>,
+    in_text: bool,
+    marked_depth: usize,
+    saw_small_text: bool,
+}
+
+impl ContentVisitor for ProbeStream<'_, '_, '_> {
+    type State = PaintState;
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Stop;
+
+    fn operator(&mut self, paint: &mut PaintState, _depth: usize, op: Operator) -> bool {
+        self.read(paint, op).is_some()
+    }
+}
+
+impl ProbeStream<'_, '_, '_> {
+    /// `None` when the page does not qualify.
+    fn read(&mut self, paint: &mut PaintState, op: Operator) -> Option<()> {
+        match &op {
+            Operator::ClipNonZero | Operator::ClipEvenOdd => return None,
+            Operator::BeginText if !self.in_text => self.in_text = true,
+            Operator::EndText if self.in_text => self.in_text = false,
+            Operator::BeginText | Operator::EndText => return None,
+            Operator::Tr { render: 4..=7 } => return None,
+            Operator::Tr { render } => paint.mode = *render,
+            Operator::Tf { .. } if !self.in_text => return None,
+            // A resource with such a name would replace the font an ExtGState selected. ~keep
+            Operator::Tf { font, .. } if font.starts_with(EXT_G_STATE_KEY) => return None,
+            Operator::Tf { font, .. } => {
+                paint.font_selected = true;
+                if !self.font_names.contains(font) {
+                    self.probe.load_probe_font(
+                        self.resources,
+                        &mut self.font_resources,
+                        &mut self.font_names,
+                        &mut self.extractor,
+                        font,
+                    )?;
+                }
+            }
+            Operator::SetExtGState { dict_name } => {
+                if let Some(font) = self.probe.probe_ext_g_state(self.resources, dict_name, paint)? {
+                    paint.font_selected = true;
+                    let tf =
+                        self.probe
+                            .load_probe_ext_g_state_font(&mut self.font_names, &mut self.extractor, &font)?;
+                    execute_probe_operator(&mut self.extractor, tf, *paint, self.in_text)?;
+                }
+                return Some(());
+            }
+            // The image header proves its type. A later image can still cover earlier glyphs. ~keep
+            Operator::Do { .. } if self.saw_small_text => return None,
+            Operator::Do { name } => return self.probe.probe_image(self.resources, name),
+            Operator::BeginMarkedContent { tag } | Operator::BeginMarkedContentDict { tag, .. } => {
+                self.marked_depth += 1;
+                return (tag != "OC").then_some(());
+            }
+            Operator::EndMarkedContent => {
+                self.marked_depth = self.marked_depth.checked_sub(1)?;
+                return Some(());
+            }
+            _ => {}
+        }
+        self.saw_small_text |= execute_probe_operator(&mut self.extractor, op, *paint, self.in_text)?;
+        Some(())
     }
 }
 
@@ -177,70 +252,24 @@ impl<'a> DensityProbe<'a> {
         let mut extractor = TextExtractor::new();
         extractor.skip_nonpainting_text = true;
         extractor.prepare_for_span_extraction();
-        let mut paint = PaintState::default();
-        let mut stack = Vec::new();
-        let mut font_names = HashSet::new();
-        let mut font_resources = None;
-        let mut in_text = false;
-        let mut marked_depth = 0usize;
-        let mut saw_small_text = false;
-        let complete = visit_strict_content_stream(data, MAX_OPERATORS, |op| {
-            (|| {
-                match &op {
-                    Operator::ClipNonZero | Operator::ClipEvenOdd => return None,
-                    Operator::SaveState => stack.push(paint),
-                    Operator::RestoreState => paint = stack.pop()?,
-                    Operator::BeginText if !in_text => in_text = true,
-                    Operator::EndText if in_text => in_text = false,
-                    Operator::BeginText | Operator::EndText => return None,
-                    Operator::Tr { render: 4..=7 } => return None,
-                    Operator::Tr { render } => paint.mode = *render,
-                    Operator::Tf { .. } if !in_text => return None,
-                    // A resource with such a name would replace the font an ExtGState selected. ~keep
-                    Operator::Tf { font, .. } if font.starts_with(EXT_G_STATE_KEY) => return None,
-                    Operator::Tf { font, .. } => {
-                        paint.font_selected = true;
-                        if !font_names.contains(font) {
-                            self.load_probe_font(
-                                resources,
-                                &mut font_resources,
-                                &mut font_names,
-                                &mut extractor,
-                                font,
-                            )?;
-                        }
-                    }
-                    Operator::SetExtGState { dict_name } => {
-                        if let Some(font) = self.probe_ext_g_state(resources, dict_name, &mut paint)? {
-                            paint.font_selected = true;
-                            let tf = self.load_probe_ext_g_state_font(&mut font_names, &mut extractor, &font)?;
-                            execute_probe_operator(&mut extractor, tf, paint, in_text)?;
-                        }
-                        return Some(());
-                    }
-                    // The image header proves its type. A later image can still cover earlier glyphs. ~keep
-                    Operator::Do { .. } if saw_small_text => return None,
-                    Operator::Do { name } => return self.probe_image(resources, name),
-                    Operator::BeginMarkedContent { tag } | Operator::BeginMarkedContentDict { tag, .. } => {
-                        marked_depth += 1;
-                        return (tag != "OC").then_some(());
-                    }
-                    Operator::EndMarkedContent => {
-                        marked_depth = marked_depth.checked_sub(1)?;
-                        return Some(());
-                    }
-                    _ => {}
-                }
-                saw_small_text |= execute_probe_operator(&mut extractor, op, paint, in_text)?;
-                Some(())
-            })()
-            .is_some()
-        })
-        .ok()?;
-        if !complete || in_text || marked_depth != 0 || !stack.is_empty() {
+        let document = self.document;
+        let limits = document.limits();
+        let mut state = ContentWalk::new(PaintState::default());
+        let mut page = ProbeStream {
+            probe: self,
+            resources,
+            extractor,
+            font_names: HashSet::new(),
+            font_resources: None,
+            in_text: false,
+            marked_depth: 0,
+            saw_small_text: false,
+        };
+        let complete = visit_strict_content_stream(data, MAX_OPERATORS, limits, |op| state.step(&mut page, op)).ok()?;
+        if !complete || page.in_text || page.marked_depth != 0 || !state.balanced() {
             return None;
         }
-        extractor.finish_density_probe()
+        page.extractor.finish_density_probe()
     }
 
     fn load_probe_font(
@@ -515,6 +544,16 @@ mod tests {
             None
         );
         assert!(doc.has_small_painted_text_for_ocr());
+    }
+
+    #[test]
+    fn density_probe_stops_at_the_document_operator_limit() {
+        let source = page(SMALL_TEXT, "").source_bytes.to_vec();
+        for (max_operators, expected) in [(5, true), (4, false)] {
+            let limits = crate::ResourceLimits::default().with_max_operators(max_operators);
+            let document = PdfDocument::from_bytes_with_limits(source.clone(), limits).unwrap();
+            assert_eq!(document.has_small_painted_text_for_ocr(), expected, "{max_operators}");
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@ from xberg import ExtractInput, ExtractionConfig, OcrConfig, TesseractConfig, ex
 async def main() -> None:
     config: ExtractionConfig = ExtractionConfig(
         ocr=OcrConfig(
-            backend="tesseract", language="eng+fra",
+            backend="tesseract", language=["eng", "fra"],
             tesseract_config=TesseractConfig(psm=3)
         )
     )

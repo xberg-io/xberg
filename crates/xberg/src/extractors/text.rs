@@ -62,7 +62,7 @@ impl PlainTextExtractor {
 }
 
 fn extract_plain_text_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
-    let cancel = config.cancel_token.as_ref();
+    let cancel = config.runtime.cancel_token.as_ref();
     crate::cancellation::check_cancelled(cancel)?;
     // Both builds must answer "was any content actually lost?" the same way (#171,
     // #395). Inspecting the decoded string for U+FFFD only works without `quality`:
@@ -131,14 +131,6 @@ impl Plugin for PlainTextExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts content from plain text files"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -147,8 +139,8 @@ impl InternalDocumentExtractor for PlainTextExtractor {
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, content, config),
         fields(
-            extractor.name = self.name(),
-            content.size_bytes = content.len(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+            { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
         )
     ))]
     async fn extract_content(

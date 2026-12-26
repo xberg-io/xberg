@@ -222,7 +222,7 @@ fn parse_structure_tree_inner(document: &PdfDocument, deadline: ParseBudget) -> 
         Ok(tree) => Ok(tree),
         Err(ParseFailure::Pdf(error)) => Err(error),
         Err(ParseFailure::BudgetExceeded) => {
-            tracing::warn!("structure tree parse budget exceeded; falling back to content order");
+            crate::diagnostics::diag_warn!("structure tree parse budget exceeded; falling back to content order");
             Ok(None)
         }
     }
@@ -255,7 +255,7 @@ fn parse_structure_tree_checked(
     let struct_tree_dict = match struct_tree_root_obj.as_dict() {
         Some(d) => d,
         None => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 resolved_type = struct_tree_root_obj.type_name(),
                 "StructTreeRoot did not resolve to a dictionary; treating as no structure tree"
             );
@@ -297,7 +297,7 @@ fn parse_structure_tree_checked(
                     if let Object::Reference(obj_ref) = elem_obj
                         && !visited.insert(obj_ref.id)
                     {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             object_id = obj_ref.id,
                             "cycle in structure tree: root object already visited, skipping"
                         );
@@ -384,7 +384,7 @@ fn parse_struct_elem(
 ) -> Result<Option<StructElem>, ParseFailure> {
     deadline.check(*element_count)?;
     if scope.depth > MAX_STRUCT_DEPTH {
-        tracing::warn!("structure tree deeper than {MAX_STRUCT_DEPTH} levels, truncating");
+        crate::diagnostics::diag_warn!("structure tree deeper than {MAX_STRUCT_DEPTH} levels, truncating");
         return Ok(None);
     }
     *element_count += 1;
@@ -407,7 +407,7 @@ fn parse_struct_elem(
                 && let Some(obj_ref) = obj_ref_obj.as_reference()
             {
                 if !visited.insert(obj_ref.id) {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         object_id = obj_ref.id,
                         "OBJR: cycle detected, object already visited, skipping"
                     );
@@ -431,7 +431,7 @@ fn parse_struct_elem(
                         );
                     }
                     Err(error) => {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             object_id = obj_ref.id,
                             generation = obj_ref.generation,
                             error_code = error.telemetry_code(),
@@ -505,7 +505,7 @@ fn parse_struct_elem(
             let k_resolved = match document.load_object_shared(*r) {
                 Ok(obj) => obj,
                 Err(error) => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         object_id = r.id,
                         error_code = error.telemetry_code(),
                         error_offset = ?error.telemetry_offset(),
@@ -515,7 +515,7 @@ fn parse_struct_elem(
                 }
             };
             if k_resolved.as_dict().is_some() && !visited.insert(r.id) {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     object_id = r.id,
                     "cycle in structure tree: /K object already visited, skipping children"
                 );
@@ -625,7 +625,7 @@ fn parse_k_children(
                 if let Object::Reference(obj_ref) = child_obj
                     && !visited.insert(obj_ref.id)
                 {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         object_id = obj_ref.id,
                         "cycle in structure tree: object already visited, skipping"
                     );
@@ -671,7 +671,7 @@ fn parse_k_children(
 
                     Object::Reference(obj_ref) => {
                         if !visited.insert(obj_ref.id) {
-                            tracing::warn!(
+                            crate::diagnostics::diag_warn!(
                                 object_id = obj_ref.id,
                                 "cycle in structure tree: object already visited, skipping"
                             );
@@ -702,7 +702,7 @@ fn parse_k_children(
                                 }
                             }
                             Err(error) => {
-                                tracing::warn!(
+                                crate::diagnostics::diag_warn!(
                                     object_id = obj_ref.id,
                                     generation = obj_ref.generation,
                                     error_code = error.telemetry_code(),
@@ -742,7 +742,7 @@ fn parse_k_children(
 
         Object::Reference(obj_ref) => {
             if !visited.insert(obj_ref.id) {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     object_id = obj_ref.id,
                     "cycle in structure tree: object already visited, skipping"
                 );
@@ -771,7 +771,7 @@ fn parse_k_children(
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         object_id = obj_ref.id,
                         generation = obj_ref.generation,
                         error_code = error.telemetry_code(),
@@ -849,7 +849,7 @@ pub(crate) fn checked_mcid(raw: i64) -> Option<u32> {
     match u32::try_from(raw) {
         Ok(mcid) => Some(mcid),
         Err(_) => {
-            tracing::warn!(raw_mcid = raw, "marked-content id is out of range, skipping");
+            crate::diagnostics::diag_warn!(raw_mcid = raw, "marked-content id is out of range, skipping");
             None
         }
     }
@@ -881,7 +881,7 @@ fn resolve_mcr_scope(
     let stm_ref = match stm {
         Object::Reference(r) => *r,
         _ => {
-            tracing::warn!("MCR /Stm is not an indirect reference; defaulting to page scope");
+            crate::diagnostics::diag_warn!("MCR /Stm is not an indirect reference; defaulting to page scope");
             return McidScope::Page(page);
         }
     };
@@ -889,7 +889,7 @@ fn resolve_mcr_scope(
     let stm_obj = match document.load_object_shared(stm_ref) {
         Ok(o) => o,
         Err(error) => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 object_id = stm_ref.id,
                 generation = stm_ref.generation,
                 error_code = error.telemetry_code(),
@@ -905,7 +905,7 @@ fn resolve_mcr_scope(
         Object::Stream { dict, .. } => dict,
         Object::Dictionary(d) => d,
         _ => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 object_id = stm_ref.id,
                 generation = stm_ref.generation,
                 "MCR /Stm resolves to non-stream/non-dict; defaulting to page scope"
@@ -932,7 +932,7 @@ fn resolve_mcr_scope(
         return McidScope::Pattern(stm_ref);
     }
 
-    tracing::warn!(
+    crate::diagnostics::diag_warn!(
         object_id = stm_ref.id,
         generation = stm_ref.generation,
         "MCR /Stm has unknown subtype/pattern type; defaulting to page scope"

@@ -20,7 +20,7 @@ use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
-use crate::types::metadata::Metadata;
+use crate::types::metadata::{FormatMetadata, IgesMetadata, Metadata};
 use async_trait::async_trait;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -864,39 +864,43 @@ fn build_document(summary: &IgesSummary) -> InternalDocument {
         builder.push_table_from_cells(&rows, None, None);
     }
 
-    let entity_types: BTreeMap<String, usize> = summary
+    let entity_types: BTreeMap<String, u64> = summary
         .entity_types
         .iter()
         .map(|(kind, count)| {
             (
                 entity_name(*kind).map_or_else(|| kind.to_string(), |name| format!("{kind} {name}")),
-                *count,
+                *count as u64,
             )
         })
         .collect();
     let global = &summary.global;
-    let iges_summary = serde_json::json!({
-        "product": global.field(3),
-        "file_name": global.field(4),
-        "system": global.field(5),
-        "units": global.field(14),
-        "units_name": resolved_units(global),
-        "author": global.field(21),
-        "organization": global.field(22),
-        "entity_count": summary.entity_total,
-        "entity_types": entity_types,
-        "text_entity_count": summary.text_total,
-    });
+    let text = |value: Option<&str>| value.map(str::to_string);
+    let iges_metadata = IgesMetadata {
+        product: text(global.field(3)),
+        file_name: text(global.field(4)),
+        system: text(global.field(5)),
+        units: text(global.field(14)),
+        units_name: text(resolved_units(global)),
+        author: text(global.field(21)),
+        organization: text(global.field(22)),
+        entity_count: summary.entity_total as u64,
+        entity_types,
+        text_entity_count: summary.text_total as u64,
+    };
     let mut metadata = Metadata {
         title: global.field(3).map(str::to_string),
         authors: global.field(21).map(|author| vec![author.to_string()]),
-        created_at: global
-            .field(25)
-            .and_then(iges_date)
-            .or_else(|| global.field(18).and_then(iges_date)),
+        format: Some(FormatMetadata::Iges(iges_metadata)),
         ..Default::default()
     };
-    metadata.additional.insert(Cow::Borrowed("iges_summary"), iges_summary);
+    // The model date, else the file date; the raw text when neither reads as one. ~keep
+    let created = global
+        .field(25)
+        .and_then(iges_date)
+        .or_else(|| global.field(18).and_then(iges_date))
+        .or_else(|| global.field(25).or_else(|| global.field(18)).map(str::to_string));
+    metadata.record_created_at(created.as_deref());
     builder.set_metadata(metadata);
     for message in &summary.warnings {
         builder.add_warning(warn(message.clone()));
@@ -936,14 +940,6 @@ impl Plugin for IgesExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts the header, entity counts and note text from IGES files"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -961,6 +957,10 @@ impl InternalDocumentExtractor for IgesExtractor {
         let mut doc = build_document(&summary);
         doc.mime_type = mime_type.to_string();
         Ok(doc)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {

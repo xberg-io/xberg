@@ -122,15 +122,6 @@ fn test_page_with_array_contents() {
 }
 
 #[test]
-fn test_extract_hierarchical_content_blank_page() {
-    let pdf = build_minimal_pdf(b"");
-    let doc = PdfDocument::from_bytes(pdf).unwrap();
-    let result = doc.extract_hierarchical_content(0);
-    // Should not crash, may return Ok(Some) or Ok(None) ~keep
-    assert!(result.is_ok());
-}
-
-#[test]
 fn test_extract_spans_with_config_blank_page() {
     let pdf = build_minimal_pdf(b"");
     let doc = PdfDocument::from_bytes(pdf).unwrap();

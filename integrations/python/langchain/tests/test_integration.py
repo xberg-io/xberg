@@ -30,6 +30,15 @@ def _assert_valid_documents(
             assert expected_source in str(doc.metadata["source"])
 
 
+def test_table_cells_appear_once() -> None:
+    html = b"<p>Totals</p><table><tr><th>Item</th><th>Qty</th></tr><tr><td>Walnut</td><td>37</td></tr></table>"
+
+    docs = XbergLoader(data=html, mime_type="text/html").load()
+
+    assert docs[0].metadata["table_count"] == 1
+    assert docs[0].page_content.count("Walnut") == 1
+
+
 def test_load_txt() -> None:
     loader = XbergLoader(file_path=FIXTURES / "sample.txt")
     docs = loader.load()

@@ -212,90 +212,6 @@ mod imp {
         Ok(output_ids)
     }
 
-    /// Run the MTP decoding loop and return generated token IDs (excluding the prefix).
-    ///
-    /// Algorithm:
-    /// 1. Prefill: forward `input_embeds` at seqlen_offset=0 to seed KV cache
-    /// 2. Per-token: sample using greedy or nucleus sampling
-    /// 3. For each token: embed and forward at the current seqlen_offset
-    /// 4. Stop on EOS or `max_new_tokens`
-    ///
-    /// Note: `config.num_tokens_per_step` is never read. Every forward pass emits exactly one
-    /// token regardless of the configured value (default 4), so throughput is that of plain
-    /// autoregressive decoding, not multi-token prediction.
-    pub fn generate(
-        decoder: &mut Glm4Decoder,
-        input_embeds: &Tensor,
-        config: &MtpConfig,
-        max_new_tokens: usize,
-        eos_token_ids: &[u32],
-        should_stop: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Vec<u32>> {
-        decoder.clear_kv_cache();
-        let mut output_ids = Vec::new();
-        let prefix_len = input_embeds.dim(1)?;
-
-        let mut logits = decoder
-            .forward_embeds_with_offset(input_embeds, 0)
-            .map_err(|e| CandleOcrError::InferenceFailed(format!("Prefill forward: {}", e)))?;
-
-        let mut seqlen_offset = prefix_len;
-
-        while output_ids.len() < max_new_tokens {
-            crate::error::check_stop(should_stop)?;
-            let last_logits = logits
-                .squeeze(0)
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Squeeze batch: {}", e)))?;
-
-            let windowed_ids = repetition_penalty_window(&output_ids);
-            let penalized_logits = if config.repetition_penalty != 1.0 && !output_ids.is_empty() {
-                apply_repetition_penalty(&last_logits, windowed_ids, config.repetition_penalty)
-                    .map_err(|e| CandleOcrError::InferenceFailed(format!("Repetition penalty: {}", e)))?
-            } else {
-                last_logits.clone()
-            };
-
-            let token_id = if config.sample {
-                sample_nucleus(&penalized_logits, config.top_p, config.temperature)
-            } else {
-                sample_greedy(&penalized_logits)
-            }
-            .map_err(|e| CandleOcrError::InferenceFailed(format!("Sampling: {}", e)))?;
-
-            output_ids.push(token_id);
-
-            if eos_token_ids.contains(&token_id) {
-                return Ok(output_ids);
-            }
-
-            if let Some(period) = crate::generation::stop_if_degenerate(&mut output_ids) {
-                tracing::warn!(
-                    period,
-                    step = output_ids.len(),
-                    "GLM-OCR: degenerate repetition, stopping"
-                );
-                break;
-            }
-
-            let token_tensor = Tensor::new(&[token_id as i64], logits.device())
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Token tensor: {}", e)))?
-                .unsqueeze(0)
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Add batch: {}", e)))?;
-
-            let token_embeds = decoder
-                .embed_tokens(&token_tensor)
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Embed tokens: {}", e)))?;
-
-            logits = decoder
-                .forward_embeds_with_offset(&token_embeds, seqlen_offset)
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Decode forward: {}", e)))?;
-
-            seqlen_offset += 1;
-        }
-
-        Ok(output_ids)
-    }
-
     /// Apply repetition penalty to logits: reduce scores for tokens already in `recent_ids`.
     /// Penalty > 1 suppresses repetition; < 1 encourages it.
     ///
@@ -421,7 +337,7 @@ mod imp {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use imp::{GenerationLimits, generate, generate_mrope};
+pub use imp::{GenerationLimits, generate_mrope};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
@@ -601,6 +517,13 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn an_mrope_loop_that_reaches_its_token_limit_is_reported_truncated() {
+        let ids = run_mrope(3, &|_| false);
+        assert_eq!(ids.len(), 3);
+        assert!(crate::stopped_early(&ids, &[9]));
     }
 
     #[test]

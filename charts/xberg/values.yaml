@@ -21,6 +21,20 @@ image:
   # -- Image pull policy
   pullPolicy: IfNotPresent
 
+# -- Image of the init container that sets the cache ownership (cache.initChown)
+initImage:
+  repository: busybox
+  tag: "1.37-glibc"
+  # -- Image digest ("sha256:..."). When set, it decides which image is pulled.
+  digest: ""
+
+# -- Image of the `helm test` connection pod
+testImage:
+  repository: busybox
+  tag: "1.37-glibc"
+  # -- Image digest ("sha256:..."). When set, it decides which image is pulled.
+  digest: ""
+
 # -- Image pull secrets for private registries
 imagePullSecrets: []
 
@@ -59,6 +73,10 @@ securityContext:
   readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
+
+# -- Seconds Kubernetes waits after SIGTERM before it kills the pod. Keep it above the server's
+# 30 second shutdown drain.
+terminationGracePeriodSeconds: 45
 
 service:
   # -- Service type
@@ -150,7 +168,10 @@ xberg:
   # tessdata itself. A set prefix is used as given for every model set, so it must stay empty
   # with ocr.tesseractModelSet=best.
   tessdataPrefix: ""
-  # -- Default OCR language
+  # -- OCR language (XBERG_OCR_LANGUAGE). Applies only when the config below has an [ocr] table,
+  # whose language it replaces; without one it is ignored and OCR reads English. Without that table,
+  # images embedded in documents are not OCR'd either, and the PDF OCR fallback runs only for a PDF
+  # with no native text at all.
   ocrLanguage: "eng"
   # -- Secret holding the API bearer token (XBERG_API_TOKEN). The pod binds 0.0.0.0, so the
   # server refuses to start unless a token is provided or allowUnauthenticated is true, and the
@@ -160,15 +181,34 @@ xberg:
     name: ""
     # -- Key in the Secret that holds the token
     key: "token"
+  # -- Secret holding the admin bearer token (XBERG_ADMIN_TOKEN), which the /admin cache and
+  # metrics routes and the MCP cache_clear and cache_warm tools require. Without one they are
+  # refused. Use a token other than the API token.
+  adminTokenSecret:
+    # -- Name of an existing Secret; empty leaves the admin routes refused
+    name: ""
+    # -- Key in the Secret that holds the token
+    key: "token"
   # -- Start without authentication (XBERG_ALLOW_UNAUTHENTICATED=true), e.g. behind a trusted proxy
   allowUnauthenticated: false
   # -- Model families to build before the pod reports ready (XBERG_WARM), comma-separated:
   # "layout", "embeddings". Empty skips warming. The readiness probe (/ready) returns 503 until done.
   warm: ""
+  # -- Server limits. Each key that is set renders its XBERG_* variable; an unset key leaves the
+  # server's own default. A variable of the same name in extraEnv replaces the value here.
+  limits: {}
+  #  requestTimeoutSecs: 300       # XBERG_REQUEST_TIMEOUT_SECS, default 300, 0 removes the limit
+  #  maxInputsPerRequest: 64       # XBERG_MAX_INPUTS_PER_REQUEST, default 64, 0 removes the limit
+  #  maxConcurrentRequests: 8      # XBERG_MAX_CONCURRENT_REQUESTS, 0 removes the limit
+  #  maxQueuedJobBytes: 1073741824 # XBERG_MAX_QUEUED_JOB_BYTES, 0 removes the limit
+  #  maxRequestBodyBytes: 104857600     # XBERG_MAX_REQUEST_BODY_BYTES
+  #  maxMultipartFieldBytes: 104857600  # XBERG_MAX_MULTIPART_FIELD_BYTES
+  #  jobTimeoutSecs: 600           # XBERG_JOB_TIMEOUT_SECS
   # -- Config file contents in TOML. Rendered into a ConfigMap, mounted at /etc/xberg and passed to
-  # `xberg serve --config`. XBERG_* variables override it. Only extraction settings are accepted;
-  # set server settings through XBERG_* variables in extraEnv. The OCR language and Tesseract model
-  # set in the file have no effect: use ocrLanguage below and ocr.tesseractModelSet.
+  # `xberg serve --config`. XBERG_* variables override values in the sections it has and never add
+  # one. Server settings go under [server]; XBERG_* variables in extraEnv override them. The
+  # Tesseract model set in the file has no effect (use ocr.tesseractModelSet), and ocrLanguage
+  # above replaces the language of an [ocr] table.
   config: ""
   # -- Alternative to config: an existing ConfigMap holding the file. Changing its contents does not
   # restart the pods.
@@ -215,6 +255,19 @@ cache:
 # injects XBERG_PORT which the binary parses as a u16 and panics.
 # CoreDNS makes these variables unnecessary in all modern clusters.
 enableServiceLinks: false
+
+networkPolicy:
+  # -- Create a NetworkPolicy that admits traffic to the server's HTTP port only. It needs a
+  # network plugin that enforces policies.
+  enabled: false
+  # -- Allowed sources, as the `from` list of an ingress rule. Empty admits any source.
+  ingressFrom: []
+  #  - namespaceSelector:
+  #      matchLabels:
+  #        kubernetes.io/metadata.name: ingress-nginx
+  # -- Egress rules. Empty leaves egress unrestricted; a list allows only what it names, so include
+  # DNS and any host the server must reach.
+  egress: []
 
 podDisruptionBudget:
   # -- Enable PodDisruptionBudget

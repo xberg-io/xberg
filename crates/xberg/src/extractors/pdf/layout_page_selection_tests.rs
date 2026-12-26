@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::ExtractInput;
 use crate::core::config::{ExtractionConfig, FileExtractionConfig, LayoutDetectionConfig, OutputFormat, PageConfig};
 use crate::engine::Engine;
-use crate::engine::seams::CacheBackend;
+use crate::engine::seams::{CacheBackend, CacheKey};
 
 const NATIVE_TEXT: &str = "Explicit layout selection preserves the complete native paragraph.";
 
@@ -136,7 +136,7 @@ struct CountingCache {
 
 #[async_trait::async_trait]
 impl CacheBackend for CountingCache {
-    async fn get(&self, _key: &str) -> crate::Result<Option<bytes::Bytes>> {
+    async fn get(&self, _key: &CacheKey<'_>) -> crate::Result<Option<bytes::Bytes>> {
         self.gets.fetch_add(1, Ordering::SeqCst);
         let document = crate::ExtractedDocument {
             content: "WRONG CACHED DOCUMENT".to_string(),
@@ -147,7 +147,7 @@ impl CacheBackend for CountingCache {
         )))
     }
 
-    async fn put(&self, _key: &str, _value: Vec<u8>, _ttl: Option<std::time::Duration>) {
+    async fn put(&self, _key: &CacheKey<'_>, _value: Vec<u8>, _ttl: Option<std::time::Duration>) {
         self.puts.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -156,10 +156,17 @@ impl CacheBackend for CountingCache {
 async fn should_bypass_the_engine_cache_after_resolving_input_overrides_gh2255() {
     let cache = Arc::new(CountingCache::default());
     let engine = Engine::builder().with_cache_backend(cache.clone()).build();
+    // A plugin another test registers in the default set turns the default set's caching off. ~keep
+    let plugins = std::sync::Arc::new(crate::plugins::set::PluginSet::cached_for_test());
     let control = engine
         .extract(
             ExtractInput::from_bytes(b"cache wiring probe".to_vec(), "text/plain", None),
-            &ExtractionConfig::default(),
+            &ExtractionConfig {
+                use_cache: true,
+                ..Default::default()
+            }
+            .with_plugin_set(plugins.clone()),
+            &Default::default(),
         )
         .await
         .unwrap();
@@ -173,9 +180,10 @@ async fn should_bypass_the_engine_cache_after_resolving_input_overrides_gh2255()
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
         ..config()
-    };
+    }
+    .with_plugin_set(plugins);
     let output = engine
-        .extract_with_layout_pages(request, &config, Vec::new())
+        .extract_with_layout_pages(request, &config, Vec::new(), &Default::default())
         .await
         .unwrap();
     assert_eq!(output.results.len(), 1);
@@ -189,9 +197,10 @@ async fn should_keep_concurrent_layout_selections_and_warnings_request_local_gh2
     let engine = Engine::new_default();
     let left_config = config();
     let right_config = config();
+    let options = Default::default();
     let (left, right) = tokio::join!(
-        engine.extract_with_layout_pages(input(), &left_config, vec![0]),
-        engine.extract_with_layout_pages(input(), &right_config, vec![2]),
+        engine.extract_with_layout_pages(input(), &left_config, vec![0], &options),
+        engine.extract_with_layout_pages(input(), &right_config, vec![2], &options),
     );
     for (output, invalid_page) in [(left.unwrap(), 0), (right.unwrap(), 2)] {
         assert_eq!(output.results.len(), 1);
@@ -343,11 +352,11 @@ async fn region_text_opt_in_preserves_legacy_result_for_an_unselected_native_pag
     let mut config = config();
     config.pdf_options.get_or_insert_with(Default::default).reading_order = true;
     let ordinary = engine
-        .extract_with_layout_pages(input(), &config, vec![])
+        .extract_with_layout_pages(input(), &config, vec![], &Default::default())
         .await
         .unwrap();
     let opted_in = engine
-        .extract_with_layout_region_text(input(), &config, vec![])
+        .extract_with_layout_region_text(input(), &config, vec![], &Default::default())
         .await
         .unwrap();
     assert_eq!(ordinary.results.len(), 1);
@@ -383,7 +392,7 @@ async fn extract_selected_chart_with_config(
     TEST_SELECTED_PAGE_DETECTIONS
         .scope(detection, async {
             Engine::new_default()
-                .extract_with_layout_region_text(request, &config, vec![1])
+                .extract_with_layout_region_text(request, &config, vec![1], &Default::default())
                 .await
                 .unwrap()
         })
@@ -484,14 +493,14 @@ async fn region_text_retains_exact_neighbors_when_one_region_cuts_a_native_span(
     let ordinary = TEST_SELECTED_PAGE_DETECTIONS
         .scope(
             detection.clone(),
-            engine.extract_with_layout_pages(request(), &config, vec![1]),
+            engine.extract_with_layout_pages(request(), &config, vec![1], &Default::default()),
         )
         .await
         .unwrap();
     let selected = TEST_SELECTED_PAGE_DETECTIONS
         .scope(
             detection,
-            engine.extract_with_layout_region_text(request(), &config, vec![1]),
+            engine.extract_with_layout_region_text(request(), &config, vec![1], &Default::default()),
         )
         .await
         .unwrap();

@@ -15,10 +15,10 @@ Three ideas shape how Xberg is built:
 
 1. **Rust does the heavy lifting.** Every performance-critical operation runs as native Rust code - compiled, optimized, and fast.
 2. **Plugins cross language boundaries.** A Python OCR backend can register itself with the
-Rust core and participate in the extraction pipeline as a first-class citizen.
+   Rust core and participate in the extraction pipeline as a first-class citizen.
 3. **Minimize data copying.** Data passes across FFI boundaries using zero-copy techniques
-wherever possible. When a Python plugin receives file bytes, it gets a buffer protocol view
-into Rust-owned memory, not a copy.
+   wherever possible. When a Python plugin receives file bytes, it gets a buffer protocol view
+   into Rust-owned memory, not a copy.
 
 ---
 
@@ -114,14 +114,14 @@ flowchart LR
 
 | Module          | Responsibility                                                                                                                                                                                                          |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **core/**       | Main entry points (`extract`, `extract_batch`), MIME detection, config loading, pipeline orchestration                                                                                                             |
+| **core/**       | Main entry points (`extract`, `extract_batch`), MIME detection, config loading, pipeline orchestration                                                                                                                  |
 | **plugins/**    | Plugin trait definitions (`DocumentExtractor`, `OcrBackend`, `PostProcessor`, `Validator`, `Renderer`) and the registry system (ExtractorRegistry, OcrRegistry, ValidatorRegistry, ProcessorRegistry, RendererRegistry) |
 | **extractors/** | Maps MIME types to the correct extractor implementation and registers them with the plugin system                                                                                                                       |
-| **extraction/** | Format-specific extraction logic - PDF via xberg-native-pdf, Excel via calamine, email parsing, and so on.                                                                                                                     |
+| **extraction/** | Format-specific extraction logic - PDF via xberg-native-pdf, Excel via calamine, email parsing, and so on.                                                                                                              |
 | **ocr/**        | OCR orchestration - Tesseract bindings, HOCR parsing, table detection                                                                                                                                                   |
 | **text/**       | Text processing utilities - token reduction, quality scoring, string manipulation                                                                                                                                       |
-| **types/**      | Shared data structures: `ExtractionResult`, `ExtractedDocument`, `Metadata`, `Chunk`, and friends                                                                                                                                            |
-| **error/**      | Centralized error handling with the `XbergError` enum                                                                                                                                                               |
+| **types/**      | Shared data structures: `ExtractionResult`, `ExtractedDocument`, `Metadata`, `Chunk`, and friends                                                                                                                       |
+| **error/**      | Centralized error handling with the `XbergError` enum                                                                                                                                                                   |
 
 ---
 

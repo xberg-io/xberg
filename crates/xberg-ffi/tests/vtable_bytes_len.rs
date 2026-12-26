@@ -95,6 +95,7 @@ async fn ocr_backend_vtable_process_image_passes_full_length_with_embedded_nuls(
     let state_ptr = state.as_ref() as *const CallbackState as *const std::ffi::c_void;
 
     let vtable = XbergOcrBackendVTable {
+        struct_size: std::mem::size_of::<XbergOcrBackendVTable>(),
         process_image: Some(ocr_process_image),
         process_image_file: None,
         name_fn: None,
@@ -144,6 +145,7 @@ async fn document_extractor_vtable_extract_passes_full_length_with_embedded_nuls
     let state_ptr = state.as_ref() as *const CallbackState as *const std::ffi::c_void;
 
     let vtable = XbergDocumentExtractorVTable {
+        struct_size: std::mem::size_of::<XbergDocumentExtractorVTable>(),
         name_fn: None,
         version_fn: None,
         initialize_fn: None,

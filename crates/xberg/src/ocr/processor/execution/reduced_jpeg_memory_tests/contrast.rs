@@ -24,7 +24,6 @@ fn config() -> super::super::TesseractConfig {
             contrast_enhance: true,
             deskew: false,
             denoise: false,
-            auto_rotate: false,
             invert_colors: false,
             normalize_shaded_rows: false,
             skip_upscale: false,

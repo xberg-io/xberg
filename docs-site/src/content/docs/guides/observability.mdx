@@ -1,12 +1,12 @@
 ---
 title: "Observability"
-description: "OpenTelemetry traces and metrics, the pull-based Prometheus /metrics endpoint, and the initialisation order that decides whether it reports anything."
+description: "OpenTelemetry traces and metrics, the pull-based Prometheus /admin/metrics endpoint, and the initialisation order that decides whether it reports anything."
 ---
 
 Xberg instruments extraction, pipeline, cache, batch, and OCR operations with
 [OpenTelemetry](https://opentelemetry.io) traces and metrics. There is no
 single "exporter" — xberg supports two independent models, and picking the
-wrong one is why a `/metrics`-only deployment can look like "there is no
+wrong one is why a `/admin/metrics`-only deployment can look like "there is no
 telemetry here" when metrics are in fact being recorded, just not exposed:
 
 - **Push (OTLP)** — xberg emits spans and metric instruments against the
@@ -15,34 +15,34 @@ telemetry here" when metrics are in fact being recorded, just not exposed:
   collector on its own schedule. Xberg does not ship an OTLP exporter itself —
   you wire one up in your embedding application.
 - **Pull (Prometheus)** — xberg can instead install a Prometheus-backed meter
-  provider and expose a `/metrics` endpoint that a Prometheus server scrapes.
+  provider and expose a `/admin/metrics` endpoint that a Prometheus server scrapes.
   This is a complete, self-contained path: enable the feature, start the
   server, point Prometheus at it.
 
 Use OTLP push if you already run an OpenTelemetry Collector or export directly
 to a vendor backend (Grafana Cloud, Honeycomb, Datadog, etc.) and want traces
 alongside metrics. Use the Prometheus pull endpoint if your infrastructure
-already scrapes `/metrics` targets and you only need metrics, not traces.
+already scrapes `/admin/metrics` targets and you only need metrics, not traces.
 
 ## Feature Flags
 
 | Feature      | Enables                                                                 | Implies         |
 | ------------ | ------------------------------------------------------------------------ | --------------- |
 | `otel`       | Tracing spans and OTel metric instruments (push path)                    | —               |
-| `prometheus` | `GET /metrics` on the built-in API router (pull path)                    | `api`, `otel`   |
+| `prometheus` | `GET /admin/metrics` on the built-in API router (pull path)                    | `api`, `otel`   |
 
 ```toml title="Cargo.toml"
 # Push-based tracing + metrics only
-xberg = { version = "1", features = ["otel"] }
+xberg = { version = "2", features = ["otel"] }
 
-# Pull-based /metrics endpoint (also enables otel + api)
-xberg = { version = "1", features = ["prometheus"] }
+# Pull-based /admin/metrics endpoint (also enables otel + api)
+xberg = { version = "2", features = ["prometheus"] }
 ```
 
 ```bash title="Terminal"
 # CLI server binary built with the prometheus feature
 xberg serve
-curl http://localhost:8000/metrics
+curl -H "Authorization: Bearer $XBERG_ADMIN_TOKEN" http://localhost:8000/admin/metrics
 ```
 
 `prometheus` requires `otel` explicitly rather than depending on a bundled
@@ -81,12 +81,14 @@ scrape_configs:
     scrape_interval: 15s
     static_configs:
       - targets: ["localhost:8000"]
-    metrics_path: /metrics
+    metrics_path: /admin/metrics
+    authorization:
+      credentials_file: /etc/prometheus/xberg-admin-token
 ```
 
-`/metrics` returns `text/plain; version=0.0.4` (the standard Prometheus text
-exposition format) and requires no authentication of its own — put it behind
-your ingress/network policy like any other internal endpoint.
+`/admin/metrics` returns `text/plain; version=0.0.4` (the standard Prometheus text
+exposition format). It requires the admin token (`XBERG_ADMIN_TOKEN`) and answers
+`403` while the server has none.
 
 ## The `OnceLock` Ordering Hazard
 
@@ -103,12 +105,12 @@ silently discarded.
 more than once is harmless — but it must run **before the first extraction**,
 because that is what first triggers instrument creation.
 
-The built-in server (`xberg serve`, `create_router*`) already calls
+The built-in server (`xberg serve`, `api::router`) already calls
 `init_prometheus()` at the top of router construction, before the extraction
 service is built, so this is handled for you automatically.
 
 If you embed xberg's extraction pipeline directly — without going through
-`create_router` — and build your own Axum/other router around it, you are
+`api::router` — and build your own Axum/other router around it, you are
 responsible for this ordering:
 
 ```rust
@@ -117,13 +119,13 @@ async fn main() {
     // Must run before any call into xberg's extraction pipeline.
     let registry = xberg::telemetry::init_prometheus();
 
-    // ... build your own router, mount `/metrics` yourself using `registry`,
+    // ... build your own router, mount `/admin/metrics` yourself using `registry`,
     // then run your first extraction only after this point.
 }
 ```
 
 Call it first, before your process runs its first extraction. If you get this
-wrong, `/metrics` will serve an empty (or `# no metrics` style) body forever,
+wrong, `/admin/metrics` will serve an empty (or `# no metrics` style) body forever,
 even though extractions are still succeeding — there is no error, warning, or
 crash signaling the mistake.
 
@@ -137,9 +139,18 @@ in `tracing::instrument` spans (`api.extract`, `api.health`, `api.cache_warm`,
 exporter in your application's tracing subscriber setup. Xberg does not
 configure an exporter or collector endpoint for you.
 
+Span names and attribute names use dots (`xberg.extract`, `xberg.pdf.text_pass`,
+`xberg.extractor.name`, `xberg.cache.hit`). Log targets keep the Rust path form
+(`xberg::pdf`), so `RUST_LOG` directives select by target.
+
+A failed extraction sets two attributes on its span. `xberg.error.type` is the error
+type identifier, the same value the REST API reports (for example `parsing`, `timeout`
+or `unsupported_format`), so you can group by it. `error.message` is the error text with
+server filesystem paths removed; I/O and cache errors carry a fixed message.
+
 ## See Also
 
-- [API Server](/guides/api-server/) — `/health`, `/version`, and other
+- [API Server](/guides/api-server/) — `/health`, `/v2/version`, and other
   built-in endpoints.
 - [Environment Variables](/reference/environment-variables/) — server
   configuration knobs.

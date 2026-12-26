@@ -701,7 +701,10 @@ async fn test_rst_content_extraction_volume() {
         content_length
     );
 
-    assert_eq!(result.mime_type, "text/x-rst", "MIME type should be preserved");
+    assert_eq!(
+        result.mime_type, "text/prs.fallenstein.rst",
+        "an alias returns the canonical type"
+    );
 
     println!("✅ RST content extraction volume test passed!");
     println!("   Extracted {} bytes from RST file", content_length);
@@ -767,7 +770,7 @@ async fn test_rst_mime_type_detection() {
         .await
         .expect("Should extract with text/x-rst MIME type");
 
-    assert_eq!(result.mime_type, "text/x-rst");
+    assert_eq!(result.mime_type, "text/prs.fallenstein.rst");
 
     println!("✅ RST MIME type detection test passed!");
 }
@@ -830,7 +833,6 @@ async fn should_list_the_address_of_a_link_in_a_footnote_citation_or_anonymous_r
             let uris: Vec<(&str, Option<&str>)> = result
                 .uris
                 .iter()
-                .flatten()
                 .map(|uri| (uri.url.as_str(), uri.label.as_deref()))
                 .collect();
             assert_eq!(uris, [(url, Some(label))], "{output_format:?}: {rst}");

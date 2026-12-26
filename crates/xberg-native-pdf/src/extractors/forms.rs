@@ -88,8 +88,6 @@ struct FieldWalk<'a> {
     visited: HashSet<ObjectRef>,
     visited_fields: usize,
     visible_fields: Option<&'a HashMap<ObjectRef, HashSet<String>>>,
-    /// Keep choice values as export values (what FDF/XFDF `/V` must carry) instead of display text.
-    export_values: bool,
 }
 
 /// A form field extracted from a PDF AcroForm.
@@ -384,7 +382,7 @@ impl FormExtractor {
     /// ```
     #[tracing::instrument(name = "pdf.extract_fields", skip_all)]
     pub fn extract_fields(doc: &PdfDocument) -> Result<Vec<FormField>> {
-        let result = Self::extract_fields_impl(doc, false, None);
+        let result = Self::extract_fields_impl(doc, None);
         if let Err(error) = &result {
             crate::error::trace_failure("extract_form_fields", error);
         }
@@ -550,7 +548,7 @@ impl FormExtractor {
                 Self::record_visible_button_state(doc, &mut visible_fields, reference, parent, selected);
             }
         }
-        Self::extract_fields_impl(doc, false, Some(&visible_fields))
+        Self::extract_fields_impl(doc, Some(&visible_fields))
     }
 
     fn record_visible_button_state(
@@ -694,7 +692,6 @@ impl FormExtractor {
 
     fn extract_fields_impl(
         doc: &PdfDocument,
-        export_values: bool,
         visible_fields: Option<&HashMap<ObjectRef, HashSet<String>>>,
     ) -> Result<Vec<FormField>> {
         let catalog = doc.catalog_shared()?;
@@ -728,13 +725,12 @@ impl FormExtractor {
 
         let mut result = Vec::new();
         let mut walk = FieldWalk {
-            export_values,
             visible_fields,
             ..FieldWalk::default()
         };
         for field_ref in fields_array {
             if let Err(error) = Self::extract_field_recursive(doc, field_ref, "", 0, &mut walk, &mut result) {
-                tracing::warn!("skipping unreadable form field: {error}");
+                crate::diagnostics::diag_warn!("skipping unreadable form field: {error}");
             }
         }
 
@@ -807,7 +803,7 @@ impl FormExtractor {
             return Ok(());
         }
 
-        let mut attrs = Self::extract_field_attributes(doc, field_dict, &field_type, !walk.export_values);
+        let mut attrs = Self::extract_field_attributes(doc, field_dict, &field_type);
         // A merged widget/field with its own value is already scoped by its
         // annotation. Shared buttons may select /V explicitly or inherit it.
         if field_type == FieldType::Button
@@ -894,7 +890,7 @@ impl FormExtractor {
         };
         for kid_ref in kids_array {
             if let Err(error) = Self::extract_field_recursive(doc, kid_ref, full_name, depth + 1, walk, result) {
-                tracing::warn!("skipping unreadable form field {full_name:?}: {error}");
+                crate::diagnostics::diag_warn!("skipping unreadable form field {full_name:?}: {error}");
             }
         }
         Ok(true)
@@ -1000,12 +996,11 @@ impl FormExtractor {
         doc: &PdfDocument,
         field_dict: &std::collections::HashMap<String, Object>,
         field_type: &FieldType,
-        map_choices: bool,
     ) -> FieldAttributes {
         let value = Self::inherited_attr(doc, field_dict, "V")
             .map(|obj| Self::parse_field_value(&obj, field_type))
             .unwrap_or(FieldValue::None);
-        let value = if map_choices && *field_type == FieldType::Choice {
+        let value = if *field_type == FieldType::Choice {
             Self::map_choice_value(doc, field_dict, value)
         } else {
             value
@@ -1252,54 +1247,6 @@ impl FormExtractor {
             alternate_caption,
             rotation,
         })
-    }
-
-    /// Export form field data to FDF format.
-    ///
-    /// Extracts all form fields from the document and writes them to an FDF file.
-    ///
-    /// # Arguments
-    ///
-    /// * `doc` - The PDF document to extract fields from
-    /// * `output_path` - Path to write the FDF file
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// use xberg_native_pdf::document::PdfDocument;
-    /// use xberg_native_pdf::extractors::forms::FormExtractor;
-    ///
-    /// let mut doc = PdfDocument::open("form.pdf")?;
-    /// FormExtractor::export_fdf(&mut doc, "form_data.fdf")?;
-    /// ```
-    pub fn export_fdf(doc: &PdfDocument, output_path: impl AsRef<std::path::Path>) -> Result<()> {
-        let fields = Self::extract_fields_impl(doc, true, None)?;
-        let writer = crate::fdf::FdfWriter::from_fields(fields);
-        writer.write_to_file(output_path)
-    }
-
-    /// Export form field data to XFDF format.
-    ///
-    /// Extracts all form fields from the document and writes them to an XFDF file.
-    ///
-    /// # Arguments
-    ///
-    /// * `doc` - The PDF document to extract fields from
-    /// * `output_path` - Path to write the XFDF file
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// use xberg_native_pdf::document::PdfDocument;
-    /// use xberg_native_pdf::extractors::forms::FormExtractor;
-    ///
-    /// let mut doc = PdfDocument::open("form.pdf")?;
-    /// FormExtractor::export_xfdf(&mut doc, "form_data.xfdf")?;
-    /// ```
-    pub fn export_xfdf(doc: &PdfDocument, output_path: impl AsRef<std::path::Path>) -> Result<()> {
-        let fields = Self::extract_fields_impl(doc, true, None)?;
-        let writer = crate::fdf::XfdfWriter::from_fields(fields);
-        writer.write_to_file(output_path)
     }
 }
 

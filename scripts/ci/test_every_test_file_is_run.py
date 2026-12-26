@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 ROOT = Path(__file__).parents[2]
-SCOPE = ("scripts/", "mise-tasks/", "cli-proxy/", "integrations/", "tools/")
+SCOPE = ("scripts/", "mise-tasks/", "cli-proxy/", "integrations/", "tools/", "crates/", "packages/")
 # Sourced helper libraries of the Bats suite, not tests.
 NOT_TESTS = ("scripts/tests/lib/",)
 TEST_NAME = re.compile(
@@ -174,6 +174,8 @@ def unreached_test_files(root: Path) -> set[str]:
                     reached |= discovered_by(root, token, tests)
                 if token in scripts:
                     queue.append(((root / token).read_text(encoding="utf-8"), "", token))
+            if re.search(r"(?<![\w.-])node --test(?![\w.-])", line):
+                reached |= {test for test in tests for token in tokens if "*" in token and fnmatch.fnmatch(test, token)}
             for runner, pattern in COLLECTORS.items():
                 # Not `*.bats` in a `find`, nor the `pytest` of a `--with pytest` requirement. ~keep
                 if not re.search(rf"(?<![\w.*-])(?<!--with ){runner}(?![\w.-])", line):
@@ -203,6 +205,8 @@ def test_every_tracked_test_file_is_run_by_a_workflow() -> None:
     # An empty or narrowed discovery would pass without looking at anything. ~keep
     assert {
         "cli-proxy/npm/test.mjs",
+        "crates/xberg-node/tests/removed-ocr-keys.test.mjs",
+        "packages/python/tests/test_exception_families.py",
         "integrations/node/langchain-xberg/tests/mapping.test.ts",
         "scripts/ci/test_every_test_file_is_run.py",
         "scripts/tests/bats/helm_chart.bats",

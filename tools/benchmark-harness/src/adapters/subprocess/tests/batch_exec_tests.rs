@@ -656,7 +656,7 @@ async fn run_xberg_batch_json(stdout: &str, input_count: usize) -> crate::Result
 #[tokio::test]
 async fn xberg_batch_maps_success_failure_success_by_source_index() {
     let results = run_xberg_batch_json(
-        r#"{"results":[{"content":"zero","metadata":{"additional":{"source_index":0}}},{"content":"two","metadata":{"additional":{"source_index":2}}}],"total_ms":10,"per_file_ms":[1,null,3],"errors":[{"index":1,"code":1,"error_type":"parsing","source":"one.pdf","message":"broken"}]}"#,
+        r#"{"results":[{"content":"zero","metadata":{"source":{"index":0}}},{"content":"two","metadata":{"source":{"index":2}}}],"total_ms":10,"per_file_ms":[1,null,3],"errors":[{"index":1,"code":1,"error_type":"parsing","source":"one.pdf","message":"broken"}]}"#,
         3,
     )
     .await
@@ -673,7 +673,7 @@ async fn xberg_batch_maps_success_failure_success_by_source_index() {
 #[tokio::test]
 async fn xberg_batch_reorders_results_by_source_index() {
     let results = run_xberg_batch_json(
-        r#"{"results":[{"content":"one","metadata":{"additional":{"source_index":1}}},{"content":"zero","metadata":{"additional":{"source_index":0}}}],"total_ms":10,"per_file_ms":[1,2]}"#,
+        r#"{"results":[{"content":"one","metadata":{"source":{"index":1}}},{"content":"zero","metadata":{"source":{"index":0}}}],"total_ms":10,"per_file_ms":[1,2]}"#,
         2,
     )
     .await
@@ -687,7 +687,7 @@ async fn xberg_batch_reorders_results_by_source_index() {
 #[tokio::test]
 async fn xberg_batch_rejects_multiple_results_without_honest_child_accounting() {
     let error = run_xberg_batch_json(
-        r#"{"results":[{"content":"page one","metadata":{"additional":{"source_index":0}}},{"content":"page two","metadata":{"additional":{"source_index":0}}},{"content":"other","metadata":{"additional":{"source_index":1}}}],"total_ms":10,"per_file_ms":[4,6]}"#,
+        r#"{"results":[{"content":"page one","metadata":{"source":{"index":0}}},{"content":"page two","metadata":{"source":{"index":0}}},{"content":"other","metadata":{"source":{"index":1}}}],"total_ms":10,"per_file_ms":[4,6]}"#,
         2,
     )
     .await
@@ -711,14 +711,14 @@ async fn xberg_batch_rejects_missing_source_index() {
     .await
     .unwrap_err();
 
-    assert!(error.to_string().contains("source_index"));
+    assert!(error.to_string().contains("metadata.source.index"));
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn xberg_batch_rejects_out_of_range_source_index() {
     let error = run_xberg_batch_json(
-        r#"{"results":[{"content":"zero","metadata":{"additional":{"source_index":7}}}],"total_ms":10,"per_file_ms":[1]}"#,
+        r#"{"results":[{"content":"zero","metadata":{"source":{"index":7}}}],"total_ms":10,"per_file_ms":[1]}"#,
         1,
     )
     .await
@@ -731,7 +731,7 @@ async fn xberg_batch_rejects_out_of_range_source_index() {
 #[tokio::test]
 async fn xberg_batch_rejects_mutated_source_index_that_orphans_an_input() {
     let error = run_xberg_batch_json(
-        r#"{"results":[{"content":"zero","metadata":{"additional":{"source_index":0}}},{"content":"wrong","metadata":{"additional":{"source_index":0}}}],"total_ms":10,"per_file_ms":[1,2]}"#,
+        r#"{"results":[{"content":"zero","metadata":{"source":{"index":0}}},{"content":"wrong","metadata":{"source":{"index":0}}}],"total_ms":10,"per_file_ms":[1,2]}"#,
         2,
     )
     .await

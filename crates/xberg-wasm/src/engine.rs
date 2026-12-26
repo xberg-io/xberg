@@ -31,14 +31,83 @@ fn get_opt_number(obj: &Object, field: &str) -> Result<Option<f64>, JsValue> {
     Ok(val.as_f64())
 }
 
+/// Decode a caller's config, failing on any key the config does not declare.
+///
+/// serde-wasm-bindgen reads only the declared fields of an object it deserialises into a struct, so
+/// `deny_unknown_fields` sees every key only when the object is read into a JSON value first.
+fn parse_config<T: serde::de::DeserializeOwned>(config: JsValue) -> Result<T, JsValue> {
+    if config.is_object() && js_sys::Reflect::has(&config, &JsValue::from_str("__wbg_ptr")).unwrap_or(false) {
+        return Err(JsValue::from_str("config must be a plain object with snake_case keys"));
+    }
+    let json = serde_wasm_bindgen::from_value::<serde_json::Value>(config.clone())
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    reject_prototype_getters(&config)?;
+    serde_json::from_value(json).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Fail on a config object, nested ones included, whose prototype declares getters.
+///
+/// serde-wasm-bindgen reads a JSON value from an object's own entries, so a setting exposed only by a
+/// prototype getter would be dropped without an error.
+fn reject_prototype_getters(value: &JsValue) -> Result<(), JsValue> {
+    if !value.is_object() || js_sys::ArrayBuffer::is_view(value) {
+        return Ok(());
+    }
+    if js_sys::Array::is_array(value) || value.is_instance_of::<js_sys::Map>() {
+        return js_sys::Array::from(value)
+            .iter()
+            .try_for_each(|item| reject_prototype_getters(&item));
+    }
+    let get_key = JsValue::from_str("get");
+    let mut prototype = Object::get_prototype_of(value);
+    while !prototype.is_null() {
+        let parent = Object::get_prototype_of(&prototype);
+        // The end of the chain is `Object.prototype`, whose `__proto__` is itself a getter.
+        if parent.is_null() {
+            break;
+        }
+        for name in Object::get_own_property_names(&prototype).iter() {
+            let descriptor = Object::get_own_property_descriptor(&prototype, &name);
+            if js_sys::Reflect::get(&descriptor, &get_key)?.is_function() {
+                return Err(JsValue::from_str("config must be a plain object with snake_case keys"));
+            }
+        }
+        prototype = parent;
+    }
+    Object::values(value.unchecked_ref::<Object>())
+        .iter()
+        .try_for_each(|item| reject_prototype_getters(&item))
+}
+
+/// Decode an `ExtractInput`, rejecting unknown keys of the input and of its `config`.
+fn parse_extract_input(input: JsValue) -> Result<xberg::ExtractInput, JsValue> {
+    let config = if input.is_object() {
+        js_sys::Reflect::get(&input, &JsValue::from_str("config"))
+            .ok()
+            .filter(|config| !config.is_undefined() && !config.is_null())
+            .map(parse_config::<xberg::FileExtractionConfig>)
+            .transpose()?
+    } else {
+        None
+    };
+    let mut parsed = decode_extract_input(input)?;
+    if config.is_some() {
+        parsed.config = config;
+    }
+    Ok(parsed)
+}
+
 /// Decode an `ExtractInput`, reading a `Uint8Array` `bytes` field in one copy.
 ///
 /// serde-wasm-bindgen deserialises `Vec<u8>` through the JS iterator, one byte per call, so a large
 /// document would cost seconds. The field is read with `Uint8Array::to_vec` instead and hidden from
 /// serde on a shallow copy, which leaves the caller's object untouched.
-fn parse_extract_input(input: JsValue) -> Result<xberg::ExtractInput, JsValue> {
+fn decode_extract_input(input: JsValue) -> Result<xberg::ExtractInput, JsValue> {
     if input.is_undefined() {
         return Ok(xberg::ExtractInput::default());
+    }
+    if input.is_object() {
+        reject_unknown_input_keys(input.unchecked_ref::<Object>())?;
     }
     let bytes_key = JsValue::from_str("bytes");
     let fast_bytes = if input.is_object() {
@@ -59,6 +128,28 @@ fn parse_extract_input(input: JsValue) -> Result<xberg::ExtractInput, JsValue> {
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
     parsed.bytes = Some(fast_bytes.to_vec().into());
     Ok(parsed)
+}
+
+/// `serde_wasm_bindgen` reads only the declared fields of a plain object, so
+/// `deny_unknown_fields` on the input never sees the other keys.
+fn reject_unknown_input_keys(input: &Object) -> Result<(), JsValue> {
+    const FIELDS: [&str; 8] = [
+        "kind",
+        "bytes",
+        "uri",
+        "mime_type",
+        "filename",
+        "config",
+        "use_layout_for_markdown",
+        "pdf_page_limit",
+    ];
+    for key in Object::keys(input).iter().filter_map(|key| key.as_string()) {
+        // A wasm-bindgen class instance keeps its pointer in an own `__wbg_` property.
+        if !FIELDS.contains(&key.as_str()) && !key.starts_with("__wbg_") {
+            return Err(JsValue::from_str(&format!("unknown field `{key}`")));
+        }
+    }
+    Ok(())
 }
 
 /// Stateful engine handle exposed to JS.
@@ -127,14 +218,16 @@ impl XbergEngine {
     }
 
     /// Extract content from a single bytes or URI input.
+    ///
+    /// `config` and `input.config` are plain objects with snake_case keys; an unknown key, nested
+    /// ones included, is an error.
     #[allow(clippy::missing_errors_doc)]
     pub async fn extract(&self, input: JsValue, config: JsValue) -> Result<JsValue, JsValue> {
         let input_core = parse_extract_input(input)?;
         let config_core: xberg::ExtractionConfig = if config.is_undefined() {
             xberg::ExtractionConfig::default()
         } else {
-            serde_wasm_bindgen::from_value::<xberg::ExtractionConfig>(config)
-                .map_err(|e| JsValue::from_str(&e.to_string()))?
+            parse_config(config)?
         };
         let result = xberg::extract(input_core, &config_core)
             .await
@@ -653,6 +746,101 @@ mod tests {
         let parsed = parse_extract_input(input).expect("input parses");
 
         assert_eq!(parsed.bytes.as_deref(), Some(&[4_u8, 5, 6][..]));
+    }
+
+    #[wasm_bindgen_test]
+    fn extract_input_rejects_an_unknown_key_beside_uint8array_bytes() {
+        let input = eval(r#"({ kind: "bytes", bytes: new Uint8Array([1]), mime: "x" })"#);
+
+        let error = parse_extract_input(input).expect_err("unknown key");
+
+        assert_eq!(err_text(error), "unknown field `mime`");
+    }
+
+    #[wasm_bindgen_test]
+    fn extract_input_rejects_an_unknown_key_without_byte_array() {
+        let input = eval(r#"({ kind: "uri", uri: "a.pdf", mime: "x" })"#);
+
+        let error = parse_extract_input(input).expect_err("unknown key");
+
+        assert_eq!(err_text(error), "unknown field `mime`");
+    }
+
+    #[wasm_bindgen_test]
+    fn extract_input_accepts_every_declared_key() {
+        let input = eval(
+            r#"({ kind: "uri", bytes: undefined, uri: "a.pdf", mime_type: "application/pdf",
+                  filename: "a.pdf", config: undefined, use_layout_for_markdown: true, pdf_page_limit: 2 })"#,
+        );
+
+        let parsed = parse_extract_input(input).expect("input parses");
+
+        assert_eq!(parsed.uri.as_deref(), Some("a.pdf"));
+        assert_eq!(parsed.use_layout_for_markdown, Some(true));
+        assert_eq!(parsed.pdf_page_limit, Some(2));
+    }
+
+    #[wasm_bindgen_test]
+    async fn extract_rejects_an_unknown_config_key_at_any_depth() {
+        let engine = engine_from("({})", "({})");
+        for (config, key) in [
+            (r#"({ outputFormat: "plain" })"#, "outputFormat"),
+            (r#"({ security_limits: { maxContentSize: 1 } })"#, "maxContentSize"),
+            (r#"({ redaction: { customTerms: [] } })"#, "customTerms"),
+        ] {
+            let input = eval(r#"({ kind: "bytes", bytes: new Uint8Array([97]), mime_type: "text/plain" })"#);
+
+            let error = engine.extract(input, eval(config)).await.expect_err("unknown key");
+
+            let message = err_text(error);
+            assert!(message.contains(&format!("unknown field `{key}`")), "{message}");
+        }
+    }
+
+    #[wasm_bindgen_test]
+    async fn extract_accepts_a_declared_config_key() {
+        let engine = engine_from("({})", "({})");
+        let input = eval(r#"({ kind: "bytes", bytes: new Uint8Array([97]), mime_type: "text/plain" })"#);
+
+        let config =
+            eval(r#"({ output_format: "plain", security_limits: { max_content_size: 1024 }, ocr: undefined })"#);
+
+        assert!(engine.extract(input, config).await.is_ok());
+    }
+
+    #[wasm_bindgen_test]
+    async fn extract_rejects_a_config_read_through_prototype_getters() {
+        let engine = engine_from("({})", "({})");
+        for config in [
+            r#"(new (class { get output_format() { return "plain"; } })())"#,
+            r#"({ security_limits: new (class { get max_content_size() { return 1; } })() })"#,
+        ] {
+            let input = eval(r#"({ kind: "bytes", bytes: new Uint8Array([97]), mime_type: "text/plain" })"#);
+
+            let error = engine.extract(input, eval(config)).await.expect_err("getter config");
+
+            assert_eq!(err_text(error), "config must be a plain object with snake_case keys");
+        }
+    }
+
+    #[wasm_bindgen_test]
+    async fn extract_accepts_a_class_instance_with_own_fields() {
+        let engine = engine_from("({})", "({})");
+        let input = eval(r#"({ kind: "bytes", bytes: new Uint8Array([97]), mime_type: "text/plain" })"#);
+
+        let config = eval(r#"(new (class { output_format = "plain"; })())"#);
+
+        assert!(engine.extract(input, config).await.is_ok());
+    }
+
+    #[wasm_bindgen_test]
+    fn extract_input_rejects_an_unknown_key_in_its_config() {
+        let input = eval(r#"({ kind: "uri", uri: "a.pdf", config: { outputFormat: "plain" } })"#);
+
+        let error = parse_extract_input(input).expect_err("unknown key");
+
+        let message = err_text(error);
+        assert!(message.contains("unknown field `outputFormat`"), "{message}");
     }
 
     #[wasm_bindgen_test]

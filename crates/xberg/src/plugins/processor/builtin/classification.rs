@@ -2,7 +2,7 @@
 //!
 //! Activates when [`ExtractionConfig::page_classification`](crate::core::config::ExtractionConfig::page_classification)
 //! is `Some`. Delegates the heavy lifting to
-//! [`crate::text::classification::classify_pages`].
+//! [`crate::classification::llm::classify_pages`].
 
 use std::sync::Arc;
 
@@ -10,7 +10,8 @@ use async_trait::async_trait;
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::plugins::{Plugin, PostProcessor, ProcessingStage, register_post_processor};
+use crate::plugins::processor::replace_builtin_post_processor;
+use crate::plugins::{Plugin, PostProcessor, ProcessingStage};
 use crate::types::ExtractedDocument;
 
 /// Post-processor that asks an LLM to classify each page of the extracted content.
@@ -47,7 +48,7 @@ impl PostProcessor for PageClassificationProcessor {
                 model = %pc_config.llm.model,
                 "running per-page classification"
             );
-            crate::text::classification::classify_pages(result, pc_config).await?;
+            crate::classification::llm::classify_pages(result, pc_config).await?;
         }
         Ok(())
     }
@@ -66,9 +67,11 @@ impl PostProcessor for PageClassificationProcessor {
 }
 
 /// Register the default page-classification post-processor with the global registry.
+///
+/// Replaces any post-processor registered under the same name.
 #[cfg_attr(alef, alef(skip))]
 pub fn register() -> Result<()> {
-    register_post_processor(Arc::new(PageClassificationProcessor))
+    replace_builtin_post_processor(Arc::new(PageClassificationProcessor))
 }
 
 #[cfg(test)]
@@ -80,6 +83,7 @@ mod tests {
     fn config_with_classification() -> ExtractionConfig {
         ExtractionConfig {
             page_classification: Some(PageClassificationConfig {
+                max_pages: None,
                 prompt_template: None,
                 labels: vec!["invoice".to_string(), "memo".to_string()],
                 multi_label: false,

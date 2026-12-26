@@ -448,7 +448,12 @@ fn assert_table_rectangles(document: &ExtractedDocument, expected: &[[f64; 4]], 
             [bbox.x0, bbox.y0, bbox.x1, bbox.y1]
         })
         .collect();
-    assert_eq!(actual.len(), expected.len(), "{page}: {actual:?}");
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "{page}: {actual:?}, warnings {:?}",
+        document.processing_warnings
+    );
     assert!(
         actual
             .iter()
@@ -562,7 +567,7 @@ async fn layout_route_reports_the_detected_table_in_page_points_after_undoing_pd
 async fn layout_route_keeps_a_standalone_image_table_in_pixels() {
     let image = include_bytes!("../fixtures/ocr/gh1785_shaded_rows.png");
     let actual = read_with_layout(image, "image/png").await;
-    let regions = actual.pages.as_ref().unwrap()[0].layout_regions.as_ref().unwrap();
+    let regions = &actual.pages.as_ref().unwrap()[0].layout_regions;
     let table_region = regions
         .iter()
         .find(|region| region.class_name == "table")

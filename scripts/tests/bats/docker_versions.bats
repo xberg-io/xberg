@@ -307,6 +307,8 @@ rustup_urls = {
 }
 epel = "https://dl.fedoraproject.org/pub/epel/epel-release-latest-8.noarch.rpm"
 source_label = "https://github.com/xberg-io/xberg"
+# The image health check probes the server inside the container; the URL is not a download.
+health_url = "http://127.0.0.1:8000/health"
 tessdata_best_url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/${revision}/${source_name}"
 tessdata_best_check = "sha256sum --strict -c manifest.sha256"
 tessdata_best_script = "scripts/ci/tessdata/fetch_best.sh"
@@ -320,8 +322,8 @@ tessdata_best_manifest = (
 best_fetch = (root / tessdata_best_script).read_text()
 # Count duplicate literal URLs.
 external_urls = {
-    "core": (archive_urls["PDFIUM"], source_label),
-    "full": (archive_urls["PDFIUM"], source_label),
+    "core": (archive_urls["PDFIUM"], source_label, health_url),
+    "full": (archive_urls["PDFIUM"], source_label, health_url),
     "cli": (rustup_urls["musl"], archive_urls["PDFIUM"], source_label),
     "musl-build": (rustup_urls["musl"], archive_urls["PDFIUM"]),
     "manylinux-node": (epel, rustup_urls["gnu"]),
@@ -475,6 +477,7 @@ if sys.argv[2] == "negative":
     unreviewed_url_instructions = (
         "RUN apk add --no-cache onnxruntime --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community",
         f"ADD {mirror} /tmp/p.tgz",
+        "RUN curl http://127.0.0.1:9000/pdfium.tgz -o p.tgz",
         f"RUN wget -qO p.tgz {mirror} && tar -xzf p.tgz",
         f"RUN if true; then curl {mirror}; fi",
         f"RUN X=1 curl {mirror}",
@@ -489,6 +492,12 @@ if sys.argv[2] == "negative":
             assert "external URL inventory" in str(error), (instruction, error)
         else:
             raise AssertionError(f"mutation passed: {instruction}")
+    try:
+        verify_variant("core", swap(core, health_url, "http://mirror.invalid:8000/health"), ignore)
+    except AssertionError as error:
+        assert "external URL inventory" in str(error), error
+    else:
+        raise AssertionError("mutation passed: remote health probe")
     edge_install = "RUN apk add --no-cache onnxruntime-dev --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main"
     checked = (
         (lambda: verify_variant("musl-build", variants["musl-build"] + "\n" + edge_install + "\n", ignore), "external URL inventory"),
@@ -534,12 +543,12 @@ if sys.argv[2] == "negative":
             assert reason in str(error), (reason, error)
         else:
             raise AssertionError(f"mutation passed: {reason}")
-    print(f"rejected {len(checked) + len(unreviewed_url_instructions)} expected archive integrity regressions")
+    print(f"rejected {len(checked) + len(unreviewed_url_instructions) + 1} expected archive integrity regressions")
 else:
     assert sum(verify_variant(name, text, ignore) for name, text in variants.items()) == 8
     verify_rustup(variants)
-    assert sum(map(len, external_urls.values())) == 13
-    print("six Dockerfiles: 13 reviewed URLs, eight verified archive and runtime chains, four verified Rustup bootstraps")
+    assert sum(map(len, external_urls.values())) == 15
+    print("six Dockerfiles: 15 reviewed URLs, eight verified archive and runtime chains, four verified Rustup bootstraps")
 PYTHON
 }
 

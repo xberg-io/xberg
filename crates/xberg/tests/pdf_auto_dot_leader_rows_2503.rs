@@ -427,7 +427,7 @@ fn psm6_html_keeps_element_output_flattened() {
         panic!("one source page");
     };
     assert_eq!(page.content.trim(), flattened);
-    assert!(html.elements.as_ref().is_some_and(|elements| !elements.is_empty()));
+    assert!(!html.elements.is_empty());
 }
 
 #[test]
@@ -446,6 +446,7 @@ fn psm6_html_keeps_a_detached_scan_flattened_beside_native_text() {
             backend: "tesseract".into(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: ocr.tesseract_config.clone(),
             paddle_ocr_settings: None,
             vlm_config: None,

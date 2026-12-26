@@ -230,3 +230,37 @@ The tag is ghcr.io/xberg-io/charts/xberg:{0}.
 
     assert updated == guide.format("2.0.0-rc.1")
     assert sync.HELM_GUIDE in sync.VERSION_TARGETS
+
+
+def test_skill_doc_sync_rewrites_every_xberg_pin_and_nothing_else(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    import scripts.sync_integration_versions as sync
+
+    document = """\
+covers the Xberg {0} `ExtractionConfig` schema
+xberg = {{ version = "{0}", features = ["full"] }}
+tokio = {{ version = "1", features = ["full"] }}
+    <artifactId>xberg</artifactId>
+    <version>{0}</version>
+currently `{0}`
+{{:xberg, "~> {0}"}}
+The crate version is `{0}`.
+This reference targets Xberg `{0}`.
+Changed in 1.1.6: the plugin returns "1.0.0".
+"""
+    rel = sync.SKILL_DOC_TARGETS[0]
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True)
+    path.write_text(document.format("1.1.0"), encoding="utf-8")
+    monkeypatch.setattr(sync, "ROOT", tmp_path)
+
+    _, updated = transform(rel, True, False, "2.0.0", "2.0.0")
+
+    assert updated == document.format("2.0.0")
+
+
+def test_every_skill_doc_target_holds_a_pin() -> None:
+    import scripts.sync_integration_versions as sync
+
+    for rel in sync.SKILL_DOC_TARGETS:
+        text = (sync.ROOT / rel).read_text(encoding="utf-8")
+        assert any(pattern.search(text) for pattern in sync.SKILL_PIN_PATTERNS), rel

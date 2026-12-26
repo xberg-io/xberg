@@ -2228,7 +2228,7 @@ fn binding_reaches_across(axis: &str, font: &str, gap: f32) -> bool {
         .collect();
     let by_base = [&pieces[2], &pieces[0], &pieces[1]];
     let prose = [&pieces[3]];
-    let binding = RowBinding::of(&pieces[1], &by_base, &prose, 10.0).expect("the script hangs on y");
+    let binding = RowBinding::of(&pieces[1], &by_base, &prose).expect("the script hangs on y");
     binding.reaches(&pieces[2], &by_base, &prose)
 }
 
@@ -2457,7 +2457,8 @@ fn should_space_one_glyph_words_and_numbers_beside_words() {
     }
 }
 
-/// A set difference and a relation drawn with ASCII slots, each before a letter.
+/// A set difference and a relation drawn with ASCII slots, each before a letter. The subscript makes
+/// the inline run a formula: one with no script stays as the source prints it.
 #[test]
 fn should_keep_a_letter_apart_from_a_backslash_or_tilde_command() {
     for (sign, command) in [("\\", "\\backslash"), ("~", "\\sim")] {

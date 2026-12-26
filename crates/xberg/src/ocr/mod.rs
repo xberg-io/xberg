@@ -45,15 +45,15 @@
 //! ```
 #[cfg(feature = "ocr")]
 /// Persistent file-backed cache for OCR results keyed by image hash and config.
-pub mod cache;
+pub(crate) mod cache;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", paddle_ocr))]
 /// Type conversions between internal OCR types and public API types.
-pub mod conversion;
+pub(crate) mod conversion;
 /// OCR error types.
 pub mod error;
 #[cfg(feature = "ocr")]
 /// hOCR HTML output parser that extracts word bounding boxes and confidence scores.
-pub mod hocr_parser;
+pub(crate) mod hocr_parser;
 #[cfg(all(
     feature = "layout-detection",
     any(
@@ -63,20 +63,20 @@ pub mod hocr_parser;
     )
 ))]
 /// Assembles layout-detection bounding boxes with OCR word spans for region-level extraction.
-pub mod layout_assembly;
+pub(crate) mod layout_assembly;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
 pub(crate) mod preprocessing;
 #[cfg(feature = "ocr")]
 /// High-level Tesseract OCR processor with caching and table reconstruction.
-pub mod processor;
+pub(crate) mod processor;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
 pub(crate) mod shaded_rows;
 #[cfg(feature = "ocr")]
 /// TSV and hOCR table reconstruction utilities.
-pub mod table;
+pub(crate) mod table;
 #[cfg(feature = "ocr")]
 /// Runtime tessdata language pack download utilities.
-pub mod tessdata_download;
+pub(crate) mod tessdata_download;
 #[cfg(feature = "ocr")]
 /// Tessdata language-pack download and management utilities.
 pub mod tessdata_manager;
@@ -87,13 +87,13 @@ pub mod tesseract_backend;
 /// WebAssembly Tesseract backend using `tesseract-wasm`.
 pub mod tesseract_wasm_backend;
 /// OCR configuration and result types shared across all backends.
-pub mod types;
+pub(crate) mod types;
 #[cfg(feature = "ocr")]
 /// Utility functions for OCR result hashing and formatting constants.
-pub mod utils;
+pub(crate) mod utils;
 #[cfg(feature = "ocr")]
 /// Validation helpers for language codes and Tesseract version constraints.
-pub mod validation;
+pub(crate) mod validation;
 
 #[cfg(feature = "ocr")]
 pub use cache::{OcrCache, OcrCacheStats};

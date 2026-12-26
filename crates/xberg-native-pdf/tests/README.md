@@ -1,8 +1,14 @@
 # Integration tests
 
-Each `tests/*.rs` file is its own test binary. Unit tests live beside the code in
-`#[cfg(test)]` modules under `src/`; this directory is for tests that exercise
-the crate through its public API.
+Unit tests live beside the code in `#[cfg(test)]` modules under `src/`; this
+directory is for tests that exercise the crate through its public API.
+
+`Cargo.toml` sets `autotests = false`. Tests are modules of one of four binaries,
+`extraction/`, `parsing/`, `rendering/` and `security/`: add the file there and a
+`mod` line to that directory's `main.rs`. A test that installs a global allocator,
+sets process-wide state, captures log events or is selected by name in CI is a
+file in `tests/` with its own `[[test]]` entry. A file that has neither is never
+compiled.
 
 ## Running
 
@@ -19,7 +25,8 @@ hides every other one, turning a ten-failure regression into a one-line report.
 
 ## Shared helpers
 
-`tests/common/mod.rs` is included per binary with `mod common;`. It holds the
+`tests/common/mod.rs` is declared once per binary; a group module imports it with
+`use crate::common;`. It holds the
 synthetic-PDF builders (`build_minimal_pdf_raw`, `finalize_pdf`). Use it rather
 than copying a builder into a new file — the copies are how the previous ones
 drifted apart.

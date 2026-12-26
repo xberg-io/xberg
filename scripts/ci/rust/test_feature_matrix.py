@@ -35,6 +35,7 @@ LEGS = [
     "tokio-runtime-pdf-layout-detection",
     "classification-onnx",
     "captioning-onnx",
+    "transcription",
     "formula-recognition-pdf",
     "ocr-auto-rotate-tract",
     "layout-tract",
@@ -82,7 +83,7 @@ class FeatureMatrixTests(unittest.TestCase):
         assert [leg["name"] for leg in legs] == LEGS
         result = run("--list")
         assert result.returncode == 0, result.stderr
-        assert result.stdout.splitlines()[-1] == "24/24 feature sets"
+        assert result.stdout.splitlines()[-1] == "25/25 feature sets"
 
     def test_every_feature_exists_in_the_crate(self) -> None:
         features = tomllib.loads((ROOT / "crates" / "xberg" / "Cargo.toml").read_text())["features"]
@@ -105,8 +106,8 @@ class FeatureMatrixTests(unittest.TestCase):
     def test_the_run_lints_every_line_and_counts_them(self) -> None:
         result, calls = run_with_stub()
         assert result.returncode == 0, result.stderr
-        assert result.stdout.splitlines()[-1] == "24/24 feature sets passed"
-        assert len(calls) == 24
+        assert result.stdout.splitlines()[-1] == "25/25 feature sets passed"
+        assert len(calls) == 25
         assert calls[0] == "clippy --locked -p xberg --no-default-features --features pdf --all-targets -- -D warnings"
         assert "clippy --locked -p xberg --no-default-features --features xml --lib -- -D warnings" in calls
         assert "clippy --locked -p xberg --no-default-features --features  --all-targets -- -D warnings" in calls
@@ -114,8 +115,8 @@ class FeatureMatrixTests(unittest.TestCase):
     def test_a_failing_leg_fails_the_run_after_the_others(self) -> None:
         result, calls = run_with_stub(STUB_FAIL="office")
         assert result.returncode == 1
-        assert len(calls) == 24
-        assert result.stdout.splitlines()[-1] == "23/24 feature sets passed"
+        assert len(calls) == 25
+        assert result.stdout.splitlines()[-1] == "24/25 feature sets passed"
         assert result.stderr.splitlines()[-1] == "failed: office"
 
     def test_a_matrix_with_no_feature_set_fails(self) -> None:

@@ -27,6 +27,7 @@
 //! in `LICENSE-THIRD-PARTY`; see also the repository ATTRIBUTIONS.md.
 //!
 
+use crate::deadline::Deadline;
 use ndarray::{ArrayView, ArrayView3, Dim, Dimension, IxDynImpl, s};
 use ort::value::Value;
 use thiserror::Error;
@@ -51,6 +52,9 @@ pub enum RerankError {
     /// The model produced no output tensors.
     #[error("Model produced no output tensors")]
     NoOutput,
+    /// The call's time limit ran out between batches.
+    #[error("{0}")]
+    Deadline(crate::XbergError),
 }
 
 /// Chat-template prefix prepended to the query for Qwen3 generative rerankers.
@@ -146,7 +150,13 @@ impl RerankerEngine {
     ///
     /// This method is **thread-safe** — multiple threads can call `rerank()`
     /// concurrently on the same `RerankerEngine` instance.
-    pub(crate) fn rerank(&self, query: &str, documents: &[&str], batch_size: usize) -> Result<Vec<f32>, RerankError> {
+    pub(crate) fn rerank(
+        &self,
+        query: &str,
+        documents: &[&str],
+        batch_size: usize,
+        deadline: &Deadline,
+    ) -> Result<Vec<f32>, RerankError> {
         if documents.is_empty() {
             return Ok(Vec::new());
         }
@@ -155,48 +165,38 @@ impl RerankerEngine {
         let max_length = self.tokenizer.get_truncation().map(|t| t.max_length);
         let batch_size = effective_batch_size(self.head, batch_size, max_length);
 
-        let mut all_scores = Vec::with_capacity(documents.len());
-
-        for batch in documents.chunks(batch_size) {
-            let batch_scores = self.rerank_batch(query, batch)?;
-            all_scores.extend(batch_scores);
-        }
-
-        Ok(all_scores)
+        crate::onnx::run_in_length_order(
+            documents,
+            batch_size,
+            |batch| {
+                self.encode_documents(query, batch)
+                    .map(|encodings| crate::onnx::token_counts(&encodings))
+            },
+            |batch| {
+                deadline.check().map_err(RerankError::Deadline)?;
+                self.rerank_batch(query, batch)
+            },
+        )
     }
 
     /// Tokenize one batch, wrapping each document in the Qwen3 chat template when
     /// the generative head is selected and encoding `(query, document)` pairs otherwise.
     fn encode_documents(&self, query: &str, documents: &[&str]) -> Result<Vec<tokenizers::Encoding>, RerankError> {
-        let owned_prompts: Vec<String>;
-        let encodings = if self.head == RerankerHead::Qwen3Generative {
-            owned_prompts = documents
-                .iter()
-                .map(|doc| format!("{QWEN3_QUERY_PREFIX}{query}\n\n<Document>: {doc}{QWEN3_DOCUMENT_SUFFIX}"))
-                .collect();
-            let inputs: Vec<EncodeInput<'_>> = owned_prompts
-                .iter()
-                .map(|prompt| EncodeInput::Single(InputSequence::Raw(std::borrow::Cow::Borrowed(prompt.as_str()))))
-                .collect();
-            self.tokenizer
-                .encode_batch(inputs, true)
-                .map_err(|e| RerankError::Tokenizer(e.to_string()))?
-        } else {
-            let pairs: Vec<EncodeInput<'_>> = documents
-                .iter()
-                .map(|doc| {
-                    EncodeInput::Dual(
-                        InputSequence::Raw(std::borrow::Cow::Borrowed(query)),
-                        InputSequence::Raw(std::borrow::Cow::Borrowed(doc)),
-                    )
-                })
-                .collect();
-            self.tokenizer
-                .encode_batch(pairs, true)
-                .map_err(|e| RerankError::Tokenizer(e.to_string()))?
-        };
-
-        Ok(encodings)
+        if self.head == RerankerHead::Qwen3Generative {
+            return encode_qwen3(&self.tokenizer, query, documents);
+        }
+        let pairs: Vec<EncodeInput<'_>> = documents
+            .iter()
+            .map(|doc| {
+                EncodeInput::Dual(
+                    InputSequence::Raw(std::borrow::Cow::Borrowed(query)),
+                    InputSequence::Raw(std::borrow::Cow::Borrowed(doc)),
+                )
+            })
+            .collect();
+        self.tokenizer
+            .encode_batch(pairs, true)
+            .map_err(|e| RerankError::Tokenizer(e.to_string()))
     }
 
     /// Turn the raw ONNX output tensor into one relevance score per document.
@@ -236,33 +236,13 @@ impl RerankerEngine {
     fn rerank_batch(&self, query: &str, documents: &[&str]) -> Result<Vec<f32>, RerankError> {
         let encodings = self.encode_documents(query, documents)?;
 
-        let encoding_length = encodings
-            .first()
-            .ok_or_else(|| RerankError::Tokenizer("Empty encodings".to_string()))?
-            .len();
-        let batch_size = documents.len();
-        let max_size = encoding_length * batch_size;
-
-        let mut ids_array = Vec::with_capacity(max_size);
-        let mut mask_array = Vec::with_capacity(max_size);
-        let mut type_ids_array = if self.need_token_type_ids {
-            Vec::with_capacity(max_size)
-        } else {
-            Vec::new()
-        };
-
-        for encoding in &encodings {
-            ids_array.extend(encoding.get_ids().iter().map(|&x| x as i64));
-            mask_array.extend(encoding.get_attention_mask().iter().map(|&x| x as i64));
-            if self.need_token_type_ids {
-                type_ids_array.extend(encoding.get_type_ids().iter().map(|&x| x as i64));
-            }
-        }
-
-        let ids_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), ids_array)
+        let crate::onnx::BatchTensors {
+            input_ids,
+            attention_mask: mask_tensor,
+            token_type_ids,
+        } = crate::onnx::encoding_tensors(&encodings, self.need_token_type_ids)
             .map_err(|e| RerankError::Shape(e.to_string()))?;
-        let mask_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), mask_array)
-            .map_err(|e| RerankError::Shape(e.to_string()))?;
+        let encoding_length = mask_tensor.ncols();
 
         let last_token_indices: Vec<usize> = mask_tensor
             .outer_iter()
@@ -274,14 +254,12 @@ impl RerankerEngine {
             .collect();
 
         let mut session_inputs = ort::inputs![
-            "input_ids" => Value::from_array(ids_tensor)?,
+            "input_ids" => Value::from_array(input_ids)?,
             "attention_mask" => Value::from_array(mask_tensor)?,
         ];
 
-        if self.need_token_type_ids {
-            let type_ids_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), type_ids_array)
-                .map_err(|e| RerankError::Shape(e.to_string()))?;
-            session_inputs.push(("token_type_ids".into(), Value::from_array(type_ids_tensor)?.into()));
+        if let Some(token_type_ids) = token_type_ids {
+            session_inputs.push(("token_type_ids".into(), Value::from_array(token_type_ids)?.into()));
         }
 
         let output_value = {
@@ -295,6 +273,90 @@ impl RerankerEngine {
         let tensor: ArrayView<f32, Dim<IxDynImpl>> = output_value.try_extract_array().map_err(RerankError::Ort)?;
 
         self.decode_scores(&tensor, &last_token_indices)
+    }
+}
+
+/// Encode each document inside the Qwen3 chat template. The score is read after
+/// [`QWEN3_DOCUMENT_SUFFIX`], so a prompt over the tokenizer's limit is shortened in the document,
+/// never at its end.
+fn encode_qwen3(
+    tokenizer: &Tokenizer,
+    query: &str,
+    documents: &[&str],
+) -> Result<Vec<tokenizers::Encoding>, RerankError> {
+    let head = format!("{QWEN3_QUERY_PREFIX}{query}\n\n<Document>: ");
+    let mut prompts: Vec<String> = documents
+        .iter()
+        .map(|document| format!("{head}{document}{QWEN3_DOCUMENT_SUFFIX}"))
+        .collect();
+    let encode = |prompts: &[String]| {
+        tokenizer
+            .encode_batch(prompts.iter().map(String::as_str).collect(), true)
+            .map_err(|e| RerankError::Tokenizer(e.to_string()))
+    };
+
+    let encodings = encode(&prompts)?;
+    if encodings
+        .iter()
+        .zip(&prompts)
+        .all(|(encoding, prompt)| !is_cut(encoding, prompt))
+    {
+        return Ok(encodings);
+    }
+    for (prompt, (encoding, document)) in prompts.iter_mut().zip(encodings.iter().zip(documents)) {
+        if is_cut(encoding, prompt) {
+            *prompt = fit_qwen3_prompt(tokenizer, &head, document, encoding)?;
+        }
+    }
+    encode(&prompts)
+}
+
+/// Whether the tokenizer cut `prompt` at its token limit. `tokenizers` can stop tokenizing once it
+/// reaches the limit, so a cut prompt does not always come with overflowing encodings.
+fn is_cut(encoding: &tokenizers::Encoding, prompt: &str) -> bool {
+    let covered = encoding.get_offsets().iter().map(|&(_, end)| end).max().unwrap_or(0);
+    !encoding.get_overflowing().is_empty() || covered < prompt.trim_end().len()
+}
+
+/// The prompt of a `document` that did not fit, cut to the longest start of it that leaves room for
+/// the suffix. `truncated` is the encoding of the whole prompt, cut by the tokenizer.
+fn fit_qwen3_prompt(
+    tokenizer: &Tokenizer,
+    head: &str,
+    document: &str,
+    truncated: &tokenizers::Encoding,
+) -> Result<String, RerankError> {
+    let encode = |text: &str| {
+        tokenizer
+            .encode(text, true)
+            .map_err(|e| RerankError::Tokenizer(e.to_string()))
+    };
+    let max_length = tokenizer
+        .get_truncation()
+        .map_or(QWEN3_DEFAULT_MAX_LENGTH, |truncation| truncation.max_length);
+    let mut kept = max_length.saturating_sub(encode(QWEN3_DOCUMENT_SUFFIX)?.len());
+    loop {
+        let cut = kept
+            .checked_sub(1)
+            .and_then(|last| truncated.get_offsets().get(last))
+            .map_or(0, |&(_, end)| end);
+        let mut length = cut.saturating_sub(head.len()).min(document.len());
+        while !document.is_char_boundary(length) {
+            length -= 1;
+        }
+        let prompt = format!("{head}{}{QWEN3_DOCUMENT_SUFFIX}", &document[..length]);
+        // An empty document would score every candidate alike. ~keep
+        if length == 0 {
+            return Err(RerankError::Tokenizer(format!(
+                "the query and the Qwen3 prompt template leave no room for the document within the model's limit of \
+                 {max_length} tokens"
+            )));
+        }
+        // Cutting the text can change how its last word tokenizes, so the result is measured again. ~keep
+        if !is_cut(&encode(&prompt)?, &prompt) {
+            return Ok(prompt);
+        }
+        kept -= 1;
     }
 }
 
@@ -415,6 +477,65 @@ mod tests {
     use super::super::sigmoid_f32 as sigmoid;
     use super::*;
 
+    /// A word-level tokenizer that, like Qwen3's, has the turn markers as added special tokens.
+    fn template_tokenizer(max_length: usize) -> Tokenizer {
+        use tokenizers::{AddedToken, models::wordlevel::WordLevel, pre_tokenizers::whitespace::WhitespaceSplit};
+
+        let words = ["[UNK]", "doc", "assistant", "<think>", "</think>"];
+        let model = WordLevel::builder()
+            .vocab(words.iter().zip(0..).map(|(word, id)| (word.to_string(), id)).collect())
+            .unk_token("[UNK]".into())
+            .build()
+            .expect("word-level vocabulary");
+        let mut tokenizer = Tokenizer::new(model);
+        tokenizer.with_pre_tokenizer(Some(WhitespaceSplit));
+        tokenizer
+            .add_special_tokens(["<|im_start|>", "<|im_end|>"].map(|token| AddedToken::from(token, true)))
+            .expect("special tokens");
+        tokenizer.with_padding(Some(tokenizers::PaddingParams::default()));
+        tokenizer
+            .with_truncation(Some(tokenizers::TruncationParams {
+                max_length,
+                ..Default::default()
+            }))
+            .expect("truncation");
+        tokenizer
+    }
+
+    #[test]
+    fn a_long_qwen3_document_is_cut_and_the_template_suffix_is_kept() {
+        let unbounded = template_tokenizer(10_000);
+        let ids = |text: &str| unbounded.encode(text, true).expect("encodes").get_ids().to_vec();
+        let head = ids(&format!("{QWEN3_QUERY_PREFIX}query\n\n<Document>: "));
+        let suffix = ids(QWEN3_DOCUMENT_SUFFIX);
+        let tokenizer = template_tokenizer(head.len() + 10 + suffix.len());
+        let long = "doc ".repeat(100);
+
+        let encodings = encode_qwen3(&tokenizer, "query", &[&long, "doc doc"]).expect("encodes");
+
+        let expected = [head.clone(), vec![1; 10], suffix.clone()].concat();
+        assert_eq!(encodings[0].get_ids(), expected);
+        let short = [head, vec![1; 2], suffix].concat();
+        assert_eq!(&encodings[1].get_ids()[..short.len()], short);
+    }
+
+    #[test]
+    fn a_qwen3_query_that_leaves_no_room_for_the_document_is_an_error() {
+        let unbounded = template_tokenizer(10_000);
+        let count = |text: &str| unbounded.encode(text, true).expect("encodes").len();
+        let frame = count(&format!("{QWEN3_QUERY_PREFIX}query\n\n<Document>: ")) + count(QWEN3_DOCUMENT_SUFFIX);
+
+        for max_length in [16, frame] {
+            let tokenizer = template_tokenizer(max_length);
+
+            let error = encode_qwen3(&tokenizer, "query", &["doc"]).expect_err("no token is left for the document");
+
+            assert!(matches!(error, RerankError::Tokenizer(_)), "{error}");
+            let limit = format!("limit of {max_length} tokens");
+            assert!(error.to_string().contains(&limit), "{error}");
+        }
+    }
+
     #[test]
     fn qwen3_batch_cap_bounds_logit_memory_at_default_max_length() {
         let cap = effective_batch_size(RerankerHead::Qwen3Generative, 32, Some(512));
@@ -432,6 +553,65 @@ mod tests {
     #[test]
     fn cross_encoder_batch_size_is_not_capped() {
         assert_eq!(effective_batch_size(RerankerHead::CrossEncoder, 32, Some(512)), 32);
+    }
+
+    #[test]
+    fn rerank_batches_documents_by_length_and_returns_scores_in_caller_order() {
+        use crate::onnx::test_models::{LENGTH_ORDER_TEXTS, padded_word_tokenizer, row_id_sum_model, session};
+
+        let name = "rerank_batches_documents_by_length_and_returns_scores_in_caller_order";
+        let Some(session) = session(name, &row_id_sum_model()) else {
+            return;
+        };
+        let engine = RerankerEngine::new(padded_word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);
+
+        let scores = engine
+            .rerank("hello", &LENGTH_ORDER_TEXTS, 2, &Deadline::start(0))
+            .unwrap();
+
+        // The token ids of each pair, plus one `[PAD]` id of 3 for the fourth document.
+        assert_eq!(scores, [13.0, 25.0, 14.0, 27.0]);
+    }
+
+    #[test]
+    #[ignore = "needs the default reranker model and ONNX Runtime; prints timings"]
+    fn length_order_keeps_default_model_scores_and_prints_timings() {
+        use crate::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
+
+        let config = crate::core::config::RerankerConfig::default();
+        let (repo, model_file, additional_files, max_length, head) =
+            super::super::resolve_model_info(&config.model).unwrap();
+        let engine = super::super::get_or_init_engine(
+            &repo,
+            &model_file,
+            &additional_files,
+            None,
+            max_length,
+            None,
+            crate::core::config::DownloadProgress::SILENT,
+            None,
+            head,
+        )
+        .unwrap();
+        let owned = mixed_length_texts();
+        let documents: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let query = "which contract covers the harbor engine";
+        let max_length = engine.tokenizer.get_truncation().map(|t| t.max_length);
+        let batch_size = effective_batch_size(engine.head, 16, max_length);
+
+        let (unsorted, sorted) = time_both_paths(
+            "reranker",
+            || -> Vec<f32> {
+                documents
+                    .chunks(batch_size)
+                    .flat_map(|batch| engine.rerank_batch(query, batch).unwrap())
+                    .collect()
+            },
+            || engine.rerank(query, &documents, 16, &Deadline::start(0)).unwrap(),
+        );
+
+        assert_eq!(sorted.len(), documents.len());
+        assert_close(&unsorted, &sorted, 0);
     }
 
     #[test]
@@ -573,10 +753,12 @@ mod tests {
         };
         let engine = RerankerEngine::new(word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);
 
-        let scores = engine.rerank("hello", &["hello", "world", "hello"], 8).unwrap();
+        let scores = engine
+            .rerank("hello", &["hello", "world", "hello"], 8, &Deadline::start(0))
+            .unwrap();
         assert_eq!(scores, [0.5, -1.0, 2.0]);
         let err = engine
-            .rerank("hello", &["hello", "world"], 8)
+            .rerank("hello", &["hello", "world"], 8, &Deadline::start(0))
             .expect_err("three logits for two documents must error");
         assert!(matches!(err, RerankError::Shape(_)), "got {err:?}");
     }
@@ -594,7 +776,12 @@ mod tests {
         };
         let engine = RerankerEngine::new(word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);
 
-        assert_eq!(engine.rerank("hello", &["hello", "world"], 8).unwrap(), [0.5, -1.0]);
+        assert_eq!(
+            engine
+                .rerank("hello", &["hello", "world"], 8, &Deadline::start(0))
+                .unwrap(),
+            [0.5, -1.0]
+        );
     }
 
     #[test]
@@ -641,5 +828,121 @@ mod tests {
         let view = logits.view();
         let err = qwen3_scores(&view, 99, 2, &[0]).expect_err("out-of-range true_id must error");
         assert!(matches!(err, RerankError::Shape(_)));
+    }
+
+    #[test]
+    fn rerank_stops_at_an_expired_deadline() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let model = constant_outputs_model(&[("logits", &[1], &[0.5])]);
+        let Some(session) = session("rerank_stops_at_an_expired_deadline", &model) else {
+            return;
+        };
+        let engine = RerankerEngine::new(word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);
+
+        let error = engine
+            .rerank("hello", &["world"], 8, &Deadline::expired())
+            .expect_err("an expired deadline");
+
+        assert!(
+            matches!(
+                error,
+                RerankError::Deadline(crate::XbergError::Timeout { limit_ms: 1000, .. })
+            ),
+            "got {error:?}"
+        );
+    }
+
+    /// Keeps the only session of `engine` busy for longer than a one second limit.
+    fn occupy(engine: &std::sync::Arc<RerankerEngine>) -> std::thread::JoinHandle<()> {
+        let engine = std::sync::Arc::clone(engine);
+        let (held, is_held) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _session = engine.sessions.acquire();
+            held.send(()).expect("the test waits");
+            std::thread::sleep(std::time::Duration::from_millis(2500));
+        });
+        is_held.recv().expect("the session is held");
+        holder
+    }
+
+    fn timed_engine(test: &str) -> Option<std::sync::Arc<RerankerEngine>> {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let session = session(test, &constant_outputs_model(&[("logits", &[1], &[0.5])]))?;
+        let engine = RerankerEngine::new(word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);
+        Some(std::sync::Arc::new(engine))
+    }
+
+    fn one_second_config() -> crate::core::config::RerankerConfig {
+        crate::core::config::RerankerConfig {
+            rerank_timeout_secs: 1,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_result_that_finishes_past_the_deadline_is_a_timeout() {
+        let Some(engine) = timed_engine("a_result_that_finishes_past_the_deadline_is_a_timeout") else {
+            return;
+        };
+
+        let error = super::super::rerank_loaded(
+            &engine,
+            RerankerHead::CrossEncoder,
+            "hello",
+            &[],
+            &one_second_config(),
+            &Deadline::expired(),
+        )
+        .expect_err("an expired deadline");
+
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn the_configured_time_limit_applies_to_the_synchronous_call() {
+        let Some(engine) = timed_engine("the_configured_time_limit_applies_to_the_synchronous_call") else {
+            return;
+        };
+        let holder = occupy(&engine);
+
+        let error = super::super::rerank_local("hello", &["world".to_string()], &one_second_config(), |_| {
+            Ok((engine, RerankerHead::CrossEncoder))
+        })
+        .expect_err("the deadline");
+
+        holder.join().expect("holder");
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn the_configured_time_limit_applies_to_the_asynchronous_call() {
+        let Some(engine) = timed_engine("the_configured_time_limit_applies_to_the_asynchronous_call") else {
+            return;
+        };
+        let holder = occupy(&engine);
+
+        let error = super::super::rerank_local_async(
+            "hello".to_string(),
+            vec!["world".to_string()],
+            &one_second_config(),
+            |_| Ok((engine, RerankerHead::CrossEncoder)),
+        )
+        .await
+        .expect_err("the deadline");
+
+        holder.join().expect("holder");
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
     }
 }

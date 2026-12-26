@@ -178,7 +178,7 @@ fn extract_msg(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 }
 
 fn only_child(document: &ExtractedDocument) -> &ArchiveEntry {
-    let children = document.children.as_ref().expect("embedded message must yield a child");
+    let children = document.children.as_slice();
     assert_eq!(children.len(), 1, "expected exactly one child, got {}", children.len());
     &children[0]
 }
@@ -272,11 +272,7 @@ fn should_recover_attachments_of_the_embedded_message() {
     let document = extract_msg(&bytes, &ExtractionConfig::default());
     let child = only_child(&document);
 
-    let grandchildren = child
-        .result
-        .children
-        .as_ref()
-        .expect("the embedded message's own attachment must be exposed as a child");
+    let grandchildren = child.result.children.as_slice();
     assert_eq!(grandchildren.len(), 1);
     assert_eq!(grandchildren[0].path, "note.txt");
     // `contains` rather than an exact match: the MIME of a bare text payload is
@@ -400,7 +396,7 @@ fn should_extract_parent_and_warn_when_embedded_message_is_unreadable() {
         document.content
     );
     assert!(
-        document.children.is_none(),
+        document.children.is_empty(),
         "an unreadable embedded message must not produce a child"
     );
 

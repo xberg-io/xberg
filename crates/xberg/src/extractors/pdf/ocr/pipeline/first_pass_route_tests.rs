@@ -30,13 +30,9 @@ async fn an_unbounded_one_page_scan_is_read_exactly_once() {
         ..config(key)
     };
     // The caller's own preprocessing keeps the page from its second, unbinarized read. ~keep
-    config
-        .ocr
-        .as_mut()
-        .unwrap()
-        .tesseract_config
-        .get_or_insert_default()
-        .preprocessing = Some(Default::default());
+    let ocr = config.ocr.as_mut().unwrap();
+    ocr.tesseract_config.get_or_insert_default();
+    ocr.preprocessing = Some(Default::default());
     let input = crate::ExtractInput::from_bytes(ORDINARY_SCAN.to_vec(), "application/pdf", None);
     let output = crate::extract(input, &config).await.expect("extract the ordinary scan");
     assert!(output.errors.is_empty(), "{:?}", output.errors);

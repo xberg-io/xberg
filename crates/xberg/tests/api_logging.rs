@@ -144,11 +144,6 @@ async fn health_route_works_without_subscriber() {
     assert_eq!(status, StatusCode::OK);
 }
 
-/// Router with authentication pinned off, so the test does not depend on `XBERG_API_TOKEN`.
 fn create_router(config: ExtractionConfig) -> axum::Router {
-    xberg::api::create_router_with_auth(
-        config,
-        xberg::api::ApiSizeLimits::default(),
-        xberg::api::ApiAuth::new(None, false),
-    )
+    xberg::api::router(config, xberg::ServerConfig::default()).expect("valid server configuration")
 }

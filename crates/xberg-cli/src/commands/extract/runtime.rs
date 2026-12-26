@@ -1,9 +1,8 @@
 //! Driving extraction work from the synchronous extract and batch commands.
 
 use std::num::NonZeroUsize;
-use xberg::{
-    ExtractInput, ExtractInputWithOptions, ExtractionConfig, ExtractionResult, extract_batch_with_input_options,
-};
+use xberg::cancellation::ExtractOptions;
+use xberg::{ExtractInput, ExtractionConfig, ExtractionResult, extract_batch};
 
 /// Worker-thread stack size for every runtime this crate builds.
 ///
@@ -25,17 +24,16 @@ pub(crate) const RUNTIME_WORKER_STACK_SIZE_BYTES: usize = 16 * 1024 * 1024;
 /// multi-thread runtime (`core::runtime::run_on_large_stack`). A runtime of the CLI's own would
 /// only await that task's `JoinHandle`, at the cost of one more worker thread, so the calling thread
 /// blocks on the shared runtime instead. `block_in_place` stays available because that runtime is
-/// multi-thread, and its first use sizes it from `concurrency.max_threads`.
-fn block_on_shared<F: std::future::Future>(future: F, config: &ExtractionConfig) -> xberg::Result<F::Output> {
-    xberg::core::runtime::block_on_shared_runtime(future, config.concurrency.as_ref())
+/// multi-thread, and its first use sizes it from the configured runtime.
+fn block_on_shared<F: std::future::Future>(future: F) -> xberg::Result<F::Output> {
+    xberg::core::runtime::block_on_shared_runtime(future)
 }
 
 pub(super) fn block_on_extract(
-    input: ExtractInput,
+    mut input: ExtractInput,
     config: &ExtractionConfig,
     pdf_page_limit: Option<NonZeroUsize>,
 ) -> xberg::Result<ExtractionResult> {
-    let mut input = ExtractInputWithOptions::new(input);
     if let Some(limit) = pdf_page_limit {
         input.pdf_page_limit = Some(i64::try_from(limit.get()).map_err(|_| xberg::XbergError::Validation {
             message: "--pdf-page-limit exceeds the supported page range".into(),
@@ -43,18 +41,15 @@ pub(super) fn block_on_extract(
         })?);
     }
     // ~keep Boxed in a frame of its own so the extract future is not copied through this one.
-    block_on_shared(
-        xberg::core::runtime::pin_boxed(|| xberg::extract_with_input_options(input, config)),
-        config,
-    )?
-    .map_err(xberg::XbergError::into_cli_extraction_diagnostic)
+    block_on_shared(xberg::core::runtime::pin_boxed(|| xberg::extract(input, config)))?
+        .map_err(xberg::XbergError::into_cli_extraction_diagnostic)
 }
 
 pub(super) fn block_on_extract_batch(
-    inputs: Vec<ExtractInputWithOptions>,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
 ) -> xberg::Result<ExtractionResult> {
-    block_on_shared(extract_batch_with_input_options(inputs, config), config)?
+    block_on_shared(extract_batch(inputs, config))?
 }
 
 /// Bounded backlog of finished items between the extraction workers and the output writer.
@@ -68,19 +63,24 @@ pub(super) struct BatchStream {
 }
 
 impl BatchStream {
-    pub(super) fn start(inputs: Vec<ExtractInputWithOptions>, config: &ExtractionConfig) -> Self {
+    pub(super) fn start(inputs: Vec<ExtractInput>, config: &ExtractionConfig) -> Self {
         let (sender, receiver) = std::sync::mpsc::sync_channel(STREAM_BACKLOG);
         let thread_config = config.clone();
         let driver = std::thread::spawn(move || {
-            let concurrency = thread_config.concurrency.clone();
             let sink_sender = sender;
-            let future = xberg::core::extract::extract_batch_streaming(inputs, &thread_config, move |item| {
-                // A closed receiver means the writer failed; the error surfaces on the calling thread. ~keep
-                tokio::task::block_in_place(|| {
-                    let _ = sink_sender.send(item);
-                });
-            });
-            xberg::core::runtime::block_on_shared_runtime(future, concurrency.as_ref()).and_then(|outcome| outcome)
+            let options = ExtractOptions::new();
+            let future = xberg::core::extract::extract_batch_streaming(
+                inputs,
+                &thread_config,
+                move |item| {
+                    // A closed receiver means the writer failed; the error surfaces on the calling thread. ~keep
+                    tokio::task::block_in_place(|| {
+                        let _ = sink_sender.send(item);
+                    });
+                },
+                &options,
+            );
+            xberg::core::runtime::block_on_shared_runtime(future).and_then(|outcome| outcome)
         });
         Self { receiver, driver }
     }
@@ -103,7 +103,7 @@ impl BatchStream {
 /// Extract a batch and call `on_item` on the calling thread with each input's output as it
 /// completes. See [`xberg::engine::Engine::extract_batch_streaming`] for ordering and caching.
 pub(super) fn block_on_extract_batch_streaming(
-    inputs: Vec<ExtractInputWithOptions>,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
     mut on_item: impl FnMut(ExtractionResult) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
@@ -131,9 +131,7 @@ mod tests {
     #[test]
     fn batch_extraction_runs_on_the_shared_runtime() {
         let inputs = ["first", "second"]
-            .map(|text| {
-                ExtractInputWithOptions::new(ExtractInput::from_bytes(text.as_bytes().to_vec(), "text/plain", None))
-            })
+            .map(|text| ExtractInput::from_bytes(text.as_bytes().to_vec(), "text/plain", None))
             .to_vec();
         let output = block_on_extract_batch(inputs, &ExtractionConfig::default()).unwrap();
         assert_eq!(output.results.len(), 2);
@@ -143,18 +141,11 @@ mod tests {
 
     #[test]
     fn a_failed_streaming_batch_returns_its_error() {
-        let token = xberg::cancellation::CancellationToken::new();
-        token.cancel();
-        #[allow(deprecated)]
         let config = ExtractionConfig {
-            cancel_token: Some(token),
+            extraction_timeout_secs: u64::MAX,
             ..Default::default()
         };
-        let inputs = vec![ExtractInputWithOptions::new(ExtractInput::from_bytes(
-            b"hello".to_vec(),
-            "text/plain",
-            None,
-        ))];
+        let inputs = vec![ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None)];
 
         let mut delivered = 0;
         let outcome = block_on_extract_batch_streaming(inputs, &config, |_| {
@@ -162,17 +153,14 @@ mod tests {
             Ok(())
         });
 
-        assert!(outcome.is_err(), "a cancelled batch must not report success");
+        let error = outcome.expect_err("a refused batch must not report success");
+        assert!(format!("{error:#}").contains("extraction_timeout_secs"), "{error:#}");
         assert_eq!(delivered, 0);
     }
 
     #[test]
     fn the_driver_allows_block_in_place() {
-        let value = block_on_shared(
-            async { tokio::task::block_in_place(|| 7) },
-            &ExtractionConfig::default(),
-        )
-        .unwrap();
+        let value = block_on_shared(async { tokio::task::block_in_place(|| 7) }).unwrap();
         assert_eq!(value, 7);
     }
 }

@@ -51,7 +51,7 @@ fn stage(stops: Option<&CancellationToken>, ran: &Ran, names: &[&'static str]) -
 
 fn config_with(token: &CancellationToken) -> ExtractionConfig {
     ExtractionConfig {
-        cancel_token: Some(token.clone()),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
         ..ExtractionConfig::default()
     }
 }

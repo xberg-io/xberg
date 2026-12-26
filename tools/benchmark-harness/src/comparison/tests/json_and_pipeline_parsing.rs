@@ -178,7 +178,6 @@ fn tesseract_segmentation_presets_pin_psm_and_language() {
         assert!(config.layout.is_none());
         assert_eq!(ocr.backend, "tesseract");
         assert_eq!(ocr.language, ["eng"]);
-        assert_eq!(tesseract.language, ["eng"]);
         assert_eq!(tesseract.psm, Some(expected_psm));
     }
 }
@@ -241,7 +240,6 @@ fn fixture_language_updates_vertical_segmentation_without_changing_psm() {
         .tesseract_config
         .expect("segmentation preset must configure Tesseract");
     assert_eq!(ocr.language, ["jpn_vert"]);
-    assert_eq!(tesseract.language, ["jpn_vert"]);
     assert_eq!(tesseract.psm, Some(TESSERACT_PSM_VERTICAL_BLOCK));
 }
 

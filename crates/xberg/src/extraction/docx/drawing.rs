@@ -5,6 +5,7 @@
 //! images or shapes.
 
 use super::hidden_text::{HiddenText, RunVisibility};
+use super::parser::AlternateContent;
 use crate::extractors::security::{SecurityBudget, SecurityError};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -497,6 +498,8 @@ impl<'a> TxbxHiddenContent<'a> {
 /// joined with newlines; `w:tab`/`w:ptab` and `w:br`/`w:cr` become `\t` and `\n` within
 /// a paragraph ([`txbx_run_char`]), matching how the main body loop renders inline breaks.
 ///
+/// Of an `mc:AlternateContent`, the `mc:Fallback` is skipped when its `mc:Choice` added text.
+///
 /// Threads `budget` through every event so nesting and iteration count inside
 /// `w:txbxContent` are measured against the caller's caps instead of passing through
 /// unaccounted (GH#1395/#384). The caller already performed `budget.enter()` for the
@@ -514,19 +517,48 @@ fn collect_txbx_content_text(
     let mut in_text = false;
     let mut in_tab_stops = false;
     let mut hidden = TxbxHiddenContent::new(hidden_text);
+    let mut alternate_content: Vec<AlternateContent> = Vec::new();
+    // Counts the text and breaks read so far, hidden or not.
+    let mut content_read: usize = 0;
+    // Open elements of an `mc:Fallback` that is being skipped.
+    let mut skip_depth: usize = 0;
 
     loop {
         budget.step()?;
         match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(_)) if skip_depth > 0 => {
+                budget.enter()?;
+                skip_depth += 1;
+            }
+            Ok(Event::End(_)) if skip_depth > 0 => {
+                budget.leave();
+                skip_depth -= 1;
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(_) if skip_depth > 0 => {}
             Ok(Event::Start(ref e)) => {
                 budget.enter()?;
                 match e.local_name().as_ref() {
+                    "AlternateContent" => alternate_content.push(AlternateContent::default()),
+                    "Choice" => {
+                        if let Some(alternate) = alternate_content.last_mut() {
+                            alternate.content_before_choice = content_read;
+                        }
+                    }
+                    "Fallback"
+                        if alternate_content
+                            .last()
+                            .is_some_and(|alternate| alternate.choice_contributed) =>
+                    {
+                        skip_depth = 1;
+                    }
                     "txbxContent" => depth += 1,
                     "t" => in_text = true,
                     "tabs" => in_tab_stops = true,
                     name => {
                         if let Some(c) = hidden.track(name, e, true, in_tab_stops) {
                             current.push(c);
+                            content_read += 1;
                         }
                     }
                 }
@@ -534,12 +566,14 @@ fn collect_txbx_content_text(
             Ok(Event::Empty(ref e)) => {
                 if let Some(c) = hidden.track(e.local_name().as_ref(), e, false, in_tab_stops) {
                     current.push(c);
+                    content_read += 1;
                 }
             }
             Ok(Event::Text(e)) if in_text => {
                 let text = e.xml10_content();
                 budget.check_entity(&text)?;
                 budget.account_text(text.len())?;
+                content_read += usize::from(!text.is_empty());
                 if hidden.visible() {
                     current.push_str(&text);
                 }
@@ -547,6 +581,7 @@ fn collect_txbx_content_text(
             Ok(Event::GeneralRef(ref e)) if in_text => {
                 let text = crate::utils::xml_utils::resolve_general_ref(e);
                 budget.account_text(text.len())?;
+                content_read += usize::from(!text.is_empty());
                 if hidden.visible() {
                     current.push_str(&text);
                 }
@@ -556,6 +591,14 @@ fn collect_txbx_content_text(
                 match e.local_name().as_ref() {
                     "t" => in_text = false,
                     "tabs" => in_tab_stops = false,
+                    "Choice" => {
+                        if let Some(alternate) = alternate_content.last_mut() {
+                            alternate.choice_contributed |= content_read > alternate.content_before_choice;
+                        }
+                    }
+                    "AlternateContent" => {
+                        alternate_content.pop();
+                    }
                     "p" => {
                         hidden.close("p");
                         paragraphs.push(std::mem::take(&mut current));
@@ -569,7 +612,6 @@ fn collect_txbx_content_text(
                     name => hidden.close(name),
                 }
             }
-            Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
         buf.clear();
@@ -732,6 +774,29 @@ mod tests {
 
         let mut budget = SecurityBudget::with_defaults();
         parse_drawing(&mut reader, &mut budget, None).expect("parse_drawing should not exceed the default budget")
+    }
+
+    fn alternate_content_text_box(choice: &str) -> Option<String> {
+        let xml = format!(
+            r#"<w:drawing><wps:txbx><w:txbxContent><w:p><w:r><mc:AlternateContent><mc:Choice Requires="x">{choice}</mc:Choice><mc:Fallback><w:t>fallback</w:t></mc:Fallback></mc:AlternateContent></w:r><w:r><w:t> after</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing>"#
+        );
+        parse_drawing_from_xml(xml.as_bytes()).text_box_content
+    }
+
+    #[test]
+    fn a_text_box_skips_the_fallback_of_a_choice_with_text() {
+        assert_eq!(
+            alternate_content_text_box("<w:t>choice</w:t>").as_deref(),
+            Some("choice after")
+        );
+    }
+
+    #[test]
+    fn a_text_box_reads_the_fallback_of_a_choice_without_text() {
+        assert_eq!(
+            alternate_content_text_box(r#"<w16se:symEx w16se:char="1F60A"/>"#).as_deref(),
+            Some("fallback after")
+        );
     }
 
     #[test]

@@ -29,6 +29,7 @@ api,tokio-runtime
 tokio-runtime,pdf,layout-detection ort
 classification-onnx ort
 captioning-onnx ort
+transcription ort
 formula-recognition,pdf ort
 ocr,auto-rotate-tract system-deps
 layout-tract

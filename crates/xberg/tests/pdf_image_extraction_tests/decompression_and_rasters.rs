@@ -609,13 +609,11 @@ fn test_chunk_image_indices_empty_when_images_disabled() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let result = rt.block_on(extract_uri_document(&path, None, &config)).unwrap();
 
-    if let Some(chunks) = result.chunks.as_ref() {
-        for chunk in chunks {
-            assert!(
-                chunk.metadata.image_indices.is_empty(),
-                "chunk must have no image_indices when extract_images=false"
-            );
-        }
+    for chunk in &result.chunks {
+        assert!(
+            chunk.metadata.image_indices.is_empty(),
+            "chunk must have no image_indices when extract_images=false"
+        );
     }
 }
 

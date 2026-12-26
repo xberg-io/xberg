@@ -5,10 +5,31 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(feature = "office")]
 
+use std::sync::Arc;
+
+use xberg::ExtractedDocument;
 use xberg::core::config::{ExtractionConfig, OutputFormat};
+use xberg::plugins::{Plugin, Renderer, register_renderer};
 
 mod helpers;
 use helpers::extract_bytes_document;
+
+const FAILING_RENDERER: &str = "issue-131-failing";
+
+/// A renderer whose render call fails, so the output falls back to plain `content`.
+struct FailingRenderer;
+
+impl Plugin for FailingRenderer {
+    fn name(&self) -> &str {
+        FAILING_RENDERER
+    }
+}
+
+impl Renderer for FailingRenderer {
+    fn render_result(&self, _result: &ExtractedDocument) -> xberg::Result<String> {
+        Err(xberg::XbergError::validation("the renderer failed"))
+    }
+}
 
 fn plain_config() -> ExtractionConfig {
     ExtractionConfig {
@@ -147,6 +168,7 @@ async fn should_write_note_and_description_after_their_heading_in_default_output
 /// the description in the heading line.
 #[tokio::test]
 async fn should_write_note_and_description_once_in_the_plain_projection_of_another_format() {
+    register_renderer(Arc::new(FailingRenderer)).expect("the renderer registers");
     let opml = br#"<?xml version="1.0"?>
 <opml version="2.0">
   <body>
@@ -157,7 +179,7 @@ async fn should_write_note_and_description_once_in_the_plain_projection_of_anoth
   </body>
 </opml>"#;
     let config = ExtractionConfig {
-        output_format: OutputFormat::Custom("no-such-renderer".to_string()),
+        output_format: OutputFormat::Custom(FAILING_RENDERER.to_string()),
         ..Default::default()
     };
 

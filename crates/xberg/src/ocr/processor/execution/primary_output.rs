@@ -34,6 +34,8 @@ pub(super) struct Output {
     pub(super) dictionary_kept_numeral_line_count: usize,
     pub(super) retained_hocr_confidence_stats: Option<RetainedWordConfidenceStats>,
     pub(super) retained_hocr_read: Option<RetainedHocrRead>,
+    /// The word table of a page merged from two segmentations: its elements come from here.
+    pub(super) merged_tsv: Option<String>,
     #[cfg(feature = "pdf")]
     pub(super) dehyphenation_words: Option<Vec<crate::ocr::hocr_parser::HocrWordOccurrence>>,
     #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
@@ -51,11 +53,20 @@ impl Output {
             dictionary_kept_numeral_line_count: 0,
             retained_hocr_confidence_stats: None,
             retained_hocr_read: None,
+            merged_tsv: None,
             #[cfg(feature = "pdf")]
             dehyphenation_words: None,
             #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
             merge_inputs: None,
         }
+    }
+}
+
+/// The canonical type of the content the markdown route reports.
+fn markdown_read_mime_type(extraction_config: Option<&ExtractionConfig>) -> &'static str {
+    match extraction_config.map(|config| &config.output_format) {
+        Some(OutputFormat::Djot) => "text/x-djot",
+        _ => "text/markdown",
     }
 }
 
@@ -166,25 +177,39 @@ fn read_markdown(request: &Request<'_>) -> Result<Output, OcrError> {
     };
     let content = flatten_hocr_elements_to_text(&parse_result.document.elements);
 
-    let mime_type = extraction_config
-        .map(|c| match c.output_format {
-            OutputFormat::Djot => "text/djot",
-            _ => "text/markdown",
-        })
-        .unwrap_or("text/markdown");
-
     Ok(Output {
         raw_content: content,
-        mime_type: mime_type.to_string(),
+        mime_type: markdown_read_mime_type(extraction_config).to_string(),
         hocr_for_tables,
         dictionary_filtered_line_count,
         dictionary_kept_numeral_line_count: parse_result.dictionary_kept_numeral_line_count,
         retained_hocr_confidence_stats: Some(parse_result.retained_word_confidence_stats),
         retained_hocr_read,
+        merged_tsv: None,
         #[cfg(feature = "pdf")]
         dehyphenation_words: occurrences,
         #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
         merge_inputs: None,
         hocr_document: Some(parse_result.document),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_report_the_canonical_type_of_the_output_format() {
+        for (output_format, expected) in [
+            (OutputFormat::Djot, "text/x-djot"),
+            (OutputFormat::Markdown, "text/markdown"),
+        ] {
+            let config = ExtractionConfig {
+                output_format,
+                ..Default::default()
+            };
+            assert_eq!(markdown_read_mime_type(Some(&config)), expected);
+        }
+        assert_eq!(markdown_read_mime_type(None), "text/markdown");
+    }
 }

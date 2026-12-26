@@ -1,0 +1,42 @@
+{
+  "id": "error_page_classification_max_pages_zero",
+  "category": "error",
+  "description": "Error when the page classification limit is zero",
+  "docs": {
+    "topic": "error",
+    "title": "Error when the page classification limit is zero",
+    "description": "Error when the page classification limit is zero",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "error",
+    "validation",
+    "page_classification"
+  ],
+  "call": "extract",
+  "input": {
+    "kind": "bytes",
+    "bytes": [
+      81, 117, 97, 114, 116, 101, 114, 108, 121, 32, 114, 101, 112, 111, 114, 116, 46, 10
+    ],
+    "mime_type": "text/plain",
+    "filename": "report.txt"
+  },
+  "assertions": [
+    {
+      "type": "error",
+      "value": "page_classification.max_pages must be greater than zero"
+    }
+  ],
+  "config": {
+    "page_classification": {
+      "labels": [
+        "memo"
+      ],
+      "llm": {
+        "model": "openai/gpt-4o"
+      },
+      "max_pages": 0
+    }
+  }
+}

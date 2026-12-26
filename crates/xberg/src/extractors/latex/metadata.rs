@@ -3,10 +3,9 @@
 //! This module handles extraction of document metadata like title, author, and date
 //! from LaTeX preamble commands.
 
-use std::borrow::Cow;
-
 use super::LatexExtractor;
 use super::utilities::{extract_braced_raw, find_marker};
+use crate::extractors::frontmatter_utils::set_created_date;
 use crate::types::Metadata;
 
 /// The text of `\command{...}` on a line, with its LaTeX markup read; `None` when empty.
@@ -25,28 +24,19 @@ fn extract_metadata_from_line(line: &str, metadata: &mut Metadata) {
         if let Some(title) = braced_metadata(line, "title")
             && metadata.title.is_none()
         {
-            metadata.title = Some(title.clone());
-            metadata
-                .additional
-                .insert(Cow::Borrowed("title"), serde_json::json!(title));
+            metadata.title = Some(title);
         }
     } else if line.starts_with("\\author{") {
         if let Some(author) = braced_metadata(line, "author")
             && metadata.created_by.is_none()
         {
-            metadata.created_by = Some(author.clone());
-            metadata
-                .additional
-                .insert(Cow::Borrowed("author"), serde_json::json!(author));
+            metadata.created_by = Some(author);
         }
     } else if line.starts_with("\\date{")
         && let Some(date) = braced_metadata(line, "date")
         && metadata.created_at.is_none()
     {
-        metadata.created_at = Some(date.clone());
-        metadata
-            .additional
-            .insert(Cow::Borrowed("date"), serde_json::json!(date));
+        set_created_date(metadata, &date);
     }
 }
 

@@ -4,6 +4,7 @@
 //! build their `InternalDocument`, and the footnote-reference queue they share with the Djot
 //! extractor.
 
+use crate::core::config::ExtractionConfig;
 use crate::types::ExtractedImage;
 use crate::types::internal::{
     INLINE_IMAGE_MARK, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImage,
@@ -74,6 +75,8 @@ impl PendingFootnoteRefs {
 ///
 /// * `uri` - The full `data:image/...;base64,...` URI string
 /// * `index` - The zero-based image index within the document
+///
+/// The image kind is left unset for [`classify_images`].
 pub(crate) fn decode_data_uri_image(uri: &str, index: u32) -> Option<ExtractedImage> {
     let after_data = uri.strip_prefix("data:")?;
     let (mime_and_encoding, data) = after_data.split_once(',')?;
@@ -102,17 +105,6 @@ pub(crate) fn decode_data_uri_image(uri: &str, index: u32) -> Option<ExtractedIm
     let cleaned = data.replace(['\n', '\r'], "");
     let decoded = base64::engine::general_purpose::STANDARD.decode(&cleaned).ok()?;
 
-    let (image_kind, kind_confidence) =
-        crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-            bytes: &decoded,
-            format,
-            width: None,
-            height: None,
-            colorspace: None,
-            bits_per_component: None,
-            is_mask: false,
-        });
-
     Some(ExtractedImage {
         data: Bytes::from(decoded),
         format: Cow::Borrowed(format),
@@ -127,12 +119,60 @@ pub(crate) fn decode_data_uri_image(uri: &str, index: u32) -> Option<ExtractedIm
         ocr_result: None,
         bounding_box: None,
         source_path: None,
-        image_kind: Some(image_kind),
-        kind_confidence: Some(kind_confidence),
+        image_kind: None,
+        kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     })
+}
+
+/// Classify the images of a document under the security limits of `config`.
+pub(crate) fn classify_images(images: &mut [ExtractedImage], config: &ExtractionConfig) {
+    let limits = config.security_limits.clone().unwrap_or_default();
+    for image in images {
+        let (kind, confidence) = crate::extraction::image_kind::classify_extracted(
+            &image.data,
+            &image.format,
+            image.width,
+            image.height,
+            &limits,
+        );
+        image.image_kind = Some(kind);
+        image.kind_confidence = Some(confidence);
+    }
+}
+
+/// An image whose kind depends on the configured security limits.
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-wasm")))]
+pub(crate) mod classification_fixture {
+    use crate::core::config::ExtractionConfig;
+    use crate::extractors::security::SecurityLimits;
+    use base64::Engine;
+
+    /// A flat gray 100x100 PNG: 10,000 decoded bytes, classified as a chart once it is read.
+    pub(crate) fn png() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageLuma8(image::GrayImage::from_pixel(100, 100, image::Luma([127])))
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .expect("PNG encodes");
+        bytes
+    }
+
+    pub(crate) fn png_base64() -> String {
+        base64::engine::general_purpose::STANDARD.encode(png())
+    }
+
+    /// Limits that admit the documents holding [`png`] and refuse to read the image itself.
+    pub(crate) fn limits_refusing_the_image() -> ExtractionConfig {
+        ExtractionConfig {
+            security_limits: Some(SecurityLimits {
+                max_content_size: 4_096,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
 }
 
 /// Prefer CommonMark links over wikilinks when their labels contain brackets. ~keep

@@ -8,8 +8,8 @@
 //! directories outside its own cache.
 //!
 //! This test drives the public extraction API with a traversing namespace and
-//! asserts that nothing appears outside the cache root, and that extraction
-//! still returns the correct content.
+//! asserts that the request is rejected and nothing appears outside the cache
+//! root.
 
 use std::fs;
 use tempfile::tempdir;
@@ -47,15 +47,14 @@ async fn a_traversing_cache_namespace_must_not_create_directories_outside_the_ca
         ..Default::default()
     };
 
-    let result = xberg::extract(ExtractInput::from_uri(source.to_string_lossy()), &config)
+    let error = xberg::extract(ExtractInput::from_uri(source.to_string_lossy()), &config)
         .await
-        .expect("extraction must still succeed when the namespace is rejected");
+        .expect_err("a traversing namespace must fail validation");
 
-    assert_eq!(result.results.len(), 1, "exactly one document must be extracted");
-    assert_eq!(
-        result.results[0].content.trim(),
-        DOCUMENT_TEXT,
-        "rejecting the namespace must not change the extracted content"
+    assert!(
+        matches!(error, xberg::XbergError::Validation { ref message, .. }
+            if message.starts_with("Cache namespace ")),
+        "{error}"
     );
 
     assert!(

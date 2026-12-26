@@ -72,16 +72,16 @@ every other format uses. See `extraction/email/`, `extractors/email.rs`, `extrac
 
 ## Common Helpers
 
-| Helper | Location |
-| --- | --- |
-| `extract_core_properties()` | `extraction/office_metadata/core_properties.rs` |
-| `extract_custom_properties()` | `extraction/office_metadata/custom_properties.rs` |
-| `extract_{docx,xlsx,pptx}_app_properties()` | `extraction/office_metadata/app_properties.rs` |
-| `extract_odt_properties()` | `extraction/office_metadata/odt_properties.rs` |
-| `cells_to_markdown()` | `extraction/markdown.rs` (`pub(crate)`) |
-| `SecurityBudget`, `SecurityLimits` | `extractors/security.rs` |
-| `ZipBombValidator`, `DepthValidator` | `extractors/security.rs` |
-| `StringGrowthValidator` | `extractors/security.rs` |
+| Helper                                      | Location                                          |
+| ------------------------------------------- | ------------------------------------------------- |
+| `extract_core_properties()`                 | `extraction/office_metadata/core_properties.rs`   |
+| `extract_custom_properties()`               | `extraction/office_metadata/custom_properties.rs` |
+| `extract_{docx,xlsx,pptx}_app_properties()` | `extraction/office_metadata/app_properties.rs`    |
+| `extract_odt_properties()`                  | `extraction/office_metadata/odt_properties.rs`    |
+| `cells_to_markdown()`                       | `extraction/markdown.rs` (`pub(crate)`)           |
+| `SecurityBudget`, `SecurityLimits`          | `extractors/security.rs`                          |
+| `ZipBombValidator`, `DepthValidator`        | `extractors/security.rs`                          |
+| `StringGrowthValidator`                     | `extractors/security.rs`                          |
 
 The security types are `pub(crate)`: in-crate extractors can use them, out-of-crate plugin
 authors cannot.

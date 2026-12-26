@@ -3,24 +3,8 @@
 //! Mirrors the API of `DocumentStructureBuilder`
 //! but outputs the flat `InternalDocument` representation
 //! instead of a tree-based `DocumentStructure`.
-//!
-//! # Example
-//!
-//! ```rust
-//! use xberg::types::internal_builder::InternalDocumentBuilder;
-//!
-//! let mut b = InternalDocumentBuilder::new("markdown");
-//! b.push_heading(1, "Introduction", None, None);
-//! b.push_paragraph("First paragraph.", vec![], None, None);
-//! b.push_heading(2, "Details", None, None);
-//! b.push_paragraph("Sub-section content.", vec![], None, None);
-//! let doc = b.build();
-//! assert_eq!(doc.elements.len(), 4);
-//! ```
 
-#![allow(dead_code)]
-
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 
 use self::continuation::continuation_join;
 use super::document_structure::{ContentLayer, TextAnnotation};
@@ -47,6 +31,7 @@ pub struct InternalDocumentBuilder {
     depth: u16,
     node_count: u32,
     /// Write inline math delimiters into native paragraph text.
+    #[cfg(feature = "pdf")]
     inline_math: bool,
 }
 
@@ -57,6 +42,7 @@ impl InternalDocumentBuilder {
             doc: InternalDocument::new(source_format),
             depth: 0,
             node_count: 0,
+            #[cfg(feature = "pdf")]
             inline_math: false,
         }
     }
@@ -65,10 +51,12 @@ impl InternalDocumentBuilder {
     ///
     /// Only native PDF text opts in: OCR text is compared against the native ink it
     /// replaces, so rewriting it would break that accounting.
+    #[cfg(feature = "pdf")]
     pub(crate) fn set_inline_math(&mut self, enabled: bool) {
         self.inline_math = enabled;
     }
 
+    #[cfg(feature = "pdf")]
     pub(crate) fn inline_math(&self) -> bool {
         self.inline_math
     }
@@ -129,6 +117,7 @@ impl InternalDocumentBuilder {
     /// Layout-region groups use builder depth for their own nesting. Adding the
     /// heading level to that depth preserves H1/H2/H3 relationships inside the
     /// region instead of flattening them at the container depth.
+    #[cfg(feature = "pdf")]
     pub(crate) fn push_heading_in_current_container(
         &mut self,
         level: u8,
@@ -204,6 +193,7 @@ impl InternalDocumentBuilder {
     ///
     /// Routes through [`Self::push_table_from_cells`] so a display equation in a cell still
     /// reaches the document's formula list and repeated grid copies record it once. ~keep
+    #[cfg(any(feature = "office", test))]
     pub(crate) fn push_table_from_cells_with_annotations(
         &mut self,
         cells: &[Vec<String>],
@@ -219,6 +209,14 @@ impl InternalDocumentBuilder {
             .expect("push_table_from_cells pushes one table")
             .cell_annotations = cell_annotations;
         element
+    }
+
+    /// Publish the cell annotations of the table pushed last.
+    #[cfg(any(feature = "office", feature = "email"))]
+    pub(crate) fn set_last_table_cell_annotations(&mut self, cell_annotations: Vec<crate::types::TableCellAnnotation>) {
+        if let Some(table) = self.doc.tables.last_mut() {
+            table.cell_annotations = cell_annotations;
+        }
     }
 
     /// Push a table whose cells carry resolved paragraph styles, so a heading inside a cell
@@ -257,26 +255,27 @@ impl InternalDocumentBuilder {
     ///
     /// `has_header` is `false` only when the format has a header construct and this table has
     /// none; see [`Table::has_header`].
-    #[cfg(feature = "office")]
     pub(crate) fn push_table_from_cells_with_header(
         &mut self,
         cells: &[Vec<String>],
         has_header: bool,
+        columns: Option<Vec<String>>,
         page: Option<u32>,
         bbox: Option<BoundingBox>,
     ) -> u32 {
         let table_index = self.doc.tables.len();
-        let element = self.push_table_from_cells(cells, page, bbox);
+        let element = self.push_table_from_cells_with_columns(cells, columns, page, bbox);
         self.doc
             .tables
             .get_mut(table_index)
-            .expect("push_table_from_cells pushes one table")
+            .expect("push_table_from_cells_with_columns pushes one table")
             .has_header = has_header;
         element
     }
 
     /// [`Self::push_table_from_cells_with_columns`] for a caller that owns the grid: the cells move
     /// into the table instead of being copied.
+    #[cfg(any(feature = "excel", feature = "excel-wasm"))]
     pub(crate) fn push_table_from_owned_cells_with_columns(
         &mut self,
         cells: Vec<Vec<String>>,
@@ -341,17 +340,31 @@ impl InternalDocumentBuilder {
         self.push_table(table, page, bbox)
     }
 
-    /// Push a table whose cells carry encoded equations and scripts.
+    /// Record `records` on the table of the element at `element_index`, unless one does not fit
+    /// its cell.
+    #[cfg(any(feature = "html", test))]
+    pub(crate) fn set_cell_annotations(&mut self, element_index: u32, records: Vec<crate::types::TableCellAnnotation>) {
+        let Some(ElementKind::Table { table_index }) = self.doc.elements.get(element_index as usize).map(|e| e.kind)
+        else {
+            return;
+        };
+        if let Some(table) = self.doc.tables.get_mut(table_index as usize) {
+            table.cell_annotations = crate::rendering::table_math::validated_annotations(&table.cells, records);
+        }
+    }
+
+    /// Push a table whose cells carry equations and scripts.
+    #[cfg(any(feature = "office", test))]
     pub(crate) fn push_annotated_table(
         &mut self,
         cells: &[Vec<String>],
-        annotations: crate::rendering::table_math::EncodedCellAnnotations,
+        annotations: Vec<crate::types::TableCellAnnotation>,
         cell_styles: &[crate::types::TableCellStyle],
         columns: Option<Vec<String>>,
         page: Option<u32>,
     ) -> u32 {
         let element_index = self.push_table_from_cells_with_roles(cells, cell_styles, columns, page, None);
-        annotations.attach(self, element_index);
+        self.set_cell_annotations(element_index, annotations);
         element_index
     }
 
@@ -864,6 +877,7 @@ impl InternalDocumentBuilder {
         self.doc.push_element(element)
     }
 
+    #[cfg(feature = "pdf")]
     pub(crate) fn element_count(&self) -> u32 {
         self.doc.elements.len() as u32
     }
@@ -900,21 +914,32 @@ impl InternalDocumentBuilder {
 
     /// Append every element from a sub-document into this builder in reading order.
     ///
-    /// Tables, images, element relationships, and URIs are carried over, with
+    /// Tables, images, element relationships, URIs, formulas, form fields, diagrams,
+    /// processing warnings and OCR page failures are carried over, with
     /// `table_index` / `image_index` and relationship element indices remapped into
     /// this document's index space. Used to embed a fragment parsed by another
     /// extractor (e.g. a Jupyter markdown cell parsed by the Markdown extractor)
     /// without re-implementing its element construction. Document-level metadata on
     /// `other` is ignored — only content is merged.
-    pub fn append_document(&mut self, other: InternalDocument) {
+    pub fn append_document(&mut self, mut other: InternalDocument) {
+        self.separate_note_keys(&mut other);
+
         let table_offset = self.doc.tables.len() as u32;
         let image_offset = self.doc.images.len() as u32;
         let element_offset = self.doc.elements.len() as u32;
 
         self.doc.tables.extend(other.tables);
         self.doc.images.extend(other.images);
-        self.doc.uris.extend(other.uris);
+        for uri in other.uris {
+            self.doc.push_uri(uri);
+        }
         self.doc.uris_dropped += other.uris_dropped;
+        self.doc.formulas.extend(other.formulas);
+        self.doc.recorded_formulas.extend(other.recorded_formulas);
+        self.doc.form_fields.extend(other.form_fields);
+        self.doc.diagrams.extend(other.diagrams);
+        self.doc.processing_warnings.extend(other.processing_warnings);
+        self.doc.ocr_page_failures.extend(other.ocr_page_failures);
 
         for mut element in other.elements {
             match &mut element.kind {
@@ -932,6 +957,75 @@ impl InternalDocumentBuilder {
                 *index += element_offset;
             }
             self.doc.relationships.push(relationship);
+        }
+    }
+
+    /// Give a footnote or comment that `other` defines under a key already defined here a key of
+    /// its own, so that the two notes stay apart. A key that only one side defines is kept, so a
+    /// reference still reaches a definition in the other document.
+    fn separate_note_keys(&self, other: &mut InternalDocument) {
+        let defines = |element: &InternalElement| {
+            matches!(
+                element.kind,
+                ElementKind::FootnoteDefinition | ElementKind::CommentDefinition
+            )
+        };
+        let incoming: AHashSet<&str> = other
+            .elements
+            .iter()
+            .filter(|element| defines(element))
+            .filter_map(|element| element.anchor.as_deref())
+            .collect();
+        if incoming.is_empty() {
+            return;
+        }
+        let existing: AHashSet<&str> = self
+            .doc
+            .elements
+            .iter()
+            .filter(|element| defines(element))
+            .filter_map(|element| element.anchor.as_deref())
+            .collect();
+        let mut taken: AHashSet<String> = self
+            .doc
+            .elements
+            .iter()
+            .chain(&other.elements)
+            .filter_map(|element| element.anchor.clone())
+            .collect();
+        let mut renamed: AHashMap<String, String> = AHashMap::new();
+        for key in incoming.into_iter().filter(|key| existing.contains(key)) {
+            let mut suffix = 2usize;
+            let mut fresh = format!("{key}-{suffix}");
+            while taken.contains(&fresh) {
+                suffix += 1;
+                fresh = format!("{key}-{suffix}");
+            }
+            taken.insert(fresh.clone());
+            renamed.insert(key.to_string(), fresh);
+        }
+        if renamed.is_empty() {
+            return;
+        }
+        for element in &mut other.elements {
+            if matches!(
+                element.kind,
+                ElementKind::FootnoteRef
+                    | ElementKind::FootnoteDefinition
+                    | ElementKind::CommentRef
+                    | ElementKind::CommentDefinition
+            ) && let Some(fresh) = element.anchor.as_ref().and_then(|key| renamed.get(key))
+            {
+                element.anchor = Some(fresh.clone());
+            }
+        }
+        for relationship in &mut other.relationships {
+            if relationship.kind == RelationshipKind::FootnoteReference
+                && let RelationshipTarget::Key(key) = &mut relationship.target
+                && let Some(fresh) = renamed.get(key.as_str())
+            {
+                key.clone_from(fresh);
+            }
         }
     }
 
@@ -990,6 +1084,7 @@ impl InternalDocumentBuilder {
             anchor: anchor.map(|s| s.to_string()),
             ocr_geometry: None,
             ocr_source_spans: Vec::new(),
+            source: None,
             ocr_confidence: None,
             ocr_rotation: None,
         }
@@ -1046,13 +1141,9 @@ fn slugify(text: &str) -> String {
     result
 }
 
-const _: () = {
-    #[allow(dead_code)]
+const _: fn() = || {
     fn assert_send_sync<T: Send + Sync>() {}
-    #[allow(dead_code)]
-    fn _check() {
-        assert_send_sync::<InternalDocumentBuilder>();
-    }
+    assert_send_sync::<InternalDocumentBuilder>();
 };
 
 /// Return the LaTeX of every `$$...$$` span in a table cell.

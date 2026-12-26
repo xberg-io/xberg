@@ -364,6 +364,17 @@ fn should_repeat_the_header_row_on_every_page_a_table_continues_onto() {
 }
 
 #[test]
+fn should_write_a_tall_header_row_once() {
+    let header = "head ".repeat(3000);
+    let body = "word ".repeat(3000);
+    let document = load(&format!("| {header} |\n| --- |\n| {body} |\n"));
+    let pages = page_texts(&document);
+    let count = |needle: &str| pages.iter().map(|page| page.matches(needle).count()).sum::<usize>();
+    assert_eq!(count("head"), 3000);
+    assert_eq!(count("word"), 3000);
+}
+
+#[test]
 fn should_split_a_row_taller_than_a_page() {
     let cell = "word ".repeat(3000);
     let document = load(&format!("| Long |\n| --- |\n| {cell} |\n"));

@@ -45,7 +45,7 @@ fn qwen3_reranker_32_documents_of_512_tokens() {
         .collect();
 
     let results =
-        xberg::rerank("How are invoices processed?".to_string(), documents, &config).expect("reranking must succeed");
+        xberg::rerank("How are invoices processed?".to_string(), &documents, &config).expect("reranking must succeed");
 
     assert_eq!(results.len(), DOCUMENT_COUNT);
     assert!(results.iter().all(|result| (0.0..=1.0).contains(&result.score)));

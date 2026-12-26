@@ -44,7 +44,8 @@ fn embed(name: &str) {
         cache_dir: cache_dir(),
         ..EmbeddingConfig::default()
     };
-    let vectors = xberg::embed_texts(vec!["hello".to_string()], &config).expect("embedding succeeds");
+    let vectors =
+        xberg::embed_texts(&["hello".to_string()], &config, xberg::EmbedRole::Raw).expect("embedding succeeds");
     assert_eq!(vectors.len(), 1);
 }
 
@@ -174,8 +175,7 @@ fn evicting_a_reranker_drops_it_and_a_fresh_call_loads_it_again() {
         ..RerankerConfig::default()
     };
     let rerank = || {
-        let ranked =
-            xberg::rerank("query".to_string(), vec!["document".to_string()], &config).expect("rerank succeeds");
+        let ranked = xberg::rerank("query".to_string(), &["document".to_string()], &config).expect("rerank succeeds");
         assert_eq!(ranked.len(), 1);
     };
 

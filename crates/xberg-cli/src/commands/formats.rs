@@ -1,7 +1,7 @@
 //! Format reporting for `xberg formats`.
 //!
 //! [`xberg::list_supported_formats`] returns the core's *static* format catalogue: it is built
-//! from an ungated `FORMATS` table in `xberg::core::mime`, so it reports the same ~119 formats no
+//! from an ungated `FORMATS` table in `xberg::core::mime`, so it reports the same formats no
 //! matter which cargo features were compiled into the binary. Every extractor, by contrast, is
 //! registered behind a `#[cfg(feature = ...)]` gate in `xberg::extractors::register_default_extractors`.
 //!
@@ -22,6 +22,15 @@
 
 use anyhow::{Context, Result};
 use xberg::{SupportedFormat, list_supported_formats};
+
+/// The extension column of the text table: a type without a file extension shows `-`.
+pub fn extension_label(extension: &str) -> String {
+    if extension.is_empty() {
+        "-".to_string()
+    } else {
+        format!(".{extension}")
+    }
+}
 
 /// Return the formats this binary can actually extract.
 ///
@@ -62,6 +71,12 @@ mod tests {
 
     fn contains(extensions: &[String], extension: &str) -> bool {
         extensions.iter().any(|candidate| candidate == extension)
+    }
+
+    #[test]
+    fn should_label_a_type_without_an_extension_with_a_dash() {
+        assert_eq!(extension_label("pdf"), ".pdf");
+        assert_eq!(extension_label(""), "-");
     }
 
     /// Formats backed by an unconditionally registered extractor must always be reported.

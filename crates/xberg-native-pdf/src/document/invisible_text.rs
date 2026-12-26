@@ -6,15 +6,14 @@ use std::collections::HashMap;
 use super::PdfDocument;
 use crate::content::Operator;
 use crate::content::operators::TextElement;
-use crate::content::parser::visit_complete_content_stream;
+use crate::content::parser::{parse_content_stream_for, visit_complete_content_stream_with_limit};
+use crate::content::walk::{ContentVisitor, ContentWalk, FormEntry, OpenForms, UnmatchedRestore};
 use crate::object::{Object, ObjectRef};
 
 /// Operators read in the Forms that one page draws.
 const MAX_FORM_OPERATORS: usize = 1_000_000;
 /// Decoded Form bytes that one page reads.
 const MAX_FORM_BYTES: usize = 64 * 1024 * 1024;
-/// Deepest Form nesting that the count follows.
-const MAX_FORM_DEPTH: usize = 16;
 
 /// Shown text bytes, the invisible ones among them.
 #[derive(Clone, Copy, Default)]
@@ -46,20 +45,30 @@ impl Shown {
     }
 }
 
-/// The count of one content stream and the graphics state that it needs.
-struct TextCount {
+/// One content stream of a count. Its state is the render mode.
+struct TextCount<'a> {
+    document: &'a PdfDocument,
+    resources: Option<&'a Object>,
+    audit: Option<&'a mut FormAudit>,
     shown: Shown,
-    render_mode: u8,
-    saved: Vec<u8>,
 }
 
-impl TextCount {
-    fn read(&mut self, operator: &Operator) {
+impl ContentVisitor for TextCount<'_> {
+    type State = u8;
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, render_mode: &mut u8, _depth: usize, operator: Operator) -> bool {
+        if let Some(audit) = self.audit.as_deref_mut()
+            && !audit.open.is_empty()
+        {
+            let Some(left) = audit.operators.checked_sub(1) else {
+                return false;
+            };
+            audit.operators = left;
+        }
         match operator {
-            Operator::SaveState => self.saved.push(self.render_mode),
-            Operator::RestoreState => self.render_mode = self.saved.pop().unwrap_or(self.render_mode),
-            Operator::Tr { render } => self.render_mode = *render,
-            Operator::Tj { text } => self.shown.string(text.len(), self.render_mode),
+            Operator::Tr { render } => *render_mode = render,
+            Operator::Tj { text } => self.shown.string(text.len(), *render_mode),
             Operator::TJ { array } => {
                 let bytes = array
                     .iter()
@@ -68,10 +77,22 @@ impl TextCount {
                         TextElement::Offset(_) => 0,
                     })
                     .sum();
-                self.shown.string(bytes, self.render_mode);
+                self.shown.string(bytes, *render_mode);
+            }
+            Operator::Quote { text } | Operator::DoubleQuote { text, .. } if self.audit.is_some() => {
+                self.shown.string(text.len(), *render_mode);
+            }
+            Operator::Do { name } => {
+                if let Some(audit) = self.audit.as_deref_mut() {
+                    let Some(form) = self.document.shown_in_form(&name, self.resources, *render_mode, audit) else {
+                        return false;
+                    };
+                    self.shown.add(form);
+                }
             }
             _ => {}
         }
+        true
     }
 }
 
@@ -79,8 +100,8 @@ impl TextCount {
 struct FormAudit {
     operators: usize,
     bytes: usize,
-    /// The Forms being read, outermost first.
-    open: Vec<ObjectRef>,
+    /// The Forms being read.
+    open: OpenForms,
     /// Counts of Forms with their own `/Resources`, by the render mode they were drawn under.
     counted: HashMap<(ObjectRef, u8), Shown>,
 }
@@ -101,7 +122,7 @@ impl PdfDocument {
         let audit = FormAudit {
             operators: MAX_FORM_OPERATORS,
             bytes: MAX_FORM_BYTES,
-            open: Vec::new(),
+            open: OpenForms::default(),
             counted: HashMap::new(),
         };
         self.shown_text(page, Some(audit)).map_or(0.0, Shown::ratio)
@@ -129,39 +150,25 @@ impl PdfDocument {
         render_mode: u8,
         audit: Option<&mut FormAudit>,
     ) -> Option<Shown> {
+        let mut state = ContentWalk::new(render_mode);
+        let follows_forms = audit.is_some();
         let mut count = TextCount {
+            document: self,
+            resources,
+            audit,
             shown: Shown::default(),
-            render_mode,
-            saved: Vec::new(),
         };
-        let Some(audit) = audit else {
-            for operator in &crate::content::parse_content_stream(content).ok()? {
-                count.read(operator);
+        if !follows_forms {
+            for operator in parse_content_stream_for(content, self.limits()).ok()? {
+                state.step(&mut count, operator);
             }
             return Some(count.shown);
-        };
+        }
         // The count that follows Forms reads all of the content or gives no answer: it does not use the
         // recovery of the parser above. ~keep
-        let complete = visit_complete_content_stream(content, usize::MAX, |operator| {
-            if !audit.open.is_empty() {
-                let Some(left) = audit.operators.checked_sub(1) else {
-                    return false;
-                };
-                audit.operators = left;
-            }
-            match &operator {
-                Operator::Quote { text } | Operator::DoubleQuote { text, .. } => {
-                    count.shown.string(text.len(), count.render_mode);
-                }
-                Operator::Do { name } => {
-                    let Some(form) = self.shown_in_form(name, resources, count.render_mode, audit) else {
-                        return false;
-                    };
-                    count.shown.add(form);
-                }
-                other => count.read(other),
-            }
-            true
+        let limits = self.limits();
+        let complete = visit_complete_content_stream_with_limit(content, usize::MAX, limits, |operator| {
+            state.step(&mut count, operator)
         });
         matches!(complete, Ok(true)).then_some(count.shown)
     }
@@ -183,11 +190,10 @@ impl PdfDocument {
         if let Some(&shown) = audit.counted.get(&(reference, render_mode)) {
             return Some(shown);
         }
-        if audit.open.contains(&reference) {
-            return Some(Shown::default());
-        }
-        if audit.open.len() >= MAX_FORM_DEPTH {
-            return None;
+        match audit.open.entry(reference, self.limits().max_form_depth) {
+            FormEntry::Enter => {}
+            FormEntry::Open => return Some(Shown::default()),
+            FormEntry::TooDeep => return None,
         }
         let xobject = self.load_object(reference).ok()?;
         let dict = xobject.as_dict()?;

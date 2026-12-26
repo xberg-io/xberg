@@ -552,3 +552,21 @@ fn cvi_accepts_two_pow_63_minus_one() {
     assert_eq!(result.len(), 1);
     assert!(result[0] > 0.0 && result[0] < i64::MAX as f64);
 }
+
+#[test]
+fn many_conditionals_parse_into_one_instruction_each() {
+    let program = format!("{{ {}}}", "true {1} if ".repeat(20_000));
+    let compiled = Program::compile(program.as_bytes()).expect("compiles");
+    assert_eq!(compiled.instructions.len(), 40_000);
+}
+
+#[test]
+fn program_longer_than_the_byte_cap_is_rejected() {
+    let at_cap = format!("{{{}}}", " ".repeat(MAX_PROGRAM_BYTES - 2));
+    assert!(Program::compile(at_cap.as_bytes()).is_ok());
+    let over_cap = format!("{{{}}}", " ".repeat(MAX_PROGRAM_BYTES - 1));
+    assert!(matches!(
+        Program::compile(over_cap.as_bytes()),
+        Err(Error::InvalidPdf(_))
+    ));
+}

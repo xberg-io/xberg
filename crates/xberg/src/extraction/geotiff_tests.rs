@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug)]
 struct Kind {
@@ -150,6 +151,10 @@ fn utm_entries() -> Vec<(u16, Val)> {
     ]
 }
 
+fn georeferencing_json(bytes: &[u8]) -> Option<Value> {
+    georeferencing(bytes).map(|summary| serde_json::to_value(summary).expect("georeferencing serializes"))
+}
+
 fn utm_summary() -> Value {
     json!({
         "model_type": "projected",
@@ -173,7 +178,7 @@ fn utm_summary() -> Value {
 fn projected_geotiff_is_read_in_every_byte_order_and_layout() {
     for kind in KINDS {
         let bytes = tiff(kind, &utm_entries());
-        assert_eq!(georeferencing(&bytes), Some(utm_summary()), "{kind:?}");
+        assert_eq!(georeferencing_json(&bytes), Some(utm_summary()), "{kind:?}");
     }
 }
 
@@ -190,7 +195,7 @@ fn geographic_pixel_is_point_bounds_reach_the_outer_pixel_edges() {
         ),
     ];
     for kind in KINDS {
-        let summary = georeferencing(&tiff(kind, &entries)).expect("geotiff");
+        let summary = georeferencing_json(&tiff(kind, &entries)).expect("geotiff");
         assert_eq!(summary["model_type"], "geographic");
         assert_eq!(summary["raster_type"], "pixel_is_point");
         assert_eq!(summary["crs_epsg"], 4326);
@@ -216,7 +221,7 @@ fn transformation_matrix_alone_yields_bounds() {
         (257, Val::Long(vec![10])),
         (34264, Val::Double(matrix.clone())),
     ];
-    let summary = georeferencing(&tiff(LITTLE, &entries)).expect("geotiff");
+    let summary = georeferencing_json(&tiff(LITTLE, &entries)).expect("geotiff");
     assert_eq!(
         summary,
         json!({
@@ -234,11 +239,11 @@ fn tiff_without_geo_tags_or_non_tiff_bytes_yield_nothing() {
         (259, Val::Short(vec![1])),
     ];
     for kind in KINDS {
-        assert_eq!(georeferencing(&tiff(kind, &plain)), None, "{kind:?}");
+        assert_eq!(georeferencing_json(&tiff(kind, &plain)), None, "{kind:?}");
     }
-    assert_eq!(georeferencing(b"\x89PNG\r\n\x1a\n"), None);
-    assert_eq!(georeferencing(b""), None);
-    assert_eq!(georeferencing(b"II*\0"), None);
+    assert_eq!(georeferencing_json(b"\x89PNG\r\n\x1a\n"), None);
+    assert_eq!(georeferencing_json(b""), None);
+    assert_eq!(georeferencing_json(b"II*\0"), None);
 }
 
 #[test]
@@ -247,20 +252,20 @@ fn user_defined_and_undefined_crs_codes_are_not_reported_as_epsg() {
         (33550, Val::Double(vec![1.0, 1.0, 0.0])),
         (34735, Val::Short(vec![1, 1, 0, 2, 2048, 0, 1, 0, 3072, 0, 1, 32767])),
     ];
-    let summary = georeferencing(&tiff(LITTLE, &entries)).expect("geotiff");
+    let summary = georeferencing_json(&tiff(LITTLE, &entries)).expect("geotiff");
     assert_eq!(summary, json!({ "pixel_scale": [1.0, 1.0, 0.0] }));
 }
 
 #[test]
 fn key_directory_claiming_more_keys_than_it_holds_is_ignored() {
     let only_keys = vec![(34735, Val::Short(vec![1, 1, 0, 1000, 3072, 0, 1, 32633]))];
-    assert_eq!(georeferencing(&tiff(LITTLE, &only_keys)), None);
+    assert_eq!(georeferencing_json(&tiff(LITTLE, &only_keys)), None);
 
     let with_scale = vec![
         (33550, Val::Double(vec![1.0, 1.0, 0.0])),
         (34735, Val::Short(vec![1, 1, 0, 1000, 3072, 0, 1, 32633])),
     ];
-    let summary = georeferencing(&tiff(LITTLE, &with_scale)).expect("pixel scale survives");
+    let summary = georeferencing_json(&tiff(LITTLE, &with_scale)).expect("pixel scale survives");
     assert!(summary.get("crs_epsg").is_none());
     assert_eq!(summary["pixel_scale"], json!([1.0, 1.0, 0.0]));
 }
@@ -274,7 +279,7 @@ fn citation_offset_past_the_ascii_params_is_dropped() {
         ),
         (34737, Val::Ascii("short|\0")),
     ];
-    let summary = georeferencing(&tiff(LITTLE, &entries)).expect("geotiff");
+    let summary = georeferencing_json(&tiff(LITTLE, &entries)).expect("geotiff");
     assert_eq!(summary, json!({ "crs_epsg": 32633, "projected_crs_epsg": 32633 }));
 }
 
@@ -292,7 +297,7 @@ fn oversized_tag_counts_and_offsets_drop_only_that_tag() {
             6 * 0x0FFF_FFFF,
             pointer,
         );
-        let summary = georeferencing(&huge_tiepoints).expect("other tags survive");
+        let summary = georeferencing_json(&huge_tiepoints).expect("other tags survive");
         assert!(summary.get("tiepoints").is_none(), "{kind:?}");
         assert!(summary.get("bounds").is_none(), "{kind:?}");
         assert_eq!(summary["crs_epsg"], 32633, "{kind:?}");
@@ -305,7 +310,7 @@ fn oversized_tag_counts_and_offsets_drop_only_that_tag() {
             u64::MAX >> (64 - 8 * pointer),
             pointer,
         );
-        let summary = georeferencing(&max_count).expect("other tags survive");
+        let summary = georeferencing_json(&max_count).expect("other tags survive");
         assert!(summary.get("pixel_scale").is_none(), "{kind:?}");
 
         let mut far_offset = clean.clone();
@@ -316,13 +321,13 @@ fn oversized_tag_counts_and_offsets_drop_only_that_tag() {
             0xFFFF_FFF0,
             pointer,
         );
-        let summary = georeferencing(&far_offset).expect("other tags survive");
+        let summary = georeferencing_json(&far_offset).expect("other tags survive");
         assert!(summary.get("pixel_scale").is_none(), "{kind:?}");
         assert_eq!(summary["tiepoint_count"], 1, "{kind:?}");
 
         let mut huge_directory = clean.clone();
         overwrite(&mut huge_directory, kind, header_len(kind), 0xFFFF, widths(kind).1);
-        assert_eq!(georeferencing(&huge_directory), None, "{kind:?}");
+        assert_eq!(georeferencing_json(&huge_directory), None, "{kind:?}");
     }
 }
 
@@ -332,7 +337,7 @@ fn wrong_field_types_are_skipped() {
         (33550, Val::Long(vec![1, 1, 0])),
         (34735, Val::Long(vec![1, 1, 0, 1, 3072, 0, 1, 32633])),
     ];
-    assert_eq!(georeferencing(&tiff(LITTLE, &entries)), None);
+    assert_eq!(georeferencing_json(&tiff(LITTLE, &entries)), None);
 }
 
 #[test]
@@ -344,7 +349,7 @@ fn tiepoint_listing_is_capped_and_many_tiepoints_give_no_bounds() {
         (33550, Val::Double(vec![1.0, 1.0, 0.0])),
         (33922, Val::Double(points)),
     ];
-    let summary = georeferencing(&tiff(LITTLE, &entries)).expect("geotiff");
+    let summary = georeferencing_json(&tiff(LITTLE, &entries)).expect("geotiff");
     assert_eq!(summary["tiepoint_count"], 20);
     assert_eq!(
         summary["tiepoints"].as_array().map(Vec::len),
@@ -358,12 +363,12 @@ fn every_truncation_and_byte_corruption_fails_soft() {
     for kind in KINDS {
         let bytes = tiff(kind, &utm_entries());
         for len in 0..bytes.len() {
-            let _ = georeferencing(&bytes[..len]);
+            let _ = georeferencing_json(&bytes[..len]);
         }
         for at in 0..bytes.len() {
             let mut corrupt = bytes.clone();
             corrupt[at] ^= 0xFF;
-            let _ = georeferencing(&corrupt);
+            let _ = georeferencing_json(&corrupt);
         }
     }
 }
@@ -405,7 +410,8 @@ async fn image_extractor_records_geotiff_summary() {
         .extract_content(&decodable_geotiff(), "image/tiff", &config)
         .await
         .expect("decodable geotiff");
-    let summary = &doc.metadata.additional["geotiff_summary"];
+    let format = crate::types::metadata::format_json(&doc.metadata);
+    let summary = &format["georeferencing"];
     assert_eq!(summary["crs_epsg"], 32633);
     assert_eq!(
         summary["bounds"],

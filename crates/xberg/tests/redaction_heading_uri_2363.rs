@@ -164,7 +164,7 @@ async fn native_pdf_uri_uses_the_target_across_mixed_font_runs() {
     let redacted = public_extract(&pdf, "application/pdf", true).await;
 
     for document in [&baseline, &redacted] {
-        let uris = document.uris.as_ref().expect("PDF link URI extracted");
+        let uris = document.uris.as_slice();
         assert_eq!(uris.len(), 1);
         assert_eq!(uris[0].kind, UriKind::Hyperlink);
         assert_eq!(uris[0].url, TARGET);

@@ -179,7 +179,7 @@ fn test_issue_421_financial_table_markdown() {
 
 /// GH#1599 regression: the markdown table rebuild must never lose page content relative to
 /// what plain output retains for the same page. Plain output never enters the table-inlining
-/// path (`build_content_with_inline_tables` in `ocr/processor/execution.rs`), so its word count
+/// path (`build_content_with_inline_tables` in `ocr/processor/execution/hocr_receipt.rs`), so its word count
 /// is the pre-rebuild baseline; a markdown rebuild that drops below it is content loss, not a
 /// formatting difference.
 #[test]

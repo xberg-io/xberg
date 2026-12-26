@@ -12,12 +12,14 @@
 
 use super::DoctorCheck;
 use crate::core::config::ExtractionConfig;
+use crate::service::cache_admin::{FORMULA_CACHE_DIR, LAYOUT_CACHE_DIR};
 use std::path::{Path, PathBuf};
 
 /// Known xberg-owned cache modules (from `resolve_cache_dir` and
 /// `cache_base.join` call sites: tessdata/ocr/paddle-ocr resolvers,
-/// `GenericCache` extraction, MCP layout/embeddings warmup, the ORT saved-graph
-/// cache). Anything else in
+/// `GenericCache` extraction, the layout and formula warm-up, the ORT saved-graph
+/// cache, and the `paddle-ocr` and `embeddings` directories earlier warm-ups
+/// filled). Anything else in
 /// the cache base — e.g. staged layout models, older versions' dirs, the
 /// CoreML bundle cache — is inspected but NEVER deleted: a static allowlist
 /// that lags the code must not become a deletion rule.
@@ -26,7 +28,8 @@ const KNOWN_MODULE_DIRS: &[&str] = &[
     "ocr",
     "paddle-ocr",
     "extraction",
-    "layout",
+    LAYOUT_CACHE_DIR,
+    FORMULA_CACHE_DIR,
     "embeddings",
     "ort-optimized",
 ];
@@ -281,6 +284,12 @@ mod tests {
             unknown_dirs(dir.path()).is_empty(),
             "no runtime module dir may be reported as unknown"
         );
+    }
+
+    #[test]
+    fn warmed_formula_and_layout_directories_are_not_reported() {
+        let dir = cache_with(&["formula-recognition", "layout"]);
+        assert_eq!(unknown_dirs(dir.path()), Vec::<String>::new());
     }
 
     #[test]

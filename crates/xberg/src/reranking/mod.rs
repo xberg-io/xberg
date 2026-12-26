@@ -26,6 +26,10 @@ pub mod engine;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
+pub use crate::types::ranking::RerankedDocument;
+
+#[cfg(feature = "reranker")]
+use crate::deadline::Deadline;
 #[cfg(feature = "reranker")]
 use engine::RerankerEngine;
 #[cfg(feature = "reranker")]
@@ -34,7 +38,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 #[cfg(feature = "reranker")]
-use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
+use crate::onnx::family::{ModelFiles, RetrievalFamily};
 
 /// Path of the ONNX model inside a `Custom` reranker repository when none is given.
 #[cfg(feature = "reranker")]
@@ -66,11 +70,21 @@ mod engine_cache_key_tests {
         acceleration: &AccelerationConfig,
         head: RerankerHead,
     ) -> RerankerEngineCacheKey {
+        key_at(Some("revision"), additional_files, max_length, acceleration, head)
+    }
+
+    fn key_at(
+        revision: Option<&str>,
+        additional_files: &[String],
+        max_length: usize,
+        acceleration: &AccelerationConfig,
+        head: RerankerHead,
+    ) -> RerankerEngineCacheKey {
         RerankerEngineCacheKey::new(
             "owner/model",
             "model.onnx",
             additional_files,
-            "revision",
+            revision,
             max_length,
             "cache-root".to_string(),
             crate::onnx::OnnxAccelerationCacheKey::from_resolved(acceleration.provider.clone(), acceleration.device_id),
@@ -105,6 +119,22 @@ mod engine_cache_key_tests {
         );
         assert_eq!(cache.get(&key(&files, 512, &cpu, RerankerHead::Qwen3Generative)), None);
     }
+
+    #[test]
+    fn engine_cache_key_tells_custom_revisions_apart() {
+        let cpu = AccelerationConfig {
+            provider: ExecutionProviderType::Cpu,
+            device_id: 0,
+        };
+        let at = |revision| key_at(revision, &[], 512, &cpu, RerankerHead::CrossEncoder);
+        let mut cache = AHashMap::new();
+        cache.insert(at(Some("v2")), 2_u8);
+        cache.insert(at(None), 1_u8);
+
+        assert_eq!(cache.get(&at(Some("v2"))), Some(&2));
+        assert_eq!(cache.get(&at(Some("main"))), Some(&1));
+        assert_ne!(at(Some("main")), at(Some("v2")));
+    }
 }
 
 #[cfg(feature = "reranker")]
@@ -114,7 +144,7 @@ impl RerankerEngineCacheKey {
         repo_name: &str,
         model_file: &str,
         additional_files: &[String],
-        revision: &str,
+        revision: Option<&str>,
         max_length: usize,
         cache_root: String,
         acceleration: crate::onnx::OnnxAccelerationCacheKey,
@@ -124,7 +154,7 @@ impl RerankerEngineCacheKey {
             repo_name: repo_name.to_string(),
             model_file: model_file.to_string(),
             additional_files: additional_files.to_vec(),
-            revision: revision.to_string(),
+            revision: revision.unwrap_or("main").to_string(),
             max_length,
             cache_root,
             acceleration,
@@ -134,37 +164,24 @@ impl RerankerEngineCacheKey {
 }
 
 #[cfg(feature = "reranker")]
-static ENGINE_CACHE: LazyLock<EngineCache<RerankerEngineCacheKey, RerankerEngine>> =
-    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
-
-/// Global semaphore that limits concurrent ONNX reranker inference calls.
-///
-/// Prevents resource exhaustion when many async callers invoke `rerank_async`
-/// against the ONNX path (Preset/Custom variants) simultaneously. The Llm and
-/// Plugin variants short-circuit out of `rerank_async` before reaching the
-/// semaphore. The permit count matches the thread budget used by the embedding
-/// semaphore.
-///
-#[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
-static RERANK_SEMAPHORE: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| {
-    let budget = crate::core::config::concurrency::resolve_batch_concurrency(None, true);
-    Arc::new(tokio::sync::Semaphore::new(budget))
+static FAMILY: LazyLock<RetrievalFamily<RerankerEngineCacheKey, RerankerEngine>> = LazyLock::new(|| {
+    RetrievalFamily::new(
+        "xberg-io/reranker-models",
+        RERANKER_MODEL_REVISION,
+        RERANKER_SHA256_MANIFEST,
+        rerank_err,
+    )
 });
 
-/// A single document returned by the reranker, with its position in the input and score.
-///
-/// `index` maps back to the caller's original document list, so metadata arrays
-/// (e.g. IDs, paths) can be reordered without passing them through the reranker.
-///
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-pub struct RerankedDocument {
-    /// Position of this document in the original input `documents` slice.
-    pub index: usize,
-    /// Relevance score in `[0, 1]`. Higher means more relevant to the query.
-    pub score: f32,
-    /// The document text.
-    pub document: String,
+#[cfg(feature = "reranker")]
+impl crate::onnx::family::EngineKey for RerankerEngineCacheKey {
+    fn repo_name(&self) -> &str {
+        &self.repo_name
+    }
+
+    fn model_file(&self) -> &str {
+        &self.model_file
+    }
 }
 
 /// Metadata for a bundled reranker preset.
@@ -220,7 +237,7 @@ pub struct RerankerPreset {
 pub(crate) const RERANKER_SHA256_MANIFEST: &str = include_str!("presets.sha256sum");
 
 #[cfg(feature = "reranker")]
-const RERANKER_MODEL_REVISION: &str = "3d655b40f2e1e087460434a143b11afac4947318";
+pub(crate) const RERANKER_MODEL_REVISION: &str = "3d655b40f2e1e087460434a143b11afac4947318";
 
 /// Hosted models whose graph the CoreML execution provider cannot run: ONNX Runtime accepts the
 /// session, then every inference fails with "Unable to compute the prediction using a neural
@@ -440,6 +457,7 @@ fn get_or_init_engine(
     repo_name: &str,
     model_file: &str,
     additional_files: &[String],
+    revision: Option<&str>,
     max_length: usize,
     cache_dir: Option<std::path::PathBuf>,
     progress: crate::core::config::DownloadProgress,
@@ -447,33 +465,65 @@ fn get_or_init_engine(
     head: crate::core::config::reranker::RerankerHead,
 ) -> crate::Result<Arc<RerankerEngine>> {
     let accel = auto_acceleration_for_model(repo_name, model_file, accel, cfg!(target_os = "macos"));
-    let revision = (repo_name == "xberg-io/reranker-models").then_some(RERANKER_MODEL_REVISION);
+    let (revision, manifest) = FAMILY.pinned_source(repo_name, revision)?;
     let engine_key = RerankerEngineCacheKey::new(
         repo_name,
         model_file,
         additional_files,
-        revision.unwrap_or("main"),
+        revision,
         max_length,
         crate::model_download::hf_cache_key(cache_dir.as_deref()),
         crate::onnx::OnnxAccelerationCacheKey::new(accel.as_ref()),
         head,
     );
 
-    ENGINE_CACHE.get_or_try_init(engine_key, || {
-        crate::ort_discovery::ensure_ort_available();
-
-        let files = crate::onnx::download_model_files(
-            repo_name,
-            model_file,
-            additional_files,
-            revision,
-            cache_dir.as_deref(),
-            progress,
-            Some(RERANKER_SHA256_MANIFEST),
-            rerank_err,
-        )?;
-        build_engine(&files, max_length, accel.as_ref(), head)
+    let files = ModelFiles {
+        repo_name,
+        model_file,
+        additional_files,
+        revision,
+        manifest,
+    };
+    FAMILY.get_or_init(engine_key, files, cache_dir.as_deref(), progress, |files| {
+        build_engine(files, max_length, accel.as_ref(), head)
     })
+}
+
+/// Fetch or build the cached engine for a `Preset` or `Custom` `config`; reranking and warming
+/// share it so both resolve the same cache key.
+#[cfg(feature = "reranker")]
+fn engine_for(
+    config: &crate::core::config::RerankerConfig,
+) -> crate::Result<(Arc<RerankerEngine>, crate::core::config::reranker::RerankerHead)> {
+    let (repo, model_file, additional_files, max_length, head) = resolve_model_info(&config.model)?;
+    let revision = match &config.model {
+        crate::core::config::RerankerModelType::Custom { revision, .. } => revision.as_deref(),
+        _ => None,
+    };
+    let engine = get_or_init_engine(
+        &repo,
+        &model_file,
+        &additional_files,
+        revision,
+        max_length,
+        config.cache_dir.clone(),
+        config.into(),
+        config.acceleration.clone(),
+        head,
+    )?;
+    Ok((engine, head))
+}
+
+/// Load the engine a rerank with `config` will request; see [`crate::models::warm`].
+#[cfg(feature = "reranker")]
+pub(crate) fn warm_engine(config: &crate::core::config::RerankerConfig) -> crate::Result<()> {
+    use crate::core::config::RerankerModelType as M;
+    match config.model {
+        M::Llm { .. } | M::Plugin { .. } => Err(crate::XbergError::validation(
+            "startup warming supports local preset and custom reranker models, not hosted or plugin backends",
+        )),
+        M::Preset { .. } | M::Custom { .. } => engine_for(config).map(|_| ()),
+    }
 }
 
 /// Load the tokenizer and ORT session from a model's downloaded files and build its engine.
@@ -547,14 +597,14 @@ fn resolve_model_identity(model: &crate::core::config::RerankerModelType) -> cra
 #[cfg_attr(alef, alef(skip))]
 pub fn evict_model(model: &crate::core::config::RerankerModelType) -> crate::Result<usize> {
     let (repo_name, model_file) = resolve_model_identity(model)?;
-    Ok(ENGINE_CACHE.evict_where(|key| key.repo_name == repo_name && key.model_file == model_file))
+    Ok(FAMILY.evict(&repo_name, &model_file))
 }
 
 /// Drop every resident reranker engine. Returns the number of engines removed.
 #[cfg(feature = "reranker")]
 #[cfg_attr(alef, alef(skip))]
 pub fn clear_engine_cache() -> usize {
-    ENGINE_CACHE.clear()
+    FAMILY.clear()
 }
 
 /// Bound the number of reranker engines kept resident, or lift the bound with `None`.
@@ -564,12 +614,12 @@ pub fn clear_engine_cache() -> usize {
 #[cfg(feature = "reranker")]
 #[cfg_attr(alef, alef(skip))]
 pub fn set_engine_cache_limit(max_resident: Option<NonZeroUsize>) {
-    ENGINE_CACHE.set_limit(max_resident);
+    FAMILY.set_limit(max_resident);
 }
 
 #[cfg(all(test, feature = "reranker"))]
 pub(crate) fn resident_limit() -> NonZeroUsize {
-    ENGINE_CACHE.limit()
+    FAMILY.limit()
 }
 
 /// Resolve model info (repo, model file, additional_files, max_length, head) from a RerankerModelType config.
@@ -601,6 +651,7 @@ fn resolve_model_info(
             additional_files,
             max_length,
             head,
+            ..
         } => {
             let len = match max_length.unwrap_or(512) {
                 n if n <= 0 => {
@@ -749,18 +800,53 @@ fn build_results_from_scores(
 ///
 /// # Errors
 ///
-/// - `XbergError::Validation` if `query` is blank or empty after trimming.
+/// - `XbergError::Validation` if `query` is blank or empty after trimming, or `config.batch_size`
+///   is zero.
 /// - `XbergError::MissingDependency` if ONNX Runtime is not installed (ONNX path).
 /// - `XbergError::Reranking` if the preset name is unknown or model download fails.
+/// - `XbergError::Timeout` if the call runs longer than
+///   [`rerank_timeout_secs`](crate::core::config::RerankerConfig::rerank_timeout_secs).
+///
+/// For a failed request of an LLM model, `failure_kind()` on the error is `Transport`,
+/// `RateLimited`, `Rejected` or `Timeout`, and `Decode` for a response that cannot be used.
 ///
 #[cfg(feature = "reranker")]
 pub fn rerank(
     query: String,
-    documents: Vec<String>,
+    documents: &[String],
     config: &crate::core::config::RerankerConfig,
 ) -> crate::Result<Vec<RerankedDocument>> {
+    rerank_with_usage(query, documents, config).map(|(results, _)| results)
+}
+
+/// [`rerank`], also returning what the provider request was billed.
+///
+/// The usage is `None` for a local or plugin backend and for a provider that reports none. A failed
+/// call returns no usage.
+///
+/// # Errors
+///
+/// The same as [`rerank`].
+#[cfg(feature = "reranker")]
+#[cfg_attr(alef, alef(skip))]
+pub fn rerank_with_usage(
+    query: String,
+    documents: &[String],
+    config: &crate::core::config::RerankerConfig,
+) -> crate::Result<(Vec<RerankedDocument>, Option<crate::types::LlmUsage>)> {
+    rerank_with_usage_in(crate::plugins::set::default_plugin_set(), query, documents, config)
+}
+
+/// [`rerank_with_usage`] with a plugin model looked up in `plugins`.
+#[cfg(feature = "reranker")]
+pub(crate) fn rerank_with_usage_in(
+    plugins: &crate::plugins::set::PluginSet,
+    query: String,
+    documents: &[String],
+    config: &crate::core::config::RerankerConfig,
+) -> crate::Result<(Vec<RerankedDocument>, Option<crate::types::LlmUsage>)> {
     if documents.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     }
 
     if query.trim().is_empty() {
@@ -770,11 +856,17 @@ pub fn rerank(
         });
     }
 
+    if config.batch_size == 0 {
+        return Err(crate::XbergError::validation("batch_size must be greater than zero"));
+    }
+
+    crate::core::config_validation::validate_timeout_secs("rerank_timeout_secs", config.rerank_timeout_secs)?;
+
     match &config.model {
         #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
         crate::core::config::RerankerModelType::Llm { llm } => {
             let top_k = config.top_k;
-            let result = if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
                 if matches!(handle.runtime_flavor(), tokio::runtime::RuntimeFlavor::CurrentThread) {
                     return Err(crate::XbergError::reranking(
                         "Synchronous rerank() with an LLM backend cannot be called from a current-thread Tokio runtime. \
@@ -782,39 +874,47 @@ pub fn rerank(
                     ));
                 }
                 tokio::task::block_in_place(|| {
-                    handle.block_on(crate::llm::rerank::rerank_via_llm(&query, &documents, llm, top_k))
+                    handle.block_on(crate::deadline::within(
+                        Deadline::start(config.rerank_timeout_secs),
+                        crate::llm::rerank::rerank_via_llm(&query, documents, llm, top_k),
+                    ))
                 })
             } else {
-                crate::core::runtime::global_runtime()?
-                    .block_on(crate::llm::rerank::rerank_via_llm(&query, &documents, llm, top_k))
-            };
-            result.map(|(results, _usage)| results)
+                crate::core::runtime::global_runtime()?.block_on(crate::deadline::within(
+                    Deadline::start(config.rerank_timeout_secs),
+                    crate::llm::rerank::rerank_via_llm(&query, documents, llm, top_k),
+                ))
+            }
         }
         #[cfg(any(not(feature = "liter-llm"), target_arch = "wasm32"))]
         crate::core::config::RerankerModelType::Llm { .. } => Err(crate::XbergError::MissingDependency(
             "LLM reranking requires the 'liter-llm' feature. Rebuild with --features liter-llm".into(),
         )),
         crate::core::config::RerankerModelType::Plugin { name } => {
-            let registry = crate::plugins::registry::get_reranker_backend_registry();
+            let registry = plugins.reranker();
             let backend = {
                 let guard = registry.read();
                 guard.get(name)?
             };
             let expected_count = documents.len();
-            let timeout = config
-                .max_rerank_duration_secs
-                .filter(|&s| s > 0)
-                .map(std::time::Duration::from_secs);
+            let timeout = crate::core::config::timeout::timeout_from_secs(config.rerank_timeout_secs);
 
             let rerank_future = async {
                 match timeout {
-                    Some(dur) => tokio::time::timeout(dur, backend.rerank(query.clone(), documents.clone()))
-                        .await
-                        .map_err(|_| crate::XbergError::Plugin {
-                            message: format!("Reranker backend '{name}' did not complete within {dur:?}"),
-                            plugin_name: name.clone(),
-                        })?,
-                    None => backend.rerank(query.clone(), documents.clone()).await,
+                    Some(dur) => {
+                        let started = web_time::Instant::now();
+                        tokio::time::timeout(dur, backend.rerank(query.clone(), documents.to_vec()))
+                            .await
+                            .map_err(|_| {
+                                let limit_ms = dur.as_millis() as u64;
+                                tracing::warn!(backend = %name, limit_ms, "reranker backend deadline expired");
+                                crate::XbergError::Timeout {
+                                    elapsed_ms: started.elapsed().as_millis() as u64,
+                                    limit_ms,
+                                }
+                            })?
+                    }
+                    None => backend.rerank(query.clone(), documents.to_vec()).await,
                 }
             };
 
@@ -831,62 +931,76 @@ pub fn rerank(
             }?;
 
             validate_reranker_output(&logits, expected_count, name)?;
-            Ok(build_results(&documents, logits, config.top_k))
+            Ok((build_results(documents, logits, config.top_k), None))
         }
         crate::core::config::RerankerModelType::Preset { .. }
         | crate::core::config::RerankerModelType::Custom { .. } => {
-            let (repo, model_file, additional_files, max_length, head) = resolve_model_info(&config.model)?;
-            let engine = get_or_init_engine(
-                &repo,
-                &model_file,
-                &additional_files,
-                max_length,
-                config.cache_dir.clone(),
-                config.into(),
-                config.acceleration.clone(),
-                head,
-            )?;
-
-            let doc_refs: Vec<&str> = documents.iter().map(|d| d.as_str()).collect();
-            let raw_scores = engine
-                .rerank(&query, &doc_refs, config.batch_size)
-                .map_err(|e| crate::XbergError::reranking(format!("ONNX inference failed: {e}")))?;
-
-            Ok(build_results_for_head(&documents, raw_scores, config.top_k, head))
+            let results = rerank_local(&query, documents, config, engine_for)?;
+            Ok((results, None))
         }
     }
 }
 
-/// Runs `task` on the blocking pool while holding a permit from `semaphore`.
-///
-/// The permit is moved *into* the blocking closure rather than held by this
-/// future. A `spawn_blocking` task cannot be cancelled — dropping its
-/// `JoinHandle` detaches it and the closure still runs to completion — so a
-/// permit owned by the awaiting future is released the moment a caller times
-/// out or drops, while the model load and inference it was bounding continue.
-/// Repeated abandoned calls then exceed the configured concurrency and keep
-/// several models resident (GH#1641). Taking the semaphore as a parameter also
-/// gives the tests a locally-owned semaphore, since the global one's permit
-/// count is 1 on a small host. ~keep
-#[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
-async fn rerank_holding_permit<F>(
-    semaphore: Arc<tokio::sync::Semaphore>,
-    task: F,
-) -> crate::Result<Vec<RerankedDocument>>
-where
-    F: FnOnce() -> crate::Result<Vec<RerankedDocument>> + Send + 'static,
-{
-    let permit = semaphore
-        .acquire_owned()
-        .await
-        .map_err(|_| crate::XbergError::reranking("Reranker semaphore closed".to_string()))?;
+/// Rerank `documents` on the engine `load` returns for `config`.
+#[cfg(feature = "reranker")]
+fn rerank_local(
+    query: &str,
+    documents: &[String],
+    config: &crate::core::config::RerankerConfig,
+    load: impl FnOnce(
+        &crate::core::config::RerankerConfig,
+    ) -> crate::Result<(Arc<RerankerEngine>, crate::core::config::reranker::RerankerHead)>,
+) -> crate::Result<Vec<RerankedDocument>> {
+    let (engine, head) = load(config)?;
+    let deadline = Deadline::start(config.rerank_timeout_secs);
+    rerank_loaded(&engine, head, query, documents, config, &deadline)
+}
 
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        task()
-    })
+/// [`rerank_local`] on the blocking pool, under the family's permits.
+#[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+async fn rerank_local_async(
+    query: String,
+    documents: Vec<String>,
+    config: &crate::core::config::RerankerConfig,
+    load: impl FnOnce(
+        &crate::core::config::RerankerConfig,
+    ) -> crate::Result<(Arc<RerankerEngine>, crate::core::config::reranker::RerankerHead)>
+    + Send
+    + 'static,
+) -> crate::Result<Vec<RerankedDocument>> {
+    let config = std::sync::Arc::new(config.clone());
+    let load_config = std::sync::Arc::clone(&config);
+    crate::deadline::run_holding_permit(
+        FAMILY.semaphore(),
+        config.rerank_timeout_secs,
+        "Reranker",
+        rerank_err,
+        move || load(&load_config),
+        move |(engine, head), deadline| rerank_loaded(&engine, head, &query, &documents, &config, &deadline),
+    )
     .await
-    .map_err(|e| crate::XbergError::reranking(format!("Reranker task panicked: {e}")))?
+}
+
+/// Score `documents` on a loaded engine, failing with [`crate::XbergError::Timeout`] once
+/// `deadline` runs out between or after its batches.
+#[cfg(feature = "reranker")]
+fn rerank_loaded(
+    engine: &RerankerEngine,
+    head: crate::core::config::reranker::RerankerHead,
+    query: &str,
+    documents: &[String],
+    config: &crate::core::config::RerankerConfig,
+    deadline: &Deadline,
+) -> crate::Result<Vec<RerankedDocument>> {
+    let doc_refs: Vec<&str> = documents.iter().map(|d| d.as_str()).collect();
+    let raw_scores = engine
+        .rerank(query, &doc_refs, config.batch_size, deadline)
+        .map_err(|e| match e {
+            engine::RerankError::Deadline(error) => error,
+            e => crate::XbergError::reranking(format!("ONNX inference failed: {e}")),
+        })?;
+    deadline.check()?;
+    Ok(build_results_for_head(documents, raw_scores, config.top_k, head))
 }
 
 /// Rerank documents asynchronously.
@@ -895,16 +1009,52 @@ where
 /// dedicated blocking thread pool via Tokio's `spawn_blocking`, keeping the
 /// async executor free.
 ///
+/// # Errors
+///
+/// The same as [`rerank`]. For a failed request of an LLM model, `failure_kind()` on the error is
+/// `Transport`, `RateLimited`, `Rejected` or `Timeout`, and `Decode` for a response that cannot be
+/// used.
+///
 #[doc(alias = "rerank")]
 #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
-#[cfg_attr(alef, alef(skip))]
 pub async fn rerank_async(
     query: String,
     documents: Vec<String>,
     config: &crate::core::config::RerankerConfig,
 ) -> crate::Result<Vec<RerankedDocument>> {
+    rerank_async_with_usage(query, documents, config)
+        .await
+        .map(|(results, _)| results)
+}
+
+/// [`rerank_async`], also returning what the provider request was billed.
+///
+/// The usage is `None` for a local or plugin backend and for a provider that reports none. A failed
+/// call returns no usage.
+///
+/// # Errors
+///
+/// The same as [`rerank_async`].
+#[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+#[cfg_attr(alef, alef(skip))]
+pub async fn rerank_async_with_usage(
+    query: String,
+    documents: Vec<String>,
+    config: &crate::core::config::RerankerConfig,
+) -> crate::Result<(Vec<RerankedDocument>, Option<crate::types::LlmUsage>)> {
+    rerank_async_with_usage_in(crate::plugins::set::default_plugin_set(), query, documents, config).await
+}
+
+/// [`rerank_async_with_usage`] with a plugin model looked up in `plugins`.
+#[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+pub(crate) async fn rerank_async_with_usage_in(
+    plugins: &crate::plugins::set::PluginSet,
+    query: String,
+    documents: Vec<String>,
+    config: &crate::core::config::RerankerConfig,
+) -> crate::Result<(Vec<RerankedDocument>, Option<crate::types::LlmUsage>)> {
     if documents.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     }
 
     if query.trim().is_empty() {
@@ -914,12 +1064,20 @@ pub async fn rerank_async(
         });
     }
 
+    if config.batch_size == 0 {
+        return Err(crate::XbergError::validation("batch_size must be greater than zero"));
+    }
+
+    crate::core::config_validation::validate_timeout_secs("rerank_timeout_secs", config.rerank_timeout_secs)?;
+
     match &config.model {
         #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
         crate::core::config::RerankerModelType::Llm { llm } => {
-            return crate::llm::rerank::rerank_via_llm(&query, &documents, llm, config.top_k)
-                .await
-                .map(|(results, _usage)| results);
+            return crate::deadline::within(
+                Deadline::start(config.rerank_timeout_secs),
+                crate::llm::rerank::rerank_via_llm(&query, &documents, llm, config.top_k),
+            )
+            .await;
         }
         #[cfg(any(not(feature = "liter-llm"), target_arch = "wasm32"))]
         crate::core::config::RerankerModelType::Llm { .. } => {
@@ -928,34 +1086,38 @@ pub async fn rerank_async(
             ));
         }
         crate::core::config::RerankerModelType::Plugin { name } => {
-            let registry = crate::plugins::registry::get_reranker_backend_registry();
+            let registry = plugins.reranker();
             let backend = {
                 let guard = registry.read();
                 guard.get(name)?
             };
             let expected_count = documents.len();
-            let timeout = config
-                .max_rerank_duration_secs
-                .filter(|&s| s > 0)
-                .map(std::time::Duration::from_secs);
+            let timeout = crate::core::config::timeout::timeout_from_secs(config.rerank_timeout_secs);
             let logits = match timeout {
-                Some(dur) => tokio::time::timeout(dur, backend.rerank(query, documents.clone()))
-                    .await
-                    .map_err(|_| crate::XbergError::Plugin {
-                        message: format!("Reranker backend '{name}' did not complete within {dur:?}"),
-                        plugin_name: name.clone(),
-                    })??,
+                Some(dur) => {
+                    let started = web_time::Instant::now();
+                    tokio::time::timeout(dur, backend.rerank(query, documents.clone()))
+                        .await
+                        .map_err(|_| {
+                            let limit_ms = dur.as_millis() as u64;
+                            tracing::warn!(backend = %name, limit_ms, "reranker backend deadline expired");
+                            crate::XbergError::Timeout {
+                                elapsed_ms: started.elapsed().as_millis() as u64,
+                                limit_ms,
+                            }
+                        })??
+                }
                 None => backend.rerank(query, documents.clone()).await?,
             };
             validate_reranker_output(&logits, expected_count, name)?;
-            return Ok(build_results(&documents, logits, config.top_k));
+            return Ok((build_results(&documents, logits, config.top_k), None));
         }
         crate::core::config::RerankerModelType::Preset { .. }
         | crate::core::config::RerankerModelType::Custom { .. } => {}
     }
 
-    let config = std::sync::Arc::new(config.clone());
-    rerank_holding_permit(RERANK_SEMAPHORE.clone(), move || rerank(query, documents, &config)).await
+    let results = rerank_local_async(query, documents, config, engine_for).await?;
+    Ok((results, None))
 }
 
 #[cfg(all(test, feature = "reranker"))]
@@ -1015,13 +1177,20 @@ mod permit_tests {
     use std::sync::Barrier;
     use std::task::Poll;
 
+    async fn run_stub(
+        semaphore: Arc<tokio::sync::Semaphore>,
+        task: impl FnOnce() -> crate::Result<Vec<RerankedDocument>> + Send + 'static,
+    ) -> crate::Result<Vec<RerankedDocument>> {
+        crate::deadline::run_holding_permit(semaphore, 0, "Reranker", rerank_err, || Ok(()), move |(), _| task()).await
+    }
+
     #[tokio::test]
     async fn permit_stays_with_the_blocking_task_when_the_waiter_is_cancelled() {
         let semaphore = Arc::new(tokio::sync::Semaphore::new(1));
         let release = Arc::new(Barrier::new(2));
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
 
-        let mut waiter = Box::pin(rerank_holding_permit(Arc::clone(&semaphore), {
+        let mut waiter = Box::pin(run_stub(Arc::clone(&semaphore), {
             let release = Arc::clone(&release);
             move || {
                 let _ = started_tx.send(());
@@ -1062,7 +1231,7 @@ mod permit_tests {
     async fn permit_is_returned_after_a_completed_call() {
         let semaphore = Arc::new(tokio::sync::Semaphore::new(1));
 
-        let results = rerank_holding_permit(Arc::clone(&semaphore), || Ok(Vec::new()))
+        let results = run_stub(Arc::clone(&semaphore), || Ok(Vec::new()))
             .await
             .expect("the task must succeed");
 
@@ -1102,6 +1271,38 @@ mod eviction_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "reranker")]
+    #[test]
+    fn preset_manifest_pins_only_the_owned_repository() {
+        assert_eq!(FAMILY.pinned_source("org/custom", None).unwrap(), (None, None));
+        assert_eq!(
+            FAMILY.pinned_source("org/custom", Some("v2")).unwrap(),
+            (Some("v2"), None)
+        );
+        assert_eq!(
+            FAMILY
+                .pinned_source("xberg-io/reranker-models", Some(RERANKER_MODEL_REVISION))
+                .unwrap(),
+            (Some(RERANKER_MODEL_REVISION), Some(RERANKER_SHA256_MANIFEST))
+        );
+        assert!(matches!(
+            FAMILY.pinned_source("xberg-io/reranker-models", Some("main")),
+            Err(crate::XbergError::Validation { .. })
+        ));
+        assert_eq!(
+            FAMILY.pinned_source("xberg-io/reranker-models", None).unwrap(),
+            (Some(RERANKER_MODEL_REVISION), Some(RERANKER_SHA256_MANIFEST))
+        );
+        for preset in RERANKER_PRESETS.iter() {
+            assert_eq!(
+                FAMILY.pinned_source(&preset.model_repo, None).unwrap().1,
+                Some(RERANKER_SHA256_MANIFEST),
+                "{}",
+                preset.name
+            );
+        }
+    }
 
     /// Fail-closed guarantee: every hosted reranker preset's weight file (and any
     /// external-data sibling) must be pinned in `presets.sha256sum`.
@@ -1533,7 +1734,6 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn plugin_backend_rerank_roundtrip() {
         use crate::core::config::RerankerConfig;
-        use crate::plugins::registry::test_support::RerankerRegistryGuard;
         use crate::plugins::{Plugin, RerankerBackend, register_reranker_backend, unregister_reranker_backend};
         use async_trait::async_trait;
         use std::sync::Arc;
@@ -1568,10 +1768,6 @@ mod tests {
             }
         }
 
-        // Shares the global reranker registry with `plugins::reranker`'s tests, so it takes the
-        // same lock: without it, that module's `clear_reranker_backends` can wipe this backend
-        // between registration and the `rerank_async` call below. ~keep
-        let _guard = RerankerRegistryGuard::acquire();
         let name = "test-mock-reranker".to_string();
 
         register_reranker_backend(Arc::new(MockPlugin { name: name.clone() })).unwrap();
@@ -1594,5 +1790,275 @@ mod tests {
         assert!(results[0].score >= results[1].score);
 
         unregister_reranker_backend(&name).unwrap();
+    }
+
+    #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+    struct SlowPlugin(&'static str);
+
+    #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+    impl crate::plugins::Plugin for SlowPlugin {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+    #[async_trait::async_trait]
+    impl crate::plugins::RerankerBackend for SlowPlugin {
+        async fn rerank(&self, _query: String, documents: Vec<String>) -> crate::Result<Vec<f32>> {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            Ok(vec![0.0; documents.len()])
+        }
+    }
+
+    #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+    fn slow_plugin_config(name: &str) -> crate::core::config::RerankerConfig {
+        crate::core::config::RerankerConfig {
+            model: crate::core::config::RerankerModelType::Plugin { name: name.to_string() },
+            rerank_timeout_secs: 1,
+            ..Default::default()
+        }
+    }
+
+    #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+    fn assert_retryable_deadline(err: crate::XbergError) {
+        assert!(
+            matches!(err, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "expected Timeout error, got {err:?}"
+        );
+        assert!(err.is_retryable());
+    }
+
+    #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn plugin_backend_rerank_deadline_is_a_retryable_timeout() {
+        use crate::plugins::{register_reranker_backend, unregister_reranker_backend};
+
+        register_reranker_backend(std::sync::Arc::new(SlowPlugin("test-slow-reranker"))).unwrap();
+
+        let err = rerank_async(
+            "query".to_string(),
+            vec!["doc".to_string()],
+            &slow_plugin_config("test-slow-reranker"),
+        )
+        .await
+        .expect_err("timeout should fire");
+        assert_retryable_deadline(err);
+
+        unregister_reranker_backend("test-slow-reranker").unwrap();
+    }
+
+    #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn plugin_backend_sync_rerank_deadline_is_a_retryable_timeout() {
+        use crate::plugins::{register_reranker_backend, unregister_reranker_backend};
+
+        register_reranker_backend(std::sync::Arc::new(SlowPlugin("test-slow-sync-reranker"))).unwrap();
+
+        let err = rerank(
+            "query".to_string(),
+            &["doc".to_string()],
+            &slow_plugin_config("test-slow-sync-reranker"),
+        )
+        .expect_err("timeout should fire");
+        assert_retryable_deadline(err);
+
+        unregister_reranker_backend("test-slow-sync-reranker").unwrap();
+    }
+
+    #[cfg(feature = "reranker")]
+    fn over_limit_config() -> crate::core::config::RerankerConfig {
+        crate::core::config::RerankerConfig {
+            model: crate::core::config::RerankerModelType::Plugin {
+                name: "unregistered".to_string(),
+            },
+            rerank_timeout_secs: 604_801,
+            ..Default::default()
+        }
+    }
+
+    #[cfg(feature = "reranker")]
+    fn zero_batch_size_config() -> crate::core::config::RerankerConfig {
+        crate::core::config::RerankerConfig {
+            model: crate::core::config::RerankerModelType::Plugin {
+                name: "unregistered".to_string(),
+            },
+            batch_size: 0,
+            ..Default::default()
+        }
+    }
+
+    #[cfg(feature = "reranker")]
+    #[test]
+    fn rerank_rejects_a_zero_batch_size() {
+        let error = rerank(
+            "query".to_string(),
+            &["document".to_string()],
+            &zero_batch_size_config(),
+        )
+        .expect_err("zero batch size");
+
+        assert_eq!(
+            error.to_string(),
+            "Validation error: batch_size must be greater than zero"
+        );
+    }
+
+    #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+    #[tokio::test]
+    async fn rerank_async_rejects_a_zero_batch_size() {
+        let error = rerank_async(
+            "query".to_string(),
+            vec!["document".to_string()],
+            &zero_batch_size_config(),
+        )
+        .await
+        .expect_err("zero batch size");
+
+        assert_eq!(
+            error.to_string(),
+            "Validation error: batch_size must be greater than zero"
+        );
+    }
+
+    #[cfg(feature = "reranker")]
+    #[test]
+    fn rerank_rejects_a_time_limit_above_seven_days() {
+        let error = rerank("query".to_string(), &["document".to_string()], &over_limit_config())
+            .expect_err("limit above seven days");
+
+        assert_eq!(
+            error.to_string(),
+            "Validation error: rerank_timeout_secs must be at most 604800 seconds (0 disables the limit), got 604801"
+        );
+    }
+
+    #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+    #[tokio::test]
+    async fn rerank_async_rejects_a_time_limit_above_seven_days() {
+        let error = rerank_async("query".to_string(), vec!["document".to_string()], &over_limit_config())
+            .await
+            .expect_err("limit above seven days");
+
+        assert_eq!(
+            error.to_string(),
+            "Validation error: rerank_timeout_secs must be at most 604800 seconds (0 disables the limit), got 604801"
+        );
+    }
+}
+
+#[cfg(all(test, feature = "reranker", feature = "liter-llm", not(target_arch = "wasm32")))]
+mod hosted_usage_tests {
+    use super::*;
+    use crate::core::config::{RerankerConfig, RerankerModelType};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    async fn billed_reranker() -> (MockServer, RerankerConfig) {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "rerank-1", "results": [{"index": 0, "relevance_score": 0.75}],
+                "meta": {"billed_units": {"input_tokens": 7, "total_tokens": 9}}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let llm = crate::core::config::LlmConfig {
+            model: "cohere/rerank-english-v3.0".to_owned(),
+            ..crate::llm::usage::test_support::config_for(&server)
+        };
+        let config = RerankerConfig {
+            model: RerankerModelType::Llm { llm: Box::new(llm) },
+            ..Default::default()
+        };
+        (server, config)
+    }
+
+    fn assert_billed(results: &[RerankedDocument], usage: Option<crate::types::LlmUsage>) {
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].score, 0.75);
+        let usage = usage.expect("the request was billed");
+        assert_eq!(usage.source, "reranking");
+        assert_eq!(usage.input_tokens, Some(7));
+        assert_eq!(usage.total_tokens, Some(9));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn llm_usage_is_returned_by_the_synchronous_rerank_call() {
+        let (_server, config) = billed_reranker().await;
+
+        let (results, usage) =
+            rerank_with_usage("query".to_owned(), &["document".to_owned()], &config).expect("rerank succeeds");
+
+        assert_billed(&results, usage);
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn llm_usage_is_returned_by_the_asynchronous_rerank_call() {
+        let (_server, config) = billed_reranker().await;
+
+        let (results, usage) = rerank_async_with_usage("query".to_owned(), vec!["document".to_owned()], &config)
+            .await
+            .expect("rerank succeeds");
+
+        assert_billed(&results, usage);
+    }
+
+    async fn slow_reranker() -> (MockServer, RerankerConfig) {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(5)))
+            .mount(&server)
+            .await;
+        let llm = crate::core::config::LlmConfig {
+            model: "cohere/rerank-english-v3.0".to_owned(),
+            ..crate::llm::usage::test_support::config_for(&server)
+        };
+        let config = RerankerConfig {
+            model: RerankerModelType::Llm { llm: Box::new(llm) },
+            rerank_timeout_secs: 1,
+            ..Default::default()
+        };
+        (server, config)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_hosted_reranker_meets_the_deadline_of_the_synchronous_call() {
+        let (_server, config) = slow_reranker().await;
+
+        let error = rerank("query".to_owned(), &["document".to_owned()], &config).expect_err("deadline");
+
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn a_slow_hosted_reranker_meets_the_deadline_of_the_asynchronous_call() {
+        let (_server, config) = slow_reranker().await;
+
+        let error = rerank_async("query".to_owned(), vec!["document".to_owned()], &config)
+            .await
+            .expect_err("deadline");
+
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
     }
 }

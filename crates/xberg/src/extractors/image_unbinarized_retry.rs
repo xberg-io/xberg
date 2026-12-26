@@ -8,8 +8,7 @@
 
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::OcrConfig;
-use crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION;
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+use crate::ocr_receipt::OcrReadReceipt;
 use crate::plugins::OcrBackend;
 use crate::types::{ExtractedDocument, ImagePreprocessingConfig, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 use std::collections::btree_map::Entry;
@@ -76,21 +75,17 @@ const GRAIN_SAMPLE_PAIRS: usize = 80_000;
 /// Only the default fast-model preprocessing of a PDF full-page scan is binarized and deskewed.
 /// The best model already reads the contrast-stretched grayscale page, an explicit caller policy
 /// must be respected as written, and a page that is not a known scan keeps its own read.
-pub(super) fn applies(config: &OcrConfig, primary: &ExtractedDocument) -> bool {
-    let known_scan = config
-        .backend_options
-        .as_ref()
-        .and_then(|options| options.get(KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
+pub(super) fn applies(
+    plugins: &crate::plugins::set::PluginSet,
+    config: &OcrConfig,
+    primary: &ExtractedDocument,
+) -> bool {
     let tesseract = config.tesseract_config.as_ref();
     let format = tesseract.map_or("markdown", |tesseract| tesseract.output_format.as_str());
-    known_scan
-        && config.backend == "tesseract"
+    config.call_context.known_full_page_scan
+        && crate::plugins::registry::uses_stock_tesseract_profile(plugins, &config.backend)
         && config.effective_tessdata_model() == crate::core::config::ocr::TessdataModel::Fast
-        && tesseract
-            .and_then(|tesseract| tesseract.preprocessing.as_ref())
-            .is_none()
+        && config.preprocessing.is_none()
         && matches!(format, "markdown" | "text")
         && primary
             .ocr_elements
@@ -108,7 +103,8 @@ fn has_word_elements(elements: &[OcrElement]) -> bool {
 /// replaced by no binarization and a contrast stretch. The caller's configuration is not mutated.
 fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
     let mut config = effective.clone();
-    config.tesseract_config.get_or_insert_default().preprocessing = Some(ImagePreprocessingConfig {
+    config.tesseract_config.get_or_insert_default();
+    config.preprocessing = Some(ImagePreprocessingConfig {
         binarization_method: "none".to_owned(),
         deskew: false,
         contrast_enhance: true,
@@ -117,32 +113,27 @@ fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
     let elements = config.element_config.get_or_insert_default();
     elements.include_elements = true;
     elements.min_level = OcrElementLevel::Word;
-    if let Some(object) = config
-        .backend_options
-        .as_mut()
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        object.remove(crate::core::config::ocr::AUTOMATIC_SEGMENTATION_RETRY_BACKEND_OPTION);
-    }
+    config.call_context.automatic_segmentation_retry = false;
     config
 }
 
 /// Read the page a second time with no binarization and a contrast stretch, merging any words
 /// only that read finds into `primary`. Every failure keeps the primary read whole.
 pub(super) async fn retry(
+    plugins: &crate::plugins::set::PluginSet,
     backend: &Arc<dyn OcrBackend>,
     page: impl Into<super::ocr_page::OcrPage>,
     effective: &OcrConfig,
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<ExtractedDocument> {
-    let eligible = applies(effective, &primary);
+    let eligible = applies(plugins, effective, &primary);
     let page = page.into();
     let grainy = eligible && page_looks_like_film_grain(&page);
     if grainy {
         tracing::debug!("skipped unbinarized OCR re-read: the page raster carries strong film grain");
     }
-    let config = (eligible && !grainy).then(|| unbinarized_config(effective));
+    let config = (eligible && !grainy && effective.admit_optional_read()).then(|| unbinarized_config(effective));
     reread_if_eligible(cancel, config, primary, |config| async move {
         page.read(backend.as_ref(), &config).await
     })
@@ -203,6 +194,7 @@ async fn reread_if_eligible(
         return Ok(primary);
     };
     check_cancelled(cancel)?;
+    let keep_first = keeps_first_read(&config);
     let result = read(config).await;
     check_cancelled(cancel)?;
     match result {
@@ -212,7 +204,7 @@ async fn reread_if_eligible(
                 return Ok(primary);
             }
             let mut merged = primary;
-            if merge(&mut merged, &candidate) {
+            if merge(&mut merged, &candidate, keep_first) {
                 tracing::debug!("Added words read only without binarization to the scanned page");
                 for warning in candidate.processing_warnings {
                     crate::core::diagnostics::push_warning_deduped(&mut merged.processing_warnings, warning);
@@ -223,6 +215,8 @@ async fn reread_if_eligible(
         Err(error @ crate::XbergError::Cancelled) => Err(error),
         Err(error) => {
             tracing::warn!(%error, "Unbinarized OCR re-read failed; kept the default read");
+            let mut primary = primary;
+            super::optional_read_failed(&mut primary.processing_warnings, "unbinarized", &error);
             Ok(primary)
         }
     }
@@ -244,13 +238,13 @@ struct PageFrame {
 
 /// The size of the raster that the element boxes of the read count pixels of.
 fn raster_size(read: &ExtractedDocument) -> Option<PageFrame> {
-    let side = |key: &str| {
-        let pixels = read.metadata.additional.get(key)?.as_u64()?;
-        u32::try_from(pixels).ok().filter(|pixels| *pixels > 0).map(f64::from)
-    };
-    side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
-        .zip(side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY))
-        .map(|(width, height)| PageFrame { width, height })
+    OcrReadReceipt::from_metadata(&read.metadata)
+        .processed_size
+        .filter(|&(width, height)| width > 0 && height > 0)
+        .map(|(width, height)| PageFrame {
+            width: f64::from(width),
+            height: f64::from(height),
+        })
 }
 
 impl BoxBounds {
@@ -1495,27 +1489,22 @@ fn usable_candidate_lines(primary_lines: &[TextLine], mut candidate_lines: Vec<T
     candidate_lines
 }
 
-#[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
-tokio::task_local! {
-    /// Set while a page is read whose turned copy is checked against its first read.
-    static KEEP_FIRST_READ: ();
-}
-
-/// Run `read` so that a merged second read keeps the page as its first read left it. Only the caller that
-/// checks a turned page asks for this: the copy is as large as the page, and nothing else uses it. ~keep
-#[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
-pub(crate) async fn keeping_first_read<T>(read: impl std::future::Future<Output = T>) -> T {
-    KEEP_FIRST_READ.scope((), read).await
-}
-
-#[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
-pub(crate) fn keeps_first_read() -> bool {
-    KEEP_FIRST_READ.try_with(|()| ()).is_ok()
+/// Whether a merged second read keeps the page as its first read left it.
+fn keeps_first_read(config: &OcrConfig) -> bool {
+    #[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
+    let keep = config.read_runtime.keep_first_read;
+    #[cfg(not(all(auto_rotate, feature = "pdf", feature = "ocr")))]
+    let keep = {
+        let _ = config;
+        false
+    };
+    keep
 }
 
 /// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
-/// word was added; when it returns false `primary` is unchanged.
-fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool {
+/// word was added; when it returns false `primary` is unchanged. With `keep_first` a changed `primary`
+/// holds a copy of itself as it was.
+fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_first: bool) -> bool {
     let Some(primary_elements) = primary.ocr_elements.as_deref() else {
         return false;
     };
@@ -1585,8 +1574,7 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
         return false;
     }
     annotate_new_line_anchors(&mut new_lines, &matches);
-    #[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
-    if keeps_first_read() {
+    if keep_first {
         primary.ocr_first_read = Some(Box::new(primary.clone()));
     }
     apply::apply_changes(primary, &primary_lines, &changes, &new_lines);

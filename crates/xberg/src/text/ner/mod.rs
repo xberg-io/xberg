@@ -39,13 +39,43 @@ pub mod validation;
 
 pub use backend::NerBackend;
 #[cfg(feature = "ner-onnx")]
-pub use gline::{GLINER_MODELS_REPO, GLINER_MODELS_REVISION, GlinerManifestEntry, get_or_init_backend};
+pub use gline::{GLINER_MODELS_REPO, GLINER_MODELS_REVISION, get_or_init_backend};
 
 use crate::Result;
 use crate::types::entity::Entity;
 
 #[cfg(feature = "ner-onnx")]
 use std::path::PathBuf;
+
+// `ner-candle-wasm` builds without `tokio-runtime`, hence the separate tokio gate. ~keep
+#[cfg(all(feature = "tokio-runtime", any(feature = "ner-onnx", feature = "ner-candle-backend")))]
+tokio::task_local! {
+    static NER_CANCEL: Option<crate::cancellation::CancellationToken>;
+}
+
+/// Runs `future` so local model inference stops between forward passes once `token` is cancelled or
+/// the extraction time limit is reached. A task-local keeps the public [`NerBackend`] methods
+/// unchanged.
+#[cfg(all(feature = "tokio-runtime", any(feature = "ner-onnx", feature = "ner-candle-backend")))]
+pub(crate) async fn with_cancel<F: std::future::Future>(
+    token: Option<crate::cancellation::CancellationToken>,
+    future: F,
+) -> F::Output {
+    NER_CANCEL.scope(token, future).await
+}
+
+/// The token of the enclosing [`with_cancel`] scope. Always `None` without `tokio-runtime`.
+#[cfg(any(feature = "ner-onnx", feature = "ner-candle-backend"))]
+fn current_cancel() -> Option<crate::cancellation::CancellationToken> {
+    #[cfg(feature = "tokio-runtime")]
+    {
+        NER_CANCEL.try_with(Clone::clone).ok().flatten()
+    }
+    #[cfg(not(feature = "tokio-runtime"))]
+    {
+        None
+    }
+}
 
 /// Eagerly download a NER model into the Hugging Face Hub cache.
 ///
@@ -73,7 +103,7 @@ pub fn known_models() -> &'static [&'static str] {
 /// Expected GLiNER cache artifacts for manifest tooling.
 #[cfg(feature = "ner-onnx")]
 #[cfg_attr(alef, alef(skip))]
-pub fn manifest() -> Vec<gline::GlinerManifestEntry> {
+pub fn manifest() -> Vec<crate::ModelManifestEntry> {
     gline::manifest()
 }
 
@@ -91,6 +121,12 @@ pub fn manifest() -> Vec<gline::GlinerManifestEntry> {
 /// # Returns
 ///
 /// A vector of detected `Entity` objects in source byte-offset order.
+///
+/// # Errors
+///
+/// Returns the backend's error. For a failed call of the LLM backend, `failure_kind()` on the error
+/// is `Transport`, `RateLimited`, `Rejected` or `Timeout`, and `Decode` for a reply that cannot be
+/// used.
 ///
 /// # Example
 ///
@@ -114,4 +150,22 @@ pub async fn detect_entities(
     categories: &[crate::types::entity::EntityCategory],
 ) -> Result<Vec<Entity>> {
     backend.detect(text, categories).await
+}
+
+#[cfg(all(
+    test,
+    feature = "tokio-runtime",
+    any(feature = "ner-onnx", feature = "ner-candle-backend")
+))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn with_cancel_exposes_the_token_to_the_running_future_only() {
+        assert!(current_cancel().is_none());
+        let token = crate::cancellation::CancellationToken::new();
+        token.cancel();
+        let seen = with_cancel(Some(token), async { current_cancel() }).await;
+        assert!(seen.is_some_and(|token| token.is_cancelled()));
+    }
 }

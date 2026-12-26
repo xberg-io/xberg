@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 from pathlib import Path
 
 from scripts.ci.docker.test_docker import (
     CLI_IMAGE_LIMIT_BYTES,
+    HEALTHCHECK_COMMAND,
     cli_image_size_is_allowed,
     extraction_failure,
     format_image_size,
@@ -75,6 +77,18 @@ class CliDockerfileProfileTests(unittest.TestCase):
         assert "profile\\.release\\.package\\.xberg-wasm\\]$/,/^$/d" in dockerfile
         assert "cargo build --profile release-musl --package xberg-cli --features all" in dockerfile
         assert "cp target/release-musl/xberg /build/xberg" in dockerfile
+
+
+class HealthcheckTests(unittest.TestCase):
+    def test_server_images_probe_the_health_route(self) -> None:
+        for name in ("Dockerfile.core", "Dockerfile.full"):
+            dockerfile = Path("docker", name).read_text(encoding="utf-8")
+
+            assert (
+                "HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \\\n"
+                f"    CMD {json.dumps(HEALTHCHECK_COMMAND)}\n"
+            ) in dockerfile
+            assert dockerfile.count("\nHEALTHCHECK ") == 1
 
 
 class JemallocTests(unittest.TestCase):

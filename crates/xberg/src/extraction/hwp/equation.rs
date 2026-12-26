@@ -14,11 +14,29 @@
 //! script this module doesn't fully understand degrades to readable-but-unconverted
 //! text instead of producing something that looks like correct LaTeX but is wrong.
 
+/// Deepest group or prefix-operator nesting that is converted, matching the OOXML math
+/// converter's bound.
+const MAX_EQUATION_NESTING: usize = 64;
+
+/// A script nests deeper than [`MAX_EQUATION_NESTING`].
+struct TooDeep;
+
 /// Converts an HWP equation-editor script to a best-effort LaTeX string.
+///
+/// A script nested deeper than [`MAX_EQUATION_NESTING`] is returned unchanged.
 pub(crate) fn to_latex(script: &str) -> String {
-    let tokens = tokenize(script);
+    convert(&tokenize(script)).unwrap_or_else(|TooDeep| script.to_string())
+}
+
+fn convert(tokens: &[Token]) -> Result<String, TooDeep> {
     let mut pos = 0;
-    join_atoms(&parse_atoms(&tokens, &mut pos))
+    let mut atoms = parse_atoms(tokens, &mut pos, 0)?;
+    while pos < tokens.len() {
+        // A closing brace that opens no group is skipped, so the text after it is kept. ~keep
+        pos += 1;
+        atoms.append(&mut parse_atoms(tokens, &mut pos, 0)?);
+    }
+    Ok(join_atoms(&atoms))
 }
 
 /// Concatenates atoms, inserting a single space between two atoms that would
@@ -118,22 +136,24 @@ fn tokenize(script: &str) -> Vec<Token> {
 /// Parses a sequence of atoms at the current nesting level, folding the binary
 /// `OVER` (fraction) operator: an atom immediately followed by an `OVER` keyword and
 /// another atom becomes `\frac{left}{right}`.
-fn parse_atoms(tokens: &[Token], pos: &mut usize) -> Vec<String> {
+fn parse_atoms(tokens: &[Token], pos: &mut usize, depth: usize) -> Result<Vec<String>, TooDeep> {
     let mut atoms = Vec::new();
 
     while !matches!(tokens.get(*pos), None | Some(Token::Close)) {
-        let Some(atom) = parse_one(tokens, pos) else { break };
+        let Some(atom) = parse_one(tokens, pos, depth)? else {
+            break;
+        };
 
         if peek_word(tokens, *pos).is_some_and(|w| w.eq_ignore_ascii_case("OVER")) {
             *pos += 1; // consume "OVER"
-            let rhs = parse_one(tokens, pos).unwrap_or_default();
+            let rhs = parse_one(tokens, pos, depth)?.unwrap_or_default();
             atoms.push(format!("\\frac{{{atom}}}{{{rhs}}}"));
         } else {
             atoms.push(atom);
         }
     }
 
-    atoms
+    Ok(atoms)
 }
 
 fn peek_word(tokens: &[Token], pos: usize) -> Option<&str> {
@@ -145,41 +165,48 @@ fn peek_word(tokens: &[Token], pos: usize) -> Option<&str> {
 
 /// Parses exactly one atom: a bare word/keyword, a symbol, or a `{...}` group
 /// (recursing back into [`parse_atoms`] for the group's contents).
-fn parse_one(tokens: &[Token], pos: &mut usize) -> Option<String> {
-    match tokens.get(*pos)? {
+fn parse_one(tokens: &[Token], pos: &mut usize, depth: usize) -> Result<Option<String>, TooDeep> {
+    if depth > MAX_EQUATION_NESTING {
+        return Err(TooDeep);
+    }
+    let Some(token) = tokens.get(*pos) else {
+        return Ok(None);
+    };
+    let atom = match token {
         Token::Open => {
             *pos += 1;
-            let inner = join_atoms(&parse_atoms(tokens, pos));
+            let inner = join_atoms(&parse_atoms(tokens, pos, depth + 1)?);
             if matches!(tokens.get(*pos), Some(Token::Close)) {
                 *pos += 1;
             }
-            Some(inner)
+            inner
         }
-        Token::Close => None,
+        Token::Close => return Ok(None),
         Token::Word(word) => {
             let word = word.clone();
             *pos += 1;
             match word.to_ascii_uppercase().as_str() {
                 "SQRT" => {
-                    let arg = parse_one(tokens, pos).unwrap_or_default();
-                    Some(format!("\\sqrt{{{arg}}}"))
+                    let arg = parse_one(tokens, pos, depth + 1)?.unwrap_or_default();
+                    format!("\\sqrt{{{arg}}}")
                 }
                 "FRAC" => {
-                    let numerator = parse_one(tokens, pos).unwrap_or_default();
-                    let denominator = parse_one(tokens, pos).unwrap_or_default();
-                    Some(format!("\\frac{{{numerator}}}{{{denominator}}}"))
+                    let numerator = parse_one(tokens, pos, depth + 1)?.unwrap_or_default();
+                    let denominator = parse_one(tokens, pos, depth + 1)?.unwrap_or_default();
+                    format!("\\frac{{{numerator}}}{{{denominator}}}")
                 }
                 // An unrecognised keyword passes through verbatim rather than being
                 // dropped: a partly-translated equation is more useful than a hole.
-                upper => Some(keyword_to_latex(upper).map(str::to_owned).unwrap_or(word)),
+                upper => keyword_to_latex(upper).map(str::to_owned).unwrap_or(word),
             }
         }
         Token::Sym(c) => {
             let c = *c;
             *pos += 1;
-            Some(symbol_to_latex(c))
+            symbol_to_latex(c)
         }
-    }
+    };
+    Ok(Some(atom))
 }
 
 fn symbol_to_latex(c: char) -> String {
@@ -305,6 +332,31 @@ mod tests {
         // whether other operators should treat non-brace-consuming groups specially.
         assert_eq!(to_latex("x^{2}"), "x^2");
         assert_eq!(to_latex("x_{i}"), "x_i");
+    }
+
+    #[test]
+    fn should_return_the_script_unchanged_past_the_equation_nesting_depth() {
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                for script in ["{".repeat(60_000), "SQRT ".repeat(20_000)] {
+                    assert_eq!(to_latex(&script), script);
+                }
+            })
+            .expect("spawn")
+            .join()
+            .expect("conversion returns");
+    }
+
+    #[test]
+    fn should_convert_groups_up_to_the_equation_nesting_depth() {
+        let script = format!("{}x{}", "{".repeat(64), "}".repeat(64));
+        assert_eq!(to_latex(&script), "x");
+    }
+
+    #[test]
+    fn should_keep_the_text_after_a_stray_closing_brace() {
+        assert_eq!(to_latex("a } b"), "a b");
     }
 
     #[test]

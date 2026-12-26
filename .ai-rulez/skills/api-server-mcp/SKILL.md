@@ -23,33 +23,37 @@ Locations: `crates/xberg/src/api/` (`router.rs`, `handlers.rs`, `startup.rs`, `t
 
 ## REST routes
 
-Registered in `api/router.rs`, all on one `Router`:
+Registered in `api/router.rs`, all on one `Router`. The native routes are under `/v2`;
+`/health`, `/ready` and the OpenWebUI and Docling routes are at the root. The OpenWebUI and Docling routes need the
+`api-compat` feature:
 
-| Route | Handler |
-| --- | --- |
-| `POST /extract` | `extract_handler` — multipart files, URL fields, or JSON; builds `ExtractInput` |
-| `POST /extract-async` | `extract_async_handler` — queues a job |
-| `GET`/`DELETE /jobs/{job_id}` | `job_status_handler` / `cancel_job_handler` |
-| `POST /detect` | `detect_handler` |
-| `GET /formats` | `formats_handler` |
-| `GET /health` | `health_handler` |
-| `GET /info`, `GET /version` | `info_handler`, `version_handler` |
-| `GET /cache/stats` | `cache_stats_handler` |
-| `DELETE /cache/clear` | `cache_clear_handler` |
-| `GET /cache/manifest`, `POST /cache/warm` | `cache_manifest_handler`, `cache_warm_handler` |
-| `PUT /process`, `POST /v1/convert/file`, `POST /v1/convert/file/async`, `GET /v1/status/poll/{task_id}`, `GET /v1/result/{task_id}` | `openweb_external_handler`, `openweb_docling_handler`, `openweb_docling_async_handler`, `openweb_docling_status_handler`, `openweb_docling_result_handler` (`api/openweb.rs`) |
-| `GET /openapi.json` | `openapi_schema_handler` (feature `api`) |
-| `GET /metrics` | `metrics_handler` (feature `prometheus`) |
+| Route                                                                                                                               | Handler                                                                                                                                                                                             |
+| ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /v2/extract`                                                                                                                  | `extract_handler` — multipart files, URL fields, or JSON; builds `ExtractInput`                                                                                                                     |
+| `POST /v2/extract-async`                                                                                                            | `extract_async_handler` — queues a job                                                                                                                                                              |
+| `GET`/`DELETE /v2/jobs/{job_id}`                                                                                                    | `job_status_handler` / `cancel_job_handler`                                                                                                                                                         |
+| `POST /v2/detect`                                                                                                                   | `detect_handler`                                                                                                                                                                                    |
+| `GET /v2/formats`                                                                                                                   | `formats_handler`                                                                                                                                                                                   |
+| `GET /health`                                                                                                                       | `health_handler`                                                                                                                                                                                    |
+| `GET /v2/version`                                                                                                                   | `version_handler`                                                                                                                                                                                   |
+| `GET /admin/cache/stats`                                                                                                            | `cache_stats_handler`                                                                                                                                                                               |
+| `DELETE /admin/cache/clear`                                                                                                         | `cache_clear_handler`                                                                                                                                                                               |
+| `GET /admin/cache/manifest`, `POST /admin/cache/warm`                                                                               | `cache_manifest_handler`, `cache_warm_handler`                                                                                                                                                      |
+| `PUT /process`, `POST /v1/convert/file`, `POST /v1/convert/file/async`, `GET /v1/status/poll/{task_id}`, `GET /v1/result/{task_id}` | `openweb_external_handler`, `openweb_docling_handler`, `openweb_docling_async_handler`, `openweb_docling_status_handler`, `openweb_docling_result_handler` (`api/openweb.rs`, feature `api-compat`) |
+| `GET /v2/openapi.json`                                                                                                              | `openapi_schema_handler` (feature `api`)                                                                                                                                                            |
+| `GET /admin/metrics`                                                                                                                | `metrics_handler` (feature `prometheus`)                                                                                                                                                            |
 
 There is **no** `POST /extract-url` (URL ingestion is a field on `ExtractInput` passed to
-`/extract`) and **no** `POST /batch` (batch is `/extract-async` + `/jobs/{job_id}`).
+`/v2/extract`) and **no** `POST /batch` (batch is `/v2/extract-async` + `/v2/jobs/{job_id}`).
 
 Middleware, in order: `DefaultBodyLimit::max(limits.max_request_body_bytes)` +
 `RequestBodyLimitLayer` (default 100 MB), CORS, request-id, compression, catch-panic,
 sensitive-header stripping, tracing. CORS is denied by default; `XBERG_CORS_ORIGINS` lists
 allowed origins (`*` allows all). `XBERG_API_TOKEN` enables bearer auth (`api/auth.rs`; also accepted as `X-Api-Key`) on every
-route except `/health` and `/ready`; a non-loopback bind without a token is refused unless
-`XBERG_ALLOW_UNAUTHENTICATED` is set.
+route except `/health`, `/ready` and `/admin/*`; a non-loopback bind without a token is refused unless
+`XBERG_ALLOW_UNAUTHENTICATED` is set. The `/admin/*` routes, and the MCP `cache_clear` and `cache_warm`
+tools over HTTP, take `XBERG_ADMIN_TOKEN` instead: the API token is refused, and while the admin token is
+unset the routes answer `403`.
 
 ## Caching
 
@@ -115,7 +119,7 @@ comment rather than guessing a name.
 2. **Size limits are configurable** — always read `limits.max_request_body_bytes`, never hardcode.
 3. **Errors must be actionable** — include the operation and a remediation hint in `ErrorResponse`.
 4. **CORS is denied by default** — browser clients must be listed in `XBERG_CORS_ORIGINS`.
-5. **Long work goes to `/extract-async`** — do not block a request thread on a multi-minute extraction.
+5. **Long work goes to `/v2/extract-async`** — do not block a request thread on a multi-minute extraction.
 
 ### MCP
 

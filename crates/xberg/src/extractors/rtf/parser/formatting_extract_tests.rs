@@ -1,4 +1,5 @@
-use super::{extract_rtf_formatting, spans_to_annotations};
+use super::super::{AnnotationIndex, extract_document_parts_from_rtf};
+use super::extract_rtf_formatting;
 use crate::types::document_structure::AnnotationKind;
 
 type Span = (usize, usize, bool, bool, bool, bool, u16);
@@ -87,7 +88,8 @@ fn should_clip_annotations_and_preserve_attribute_and_link_order() {
         r#"{\field{\*\fldinst HYPERLINK "https://example.test"}"#,
         r"{\fldrslt \b\i\ul\strike\cf1 ABCD}}}"
     ));
-    let annotations = spans_to_annotations(1, 3, &formatting);
+    let index = AnnotationIndex::new(&formatting);
+    let annotations = index.annotations(1, 3);
     assert_eq!(
         annotations
             .into_iter()
@@ -115,7 +117,7 @@ fn should_clip_annotations_and_preserve_attribute_and_link_order() {
             ),
         ]
     );
-    assert_eq!(spans_to_annotations(4, 8, &formatting).len(), 0);
+    assert_eq!(index.annotations(4, 8).len(), 0);
 }
 
 #[test]
@@ -138,4 +140,27 @@ fn should_keep_spans_aligned_after_deleted_paragraph_break() {
             (1, 2, true, false, false, false, 0),
         ]
     );
+}
+
+#[test]
+fn should_capture_the_same_header_and_footer_text_in_the_text_pass() {
+    for content in [
+        r"{\rtf1{\header H\u233?}{\footer F}A}",
+        r"{\rtf1{\header \b Bold\b0  {\i nested}\par second\line third}A}",
+        r"{\rtf1{\headerl Caf\'e9\tab one}{\headerr Right \emdash two}{\footerf Same}{\footerl Same}A}",
+        r"{\rtf1{\header a\~b\_c\-d\{e\}f\\g \bullet\lquote\rquote\ldblquote\rdblquote\endash}A}",
+        r"{\rtf1{\header One {\v secret}two \v gone\plain  three{\deleted cut\u233?\par} four}A}",
+        r"{\rtf1{\header \trowd\cellx3000\intbl Acme\cell Page\cell\row}A}",
+        r#"{\rtf1{\header {\field{\*\fldinst HYPERLINK "https://example.test"}{\fldrslt link}} end}A}"#,
+        r"{\rtf1{\header {\*\shppict{\pict\pngblip 89504e47}}{\nonshppict{\pict\pngblip 89504e47}}logo}A}",
+        r"{\rtf1{\header {\shp{\*\shpinst{\shptxt hidden box}}}{\shptxt box} {\footnote note}}A}",
+        r"{\rtf1\ansi\deff0{\fonttbl{\f0\fcharset0 Latin;}{\f1\fcharset128 Japanese;}}{\header {\f1 \'82\'a0} \'e9}A}",
+        "{\\rtf1{\\header one\\\ntwo\nthree}A}",
+        r"{\rtf1{\*\ignored{\header no}}A}",
+    ] {
+        let reference = extract_rtf_formatting(content);
+        let (_, _, _, _, formatting) = extract_document_parts_from_rtf(content, true, false, true);
+        assert_eq!(formatting.header_texts, reference.header_texts, "{content}");
+        assert_eq!(formatting.footer_texts, reference.footer_texts, "{content}");
+    }
 }

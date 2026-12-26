@@ -1561,7 +1561,7 @@ def extract_once(a: argparse.Namespace, rel: str, timeout: float) -> Record:
         sys.exit("no private cache folder for the extractor")
     env = dict(os.environ, RUST_BACKTRACE="0", OMP_THREAD_LIMIT="1", XBERG_CACHE_DIR=a.cache)
     cmd = [a.exe, "extract", str(a.root / rel), "--config", str(a.config), "--format", "json"]
-    cmd += ["--no-cache", "true", "--ocr-no-cache", "true"]
+    cmd += ["--no-cache", "--ocr-no-cache"]
     t0 = time.time()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
     try:

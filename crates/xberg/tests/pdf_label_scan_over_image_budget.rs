@@ -38,6 +38,11 @@ const RECOVERY_CLAIM: &str = "was recovered from the page's embedded image XObje
 /// (35%) does not catch at this page size; 0.15 makes the read trip the fragmented-word test the
 /// way the 34 x 24 in sheet of the issue does at the default.
 fn config(discard_suspected_ocr_noise: bool, explicit_pipeline: bool) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     let mut ocr = serde_json::json!({
         "backend": "tesseract",
         "language": ["eng"],
@@ -56,7 +61,6 @@ fn config(discard_suspected_ocr_noise: bool, explicit_pipeline: bool) -> Extract
         "output_format": "plain",
         "ocr": ocr,
         "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1},
     }))
     .expect("one-thread Tesseract configuration");
     config
@@ -187,11 +191,8 @@ fn explicit_pipeline_discards_the_retry_read_when_the_caller_asks_and_says_why()
         "{:?}",
         document.processing_warnings
     );
-    let failures = document
-        .ocr_page_failures
-        .as_ref()
-        .expect("the refused page is recorded");
-    let [failure] = failures.as_slice() else {
+    let failures = document.ocr_page_failures.as_slice();
+    let [failure] = failures else {
         panic!("expected one page failure, got {failures:?}");
     };
     assert_eq!(failure.page, 2);
@@ -312,7 +313,7 @@ fn the_baseline_scan_now_renders_within_the_budget_instead_of_being_retried() {
         );
     }
     assert!(
-        document.ocr_page_failures.as_ref().is_none_or(Vec::is_empty),
+        document.ocr_page_failures.is_empty(),
         "{:?}",
         document.ocr_page_failures
     );

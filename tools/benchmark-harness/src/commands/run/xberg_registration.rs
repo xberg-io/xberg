@@ -11,6 +11,7 @@ use benchmark_harness::{
     AdapterRegistry, BenchmarkConfig, FrameworkAdapter, OutputFormat, Result, XbergPdfBackend, XbergPipeline,
 };
 use std::sync::Arc;
+use xberg::ConcurrencyConfig;
 
 /// Shared, read-only state for registering `xberg-*` adapter permutations -- bundled into one
 /// struct purely to keep the registration helpers' parameter counts down; carries no behavior
@@ -222,17 +223,35 @@ fn build_planned_adapter(
     }
 }
 
-/// Registers every planned `xberg-*` adapter and returns how many were registered.
+/// The sizing this process needs for `--xberg-max-threads`. A steady-state adapter extracts in
+/// this process, whose pools a per-call budget does not size; subprocess adapters pass the flag on.
+pub(super) fn steady_state_runtime(plan: &[PlannedAdapter], max_threads: Option<usize>) -> Option<ConcurrencyConfig> {
+    let in_process = plan
+        .iter()
+        .any(|planned| matches!(planned, PlannedAdapter::SteadyState { .. }));
+    max_threads.filter(|_| in_process).map(|max_threads| ConcurrencyConfig {
+        max_threads: Some(max_threads),
+        max_concurrent_ocr: None,
+    })
+}
+
+/// Registers every planned `xberg-*` adapter and returns how many were registered. Sizes the
+/// process first when a steady-state adapter is planned, so no extraction may run before this.
 pub(super) fn register_xberg_pipelines(
     registry: &mut AdapterRegistry,
     context: &XbergRegistration<'_>,
     effective_pdf_backends: &[XbergPdfBackend],
-) -> usize {
-    plan_xberg_adapters(context, effective_pdf_backends)
+) -> Result<usize> {
+    let plan = plan_xberg_adapters(context, effective_pdf_backends);
+    if let Some(runtime) = steady_state_runtime(&plan, context.config.xberg_max_threads) {
+        xberg::configure_runtime(&runtime).map_err(|error| benchmark_harness::Error::Config(error.to_string()))?;
+    }
+    let registered = plan
         .into_iter()
         .filter(|&planned| {
             let framework_name = planned.framework_name(context.format, context.batch_mode);
             register_adapter(registry, &framework_name, build_planned_adapter(planned, context))
         })
-        .count()
+        .count();
+    Ok(registered)
 }

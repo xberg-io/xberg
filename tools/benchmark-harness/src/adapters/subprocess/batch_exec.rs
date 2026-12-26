@@ -22,13 +22,13 @@ use super::support::{
 
 fn xberg_source_index(item: &serde_json::Value, position: usize) -> Result<usize> {
     item.get("metadata")
-        .and_then(|metadata| metadata.get("additional"))
-        .and_then(|additional| additional.get("source_index"))
+        .and_then(|metadata| metadata.get("source"))
+        .and_then(|source| source.get("index"))
         .and_then(serde_json::Value::as_u64)
         .and_then(|value| usize::try_from(value).ok())
         .ok_or_else(|| {
             Error::Benchmark(format!(
-                "Xberg batch result at position {position} is missing a valid metadata.additional.source_index"
+                "Xberg batch result at position {position} is missing a valid metadata.source.index"
             ))
         })
 }

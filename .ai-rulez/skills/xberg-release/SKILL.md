@@ -105,8 +105,10 @@ A real Publish Release run stops in `prepare` unless a successful dry run with a
 (ADR 0037):
 
 ```bash
-gh workflow run publish.yaml -f tag=<tag> -f ref=<commit> -f dry_run=true
+gh workflow run publish.yaml --ref <branch or tag at commit> -f tag=<tag> -f ref=<commit> -f dry_run=true
 ```
+
+A dry run builds the dispatch commit, so it fails when `--ref` does not point at `<commit>`.
 
 The record is an artifact kept for 90 days. A dry run of a subset of targets does not count.
 

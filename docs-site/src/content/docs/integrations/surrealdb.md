@@ -32,7 +32,7 @@ flowchart LR
 ## Key capabilities
 
 - **Schema management** — `setup_schema()` creates tables, indices, and analyzers. No manual DDL required.
-- **Deduplication** — Deterministic record IDs derived from content hashes prevent duplicate rows across ingestion runs.
+- **Deduplication** — Deterministic record IDs derived from content hashes prevent duplicate rows across ingestion runs. Ingesting a source again with changed content replaces its document and chunks.
 - **Rich records** — Documents store content, metadata, keywords, named entities (NER), tables, summary, detected languages, and quality score — not just text.
 - **Batched extraction** — `ingest_files()` and `ingest_directory()` run a single `extract_batch` call, then batched idempotent inserts.
 - **Flexible ingestion** — Single files, file lists, directories (with glob), or raw bytes.

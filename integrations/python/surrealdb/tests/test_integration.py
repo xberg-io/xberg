@@ -235,6 +235,20 @@ async def test_pipeline_dedup_skips_chunks(server_db: AsyncSurrealQueryable, sam
     assert second_chunk_count == first_chunk_count
 
 
+async def test_pipeline_reingest_changed_file(server_db: AsyncSurrealQueryable, sample_text_file: Path) -> None:
+    pipeline = DocumentPipeline(db=server_db, embed=False)
+    await pipeline.setup_schema()
+    await pipeline.ingest_file(sample_text_file)
+
+    sample_text_file.write_text("Entirely different text about marine biology.")  # noqa: ASYNC240
+    await pipeline.ingest_file(sample_text_file)
+
+    docs = await pipeline.client.query("SELECT * FROM documents")
+    assert [doc["content"].strip() for doc in docs] == ["Entirely different text about marine biology."]
+    chunks = await pipeline.client.query("SELECT * FROM chunks")
+    assert [chunk["document"] for chunk in chunks] == [docs[0]["id"]]
+
+
 async def test_pipeline_chunk_metadata_stored(server_db: AsyncSurrealQueryable, sample_text_file: Path) -> None:
     pipeline = DocumentPipeline(db=server_db, embed=False)
     await pipeline.setup_schema()
@@ -270,6 +284,18 @@ async def test_pipeline_ingest_directory(server_db: AsyncSurrealQueryable, ml_co
 
     chunks = await pipeline.client.query("SELECT * FROM chunks")
     assert len(chunks) >= 3
+
+
+async def test_connector_replacement_deletes_the_pipeline_chunks(server_db: AsyncSurrealQueryable) -> None:
+    pipeline = DocumentPipeline(db=server_db, embed=False)
+    await pipeline.setup_schema()
+    await pipeline.ingest_bytes(data=b"the first version", mime_type="text/plain", source="upload://1")
+    connector = DocumentConnector(db=server_db)
+    await connector.setup_schema()
+
+    await connector.ingest_bytes(data=b"the second version", mime_type="text/plain", source="upload://1")
+
+    assert await pipeline.client.query("SELECT * FROM chunks") == []
 
 
 async def test_pipeline_ingest_files(

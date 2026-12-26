@@ -25,6 +25,7 @@
 //! same resolver entry point so separation backends share the same call.
 
 use crate::error::Result;
+use crate::limits::ResourceLimits;
 use crate::object::Object;
 
 use super::context::ResolutionContext;
@@ -213,7 +214,7 @@ impl ColorResolver {
         let n = dict.get("N").and_then(|o| o.as_integer()).unwrap_or(3);
         let embedded_profile = |declared: u8| {
             let parse = || {
-                let bytes = resolved_stream.decode_stream_data().ok()?;
+                let bytes = ctx.doc.decode_stream(&resolved_stream).ok()?;
                 crate::color::IccProfile::parse(bytes, declared)
             };
             match (ctx.icc_transform_cache, stream_obj.as_reference()) {
@@ -508,7 +509,7 @@ impl ColorResolver {
                 None => return Ok(invert_tint_fallback(components, alpha)),
             },
             2 => evaluate_type2(func_dict, components[0]),
-            4 => evaluate_type4(&func_resolved, components)?,
+            4 => evaluate_type4(ctx.doc, &func_resolved, components)?,
             _ => return Ok(invert_tint_fallback(components, alpha)),
         };
 
@@ -582,7 +583,7 @@ impl ColorResolver {
         let lookup = ctx.doc.resolve_object(&arr[3]).unwrap_or_else(|_| arr[3].clone());
         let palette: Vec<u8> = match &lookup {
             Object::String(bytes) => bytes.clone(),
-            Object::Stream { .. } => match lookup.decode_stream_data() {
+            Object::Stream { .. } => match ctx.doc.decode_stream(&lookup) {
                 Ok(b) => b,
                 Err(_) => return Ok(first_as_gray(components, alpha)),
             },
@@ -947,14 +948,14 @@ fn evaluate_type2(dict: &std::collections::HashMap<String, Object>, x: f32) -> V
 /// Evaluate a Type 4 (PostScript calculator) function via
 /// [`crate::functions::Program`]. The function body is the stream content of
 /// `func_obj`.
-fn evaluate_type4(func_obj: &Object, components: &[f32]) -> Result<Vec<f32>> {
+fn evaluate_type4(doc: &crate::document::PdfDocument, func_obj: &Object, components: &[f32]) -> Result<Vec<f32>> {
     let Object::Stream { dict, .. } = func_obj else {
         // Type-4 functions must be streams per §7.10.5. If we reached this
         // arm without a stream, the function is malformed; fall back to a
         // single-component identity to keep the renderer alive. ~keep
         return Ok(components.to_vec());
     };
-    let bytes = func_obj.decode_stream_data()?;
+    let bytes = doc.decode_stream(func_obj)?;
     let domain = dict
         .get("Domain")
         .and_then(|o| o.as_array())
@@ -992,10 +993,10 @@ fn evaluate_tint_function(
     let func_type = dict.get("FunctionType").and_then(|o| o.as_integer())?;
     let x0 = inputs.first().copied().unwrap_or(0.0);
     match func_type {
-        0 => evaluate_type0_sampled(func_resolved, inputs),
+        0 => evaluate_type0_sampled(func_resolved, inputs, ctx.doc.limits()),
         2 => Some(evaluate_type2(dict, x0)),
         3 => evaluate_type3_stitching(ctx, dict, x0, depth),
-        4 => evaluate_type4(func_resolved, inputs).ok(),
+        4 => evaluate_type4(ctx.doc, func_resolved, inputs).ok(),
         _ => None,
     }
 }
@@ -1051,11 +1052,11 @@ fn decode_is_default(dict: &std::collections::HashMap<String, Object>, range: &[
 /// malformed `/Domain`/`/Size`, a dimension count that doesn't match the
 /// number of inputs, more dimensions than [`MAX_SAMPLED_FUNCTION_DIMS`], or
 /// a truncated / oversized sample stream).
-fn evaluate_type0_sampled(func_obj: &Object, inputs: &[f32]) -> Option<Vec<f32>> {
+fn evaluate_type0_sampled(func_obj: &Object, inputs: &[f32], limits: &ResourceLimits) -> Option<Vec<f32>> {
     let Object::Stream { dict, .. } = func_obj else {
         return None;
     };
-    let raw = func_obj.decode_stream_data().ok()?;
+    let raw = func_obj.decode_stream_data_with_limits(limits).ok()?;
     evaluate_type0_samples(dict, &raw, inputs)
 }
 
@@ -1323,7 +1324,7 @@ impl Preparation<'_> {
                 .unwrap_or_default()
         };
         let mut table = |resolved: &Object| -> Option<Vec<u8>> {
-            let bytes = resolved.decode_stream_data().ok()?;
+            let bytes = self.doc.decode_stream(resolved).ok()?;
             self.table_bytes = self.table_bytes.saturating_add(bytes.len());
             (self.table_bytes <= MAX_TINT_TABLE_BYTES).then_some(bytes)
         };
@@ -1722,7 +1723,8 @@ mod tests {
             dict: func_dict,
             data: vec![0u8, 128, 255].into(),
         };
-        let out = super::evaluate_type0_sampled(&func_obj, &[0.25]).expect("in supported envelope");
+        let out = super::evaluate_type0_sampled(&func_obj, &[0.25], &crate::limits::ResourceLimits::default())
+            .expect("in supported envelope");
         assert_eq!(out.len(), 1);
         let expected = 0.5 * (128.0 / 255.0);
         assert!((out[0] - expected).abs() < 1e-4, "got {}, want {}", out[0], expected);
@@ -1762,7 +1764,8 @@ mod tests {
             dict: func_dict,
             data: vec![0u8, 0, 0, 255].into(),
         };
-        let out = super::evaluate_type0_sampled(&func_obj, &[0.25, 0.75]).expect("in supported envelope");
+        let out = super::evaluate_type0_sampled(&func_obj, &[0.25, 0.75], &crate::limits::ResourceLimits::default())
+            .expect("in supported envelope");
         assert_eq!(out.len(), 1);
         assert!((out[0] - 0.1875).abs() < 1e-4, "got {}, want 0.1875", out[0]);
 

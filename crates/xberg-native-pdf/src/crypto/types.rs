@@ -152,9 +152,8 @@ impl RsaScheme {
 }
 
 /// Wraps a public RSA key as the `(modulus, exponent)` big-endian
-/// byte pair. Both providers (RustCrypto, aws-lc-rs) reconstruct the
-/// internal key type from these bytes — keeping the wire format
-/// abstract avoids leaking either crate's `RsaPublicKey` into our API.
+/// byte pair. The provider reconstructs its internal key type from these
+/// bytes, so no crypto crate's `RsaPublicKey` leaks into our API.
 #[derive(Debug, Clone)]
 pub struct RsaPublicKey<'a> {
     /// Modulus `n` as a big-endian unsigned integer (no leading sign
