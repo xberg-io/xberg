@@ -319,13 +319,20 @@ impl<'doc> TextExtractor<'doc> {
             char_space,
             word_space,
         };
-        let verdicts = self.primary_tj_offset_verdicts(array, &metrics, font_name.as_deref(), pull)?;
+        // The threshold judges an array whose `Tc` is its word gap, in both modes. ~keep
+        let detector_font = font_name.as_deref().filter(|_| pull.tracking <= 0.0);
+        let verdicts = self.primary_tj_offset_verdicts(array, &metrics, detector_font, pull)?;
 
         for (idx, element) in array.iter().enumerate() {
             match element {
                 TextElement::String(s) => {
                     let repair_zero_widths = !Self::has_following_tj_displacement(array, idx);
-                    self.append_tj_string_with_tracking_boundaries(&mut buffer, s, repair_zero_widths)?;
+                    self.append_tj_string_with_tracking_boundaries(
+                        &mut buffer,
+                        s,
+                        repair_zero_widths,
+                        pull.tracking > 0.0,
+                    )?;
                 }
                 TextElement::Offset(offset) => {
                     let verdict = verdicts.get(idx).copied().flatten();
@@ -466,16 +473,17 @@ impl<'doc> TextExtractor<'doc> {
         buffer: &mut TjBuffer,
         text: &[u8],
         repair_zero_widths: bool,
+        taken_back: bool,
     ) -> Result<()> {
         let state = self.state_stack.current();
         let tracking = state.char_space * (state.horizontal_scaling / 100.0);
         const COLUMN_TRACKING_EM: f32 = 2.0;
         let can_split = state.font_size > 0.0
-            && state.char_space >= state.font_size * COLUMN_TRACKING_EM
+            && (taken_back || state.char_space >= state.font_size * COLUMN_TRACKING_EM)
             && tracking.is_finite()
             && tracking > 0.0
             && buffer.wmode == 0
-            && buffer.rotation_degrees == 0.0
+            && (taken_back || buffer.rotation_degrees == 0.0)
             && !buffer.mirrored
             && buffer.render_mode == 0
             && text.len() <= MAX_WORD_SPLIT_BYTES
@@ -564,6 +572,27 @@ impl<'doc> TextExtractor<'doc> {
             self.tj_sum_sq += x * x;
             self.tj_offset_history.push(offset);
             self.tj_stats_len = self.tj_offset_history.len();
+        }
+
+        if let Some(gap) = self.tracked_word_gap(array, idx, offset, pull.tracking) {
+            self.apply_subthreshold_tj_offset(offset, &mut buffer)?;
+            // The glyph's advance holds the whole gap, so the space takes its width from there: the
+            // pen can stand past the next glyph here, where a space span would sort after it. ~keep
+            let next_is_text = matches!(
+                array.get(idx + 1),
+                Some(TextElement::String(next)) if next.first().is_some_and(|byte| !byte.is_ascii_whitespace())
+            );
+            let after_text = buffer.unicode.ends_with(|c: char| !c.is_whitespace());
+            if next_is_text
+                && after_text
+                && let Some(last) = buffer.char_widths.last_mut()
+            {
+                let width = self.tj_offset_advance(gap);
+                *last -= width;
+                buffer.char_widths.push(width);
+                buffer.push_inferred_space();
+            }
+            return Ok((buffer, false));
         }
 
         // Check if this offset indicates a word boundary
