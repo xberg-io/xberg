@@ -4008,6 +4008,7 @@ module = "xberg"
 returns_result = true
 
 [crates.e2e.calls.list_renderers.overrides.go]
+result_is_array = true
 result_is_simple = true
 returns_result = true
 
@@ -4234,6 +4235,8 @@ module = "xberg"
 
 [crates.e2e.calls.clear_engine_caches.overrides.go]
 function = "ClearEngineCaches"
+# ~keep The Go function returns the number of dropped engines, not a pointer.
+result_is_pointer = false
 
 [crates.e2e.calls.clear_engine_caches.overrides.ruby]
 function = "clear_engine_caches"

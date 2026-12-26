@@ -1420,6 +1420,9 @@ The JSON form moves from `extract_batch_with_input_options_json` to `extract_bat
 In Node.js, replace `extractBatchWithInputOptions([{ input, pdfPageLimit }], config)` with
 `extractBatch([{ ...input, pdfPageLimit }], config)`, and `extractBatchWithInputOptionsJson` with `extractBatchJson`.
 
+In Go, replace `ExtractBatchWithPageLimits` and `ExtractBatchWithInputOptions` with `ExtractBatch`, and set
+`PdfPageLimit` and `UseLayoutForMarkdown` on `ExtractInput`.
+
 **Cancellation and other per-call state.** `ExtractionConfig::cancel_token` is removed. Pass the token with the call:
 
 ```rust

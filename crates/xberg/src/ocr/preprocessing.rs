@@ -346,5 +346,5 @@ impl ReadObservations {
 #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) mod geometry_evidence;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
 mod gray_route_tests;
