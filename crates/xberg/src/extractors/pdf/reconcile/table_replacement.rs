@@ -2,6 +2,7 @@
 
 use crate::types::internal::{ElementKind, InternalDocument};
 
+use super::super::mixed_tables::is_read_again;
 use super::super::ocr;
 
 pub(in crate::extractors::pdf) fn replace_tables_with_ocr_output(
@@ -16,9 +17,9 @@ pub(in crate::extractors::pdf) fn replace_tables_with_ocr_output(
     *tables = ocr_tables;
 }
 
-/// Merges the OCR pages into `doc`. On a page whose OCR read brings tables, those replace the
-/// document's own, as `merge_mixed_ocr_tables` does for the tables of the pages; a page where
-/// OCR found none keeps its native tables.
+/// Merges the OCR pages into `doc`. A table of an OCR read replaces the document's own table whose
+/// place it covers, as `merge_mixed_ocr_tables` does for the tables of the pages; every other native
+/// table stays.
 pub(super) fn merge_structured_pages_replacing_tables(
     doc: &mut InternalDocument,
     ocr_results: &ahash::AHashMap<u32, String>,
@@ -44,13 +45,14 @@ pub(super) fn merge_structured_pages_replacing_tables(
     }
     ocr::merge_structured_ocr_pages_into_internal_document(doc, ocr_results, structured_pages);
 
+    // The merge appends the tables of the read pages behind the native ones. ~keep
+    let (native, read) = doc.tables.split_at(native_count.min(doc.tables.len()));
+    let superseded: Vec<bool> = native.iter().map(|table| is_read_again(table, read)).collect();
+
     let mut kept = 0u32;
-    let new_indices: Vec<Option<u32>> = doc
-        .tables
-        .iter()
-        .enumerate()
-        .map(|(index, table)| {
-            if index < native_count && retabled.contains(&table.page_number) {
+    let new_indices: Vec<Option<u32>> = (0..doc.tables.len())
+        .map(|index| {
+            if superseded.get(index).copied().unwrap_or(false) {
                 return None;
             }
             kept += 1;
