@@ -18,6 +18,11 @@ const NEAREST_COPIES: usize = 8;
 /// How many words back in the read a run looks for its last word. Misread words lie between them.
 const REACH: usize = 64;
 
+/// The most work of the matching of one read, 12 times the most of a page of the public documents. The
+/// work is the pairs of a word and a copy of it, the pairs of two such pairs that can follow each other,
+/// and the steps back over a run. ~keep
+const MAX_WORK: usize = 20_000_000;
+
 /// How much the distance from word to copy can change between two words of a run: a share of the way
 /// between them, because a read can be wider than its layer, and a share of the height of a word.
 const DRIFT: f64 = 0.15;
@@ -25,6 +30,9 @@ const SLACK: f64 = 0.35;
 
 /// How much more it can change along the row, in letters.
 const SLACK_IN_LETTERS: f64 = 0.7;
+
+/// The positions of the copies of each word in the layer.
+type Copies<'a> = HashMap<&'a str, Vec<usize>>;
 
 /// A word of a read.
 pub(super) struct ReadWord<'a> {
@@ -48,6 +56,7 @@ struct Step {
 }
 
 /// For each word of `read`, the position of its copy in `layer`. No two words have the same copy.
+/// Nothing when the matching needs more than [`MAX_WORK`].
 ///
 /// The words of a run have copies in one row or in rows beside it, all moved by the same distance. The
 /// longest run takes its copies first. A word that is in no run takes a copy
@@ -55,26 +64,27 @@ struct Step {
 ///
 /// The words of a slanted line all have the box of the line, which does not tell beside which value a
 /// sign stands. A sign takes a copy in such a box only between the same words. ~keep
-pub(super) fn copies_of(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Vec<Option<usize>> {
-    let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (index, copy) in layer.iter().enumerate() {
-        by_key.entry(&copy.key).or_default().push(index);
-    }
+pub(super) fn copies_of(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Option<Vec<Option<usize>>> {
+    let by_key = by_key(layer);
     let stand_in_one_line = |one: &ReadWord<'_>, other: &ReadWord<'_>| one.line == other.line;
-    let copies_for = |index: usize| -> Vec<usize> {
-        let with_key = by_key.get(read[index].key).into_iter().flatten().copied();
-        with_key
-            .filter(|copy| {
-                is_word(read[index].key)
-                    || !shares_its_box(layer, *copy)
-                    || has_the_same_neighbors(read, layer, index, *copy, stand_in_one_line)
-            })
-            .collect()
+    let copies_for = |index: usize| by_key.get(read[index].key).map_or(&[][..], Vec::as_slice);
+    let can_take = |index: usize, copy: usize| {
+        is_word(read[index].key)
+            || !shares_its_box(layer, copy)
+            || has_the_same_neighbors(read, layer, index, copy, stand_in_one_line)
     };
 
     let mut copies = vec![None; read.len()];
     let mut is_taken = vec![false; layer.len()];
-    let steps = steps(read, layer, |index| nearest(&read[index], &copies_for(index), layer));
+    let nearest_for = |index: usize| {
+        let copies = copies_for(index).iter().copied();
+        nearest(
+            &read[index],
+            copies.filter(|copy| can_take(index, *copy)).collect(),
+            layer,
+        )
+    };
+    let steps = steps(read, layer, pairs(read, &by_key)?, nearest_for)?;
     let mut ends: Vec<usize> = (0..steps.len()).collect();
     ends.sort_by(|left, right| steps[*right].size.cmp(&steps[*left].size));
     for end in ends {
@@ -118,27 +128,45 @@ pub(super) fn copies_of(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Vec<Opti
                     }
                 })
         };
-        let own = copies_for(index)
-            .into_iter()
-            .find(|copy| !is_taken[*copy] && lies_at(layer[*copy], &word.place) && moved_like_the_run_beside_it(*copy));
+        let own = copies_for(index).iter().copied().find(|copy| {
+            !is_taken[*copy]
+                && lies_at(layer[*copy], &word.place)
+                && can_take(index, *copy)
+                && moved_like_the_run_beside_it(*copy)
+        });
         if let Some(copy) = own {
             copies[index] = own;
             is_taken[copy] = true;
         }
     }
-    copies
+    Some(copies)
+}
+
+fn by_key<'a>(layer: &[&'a LayerWord]) -> Copies<'a> {
+    let mut by_key = Copies::new();
+    for (index, copy) in layer.iter().enumerate() {
+        by_key.entry(&copy.key).or_default().push(index);
+    }
+    by_key
+}
+
+/// How many pairs of a word of `read` and a copy of it there are. Nothing for more than [`MAX_WORK`].
+fn pairs(read: &[ReadWord<'_>], by_key: &Copies<'_>) -> Option<usize> {
+    let pairs = read.iter().map(|word| by_key.get(word.key).map_or(0, Vec::len)).sum();
+    (pairs <= MAX_WORK).then_some(pairs)
 }
 
 /// The same for a read whose engine gives one box for a whole line. All words of the line have that box,
 /// so it does not tell where one of them stands. A word takes any copy in the box. A sign belongs to the
 /// value beside it, so the words beside its copy must be the words beside it in the read. ~keep
-pub(super) fn copies_in_line_boxes(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Vec<Option<usize>> {
+pub(super) fn copies_in_line_boxes(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Option<Vec<Option<usize>>> {
+    let by_key = by_key(layer);
+    pairs(read, &by_key)?;
     let stand_in_one_line = |one: &ReadWord<'_>, other: &ReadWord<'_>| one.place == other.place;
     let mut is_taken = vec![false; layer.len()];
     let copies = read.iter().enumerate().map(|(index, word)| {
-        let own = (0..layer.len()).find(|copy| {
+        let own = by_key.get(word.key).into_iter().flatten().copied().find(|copy| {
             !is_taken[*copy]
-                && layer[*copy].key == word.key
                 && lies_at(layer[*copy], &word.place)
                 && (is_word(word.key) || has_the_same_neighbors(read, layer, index, *copy, stand_in_one_line))
         });
@@ -147,7 +175,7 @@ pub(super) fn copies_in_line_boxes(read: &[ReadWord<'_>], layer: &[&LayerWord]) 
         }
         own
     });
-    copies.collect()
+    Some(copies.collect())
 }
 
 /// Whether the words beside `read[index]` in its line are the words beside `layer[copy]`.
@@ -185,8 +213,15 @@ fn run_to(end: usize, steps: &[Step]) -> impl Iterator<Item = &Step> {
 
 /// The best run that ends in each word of `read` and each of its copies, which `copies_for` gives.
 /// A run goes through each copy once: the box of a copy can be so wide that it overlaps the same word
-/// of the read more than once. ~keep
-fn steps(read: &[ReadWord<'_>], layer: &[&LayerWord], copies_for: impl Fn(usize) -> Vec<usize>) -> Vec<Step> {
+/// of the read more than once.
+///
+/// `work` is the work before the search. Nothing when the search passes [`MAX_WORK`]. ~keep
+fn steps(
+    read: &[ReadWord<'_>],
+    layer: &[&LayerWord],
+    mut work: usize,
+    copies_for: impl Fn(usize) -> Vec<usize>,
+) -> Option<Vec<Step>> {
     let mut steps: Vec<Step> = Vec::new();
     let mut of_word: Vec<Range<usize>> = Vec::with_capacity(read.len());
     for (index, word) in read.iter().enumerate() {
@@ -207,12 +242,18 @@ fn steps(read: &[ReadWord<'_>], layer: &[&LayerWord], copies_for: impl Fn(usize)
                     _ => continue,
                 };
                 for before in of_word[other].clone() {
+                    work += 1;
+                    if work > MAX_WORK {
+                        return None;
+                    }
                     let step = &steps[before];
                     let size = (step.size.0 + own, step.size.1 + 1);
                     if step.size.0 > 0
                         && size > best.size
                         && follows((&read[other], layer[step.copy]), pair)
-                        && run_to(before, &steps).all(|step| step.copy != copy)
+                        && run_to(before, &steps)
+                            .inspect(|_| work += 1)
+                            .all(|step| step.copy != copy)
                     {
                         best.size = size;
                         best.before = Some(before);
@@ -223,18 +264,17 @@ fn steps(read: &[ReadWord<'_>], layer: &[&LayerWord], copies_for: impl Fn(usize)
         }
         of_word.push(first..steps.len());
     }
-    steps
+    Some(steps)
 }
 
-/// The nearest of `copies`, the copies of `word`, that overlap it. The box of a sign is too small for
-/// that, so any copy of a sign can count. ~keep
-fn nearest(word: &ReadWord<'_>, copies: &[usize], layer: &[&LayerWord]) -> Vec<usize> {
+/// The nearest of `near`, the copies of `word`, that overlap it. The box of a sign is too small for that,
+/// so any copy of a sign can count. ~keep
+fn nearest(word: &ReadWord<'_>, mut near: Vec<usize>, layer: &[&LayerWord]) -> Vec<usize> {
     let distance = |copy: &usize| {
         let [across, down] = [0, 1].map(|axis| middle(&layer[*copy].place, axis) - middle(&word.place, axis));
         across * across + down * down
     };
-    let can_count = |copy: &usize| !is_word(word.key) || overlaps(&layer[*copy].place, &word.place);
-    let mut near: Vec<usize> = copies.iter().copied().filter(can_count).collect();
+    near.retain(|copy| !is_word(word.key) || overlaps(&layer[*copy].place, &word.place));
     near.sort_by(|left, right| distance(left).total_cmp(&distance(right)));
     near.truncate(NEAREST_COPIES);
     near
