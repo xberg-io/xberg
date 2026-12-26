@@ -107,7 +107,7 @@ use crate::ocr::table::{
 #[cfg(test)]
 use crate::ocr::types::BatchItemResult;
 use crate::ocr::types::TesseractConfig;
-#[cfg(feature = "pdf")]
+#[cfg(any(feature = "pdf", test))]
 use crate::types::OcrTableBoundingBox;
 use crate::types::formats::RetainedHocrRead;
 #[cfg(test)]
