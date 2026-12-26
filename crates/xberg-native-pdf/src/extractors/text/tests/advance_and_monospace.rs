@@ -1027,3 +1027,20 @@ fn fixed_pitch_empty_cell_under_a_scaled_text_matrix_is_a_word_gap() {
     assert_eq!(scaled, unscaled);
     assert_eq!(text_of(stream(10.0).as_bytes()), unscaled);
 }
+
+#[test]
+fn a_second_run_forgets_the_character_spacing_of_the_first() {
+    // `Tc` is graphics state that outlives a run, so the second stream sets it back. ~keep
+    let second: &[u8] = b"BT /F1 10 Tf 0 Tc 100 700 Td (.    .) Tj ET BT /F1 10 Tf 102.5 700 Td (0) Tj ET";
+    let run = |streams: &[&[u8]]| -> Vec<String> {
+        let mut extractor = TextExtractor::new();
+        extractor.add_font("F1".to_string(), create_test_font());
+        let mut spans = Vec::new();
+        for stream in streams {
+            spans = extractor.extract_text_spans(stream).unwrap();
+        }
+        spans.into_iter().map(|span| span.text).collect()
+    };
+    let first: &[u8] = b"BT /F1 10 Tf 30 Tc 100 700 Td (..) Tj ET";
+    assert_eq!(run(&[first, second]), run(&[second]));
+}
