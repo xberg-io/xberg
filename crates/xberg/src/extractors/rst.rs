@@ -1248,6 +1248,23 @@ impl RstExtractor {
         }
     }
 
+    /// The address of a role whose target is a published reference. The target of any other role is a
+    /// label inside the project. ~keep
+    fn role_reference_url(role: &str, target: &str) -> Option<String> {
+        let target = target.trim();
+        if target.is_empty() || target.contains(char::is_whitespace) {
+            return None;
+        }
+        let number = target.parse::<u32>().ok();
+        match role.to_ascii_lowercase().as_str() {
+            "arxiv" => Some(format!("https://arxiv.org/abs/{target}")),
+            "doi" => Some(format!("https://doi.org/{target}")),
+            "pep" => number.map(|number| format!("https://peps.python.org/pep-{number:04}/")),
+            "rfc" => number.map(|number| format!("https://datatracker.ietf.org/doc/html/rfc{number}")),
+            _ => None,
+        }
+    }
+
     /// The position of the backtick of a role, `:name:` or `:domain:name:`, that starts at `start`.
     fn role_tick(raw: &str, start: usize) -> Option<usize> {
         const MAX_ROLE_LEN: usize = 64;
@@ -1283,18 +1300,20 @@ impl RstExtractor {
         let explicit_title = inner.strip_suffix('>').and_then(|rest| {
             let (title, target) = rest.rsplit_once('<')?;
             if title.is_empty() {
-                return Some(target);
+                return Some((target, target));
             }
-            title.ends_with(char::is_whitespace).then(|| title.trim_end())
+            title.ends_with(char::is_whitespace).then(|| (title.trim_end(), target))
         });
+        let target = explicit_title.map_or(inner, |(_, target)| target);
+        let link = Self::role_reference_url(role, target).map(|url| AnnotationKind::Link { url, title: None });
         let text = match explicit_title {
-            Some(title) => title,
+            Some((title, _)) => title,
             None => match inner.strip_prefix('~') {
                 Some(target) => target.rsplit('.').next().unwrap_or(target),
                 None => inner.strip_prefix('!').unwrap_or(inner),
             },
         };
-        Some((text.to_string(), None, end + 1))
+        Some((text.to_string(), link, end + 1))
     }
 
     /// `text` with each role replaced by what it shows, for text that keeps its other markup.
@@ -5007,6 +5026,19 @@ Second paragraph.
         let mut metadata = AHashMap::new();
         RstExtractor::collect_field_metadata("- item\n::::\n\n    :author: quoted\n", &mut metadata);
         assert!(!metadata.contains_key("author"), "{metadata:?}");
+    }
+
+    #[test]
+    fn a_role_that_names_a_published_reference_links_to_it() {
+        let rst = "See :arxiv:`A. Writer. (2015). Solvers. <1505.03410>`, :doi:`J Stat 33(1) <10.18637/jss.v033.i01>`, \
+                   :DOI:`10.1000/182`, :pep:`8`, :rfc:`HTTP <9110>`, :pep:`8#naming` and :ref:`the guide <intro>`.\n";
+        assert_eq!(
+            crate::rendering::render_markdown(&RstExtractor::build_internal_document(rst, false)).trim(),
+            "See [A. Writer. (2015). Solvers.](https://arxiv.org/abs/1505.03410), \
+             [J Stat 33(1)](https://doi.org/10.18637/jss.v033.i01), [10.1000/182](https://doi.org/10.1000/182), \
+             [8](https://peps.python.org/pep-0008/), [HTTP](https://datatracker.ietf.org/doc/html/rfc9110), \
+             8\\#naming and the guide."
+        );
     }
 
     #[test]

@@ -367,12 +367,24 @@ pub(crate) fn lookup(name: &str) -> Option<&'static OcrLanguage> {
 
 /// The traineddata name of `name`. A name the table does not know, such as a user-trained model,
 /// is returned as it is.
+#[cfg(any(
+    test,
+    feature = "ocr",
+    feature = "ocr-wasm",
+    feature = "ocr-pipeline",
+    paddle_ocr,
+    feature = "candle-paddleocr-vl",
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr", feature = "liter-llm")
+    )
+))]
 pub(crate) fn tesseract_name(name: &str) -> &str {
     lookup(name).and_then(|language| language.tesseract).unwrap_or(name)
 }
 
 /// Every Tesseract model name in the table.
-#[cfg(any(test, feature = "ocr"))]
+#[cfg(feature = "ocr")]
 pub(crate) fn tesseract_names() -> impl Iterator<Item = &'static str> {
     LANGUAGES.iter().filter_map(|language| language.tesseract)
 }
@@ -384,6 +396,7 @@ pub(crate) fn all() -> &'static [OcrLanguage] {
 }
 
 /// Whether a configured language list is exactly the default, English, in any of its spellings.
+#[cfg(any(feature = "ocr", all(feature = "ocr-pipeline", feature = "pdf")))]
 pub(crate) fn is_default_language(languages: &[String]) -> bool {
     matches!(languages, [only] if tesseract_name(only) == crate::core::config::ocr::DEFAULT_OCR_LANGUAGE)
 }

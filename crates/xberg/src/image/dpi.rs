@@ -11,7 +11,7 @@ const OCR_RENDER_SOURCE_BYTES_PER_PIXEL: u64 = 4;
 const OCR_RGB_CONVERSION_BYTES_PER_PIXEL: u64 = 3;
 
 /// `dpi` held within the configured bounds, `max_dpi` taking precedence.
-#[cfg_attr(not(any(feature = "pdf", feature = "ocr-pipeline", test)), allow(dead_code))]
+#[cfg_attr(not(any(feature = "pdf", feature = "ocr-pipeline")), allow(dead_code))]
 pub(crate) fn bounded_dpi(dpi: i32, min_dpi: i32, max_dpi: i32) -> i32 {
     dpi.max(min_dpi).min(max_dpi)
 }

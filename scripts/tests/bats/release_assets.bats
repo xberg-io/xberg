@@ -71,7 +71,10 @@ published() {
 	for name in "$@"; do
 		assets+=("{\"name\":\"$name\",\"state\":\"uploaded\"}")
 	done
-	releases <<<"[{\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(IFS=,; echo "${assets[*]}")]}]"
+	releases <<<"[{\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(
+		IFS=,
+		echo "${assets[*]}"
+	)]}]"
 }
 
 @test "Release asset drop should delete only the files the release already carries" {

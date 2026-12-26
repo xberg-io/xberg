@@ -14,6 +14,7 @@ pub(in crate::ocr::processor) enum RetryStage {
     Quantity,
     /// The segmentation retry, whose engine variables differ from those of the quantity re-read, so
     /// one shared pool of capacity one would rebuild the engine on every switch.
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
     Segmentation,
 }
 
@@ -36,6 +37,7 @@ pub(in crate::ocr::processor) struct RetryApiPools {
     han: RetryResources,
     khmer: RetryResources,
     quantity: RetryResources,
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
     segmentation: RetryResources,
 }
 
@@ -46,6 +48,7 @@ impl RetryApiPools {
             han: ResourcePool::new(capacity),
             khmer: ResourcePool::new(capacity),
             quantity: ResourcePool::new(capacity),
+            #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
             segmentation: ResourcePool::new(capacity),
         }
     }
@@ -75,6 +78,7 @@ impl RetryApiPools {
             RetryStage::Han => &self.han,
             RetryStage::Khmer => &self.khmer,
             RetryStage::Quantity => &self.quantity,
+            #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
             RetryStage::Segmentation => &self.segmentation,
         };
         let key = (models.clone(), oem, variables.clone());
@@ -150,6 +154,7 @@ mod tests {
                 RetryStage::Han,
                 RetryStage::Khmer,
                 RetryStage::Quantity,
+                #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
                 RetryStage::Segmentation,
             ] {
                 for (variables, expected) in [(whitelisted(), "A"), (Vec::new(), ""), (whitelisted(), "A")] {
