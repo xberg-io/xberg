@@ -828,6 +828,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** a spacing accent over the first letter of a word is no longer moved ahead of it when the letter follows a word gap, keeping a hyphenated word such as `between` whole instead of splitting it at the page break (#5028).
 - **ocr:** a line of non-English prose carrying a common function word survives the dictionary line filter even when the OCR language is English, restoring German lines that were dropped (#5028).
 - **ocr:** a content-bearing transparent picture whose hidden canvas is light composites onto white rather than a midtone, so a plot with transparent white margins keeps its dark labels in OCR. The cache version moves to 189 (#5030, #5028).
+- **pdf:** a decimal point that a page draws after the digits around it now stands between them: `D = 0 .0044 + 0 018.Re` reads `D = 0.0044 + 0.018 Re`. A string that spaces its points or its digits apart with character spacing is cut around the number or the point drawn in that room, and a space read from a positioning step is dropped where a point drawn later fills it (#5105).
 
 ### Security
 

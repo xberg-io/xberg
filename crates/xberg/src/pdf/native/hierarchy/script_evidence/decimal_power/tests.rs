@@ -1,15 +1,29 @@
 use super::*;
 use crate::pdf::native::hierarchy::ScriptGeometry;
 
+/// Page 13 of the NASA report NTRS 20040081236, a US government work. It draws each decimal point
+/// of two powers into room that character spacing (`Tc`) makes between the digits.
 fn actual_source() -> (crate::pdf::native::NativeDocument, Vec<TextSpan>) {
+    page_source(
+        "../../test_documents/pdf/regression_pages/ntrs-20040081236-p13.pdf",
+        "71cd7420f93701108312f7b8bd1ba0b1c55665386e1e4051ae2a05782e639308",
+    )
+}
+
+/// A small page with the three formulas of that page, each glyph at its own place, and that room
+/// made by `TJ` steps instead: each point stays apart from its digits until the repair here runs.
+fn split_point_source() -> (crate::pdf::native::NativeDocument, Vec<TextSpan>) {
+    page_source(
+        "tests/fixtures/pdf/decimal_power_points_apart.pdf",
+        "633c343cdc8e3539467943353ec61fd8387a425525e8d773c2608ee63725fbff",
+    )
+}
+
+fn page_source(file: &str, digest: &str) -> (crate::pdf::native::NativeDocument, Vec<TextSpan>) {
     use sha2::{Digest, Sha256};
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test_documents/pdf/regression_pages/ntrs-20040081236-p13.pdf");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
     let bytes = std::fs::read(path).expect("mandatory actual decimal power source");
-    assert_eq!(
-        hex::encode(Sha256::digest(&bytes)),
-        "71cd7420f93701108312f7b8bd1ba0b1c55665386e1e4051ae2a05782e639308"
-    );
+    assert_eq!(hex::encode(Sha256::digest(&bytes)), digest);
     let doc = crate::pdf::native::NativeDocument::open_bytes(&bytes).unwrap();
     let spans =
         crate::pdf::native::hierarchy::extract_final_spans_from_page(&doc, 0, ScriptGeometry::Preserve).unwrap();
@@ -26,6 +40,14 @@ fn prepare_test(spans: &mut Vec<TextSpan>, source: impl FnOnce() -> Option<Autho
     prepare_with_authority(spans, &mut original.owners, source)
 }
 
+/// The base of the signed power. Formula (1), higher on the page, also ends in "Re".
+fn signed_power_base(spans: &[TextSpan]) -> &TextSpan {
+    spans
+        .iter()
+        .find(|span| span.text.ends_with("Re") && (390.0..420.0).contains(&span.bbox.y))
+        .unwrap()
+}
+
 fn glyphs(spans: &[TextSpan]) -> Vec<char> {
     let mut values = spans.iter().flat_map(|span| span.text.chars()).collect::<Vec<_>>();
     values.sort_unstable();
@@ -40,8 +62,32 @@ fn rebuild_index(authority: &mut Authority) {
 }
 
 #[test]
-fn actual_powers_use_one_authority_read_and_preserve_every_source_glyph() {
+fn the_actual_page_reads_both_decimal_powers() {
     let (doc, mut spans) = actual_source();
+    let runs = prepare_test(&mut spans, || Authority::load(&doc.doc, 0));
+    let mut texts: Vec<String> = spans.iter().map(|span| span.text.clone()).collect();
+    texts.extend(
+        runs.iter()
+            .map(|run| run.members.iter().map(|&i| spans[i].text.as_str()).collect::<String>()),
+    );
+    for power in ["0.15", "2.58"] {
+        assert!(texts.iter().any(|text| text.contains(power)), "{power}: {texts:?}");
+    }
+}
+
+#[test]
+fn actual_powers_use_one_authority_read_and_preserve_every_source_glyph() {
+    let (doc, mut spans) = split_point_source();
+    for digits in ["015", "258"] {
+        let number = spans.iter().find(|span| span.text == digits).expect(digits);
+        assert!(
+            spans.iter().any(|point| point.text == "."
+                && (point.bbox.y - number.bbox.y).abs() < 0.01
+                && point.bbox.x > number.bbox.x
+                && point.bbox.x + point.bbox.width < number.bbox.x + number.bbox.width),
+            "the point inside {digits} stays a span of its own"
+        );
+    }
     let original = glyphs(&spans);
     let mut calls = 0;
     let runs = prepare_test(&mut spans, || {
@@ -63,7 +109,7 @@ fn actual_powers_use_one_authority_read_and_preserve_every_source_glyph() {
 
 #[test]
 fn a_page_without_split_points_does_not_read_character_authority() {
-    let (_, mut spans) = actual_source();
+    let (_, mut spans) = split_point_source();
     spans.retain(|span| span.text != ".");
     let before = serde_json::to_value(&spans).unwrap();
     let runs = prepare_test(&mut spans, || panic!("unnecessary character authority read"));
@@ -73,7 +119,7 @@ fn a_page_without_split_points_does_not_read_character_authority() {
 
 #[test]
 fn an_unclaimed_source_glyph_in_the_decimal_gap_prevents_ownership() {
-    let (doc, mut spans) = actual_source();
+    let (doc, mut spans) = split_point_source();
     let point = spans
         .iter()
         .find(|span| span.text == "." && span.bbox.y < 350.0 && span.bbox.x > 470.0)
@@ -116,7 +162,7 @@ fn unsigned_point(spans: &[TextSpan]) -> usize {
 
 #[test]
 fn stacked_subscript_leaves_the_raised_decimal_unassociated() {
-    let (doc, mut spans) = actual_source();
+    let (doc, mut spans) = split_point_source();
     let authority = Authority::load(&doc.doc, 0).unwrap();
     let number = spans.iter().position(|span| span.text == "258").unwrap();
     let point = unsigned_point(&spans);
@@ -143,7 +189,7 @@ fn stacked_subscript_leaves_the_raised_decimal_unassociated() {
 #[test]
 fn duplicate_source_digits_or_points_cannot_supply_a_decimal_power() {
     for duplicate in ['2', '.'] {
-        let (doc, mut spans) = actual_source();
+        let (doc, mut spans) = split_point_source();
         let point = &spans[unsigned_point(&spans)];
         let mut authority = Authority::load(&doc.doc, 0).unwrap();
         let glyph = authority
@@ -161,7 +207,7 @@ fn duplicate_source_digits_or_points_cannot_supply_a_decimal_power() {
 
 #[test]
 fn a_point_that_does_not_fill_the_actual_digit_gap_is_not_borrowed() {
-    let (doc, mut spans) = actual_source();
+    let (doc, mut spans) = split_point_source();
     let index = unsigned_point(&spans);
     let mut authority = Authority::load(&doc.doc, 0).unwrap();
     let point = unique_point(&authority, &spans[index]).unwrap() as *const TextChar;
@@ -185,11 +231,8 @@ fn a_point_that_does_not_fill_the_actual_digit_gap_is_not_borrowed() {
 
 #[test]
 fn ambiguous_source_operands_are_not_resolved_to_the_nearest_copy() {
-    let (doc, mut spans) = actual_source();
-    let base = spans
-        .iter()
-        .find(|span| span.text.ends_with("Re") && span.bbox.y > 390.0)
-        .unwrap();
+    let (doc, mut spans) = split_point_source();
+    let base = signed_power_base(&spans);
     let mut authority = Authority::load(&doc.doc, 0).unwrap();
     let copies: Vec<_> = authority
         .row(baseline(base))
@@ -214,7 +257,7 @@ fn ambiguous_source_operands_are_not_resolved_to_the_nearest_copy() {
 #[test]
 fn uncertain_font_or_source_context_preserves_the_unassociated_original() {
     for uncertain_font in [true, false] {
-        let (doc, mut spans) = actual_source();
+        let (doc, mut spans) = split_point_source();
         let index = unsigned_point(&spans);
         let mut authority = Authority::load(&doc.doc, 0).unwrap();
         if uncertain_font {
@@ -232,7 +275,7 @@ fn uncertain_font_or_source_context_preserves_the_unassociated_original() {
 
 #[test]
 fn tagged_source_characters_cannot_certify_an_untagged_digit_span() {
-    let (doc, mut spans) = actual_source();
+    let (doc, mut spans) = split_point_source();
     let mut authority = Authority::load(&doc.doc, 0).unwrap();
     let number = spans.iter().find(|span| span.text == "258").unwrap();
     let raw = number_glyphs(&authority, number).unwrap()[0] as *const TextChar;
@@ -248,7 +291,7 @@ fn tagged_source_characters_cannot_certify_an_untagged_digit_span() {
 
 #[test]
 fn existing_script_owners_retain_their_exact_source_keys_after_decimal_splits() {
-    let (doc, spans) = actual_source();
+    let (doc, spans) = split_point_source();
     let roles = HashMap::new();
     let artifacts = crate::pdf::native::hierarchy::ArtifactRetention::default();
     let before = super::super::NativePageSegments::from_final_spans(spans.clone(), &roles, artifacts);
@@ -298,7 +341,7 @@ fn existing_script_owners_retain_their_exact_source_keys_after_decimal_splits() 
 
 #[test]
 fn a_decimal_without_a_raised_base_does_not_read_character_authority() {
-    let (_, mut spans) = actual_source();
+    let (_, mut spans) = split_point_source();
     spans.retain(|span| span.font_size == 7.0);
     assert!(!possible_pairs(&spans).is_empty());
     let before = serde_json::to_value(&spans).unwrap();
@@ -309,7 +352,7 @@ fn a_decimal_without_a_raised_base_does_not_read_character_authority() {
 
 #[test]
 fn a_native_record_after_the_signed_tail_prevents_partial_cohort_ownership() {
-    let (doc, mut spans) = actual_source();
+    let (doc, mut spans) = split_point_source();
     let mut extra = spans.iter().find(|span| span.text == "015").unwrap().clone();
     extra.text = "a".into();
     extra.bbox.x += extra.bbox.width;
@@ -322,11 +365,8 @@ fn a_native_record_after_the_signed_tail_prevents_partial_cohort_ownership() {
 
 #[test]
 fn unclaimed_source_text_after_the_operand_cannot_be_hidden_by_its_span_width() {
-    let (doc, mut spans) = actual_source();
-    let base = spans
-        .iter()
-        .find(|span| span.text.ends_with("Re") && span.bbox.y > 390.0)
-        .unwrap();
+    let (doc, mut spans) = split_point_source();
+    let base = signed_power_base(&spans);
     let mut authority = Authority::load(&doc.doc, 0).unwrap();
     let mut glyph = authority
         .row(baseline(base))
@@ -352,7 +392,7 @@ fn unclaimed_source_text_after_the_operand_cannot_be_hidden_by_its_span_width() 
 
 #[test]
 fn an_unclaimed_source_glyph_left_of_the_unsigned_digits_prevents_ownership() {
-    let (doc, mut spans) = actual_source();
+    let (doc, mut spans) = split_point_source();
     let number = spans.iter().find(|span| span.text == "258").unwrap();
     let mut authority = Authority::load(&doc.doc, 0).unwrap();
     let mut glyph = number_glyphs(&authority, number).unwrap()[0].clone();
@@ -371,7 +411,7 @@ fn an_unclaimed_source_glyph_left_of_the_unsigned_digits_prevents_ownership() {
 
 #[test]
 fn an_over_budget_candidate_page_does_not_read_character_authority() {
-    let (_, original) = actual_source();
+    let (_, original) = split_point_source();
     let number = original.iter().find(|span| span.text == "258").unwrap();
     let point = &original[unsigned_point(&original)];
     let mut spans = Vec::new();

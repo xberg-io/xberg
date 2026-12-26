@@ -55,6 +55,7 @@ impl<'doc> TextExtractor<'doc> {
             return Ok(());
         }
 
+        self.note_added_char_spacing(&buffer);
         if buffer.pen_continuation {
             self.pen_continuations.insert(SpanKey::at(
                 self.span_sequence_counter,
@@ -838,6 +839,14 @@ impl<'doc> TextExtractor<'doc> {
         let boundaries = detector.detect_word_boundaries(&self.tj_character_array, &context);
 
         Ok(boundaries)
+    }
+
+    /// Record the room that `Tc` leaves after each glyph of the span that `buffer` flushes to.
+    pub(super) fn note_added_char_spacing(&mut self, buffer: &TjBuffer) {
+        let spacing = buffer.char_space * buffer.horizontal_scaling / 100.0 * buffer.user_h_scale;
+        if spacing > 0.0 {
+            self.added_char_spacing.insert(self.span_sequence_counter, spacing);
+        }
     }
 
     /// Create BoundaryContext from current graphics state.

@@ -331,7 +331,8 @@
 /// Invalidate cached PDFs whose characters after a `TJ` offset in vertical writing were placed with the horizontal scaling applied. ~keep
 /// Invalidate cached JATS, DocBook and FictionBook tables that lost their self-closed empty cells. ~keep
 /// Invalidate cached PDFs that dropped a repeated line because a table elsewhere on the page held its words (#5101). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 228;
+/// Invalidate cached PDFs whose decimal points, drawn after their digits, stood away from them (#5105). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 229;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -571,6 +572,7 @@ mod tests {
         (172, "e58154fc88f374dfa084b51882a096ba8bc6686123797b81bf3de67b1d573fcc"),
         (183, "4031fd9ba18d2e7266bfbd1473cbb3c2b521447f82dd2567c0fce348dd04a688"),
         (223, "ea32a79efa6c1c5b1c16963e09929fe7102cd9aee07f762c5020d84aa5a2f30a"),
+        (229, "0b5ca0ba6a790de78e4ee08c9bb36330a449044cd4bf21861de80ab5b8a21cf7"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

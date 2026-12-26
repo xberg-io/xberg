@@ -2756,6 +2756,10 @@ pub struct TextExtractor<'doc> {
     /// Sequence numbers of the `Tj` spans drawn under a positive word spacing. Their `word_spacing`
     /// field stays zero, which reading order relies on. ~keep
     word_spaced_spans: std::collections::HashSet<usize>,
+    /// The spacing that `Tc` adds after each glyph, in page units, by the sequence number of the
+    /// span it was drawn with. Another string can draw its glyphs in that room (see
+    /// `span_gaps::split_spans_around_ink`). Reset with `span_sequence_counter`. ~keep
+    added_char_spacing: AHashMap<usize, f32>,
     /// The seam the last operator left, if it was a `TJ` array or a `Td` right after one.
     pen_seam: Option<PenSeam>,
     /// The spans that start where the previous `TJ` array left the pen. The merge reads their gap
