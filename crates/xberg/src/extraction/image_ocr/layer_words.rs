@@ -733,8 +733,8 @@ fn word_counts<'a>(texts: impl Iterator<Item = &'a str>) -> WordCounts {
 
 /// What makes two tokens the same word. Punctuation and case do not make a word new, but in a
 /// token with a digit a sign, a separator or a pair of parentheses changes the value: neither
-/// `-100` nor `(100)` is `100`. A word without a digit keeps its signs too, except a dash or a
-/// tilde: `<LOD` is not `LOD`. A token of marks alone is its signs, and nothing without one. ~keep
+/// `-100` nor `(100)` is `100`. A word without a digit keeps its signs too, except a dash, a tilde
+/// or `≈`: `<LOD` is not `LOD`. A token of marks alone is its signs, and nothing without one. ~keep
 fn key_of(token: &str) -> Option<String> {
     let key = word_key(token);
     let mut signs: String = token.chars().filter_map(sign_of).collect();
@@ -751,7 +751,7 @@ fn key_of(token: &str) -> Option<String> {
         };
         return Some(number.trim_matches(NUMBER_PUNCTUATION).to_lowercase());
     }
-    signs.retain(|sign| !matches!(sign, '-' | '~'));
+    signs.retain(|sign| !matches!(sign, '-' | '~' | '≈'));
     Some(signs + &key)
 }
 
@@ -1381,6 +1381,31 @@ mod tests {
         }
         assert_eq!(new_by_place("Lead < LOD", &["Lead x LOD"]), "Lead < LOD");
         assert_eq!(new_by_place("-Lead ~zinc", &["Lead zinc"]), "");
+    }
+
+    #[test]
+    fn a_dash_or_an_almost_sign_in_a_word_does_not_make_it_another_word() {
+        let spellings = ["waterlevel", "water-level", "water~level", "water≈level"];
+        for (read, layer) in spellings.iter().flat_map(|read| spellings.map(|layer| (read, layer))) {
+            let (read, layer) = (format!("Deep {read}"), format!("Deep {layer}"));
+            assert_eq!(new_by_place(&read, &[&layer]), "", "{read:?} over {layer:?}");
+            assert_eq!(new_by_line(&read, &[&layer]), "", "{read:?} over {layer:?}");
+        }
+    }
+
+    #[test]
+    fn an_almost_sign_of_a_value_is_not_lost() {
+        for sign in ["~", "≈"] {
+            let (apart, joined) = (format!("Granite {sign} 21.0"), format!("Granite {sign}21.0"));
+            assert_eq!(new_by_place(&apart, &["Granite x 21.0"]), apart);
+            assert_eq!(new_by_line(&apart, &["Granite 21.0"]), apart);
+            assert_eq!(new_by_place(&joined, &["Granite 21.0"]), format!("{sign}21.0"));
+            assert_eq!(new_by_line(&joined, &["Granite 21.0"]), joined);
+            for read in [&apart, &joined] {
+                assert_eq!(new_by_place(read, &[read]), "");
+                assert_eq!(new_by_line(read, &[read]), "");
+            }
+        }
     }
 
     #[test]
