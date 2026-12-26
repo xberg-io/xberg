@@ -1100,10 +1100,6 @@ impl PdfDocument {
         self.postprocess_spans(page_index, spans)
     }
 
-    /// The spans of a page that paint something, without the layers in `excluded_layers`, in
-    /// top-to-bottom reading order. They are ordered as
-    /// [`Self::extract_spans_filtered_with_reading_order`] orders its spans, and not post-processed,
-    /// so that the two reads give one glyph one character and one place. ~keep
     /// Reuse a conservative small-text density probe across planning and rendering.
     #[doc(hidden)]
     pub fn has_small_painted_text_for_ocr(&self) -> bool {
