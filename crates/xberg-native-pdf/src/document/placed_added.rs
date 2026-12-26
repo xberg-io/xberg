@@ -1,0 +1,201 @@
+//! The text placed from another PDF that a page shows and that a read of the page does not give.
+//!
+//! A read keeps or drops a `/PlacedPDF` region as a whole. A second reader of the same bytes
+//! judges each glyph of such a region by what the page shows. Its words that the first read does
+//! not hold at the same place are the added text. The first read does not change.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
+
+use crate::error::Result;
+use crate::extractors::TextExtractor;
+use crate::geometry::Rect;
+use crate::layout::{TextChar, TextSpan};
+use crate::optional_content::ExcludedLayers;
+
+use super::{PdfDocument, ReadingOrder};
+
+/// Two glyphs are at one place if their left edges differ by at most this part of the text height, or
+/// by half the width of the narrower glyph.
+const SAME_PLACE_SHARE: f32 = 0.25;
+/// Two glyphs are on one baseline if their bottom edges differ by at most this, in points.
+const SAME_BASELINE: f32 = 1.0;
+impl PdfDocument {
+    /// The spans of placed text that page `page_index` shows, cut to the words that the text of the
+    /// page does not hold, in the order of the read from top to bottom.
+    pub fn shown_placed_spans(&self, page_index: usize) -> Result<Vec<TextSpan>> {
+        if !self.page_holds_placed_tag(page_index)? {
+            return Ok(Vec::new());
+        }
+        let hidden_layers = crate::optional_content::compute_default_off_layers(self);
+        let held = self.glyphs_of_the_page(page_index, hidden_layers.clone())?;
+        let Some(reader) = self.shown_reader.get_or_init(|| self.new_shown_reader()) else {
+            return Ok(Vec::new());
+        };
+        let shown = reader.extract_spans_filtered_with_reading_order_with_layers(
+            page_index,
+            ReadingOrder::TopToBottom,
+            hidden_layers,
+            HashSet::new(),
+        )?;
+        let (left, bottom, right, top) = self.get_page_visible_box(page_index)?;
+        let page = Rect::new(
+            left.min(right),
+            bottom.min(top),
+            (right - left).abs(),
+            (top - bottom).abs(),
+        );
+        // The read of the page can print placed text that the judged read rejects. What it prints is
+        // never added, whatever layer drew it.
+        Ok(spans_not_held(&shown, &held, &page))
+    }
+
+    /// The places of the glyphs that the read of the page gives. A glyph at one of them is not added.
+    fn glyphs_of_the_page(&self, page_index: usize, hidden_layers: ExcludedLayers) -> Result<Glyphs> {
+        let spans = self.extract_spans_filtered_with_reading_order_with_layers(
+            page_index,
+            ReadingOrder::TopToBottom,
+            hidden_layers.clone(),
+            HashSet::new(),
+        )?;
+        let chars = self.extract_chars_impl(page_index, hidden_layers, HashSet::new())?;
+        Ok(Glyphs::of(&spans).with_chars(&chars))
+    }
+
+    /// Whether the content of the page, or a form that it names, holds a `/PlacedPDF` tag.
+    fn page_holds_placed_tag(&self, page_index: usize) -> Result<bool> {
+        let content = self.get_page_content_data(page_index)?;
+        if TextExtractor::has_placed_tag(&content) {
+            return Ok(true);
+        }
+        let resources = self.get_page_resources_shared(page_index)?;
+        Ok(TextExtractor::forms_hold_the_tag(self, &content, &resources))
+    }
+
+    fn new_shown_reader(&self) -> Option<Box<PdfDocument>> {
+        let reader = PdfDocument::from_bytes(self.source_bytes.clone()).ok()?;
+        reader.ensure_encryption_initialized().ok()?;
+        *crate::cache::MutexExt::lock_or_recover(&reader.encryption_handler) =
+            crate::cache::MutexExt::lock_or_recover(&self.encryption_handler).clone();
+        reader.set_keep_white_text(self.keep_white_text.load(Ordering::Relaxed));
+        reader.placed_text_by_visibility.store(true, Ordering::Relaxed);
+        if let Some(flag) = self.stop_flag.get() {
+            reader.set_stop_flag(std::sync::Arc::clone(flag));
+        }
+        Some(Box::new(reader))
+    }
+}
+
+/// The places of the glyphs of a read, by character and by baseline.
+struct Glyphs(HashMap<(char, i32), Vec<(f32, f32, f32)>>);
+
+impl Glyphs {
+    fn of(spans: &[TextSpan]) -> Self {
+        let mut places: HashMap<(char, i32), Vec<(f32, f32, f32)>> = HashMap::new();
+        for glyph in spans.iter().flat_map(TextSpan::to_chars) {
+            places
+                .entry((glyph.char, glyph.bbox.y.round() as i32))
+                .or_default()
+                .push((glyph.bbox.x, glyph.bbox.y, glyph.bbox.width));
+        }
+        Glyphs(places)
+    }
+
+    /// Add the glyphs of the char read, which holds the real place of each glyph of a kerned string.
+    fn with_chars(mut self, chars: &[TextChar]) -> Self {
+        for glyph in chars {
+            self.0
+                .entry((glyph.char, glyph.bbox.y.round() as i32))
+                .or_default()
+                .push((glyph.bbox.x, glyph.bbox.y, glyph.bbox.width));
+        }
+        self
+    }
+
+    fn holds(&self, character: char, bbox: &Rect) -> bool {
+        let row = bbox.y.round() as i32;
+        let least = (bbox.height * SAME_PLACE_SHARE).max(1.0);
+        (row - 1..=row + 1).any(|near| {
+            self.0.get(&(character, near)).is_some_and(|places| {
+                places.iter().any(|&(x, y, width)| {
+                    // Two drawings of one glyph that overlap by half the width of the narrower one are
+                    // one glyph to a reader.
+                    let reach = least.max(bbox.width.min(width) * 0.5);
+                    (x - bbox.x).abs() <= reach && (y - bbox.y).abs() <= SAME_BASELINE
+                })
+            })
+        })
+    }
+}
+
+/// Whether the centre of `bbox` lies on `page`.
+fn centre_is_on(bbox: &Rect, page: &Rect) -> bool {
+    let x = bbox.x + bbox.width / 2.0;
+    let y = bbox.y + bbox.height / 2.0;
+    x >= page.x && x <= page.x + page.width && y >= page.y && y <= page.y + page.height
+}
+
+/// The spans of `spans` cut to their words on `page` of which most glyphs are not in `held`. A span that
+/// keeps each word is returned as it is. Words that follow each other in a span stay in one piece, with
+/// the whitespace between them.
+fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpan> {
+    let mut kept = Vec::new();
+    // Text of size 0 paints nothing. ~keep
+    for span in spans.iter().filter(|span| span.bbox.height > 0.0) {
+        let glyphs = span.to_chars();
+        // The glyph ranges of the words, and whether each is kept. ~keep
+        let mut words: Vec<(usize, usize, bool)> = Vec::new();
+        let mut start = None;
+        for index in 0..=glyphs.len() {
+            let inside = glyphs.get(index).is_some_and(|glyph| !glyph.char.is_whitespace());
+            match (start, inside) {
+                (None, true) => start = Some(index),
+                (Some(from), false) => {
+                    let run = &glyphs[from..index];
+                    let new = run.iter().filter(|glyph| !held.holds(glyph.char, &glyph.bbox)).count();
+                    let bbox = run
+                        .iter()
+                        .map(|glyph| glyph.bbox)
+                        .reduce(|one, other| one.union(&other));
+                    let on_page = bbox.is_some_and(|bbox| centre_is_on(&bbox, page));
+                    words.push((from, index, new * 2 > run.len() && on_page));
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        if words.is_empty() || words.iter().all(|word| !word.2) {
+            continue;
+        }
+        if words.iter().all(|word| word.2) {
+            kept.push(span.clone());
+            continue;
+        }
+        let count = glyphs.len();
+        for group in words.chunk_by(|one, other| one.2 == other.2).filter(|group| group[0].2) {
+            let range = group[0].0..group[group.len() - 1].1;
+            let Some(bbox) = glyphs[range.clone()]
+                .iter()
+                .map(|glyph| glyph.bbox)
+                .reduce(|one, other| one.union(&other))
+            else {
+                continue;
+            };
+            let mut piece = span.clone();
+            piece.text = glyphs[range.clone()].iter().map(|glyph| glyph.char).collect();
+            piece.bbox = bbox;
+            if span.char_widths.len() == count {
+                piece.char_widths = span.char_widths[range.clone()].to_vec();
+            } else {
+                piece.char_widths.clear();
+            }
+            if span.char_x_offsets.len() == count {
+                piece.char_x_offsets = span.char_x_offsets[range].to_vec();
+            } else {
+                piece.char_x_offsets.clear();
+            }
+            kept.push(piece);
+        }
+    }
+    kept
+}

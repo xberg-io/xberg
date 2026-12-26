@@ -12,6 +12,7 @@ pub(crate) mod hierarchy;
 pub(crate) mod images;
 pub(crate) mod math_latex;
 pub(crate) mod metadata;
+pub(crate) mod placed_additions;
 #[cfg(feature = "pdf")]
 pub(crate) mod proven_dpi;
 pub(crate) mod span_geometry;
@@ -133,6 +134,16 @@ impl PdfReopen {
             })?;
         }
         Ok(doc)
+    }
+}
+
+/// Let the search for fills that cover placed text end when the caller no longer waits.
+pub(crate) fn stop_with_the_caller(
+    document: &xberg_native_pdf::PdfDocument,
+    token: Option<&crate::cancellation::CancellationToken>,
+) {
+    if let Some(token) = token {
+        document.set_stop_flag(token.cancelled_flag());
     }
 }
 

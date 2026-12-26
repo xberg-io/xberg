@@ -128,6 +128,7 @@ impl<'doc> TextExtractor<'doc> {
         self.flush_tj_span_buffer()?;
         self.settle_span_holds();
         self.drop_unpainted_invisible_text();
+        self.keep_shown_placed_spans();
 
         // Detect RTL glyph DRAW DIRECTION on the raw stream order, BEFORE the
         // reading-order sort destroys it (ISO 32000-1 §14.8.2.3.3 method 1). ~keep
@@ -206,12 +207,18 @@ impl<'doc> TextExtractor<'doc> {
         // `"Chibueze,1,2★ Caleb,3,4† …"`. ~keep
         self.sort_spans_preserving_script_geometry();
 
+        let own = self.own_spans_of_judged_read();
         self.deduplicate_overlapping_spans();
+        let page_text = own.clone();
+        self.keep_added_placed_spans(own);
 
         self.stamp_span_styles();
 
         self.merge_adjacent_spans();
         self.spans = span_gaps::split_spans_at_glyph_gaps(std::mem::take(&mut self.spans), &self.word_spaced_spans);
+        if let Some(page_text) = page_text {
+            self.drop_second_drawings(page_text);
+        }
     }
 
     /// Add each span's `/BaseFont` to its style runs when `read_styles` is set.
@@ -283,7 +290,7 @@ impl<'doc> TextExtractor<'doc> {
     /// a 90°-rotated chart axis: char mode returned 2322 glyphs, all at
     /// rotation 0, where span mode saw 2590 glyphs, 122 at 90°.
     pub(super) fn run_content_stream(&mut self, content_stream: &[u8]) -> Result<()> {
-        if !self.has_emission_filter() {
+        if !self.has_emission_filter() && !self.placed_paint.track {
             let (document, resources) = (self.document, self.resources.clone());
             let mut gs_selects_font = |dict_name: &str| {
                 document.zip(resources.as_deref()).is_some_and(|(doc, resources)| {

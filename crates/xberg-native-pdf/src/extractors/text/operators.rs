@@ -47,6 +47,9 @@ impl<'doc> TextExtractor<'doc> {
     ) -> Result<()> {
         // The seam of the previous `TJ` array reaches this operator only (see `PenSeam`). ~keep
         let seam = self.pen_seam.take();
+        if self.placed_paint.track {
+            self.track_clip(&op)?;
+        }
         match op {
             Operator::Tf { font, size } => {
                 let same_font = {
@@ -649,10 +652,12 @@ impl<'doc> TextExtractor<'doc> {
                 // own clean cluster. ~keep
                 self.flush_tj_span_buffer()?;
                 self.state_stack.save();
+                self.placed_paint.save();
             }
             Operator::RestoreState => {
                 self.flush_tj_span_buffer()?;
                 self.state_stack.restore();
+                self.placed_paint.restore();
                 self.forget_drawn_end();
                 self.restore_cached_current_font();
                 if !self.excluded_inks.is_empty() {
@@ -774,6 +779,9 @@ impl<'doc> TextExtractor<'doc> {
                 self.state_stack.current_mut().flatness = tolerance;
             }
             Operator::SetExtGState { dict_name } => {
+                if self.placed_paint.track {
+                    self.track_ext_g_state(&dict_name);
+                }
                 // ISO 32000-1 §8.4.5: the only ExtGState entry that changes extracted text
                 // is `/Font`, which selects the font and size as `Tf` does (Table 58). ~keep
                 let font = self

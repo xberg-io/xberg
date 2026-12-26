@@ -731,6 +731,11 @@ fn test_authentication_drops_page_caches_filled_before_it() {
 /// a read of the page therefore succeeds partially, exactly as `combine_content_array` skips the
 /// elements it cannot decode.
 fn rc4_encrypted_page_with_one_readable_stream() -> Vec<u8> {
+    rc4_encrypted_page(b"BT /F1 12 Tf 10 30 Td (readable after auth) Tj ET")
+}
+
+/// The same page with `content` in its encrypted stream. The password is `secret`.
+pub(super) fn rc4_encrypted_page(content: &[u8]) -> Vec<u8> {
     use crate::encryption::{compute_encryption_key, compute_owner_password_hash, compute_user_password_hash};
     use md5::{Digest, Md5};
 
@@ -738,7 +743,6 @@ fn rc4_encrypted_page_with_one_readable_stream() -> Vec<u8> {
     const PERMISSIONS: i32 = -1;
     const USER_PASSWORD: &[u8] = b"secret";
     const READABLE: &[u8] = b"BT /F1 12 Tf 10 10 Td (readable before auth) Tj ET";
-    const ENCRYPTED: &[u8] = b"BT /F1 12 Tf 10 30 Td (readable after auth) Tj ET";
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02X}")).collect()
@@ -755,7 +759,7 @@ fn rc4_encrypted_page_with_one_readable_stream() -> Vec<u8> {
     let owner = compute_owner_password_hash(b"owner", USER_PASSWORD, 3, 16).expect("owner hash");
     let key = compute_encryption_key(USER_PASSWORD, &owner, PERMISSIONS, FILE_ID, 3, 16, true).expect("file key");
     let user = compute_user_password_hash(&key, FILE_ID, 3).expect("user hash");
-    let encrypted = crate::encryption::rc4::rc4_crypt(&object_key(&key, 5), ENCRYPTED).expect("encrypt stream");
+    let encrypted = crate::encryption::rc4::rc4_crypt(&object_key(&key, 5), content).expect("encrypt stream");
 
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();

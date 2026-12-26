@@ -296,6 +296,12 @@ impl CancellationToken {
         !self.cancelled.swap(true, Ordering::Relaxed)
     }
 
+    /// The flag that [`Self::cancel`] sets, for a reader that cannot name this type.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn cancelled_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancelled)
+    }
+
     /// Returns `true` if cancellation has been requested on any clone.
     ///
     /// This reports the token's request flag. It does not prove that a particular

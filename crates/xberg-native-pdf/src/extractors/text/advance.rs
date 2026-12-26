@@ -738,7 +738,8 @@ impl<'doc> TextExtractor<'doc> {
         tracing::trace!(target: LOG_TARGET, "PUSH space span with offset_semantic={}", span.offset_semantic);
 
         let invisible = super::paints_invisible_text(state);
-        self.push_span(span, state.render_mode, invisible);
+        let rendering = text_matrix.multiply(&ctm);
+        self.push_span(span, state.render_mode, invisible, &rendering);
 
         // Do NOT advance the text matrix here. The caller drives the
         // matrix forward by the *actual* TJ offset via
@@ -798,6 +799,8 @@ impl<'doc> TextExtractor<'doc> {
             -offset / 1000.0 * state.font_size
         };
         *last += adv;
+        let offset = buffer.offset_after_last_glyph() + adv;
+        buffer.trailing_offset = (buffer.char_widths.len(), offset);
         buffer.add_width(adv);
         buffer.pullback = (buffer.pullback - adv).max(0.0);
     }
@@ -1087,6 +1090,8 @@ impl<'doc> TextExtractor<'doc> {
             if buffer.word_space > 0.0 {
                 self.word_spaced_spans.insert(self.span_sequence_counter);
             }
+            let offset = buffer.offset_after_last_glyph();
+            let (offset_in_box, offset_in_widths) = (offset * buffer.user_h_scale, offset * buffer.advance_scale());
             let mut span = TextSpan {
                 provenance: None,
                 text,
@@ -1147,7 +1152,8 @@ impl<'doc> TextExtractor<'doc> {
                 span.offset_semantic
             );
 
-            self.push_span(span, buffer.render_mode, buffer.invisible);
+            self.trim_offset_after_last_glyph(&mut span, offset_in_box, offset_in_widths);
+            self.push_span(span, buffer.render_mode, buffer.invisible, &buffer.rendering);
         }
         Ok(())
     }

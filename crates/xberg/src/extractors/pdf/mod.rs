@@ -482,6 +482,7 @@ struct NativeBlockingOutput {
     #[cfg(feature = "tokio-runtime")]
     may_have_embedded_files: bool,
     extraction: extraction::PdfExtractionPhaseResult,
+    placed_text: crate::pdf::native::placed_additions::PlacedText,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -841,6 +842,7 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
     let truncated_pages = limit_native_pages(&mut native_document.doc, page_limit)?;
     native_document.doc.set_keep_white_text(keeps_white_text(&config));
     native_document.doc.set_read_styles(extracts_text_style(&config));
+    crate::pdf::native::stop_with_the_caller(&native_document.doc, config.cancel_token.as_ref());
     #[cfg(all(test, feature = "tokio-runtime"))]
     {
         source_mapping_tests::record_opened(&native_document.doc.source_bytes);
@@ -892,8 +894,11 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
     xberg_native_pdf::release_memory::return_freed_memory_to_os();
     let extraction = extraction?;
     ensure_pdf_not_cancelled(&config)?;
+    let placed_text = crate::pdf::native::placed_additions::read(&native_document.doc, &config)
+        .map_err(extraction::map_native_text_error)?;
 
     Ok(NativeBlockingOutput {
+        placed_text,
         source: std::mem::take(&mut native_document.doc.source_bytes),
         truncated_pages,
         #[cfg(feature = "tokio-runtime")]
@@ -4596,7 +4601,8 @@ impl PdfExtractor {
             merge_mixed_ocr_tables(&mut tables, accepted_pages);
         }
 
-        let final_pages = assign_tables_and_images_to_pages(page_contents, &tables, images.as_deref().unwrap_or(&[]));
+        let mut final_pages =
+            assign_tables_and_images_to_pages(page_contents, &tables, images.as_deref().unwrap_or(&[]));
 
         let pre_formatted_output: Option<String> = None;
 
@@ -4798,6 +4804,29 @@ impl PdfExtractor {
         if native_output.may_have_embedded_files {
             native_finalize::attach_embedded_files(&mut doc, content, config).await;
         }
+
+        // The added placed text goes in last, so that no step before reads it. A page whose text is an
+        // OCR read takes none. A page whose blank OCR read gave way to the native text takes it. ~keep
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        let read_by_ocr = |page: u32| {
+            let replaced = routing.results_map.as_ref().is_some_and(|map| map.contains_key(&page));
+            replaced
+                || ocr_text_pages.contains(&page)
+                || (extraction_method == ExtractionMethod::Ocr
+                    && routing.page_texts.as_ref().is_none_or(|texts| {
+                        texts
+                            .get(page.saturating_sub(1) as usize)
+                            .is_some_and(|text| !text.trim().is_empty())
+                    }))
+        };
+        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+        let read_by_ocr = |_: u32| false;
+        crate::pdf::native::placed_additions::append(
+            &mut doc,
+            final_pages.as_mut(),
+            &native_output.placed_text,
+            read_by_ocr,
+        );
 
         native_finalize::attach_prebuilt_pages(
             &mut doc,

@@ -1784,6 +1784,25 @@ fn untyped_tag_at_rows(
     }
 }
 
+/// The segments of spans that a read of the page did not give, projected as that read projects its
+/// own spans. No tag drops a span here: the caller already chose these spans by what the page shows.
+pub(super) fn project_added_spans(mut spans: Vec<xberg_native_pdf::layout::TextSpan>) -> Vec<SegmentData> {
+    for span in &mut spans {
+        span.artifact_type = None;
+    }
+    let spans = rejoin_inline_scripts_inner(spans, ScriptGeometry::Flatten);
+    project_final_spans(
+        spans,
+        &HashMap::new(),
+        ArtifactRetention {
+            headers: true,
+            footers: true,
+            watermarks: true,
+        },
+        ScriptGeometry::Flatten,
+    )
+}
+
 fn project_final_spans(
     spans: Vec<xberg_native_pdf::layout::TextSpan>,
     mcid_roles: &HashMap<u32, Option<u8>>,
