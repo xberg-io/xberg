@@ -574,4 +574,60 @@ mod tests {
         assert!(keeps_the_number(false));
         assert!(!keeps_the_number(true));
     }
+
+    /// Splits one page, runs the removal once more as the pipeline does, and returns the running
+    /// pieces that print without the number of their line. A paragraph that starts with `running`
+    /// is a running line. With `confirmed`, a bare number is page furniture too.
+    fn running_text_left_without_its_number(page: Vec<PdfParagraph>, confirmed: bool) -> Vec<String> {
+        let text = |paragraph: &PdfParagraph| paragraph_plain_text(paragraph).into_owned();
+        let mark = |pages: &mut [Vec<PdfParagraph>]| {
+            for paragraph in pages.iter_mut().flatten() {
+                paragraph.is_page_furniture |= text(paragraph).starts_with("running");
+            }
+        };
+        let remove = |pages: &mut [Vec<PdfParagraph>]| {
+            for page in pages {
+                for paragraph in page.iter_mut() {
+                    paragraph.is_page_furniture |= confirmed && text(paragraph).bytes().all(|byte| byte.is_ascii_digit());
+                }
+                super::super::retain_page_furniture_safely(page);
+            }
+        };
+        let mut pages = vec![page];
+        if !split_margin_folios(&mut pages, &frames(), &mark, &remove) {
+            mark(&mut pages);
+        }
+        remove(&mut pages);
+        pages
+            .iter()
+            .flatten()
+            .map(text)
+            .filter(|line| line.starts_with("running") && !line.bytes().any(|byte| byte.is_ascii_digit()))
+            .collect()
+    }
+
+    /// A line of `letters` letters that starts with `running`, and `number` far to its right.
+    fn running_line(letters: usize, number: &str, baseline_y: f32) -> PdfParagraph {
+        paragraph(vec![
+            segment(&format!("running{}", "x".repeat(letters - 7)), 100.0, baseline_y),
+            segment(number, 800.0, baseline_y),
+        ])
+    }
+
+    fn body(letters: usize) -> PdfParagraph {
+        paragraph(vec![segment(&"b".repeat(letters), 100.0, 400.0)])
+    }
+
+    #[test]
+    fn should_keep_a_line_whole_when_its_number_takes_the_furniture_over_the_budget() {
+        let page = vec![running_line(20, "123456", 15.0), body(60)];
+        assert_eq!(running_text_left_without_its_number(page, true), Vec::<String>::new());
+    }
+
+    #[test]
+    fn should_not_part_a_line_because_another_line_of_the_page_was_joined_again() {
+        // The long line stays. Joined again, its number takes the furniture over the budget.
+        let page = vec![running_line(20, "1234", 770.0), body(283), running_line(100, "5678", 15.0)];
+        assert_eq!(running_text_left_without_its_number(page, false), Vec::<String>::new());
+    }
 }
