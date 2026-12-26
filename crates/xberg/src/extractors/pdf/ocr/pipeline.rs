@@ -3706,6 +3706,11 @@ impl MixedOcrContext<'_> {
         if let Some(lanes) = paragraph_page.column_lanes.take() {
             self.column_lanes_by_page.insert(page_number, lanes);
         }
+        // The stage assembled the document of this page from these paragraphs, so the paragraph
+        // elements are in the frame that the paragraphs record. ~keep
+        let assembled_from_px = paragraph_page
+            .raster_px
+            .filter(|_| !paragraphs_in_points && !paragraph_page.paragraphs.is_empty());
         if !paragraph_page.paragraphs.is_empty() {
             if paragraph_page.preserve_ordered_layout {
                 self.preserve_ordered_layout.insert(page_number);
@@ -3731,6 +3736,13 @@ impl MixedOcrContext<'_> {
         // so its bboxes stayed in raster pixels after #1423 fixed the
         // single-backend route; `build_pipeline_ocr_page_document` applies it.
         let raster_size_px = page_dims.unwrap_or((0, 0));
+        // A backend that resamples the render reads a larger image, and the paragraphs keep that
+        // frame while the tables are in the frame of the render. The conversion below takes one
+        // frame, so the paragraph elements go to the frame of the render first. ~keep
+        let mut doc = doc;
+        if let (Some(processed), Some(doc)) = (assembled_from_px, doc.as_mut()) {
+            super::document::assembled_paragraphs_to_render_frame(doc, processed, raster_size_px);
+        }
         if !paragraphs_in_points && let Some(raster_px) = paragraph_page.raster_px {
             self.ocr_raster_by_page.insert(page_number, raster_px);
         }

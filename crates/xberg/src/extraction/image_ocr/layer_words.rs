@@ -16,7 +16,7 @@ use xberg_native_pdf::layout::{TextSpan, Word};
 use super::WordBoxes;
 use super::read_union::{Extent, applied_turn, extent, raster_size, takes_place, word_key};
 use crate::rendering::common::is_body_element;
-use crate::types::internal::InternalDocument;
+use crate::types::internal::{InternalDocument, InternalElement};
 use crate::types::{BoundingBox, ExtractedDocument, ExtractedImage, OcrElement, OcrElementLevel};
 
 /// The share of a word's box that must lie in the picture for the word to lie under it.
@@ -113,6 +113,109 @@ pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage])
         }
     }
     under
+}
+
+/// The words that `doc` prints on each of `pages`, as the layer of the pictures of that page, by
+/// `image_index`.
+///
+/// OCR read such a page whole and the page prints that read, so the read is to a picture of the page
+/// what a text layer is: the picture adds only the words that the read lacks at their place. A word
+/// stands in the box of the element or the table that prints it. The place of a word of an element
+/// without a box is not known, so it stands under no picture and the picture keeps its own word.
+///
+/// A flat document prints the paragraphs of a page read without a box, and at most its tables with
+/// one. `reads` holds the document of that read by page number, with the same words in their boxes,
+/// so the places of a page without a placed paragraph come from there. ~keep
+pub(crate) fn printed_words_under_pictures(
+    doc: &InternalDocument,
+    pages: &[u32],
+    reads: Option<&ahash::AHashMap<u32, InternalDocument>>,
+) -> HashMap<u32, LayerWords> {
+    let mut under = HashMap::new();
+    for &page in pages {
+        let on_page = |element: &&InternalElement| is_body_element(element) && element.page == Some(page);
+        let is_flat = doc
+            .elements
+            .iter()
+            .filter(on_page)
+            .all(|element| element.bbox.is_none());
+        let placed = match reads.and_then(|reads| reads.get(&page)) {
+            Some(read) if is_flat => placed_texts(read, None),
+            _ => placed_texts(doc, Some(page)),
+        };
+        let mut on_page_words = Vec::new();
+        let mut sources: Vec<(usize, bool)> = Vec::new();
+        for (line, (place, texts)) in placed.into_iter().enumerate() {
+            let rect = place.map_or(Rect::new(f32::MAX, f32::MAX, 0.0, 0.0), |place| rect_of(&place));
+            for key in texts.iter().flat_map(|text| text.split_whitespace()).filter_map(key_of) {
+                on_page_words.push(PageWord { key, place: rect });
+                sources.push((line, place.is_some()));
+            }
+        }
+        if on_page_words.is_empty() {
+            continue;
+        }
+        let on_page_words = Arc::new(on_page_words);
+        for image in doc.images.iter().filter(|image| image.page_number == Some(page)) {
+            let Some(frame) = image.bounding_box.as_ref().and_then(upright_frame) else {
+                continue;
+            };
+            let under_picture: Vec<LayerWord> = sources
+                .iter()
+                .zip(on_page_words.iter())
+                .enumerate()
+                .filter_map(|(on_page, (&(line, place_is_known), word))| {
+                    let place = frame.place_of(&word.place);
+                    (place_is_known && meets_raster(&place)).then(|| LayerWord {
+                        key: word.key.clone(),
+                        place,
+                        line,
+                        on_page,
+                    })
+                })
+                .collect();
+            if !under_picture.is_empty() {
+                let on_page = Arc::clone(&on_page_words);
+                under.insert(image.image_index, LayerWords { under_picture, on_page });
+            }
+        }
+    }
+    under
+}
+
+/// The texts of the body elements and of the table cells of `doc`, each with the box of its element
+/// or table. `page` limits them to one page; `None` takes the whole document.
+fn placed_texts(doc: &InternalDocument, page: Option<u32>) -> Vec<(Option<BoundingBox>, Vec<&str>)> {
+    let on_page = |of: Option<u32>| page.is_none() || of == page;
+    let elements = doc.elements.iter().filter(|element| is_body_element(element));
+    let texts = elements
+        .filter(|element| on_page(element.page))
+        .map(|element| (element.bbox, vec![element.text.as_str()]));
+    let tables = doc.tables.iter().filter(|table| on_page(Some(table.page_number)));
+    let cells = tables.map(|table| {
+        let cells = table.cells.iter().flatten().map(String::as_str).collect();
+        (table.bounding_box, cells)
+    });
+    texts.chain(cells).collect()
+}
+
+fn rect_of(place: &BoundingBox) -> Rect {
+    Rect::new(
+        place.x0 as f32,
+        place.y0 as f32,
+        (place.x1 - place.x0) as f32,
+        (place.y1 - place.y0) as f32,
+    )
+}
+
+/// The raster of a picture that fills `place` upright.
+fn upright_frame(place: &BoundingBox) -> Option<RasterFrame> {
+    RasterFrame::new((place.x0, place.y1), (place.x1, place.y1), (place.x0, place.y0))
+}
+
+/// Whether a box has a part in the raster.
+fn meets_raster(&[left, top, right, bottom]: &Extent) -> bool {
+    left < 1.0 && right > 0.0 && top < 1.0 && bottom > 0.0
 }
 
 fn box_of(rect: &Rect) -> BoundingBox {

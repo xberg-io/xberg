@@ -4761,6 +4761,12 @@ impl PdfExtractor {
         attach_unrepresented_tables(&mut doc, tables);
         inject_unrepresented_table_elements(&mut doc, allow_table_injection);
 
+        // The pages that only the measure of uncovered marks sends and whose read the page prints. ~keep
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+        let read_beside_pictures: Vec<u32> = {
+            let is_read = |page: &u32| routing.results_map.as_ref().is_some_and(|read| read.contains_key(page));
+            outlined_ocr_pages.uncovered.iter().copied().filter(is_read).collect()
+        };
         if let Some(imgs) = images {
             native_finalize::inject_native_image_elements(
                 &mut doc,
@@ -4770,6 +4776,8 @@ impl PdfExtractor {
                 extraction_method,
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
                 routing.results_map.as_ref(),
+                #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+                &read_beside_pictures,
             );
         }
 
@@ -4890,10 +4898,20 @@ impl PdfExtractor {
         {
             // A page of a mixed document that OCR did not read still prints its layer beside its
             // pictures, so the layer words go out for that document too. ~keep
+            // Such a page prints its read, so that read is the layer of the pictures of the page. ~keep
+            let mut layer_words = native_output.image_gap.layer_words;
+            layer_words.extend(crate::extraction::image_ocr::layer_words::printed_words_under_pictures(
+                &doc,
+                &read_beside_pictures,
+                routing.structured_pages.as_ref(),
+            ));
             let published = match extraction_method {
-                ExtractionMethod::Native => native_output.image_gap,
+                ExtractionMethod::Native => crate::extraction::image_ocr::pdf_gap::Published {
+                    layer_words,
+                    ..native_output.image_gap
+                },
                 _ => crate::extraction::image_ocr::pdf_gap::Published {
-                    layer_words: native_output.image_gap.layer_words,
+                    layer_words,
                     ..Default::default()
                 },
             };

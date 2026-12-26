@@ -3269,6 +3269,37 @@ pub(super) fn place_public_ocr_bboxes(doc: &mut crate::types::internal::Internal
     flip_document_bboxes_to_bottom_left(doc, height);
 }
 
+/// Put the paragraph elements of a document that a pipeline stage assembled into the frame of the
+/// render (#4836).
+///
+/// The stage assembles them from paragraphs in the frame of the image that the backend processed
+/// (`processed`). A backend that resamples the render makes that frame larger than `render`, the
+/// frame of the tables of the same document. Table elements are skipped: their boxes come from the
+/// tables. A degenerate frame changes nothing.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+pub(super) fn assembled_paragraphs_to_render_frame(
+    doc: &mut crate::types::internal::InternalDocument,
+    processed: (u32, u32),
+    render: (u32, u32),
+) {
+    if processed == render || processed.0 == 0 || processed.1 == 0 || render.0 == 0 || render.1 == 0 {
+        return;
+    }
+    let scale_x = f64::from(render.0) / f64::from(processed.0);
+    let scale_y = f64::from(render.1) / f64::from(processed.1);
+    for element in &mut doc.elements {
+        if matches!(element.kind, crate::types::internal::ElementKind::Table { .. }) {
+            continue;
+        }
+        if let Some(bbox) = element.bbox.as_mut() {
+            bbox.x0 *= scale_x;
+            bbox.x1 *= scale_x;
+            bbox.y0 *= scale_y;
+            bbox.y1 *= scale_y;
+        }
+    }
+}
+
 /// Scale the elements a whole-document OCR run assembled from raster-pixel paragraphs into page
 /// points (#4347). `page_scale` returns `None` for a page whose boxes are already in points.
 /// Table elements are skipped: their boxes come from the page's tables, placed in points earlier.
