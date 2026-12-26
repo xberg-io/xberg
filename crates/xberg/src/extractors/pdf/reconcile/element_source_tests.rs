@@ -271,6 +271,7 @@ fn should_match_each_table_against_the_text_of_its_own_read() {
                 source: ElementSource::Ocr,
             },
             &OcrRoutingState::default(),
+            &Default::default(),
         );
 
         let table_elements = selected
@@ -325,6 +326,7 @@ fn should_print_the_native_table_of_the_one_page_of_a_mixed_document_that_ocr_re
                 source: ElementSource::Ocr,
             },
             &routing,
+            &Default::default(),
         );
 
         let printed: Vec<_> = selected
@@ -342,6 +344,53 @@ fn should_print_the_native_table_of_the_one_page_of_a_mixed_document_that_ocr_re
             "{output_format:?}"
         );
     }
+}
+
+#[test]
+fn should_not_print_the_native_table_of_a_page_whose_text_layer_was_rejected() {
+    let mut doc = InternalDocument::new("pdf");
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "native words", 0).with_page(1));
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, WORDS, 0).with_page(2));
+    doc.elements[0].source = Some(ElementSource::Native);
+    doc.elements[1].source = Some(ElementSource::Ocr);
+    doc.push_table(crate::types::Table {
+        cells: vec![WORDS.split(' ').map(str::to_string).collect()],
+        page_number: 2,
+        ..Default::default()
+    });
+    let mut selected = SelectedDocument {
+        doc,
+        is_structured: true,
+        origin: PdfDocumentOrigin::Mixed,
+        backend_metadata: Default::default(),
+    };
+    let routing = OcrRoutingState {
+        results_map: Some(ahash::AHashMap::from([(2, WORDS.to_string())])),
+        ..Default::default()
+    };
+
+    attach_unrepresented_content(
+        &mut selected,
+        Vec::new(),
+        Vec::new(),
+        &Default::default(),
+        &ExtractionConfig::default(),
+        &OcrTables {
+            every_table: false,
+            pages: Default::default(),
+            source: ElementSource::Ocr,
+        },
+        &routing,
+        &ahash::AHashSet::from([2]),
+    );
+
+    assert!(
+        selected
+            .doc
+            .elements
+            .iter()
+            .all(|element| !matches!(element.kind, ElementKind::Table { .. }))
+    );
 }
 
 /// The sources of the elements that hold text, with the text.

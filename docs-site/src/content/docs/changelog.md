@@ -737,6 +737,10 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **pdf:** a table read from OCR is left out of Plain output only when the remaining text holds every one of its values; a line in the table's place with an unaccounted word no longer hides the rest of the table (#5198).
+- **ocr:** a line of a read page that holds a right number prints beside a table cell that misreads it instead of giving way to the misread cell (#5197).
+- **pdf:** a table of the text layer no longer prints on a page whose text layer an OCR read rejected as fabricated or implausible (#5199).
+
 - **pdf:** Markdown output keeps `!`, `"`, `#` and `*` next to letters. They printed as `fi`, `ff`, `ffi` or `tt`, so `#summer` read `fisummer`, `SELECT*FROM` read `SELECTttFROM` and Chinese quotation marks were lost (#5166).
 - **ocr:** a text-layer line put above the OCR text of a page prints whole, or not at all when OCR read the same line. Contents lines and table rows no longer lose their number, title or code (#5152).
 - **pdf:** a fake-bold letter whose second draw also holds the following space no longer prints twice (#4623).
