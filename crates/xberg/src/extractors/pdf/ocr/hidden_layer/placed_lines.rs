@@ -208,6 +208,8 @@ mod tests {
             ("harbour ferry : 555-0100", "harbour ferry: 555-0100", ""),
             ("winter service.", "winter service", ""),
             ("winter service", "winter service,", ""),
+            ("see the notice:", "see the notice", ""),
+            ("winter service;", "winter service", ""),
             ("\u{2022} winter service", "winter service", ""),
             ("\u{2022} 5 boats", "5 boats", ""),
             ("48.", "48", ""),

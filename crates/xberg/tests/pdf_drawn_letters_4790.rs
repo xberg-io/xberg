@@ -13,11 +13,29 @@ const BODY: [&str; 5] = [
     "counter at the entrance",
 ];
 
-/// The plain text of an automatic read of `pdf`, and how it was read.
+/// The typed header, the eight lines and the typed footer of the four pages of the issue.
+const ISSUE: [&str; 10] = [
+    "Regular session packet item seven",
+    "The members met at seven and approved the minutes",
+    "of the previous meeting without any correction",
+    "The pump house needs a new valve before winter",
+    "Two bids came in and both were above the estimate",
+    "The clerk will publish the schedule next Friday",
+    "Residents asked for a crossing near the school",
+    "The board moved the hearing to the second Monday",
+    "Work on the north basin starts when the ground dries",
+    "Posted online before noon",
+];
+
+/// The plain text of an automatic read of `pdf` with an OCR block, and how it was read.
 async fn read(pdf: &'static [u8]) -> (String, Option<ExtractionMethod>) {
+    read_with(pdf, Some(OcrConfig::default())).await
+}
+
+async fn read_with(pdf: &'static [u8], ocr: Option<OcrConfig>) -> (String, Option<ExtractionMethod>) {
     let config = ExtractionConfig {
         use_cache: false,
-        ocr: Some(OcrConfig::default()),
+        ocr,
         ..Default::default()
     };
     let input = ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None);
@@ -69,6 +87,31 @@ async fn short_labels_drawn_on_a_plan_are_read() {
         &text,
         &[&["Plan of the northern works"][..], &labels[..], &["Sheet 7 of 12"][..]].concat(),
     );
+}
+
+/// A picture of a part of the page stays unread without an OCR block (`pdf_picture_prose_auto_2327.rs`). A
+/// page-wide scan and drawn letters do not.
+#[tokio::test]
+async fn a_scan_and_drawn_letters_between_a_header_and_a_footer_are_read_without_an_ocr_block() {
+    for (name, pdf) in [
+        (
+            "scan",
+            include_bytes!("fixtures/ocr/drawn_letters_4790/issue_scan.pdf").as_slice(),
+        ),
+        ("form", include_bytes!("fixtures/ocr/drawn_letters_4790/issue_form.pdf")),
+        (
+            "turned",
+            include_bytes!("fixtures/ocr/drawn_letters_4790/issue_turned.pdf"),
+        ),
+        (
+            "paths",
+            include_bytes!("fixtures/ocr/drawn_letters_4790/issue_paths.pdf"),
+        ),
+    ] {
+        let (text, _) = read_with(pdf, None).await;
+        assert!(text.contains(ISSUE[1]), "the page {name} is not read: {text}");
+        assert_in_order(&text, &ISSUE);
+    }
 }
 
 #[tokio::test]

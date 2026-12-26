@@ -1,5 +1,5 @@
-"""Write six pages with little typed text: page_number.pdf, two_lines.pdf, labels.pdf, stamp.pdf, figure.pdf and
-small_picture.pdf.
+"""Write ten pages with little typed text: page_number.pdf, two_lines.pdf, labels.pdf, stamp.pdf, figure.pdf,
+small_picture.pdf and the four pages issue_*.pdf.
 
 Run in an empty directory. It needs fontTools and `pdftoppm` from Poppler. Pass the path of DejaVuSans.ttf.
 """
@@ -26,6 +26,16 @@ BODY = [
     "Volunteers planted 315 trees along the northern road.",
     "The board postponed the hearing about the old market.",
     "Questions about a bill go to the counter at the entrance.",
+]
+ISSUE = [
+    "The members met at seven and approved the minutes",
+    "of the previous meeting without any correction",
+    "The pump house needs a new valve before winter",
+    "Two bids came in and both were above the estimate",
+    "The clerk will publish the schedule next Friday",
+    "Residents asked for a crossing near the school",
+    "The board moved the hearing to the second Monday",
+    "Work on the north basin starts when the ground dries",
 ]
 LABELS = [
     "Pump 48",
@@ -152,3 +162,17 @@ pdf(
 )
 part = picture(drawn(BODY[:3], 640), (60, 130, 440, 90))
 pdf("small_picture.pdf", "q 440 0 0 90 60 572 cm /S Do Q\n" + typed([(72, 730, 14, "Quarterly bulletin")]), part)
+
+# The four pages of issue #4790: the same lines between a typed header and a typed footer.
+lines = drawn(ISSUE, 690)
+ends = typed([(60, 752, 10, "Regular session packet item seven"), (60, 28, 9, "Posted online before noon")])
+pdf("issue_scan.pdf", "q 612 0 0 792 0 0 cm /S Do Q\n" + ends, picture(lines, (0, 0, 612, 792)))
+data = zlib.compress(lines.encode(), 9)
+pdf(
+    "issue_form.pdf",
+    "/S Do\n" + ends,
+    b"<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream"
+    % (len(data), data),
+)
+pdf("issue_turned.pdf", lines + ends, turned=True)
+pdf("issue_paths.pdf", lines + ends)

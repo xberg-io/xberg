@@ -64,7 +64,7 @@ pub(super) fn candidates(
     }
     let mut raster = super::ocr::VisibleRasterProof::new(config);
     let max_bytes = super::ocr::preview_byte_limit(config);
-    let pictures_are_read = cfg!(feature = "tokio-runtime") && config.runs_ocr_on_embedded_images();
+    let page_wide_only = only_page_wide_pictures_count(config);
     let mut pages = OutlinedPages::default();
     let mut unchecked = 0;
     let budget = check_budget(config);
@@ -107,7 +107,7 @@ pub(super) fn candidates(
                 return None;
             }
             let start = now();
-            let added = added_page(doc, index, max_bytes, allowance, pictures_are_read);
+            let added = added_page(doc, index, max_bytes, allowance, page_wide_only);
             spent += now().saturating_duration_since(start);
             added.then(|| {
                 let hidden = super::ocr::VisibleRasterProof::paints_no_text(doc, index);
@@ -138,15 +138,21 @@ pub(super) fn candidates(
     pages
 }
 
+/// Whether a picture that covers only a part of a page is left out of the measure. The OCR of embedded
+/// pictures reads such a picture by itself, and without an OCR block it does not send a page that has
+/// native text to OCR. ~keep
+fn only_page_wide_pictures_count(config: &ExtractionConfig) -> bool {
+    cfg!(feature = "tokio-runtime") && (config.ocr.is_none() || config.runs_ocr_on_embedded_images())
+}
+
 /// Whether the measure of uncovered marks finds a text on the page that the native layer does not
-/// stand for. When `pictures_are_read`, the OCR of embedded pictures reads each picture by itself, except
-/// one that covers the page, so only that one counts.
-fn added_page(doc: &PdfDocument, index: usize, max_bytes: usize, allowance: usize, pictures_are_read: bool) -> bool {
+/// stand for. When `page_wide_only`, a picture counts only when it covers the page.
+fn added_page(doc: &PdfDocument, index: usize, max_bytes: usize, allowance: usize, page_wide_only: bool) -> bool {
     let found = |pictures| {
         uncovered::measure(doc, index, max_bytes, MAX_CHECK_PLANE_PIXELS, pictures)
             .is_some_and(|ink| sends(ink, allowance))
     };
-    if pictures_are_read {
+    if page_wide_only {
         found(false) || (has_page_wide_picture(doc, index) && found(true))
     } else {
         found(true)

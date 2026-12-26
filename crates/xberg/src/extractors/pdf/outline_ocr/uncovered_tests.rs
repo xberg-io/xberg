@@ -775,14 +775,29 @@ fn picture_over(share: f64, extra: &str) -> PdfDocument {
 /// 0.90 of each side is 81 % of the page and 0.95 is 90 %: the picture OCR leaves out a picture from 85 %.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
-fn a_picture_counts_only_when_no_other_ocr_reads_it() {
-    let added = |share, pictures_are_read| added_page(&picture_over(share, ""), 0, usize::MAX, 0, pictures_are_read);
-    assert!(!added(0.90, true), "the picture OCR reads this picture by itself");
-    assert!(
-        added(0.95, true),
-        "the picture OCR leaves out a picture that covers the page"
-    );
-    assert!(added(0.90, false), "nothing else reads the picture");
+fn a_picture_of_a_part_of_the_page_counts_only_when_an_ocr_block_turns_the_picture_ocr_off() {
+    let without_picture_ocr = ExtractionConfig {
+        ocr_embedded_images: Some(false),
+        ..ocr_config()
+    };
+    // Four pictures, one in each corner, cover the page together, and each one covers 49 % of it. ~keep
+    let corners: String = [(0.0, 0.0), (183.6, 0.0), (0.0, 237.6), (183.6, 237.6)]
+        .iter()
+        .map(|(x, y)| format!("q 428.4 0 0 554.4 {x} {y} cm /Im0 Do Q\n"))
+        .collect();
+    let corners = page_with_xobjects("0 0 612 792", &corners, &[("Im0", hex_scan(8))]);
+    for (name, config, part_counts) in [
+        ("an OCR block", ocr_config(), false),
+        ("an OCR block without picture OCR", without_picture_ocr, true),
+        ("no OCR block", ExtractionConfig::default(), false),
+    ] {
+        let page_wide_only = only_page_wide_pictures_count(&config);
+        let added = |page: &PdfDocument| added_page(page, 0, usize::MAX, 0, page_wide_only);
+        assert_eq!(added(&picture_over(0.90, "")), part_counts, "{name}: a picture of 81 %");
+        assert_eq!(added(&corners), part_counts, "{name}: four pictures of 49 %");
+        assert!(added(&picture_over(0.95, "")), "{name}: a picture of 90 %");
+        assert!(added(&page_with_content(&short_rows())), "{name}: drawn letters");
+    }
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
