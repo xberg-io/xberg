@@ -57,7 +57,7 @@ you use.
 | [ODT and ODP images](#odt-and-odp-image-bytes)                                | Code that reads image bytes from ODT or ODP files                                                                            | `data` is empty unless image data was requested                                                                        |
 | [Structured formats](#structured-formats-no-longer-repeat-the-document)       | Code that reads `flattened_fields` or per-path keys                                                                          | The metadata keys are gone                                                                                             |
 | [Keyword limits](#keyword-extraction-limits)                                  | Keyword extraction from more than 4 MiB of text                                                                              | Keywords are scored from a sample                                                                                      |
-| [Image bytes in JSON](#image-bytes-in-json)                                   | JSON clients that read `images[].data` as an integer array or use `data_base64`                                              | `data` is a Base64 string; `data_base64` and `include_data_base64` are removed                                         |
+| [Image bytes in JSON](#image-bytes-in-json)                                   | JSON clients that read `images[].data` or an input's `bytes` as an integer array, or use `data_base64`                       | `data` is a Base64 string; `data_base64` and `include_data_base64` are removed                                         |
 | [Table header rows](#tables)                                                  | Tables without a header row                                                                                                  | Markdown has an empty header row                                                                                       |
 | [Configuration overrides](#configuration-overrides-merge)                     | `--config-json`, REST, MCP and per-input overrides given as JSON                                                             | Keys of a section that the override does not name are kept                                                             |
 | [Object merge](#structured-extraction-and-split)                              | Structured extraction with `MergeMode::ObjectMerge`                                                                          | A field keeps its first non-null value, not the last                                                                   |
@@ -715,6 +715,9 @@ when the result is JSON. Rust code and the bindings keep `data` as bytes.
 ```
 
 A 1.x config file that still sets `images.include_data_base64` is read with the key ignored.
+
+`ExtractInput.bytes` is written as a Base64 string too. The integer array is still accepted on input; a client that
+reads the field from serialized input must decode Base64.
 
 ## ODT and ODP image bytes
 

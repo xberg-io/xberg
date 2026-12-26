@@ -14,6 +14,10 @@
 	"assertions": [
 		{
 			"type": "not_error"
+		},
+		{
+			"type": "count_min",
+			"value": 7
 		}
 	]
 }

@@ -236,179 +236,73 @@ pub enum ExtractInputKind {
     Uri,
 }
 
-/// Deserialize optional input bytes from the 1.x integer-array shape or a base64 string.
-fn deserialize_optional_bytes<'de, D>(deserializer: D) -> Result<Option<bytes::Bytes>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    use base64::Engine as _;
-    use serde::de::Error as _;
+/// Codec for [`ExtractInput::bytes`]: writes Base64, reads Base64 or the 1.x integer array.
+///
+/// alef picks the bindings' wire shape from the `base64` in this module's name. Both shapes go
+/// straight to the visitor: an untagged enum would first buffer the whole document. ~keep
+mod optional_base64_bytes {
+    use serde::{Deserialize, Deserializer, Serializer};
 
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum BytesWire {
-        Array(Vec<u8>),
-        Base64(String),
+    use crate::types::serde_helpers::base64_bytes;
+
+    pub(super) fn serialize<S>(value: &Option<bytes::Bytes>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match value {
+            Some(bytes) => base64_bytes::serialize(bytes, serializer),
+            None => serializer.serialize_none(),
+        }
     }
 
-    let value = Option::<BytesWire>::deserialize(deserializer)?;
-    value
-        .map(|wire| match wire {
-            BytesWire::Array(bytes) => Ok(bytes::Bytes::from(bytes)),
-            BytesWire::Base64(encoded) => base64::engine::general_purpose::STANDARD
-                .decode(encoded.as_bytes())
-                .map(bytes::Bytes::from)
-                .map_err(|error| D::Error::custom(format!("invalid base64 bytes: {error}"))),
-        })
-        .transpose()
-}
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<Option<bytes::Bytes>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct InputBytes(#[serde(deserialize_with = "base64_bytes::deserialize")] bytes::Bytes);
 
-/// Serialize input bytes as the 1.x integer array, whatever the data format.
-fn serialize_optional_bytes<S>(value: &Option<bytes::Bytes>, serializer: S) -> Result<S::Ok, S::Error>
-where
-    S: serde::Serializer,
-{
-    match value {
-        Some(bytes) => serializer.collect_seq(bytes.iter()),
-        None => serializer.serialize_none(),
+        Ok(Option::<InputBytes>::deserialize(deserializer)?.map(|input| input.0))
     }
 }
 
 /// Unified extraction input for all public extraction entry points.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct ExtractInput {
     /// Source kind. `bytes` requires `bytes`; `uri` requires `uri`.
     pub kind: ExtractInputKind,
     /// Raw bytes for `kind = "bytes"`.
     ///
-    /// JSON serialization keeps the 1.x integer-array shape; deserialization also
-    /// accepts a base64-encoded string.
-    #[cfg_attr(feature = "api", schema(value_type = Option<Vec<u8>>))]
+    /// In JSON this is a standard padded Base64 string. Deserialization also accepts
+    /// the 1.x integer-array shape.
+    #[serde(with = "optional_base64_bytes", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(value_type = Option<String>, format = "byte"))]
     pub bytes: Option<bytes::Bytes>,
     /// Local path, `file://` URI, or HTTP(S) URL for `kind = "uri"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub uri: Option<String>,
     /// MIME type hint.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
     /// Filename hint used for MIME detection and metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub filename: Option<String>,
     /// Per-input extraction overrides.
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "api", schema(value_type = Option<serde_json::Value>))]
     pub config: Option<super::FileExtractionConfig>,
     /// Override `ExtractionConfig::use_layout_for_markdown` for this input.
     ///
     /// `None` inherits the containing batch or base configuration.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub use_layout_for_markdown: Option<bool>,
     /// Extract up to this many physical pages (including blank pages) of a PDF input. Must be positive.
     ///
     /// `None` reads every page. URLs discovered while following the input are not limited.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pdf_page_limit: Option<i64>,
-}
-
-/// Wire shape for deserializing [`ExtractInput`] with its custom byte codecs.
-///
-/// Kept off the public struct: alef refuses to emit the split-bytes factory helper
-/// when the byte field carries `serde(serialize_with = ...)`, even though metadata
-/// JSON still omits the field (alef#1220). Manual serde impls leave
-/// `ExtractInput.bytes` a plain optional `Bytes` field. ~keep
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct ExtractInputWire {
-    kind: ExtractInputKind,
-    #[serde(default, deserialize_with = "deserialize_optional_bytes")]
-    bytes: Option<bytes::Bytes>,
-    uri: Option<String>,
-    mime_type: Option<String>,
-    filename: Option<String>,
-    config: Option<super::FileExtractionConfig>,
-    use_layout_for_markdown: Option<bool>,
-    pdf_page_limit: Option<i64>,
-}
-
-impl Default for ExtractInputWire {
-    fn default() -> Self {
-        Self {
-            kind: ExtractInputKind::Uri,
-            bytes: None,
-            uri: None,
-            mime_type: None,
-            filename: None,
-            config: None,
-            use_layout_for_markdown: None,
-            pdf_page_limit: None,
-        }
-    }
-}
-
-impl Serialize for ExtractInput {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        use serde::ser::SerializeStruct as _;
-
-        struct OptionalBytes<'a>(&'a Option<bytes::Bytes>);
-
-        impl Serialize for OptionalBytes<'_> {
-            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-            where
-                S: serde::Serializer,
-            {
-                serialize_optional_bytes(self.0, serializer)
-            }
-        }
-
-        let present = usize::from(self.bytes.is_some())
-            + usize::from(self.uri.is_some())
-            + usize::from(self.mime_type.is_some())
-            + usize::from(self.filename.is_some())
-            + usize::from(self.config.is_some())
-            + usize::from(self.use_layout_for_markdown.is_some())
-            + usize::from(self.pdf_page_limit.is_some());
-        let mut state = serializer.serialize_struct("ExtractInput", 1 + present)?;
-        state.serialize_field("kind", &self.kind)?;
-        if self.bytes.is_some() {
-            state.serialize_field("bytes", &OptionalBytes(&self.bytes))?;
-        }
-        if let Some(uri) = &self.uri {
-            state.serialize_field("uri", uri)?;
-        }
-        if let Some(mime_type) = &self.mime_type {
-            state.serialize_field("mime_type", mime_type)?;
-        }
-        if let Some(filename) = &self.filename {
-            state.serialize_field("filename", filename)?;
-        }
-        if let Some(config) = &self.config {
-            state.serialize_field("config", config)?;
-        }
-        if let Some(use_layout_for_markdown) = &self.use_layout_for_markdown {
-            state.serialize_field("use_layout_for_markdown", use_layout_for_markdown)?;
-        }
-        if let Some(pdf_page_limit) = &self.pdf_page_limit {
-            state.serialize_field("pdf_page_limit", pdf_page_limit)?;
-        }
-        state.end()
-    }
-}
-
-impl<'de> Deserialize<'de> for ExtractInput {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let wire = ExtractInputWire::deserialize(deserializer)?;
-        Ok(Self {
-            kind: wire.kind,
-            bytes: wire.bytes,
-            uri: wire.uri,
-            mime_type: wire.mime_type,
-            filename: wire.filename,
-            config: wire.config,
-            use_layout_for_markdown: wire.use_layout_for_markdown,
-            pdf_page_limit: wire.pdf_page_limit,
-        })
-    }
 }
 
 impl Default for ExtractInput {
@@ -1467,7 +1361,7 @@ mod tests {
     }
 
     #[test]
-    fn extract_input_bytes_round_trip_and_reads_1x_int_array_and_base64() {
+    fn extract_input_bytes_serialize_as_base64_and_read_the_1x_int_array() {
         let input = ExtractInput {
             config: Some(super::super::FileExtractionConfig {
                 ocr_mode: Some(crate::core::config::OcrMode::Force),
@@ -1478,7 +1372,7 @@ mod tests {
         };
 
         let encoded = serde_json::to_value(&input).expect("ExtractInput serializes");
-        assert_eq!(encoded.get("bytes"), Some(&serde_json::json!([0, 1, 255])));
+        assert_eq!(encoded.get("bytes"), Some(&serde_json::json!("AAH/")));
         assert_eq!(encoded.get("use_layout_for_markdown"), Some(&serde_json::json!(true)));
 
         let decoded: ExtractInput = serde_json::from_value(encoded).expect("ExtractInput round-trips");
@@ -1589,5 +1483,41 @@ mod tests {
             .expect("Vec<u8> metadata parses");
         assert_eq!(from_vec.bytes.as_deref(), Some(b"payload".as_slice()));
         assert_eq!(from_vec.use_layout_for_markdown, None);
+    }
+
+    #[test]
+    fn extract_input_bytes_accept_an_integer_array_a_base64_string_and_null() {
+        let cases: [(&str, Option<&[u8]>); 4] = [
+            (r#"{"kind":"bytes","bytes":[0,104,105,255]}"#, Some(&[0, 104, 105, 255])),
+            (r#"{"kind":"bytes","bytes":"AGhp/w=="}"#, Some(&[0, 104, 105, 255])),
+            (r#"{"kind":"bytes","bytes":null}"#, None),
+            (r#"{"kind":"bytes"}"#, None),
+        ];
+        for (json, expected) in cases {
+            let input: ExtractInput = serde_json::from_str(json).expect("deserializes");
+            assert_eq!(input.bytes.as_deref(), expected, "{json}");
+        }
+    }
+
+    #[test]
+    fn extract_input_without_bytes_omits_every_unset_key() {
+        let encoded = serde_json::to_value(ExtractInput::from_uri("a.pdf")).expect("ExtractInput serializes");
+        assert_eq!(encoded, serde_json::json!({"kind": "uri", "uri": "a.pdf"}));
+    }
+
+    #[test]
+    fn extract_input_bytes_errors_come_from_the_byte_visitor() {
+        let out_of_range = serde_json::from_str::<ExtractInput>(r#"{"kind":"bytes","bytes":[256]}"#)
+            .expect_err("256 is not a byte")
+            .to_string();
+        assert!(
+            out_of_range.starts_with("invalid value: integer `256`, expected u8"),
+            "{out_of_range}"
+        );
+
+        let not_base64 = serde_json::from_str::<ExtractInput>(r#"{"kind":"bytes","bytes":"!"}"#)
+            .expect_err("not Base64")
+            .to_string();
+        assert!(not_base64.starts_with("invalid Base64 byte data: "), "{not_base64}");
     }
 }
