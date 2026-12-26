@@ -8913,16 +8913,24 @@ mod tests {
 
     #[test]
     fn a_line_with_no_token_is_carried_by_a_table_with_no_rows() {
-        assert!(line_is_carried_by_rows("-- ..", &[]));
-        assert!(!line_is_carried_by_rows("Alpha", &[]));
+        assert!(line_is_carried_by_rows("-- ..", &[], &[]));
+        assert!(!line_is_carried_by_rows("Alpha", &[], &[]));
     }
 
     #[test]
     fn a_line_is_carried_as_whole_rows_read_across_only_when_it_holds_no_other_word() {
         let rows = rows_of(&[&["a1", "b1"], &["c1", "d1"]]);
 
-        assert!(line_is_carried_by_rows("a1 b1 c1 d1", &rows));
-        assert!(!line_is_carried_by_rows("a1 b1 c1 d1 e1", &rows));
+        assert!(line_is_carried_by_rows("a1 b1 c1 d1", &rows, &[]));
+        assert!(!line_is_carried_by_rows("a1 b1 c1 d1 e1", &rows, &[]));
+    }
+
+    #[test]
+    fn a_line_that_takes_only_part_of_a_cell_is_not_carried_by_the_row() {
+        let row = token_counts(["TOTAL", "NON", "GOODS"]);
+        let cells = vec![vec![token_counts(["TOTAL"]), token_counts(["NON", "GOODS"])]];
+        assert!(!line_is_carried_by_rows("TOTAL GooDS", &[row.clone()], &cells));
+        assert!(line_is_carried_by_rows("TOTAL NON GOODS", &[row], &cells));
     }
 
     /// Text-only match is not sufficient: a paragraph carrying the same words as a table but
