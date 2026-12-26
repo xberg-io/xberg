@@ -2634,7 +2634,7 @@ min_macos_version = "15.0"
 lenient_serde_types = ["TesseractConfig"]
 # Mobile uses tract; preset types stay default while native inference flags remain opt-in.
 # The desktop FFI dependency below retains the full native inference surface. ~keep
-excluded_default_features = ["layout-detection", "reranker", "late-interaction"]
+excluded_default_features = ["embeddings", "layout-detection", "reranker", "late-interaction"]
 # The swift shim also links `xberg-ffi` directly. Emit that dependency with
 # `default-features = false` + `full-no-candle` so candle is dropped on every
 # cross-compiled swift target. `full-no-candle` is the everything-minus-candle umbrella, so this

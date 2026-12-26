@@ -55,6 +55,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use unicode_normalization::UnicodeNormalization as _;
 use xberg::{ExtractionConfig, OutputFormat};
 
 const WRITE_VAR: &str = "XBERG_PDF_PAGES_GOLDEN_WRITE";
@@ -343,9 +344,11 @@ fn extract(page: &Path) -> Result<String, String> {
     extract_with(page, Route::Native)
 }
 
+/// The page's Markdown in NFC. Only builds with `quality` compose the output themselves, and CI runs this
+/// file with and without that feature against one set of snapshots. ~keep
 fn extract_with(page: &Path, route: Route) -> Result<String, String> {
     extract_uri_document_blocking(page, Some("application/pdf"), &route.config())
-        .map(|document| document.content)
+        .map(|document| document.content.nfc().collect())
         .map_err(|e| format!("extraction failed: {e}"))
 }
 

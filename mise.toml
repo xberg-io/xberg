@@ -290,7 +290,10 @@ run = [{ task = "version:show" }, "python3 scripts/sync_integration_versions.py 
 [tasks."openapi:generate"]
 description = "Rewrite docs-site/public/openapi.json from the REST API types"
 env = { XBERG_WRITE_OPENAPI = "1" }
-run = "cargo test -p xberg --features full,api-compat --test openapi_spec"
+run = [
+  "cargo test -p xberg --features full,api-compat --test openapi_spec",
+  "poly fmt --fix docs-site/public/openapi.json",
+]
 
 [tasks."openapi:verify"]
 description = "Check docs-site/public/openapi.json matches the REST API types"
