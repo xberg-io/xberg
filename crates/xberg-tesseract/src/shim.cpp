@@ -282,38 +282,61 @@ struct Pix *xberg_TessBaseAPIGetThresholdedImage(TessBaseAPI *handle) {
     }
 }
 
-struct Boxa *xberg_TessBaseAPIGetWords(TessBaseAPI *handle, struct Pixa **pixa) {
+// The four box readers return 0 with the boxes in `boxes` (null when the page has none) and -1 on
+// failure, so that a failed read is not mistaken for a page without boxes. ~keep
+int xberg_tess_get_words(void *handle, void **boxes) {
+    if (handle == nullptr) {
+        return -1;
+    }
     try {
-        return TessBaseAPIGetWords(handle, pixa);
+        *boxes = TessBaseAPIGetWords(static_cast<TessBaseAPI *>(handle), nullptr);
+        return 0;
     } catch (...) {
-        return nullptr;
+        discard_partial_results(handle);
+        return -1;
     }
 }
 
-struct Boxa *xberg_TessBaseAPIGetRegions(TessBaseAPI *handle, struct Pixa **pixa) {
+int xberg_tess_get_regions(void *handle, void **boxes) {
+    if (handle == nullptr) {
+        return -1;
+    }
     try {
-        return TessBaseAPIGetRegions(handle, pixa);
+        *boxes = TessBaseAPIGetRegions(static_cast<TessBaseAPI *>(handle), nullptr);
+        return 0;
     } catch (...) {
-        return nullptr;
+        discard_partial_results(handle);
+        return -1;
     }
 }
 
-struct Boxa *xberg_TessBaseAPIGetTextlines1(TessBaseAPI *handle, BOOL raw_image, int raw_padding,
-                                            struct Pixa **pixa, int **blockids, int **paraids) {
+int xberg_tess_get_textlines(void *handle, void **boxes, int **blockids, int **paraids) {
+    if (handle == nullptr) {
+        return -1;
+    }
     try {
-        return TessBaseAPIGetTextlines1(handle, raw_image, raw_padding, pixa, blockids, paraids);
+        *boxes = TessBaseAPIGetTextlines1(static_cast<TessBaseAPI *>(handle), 0, 0, nullptr, blockids,
+                                          paraids);
+        return 0;
     } catch (...) {
-        return nullptr;
+        discard_partial_results(handle);
+        return -1;
     }
 }
 
-struct Boxa *xberg_TessBaseAPIGetComponentImages(TessBaseAPI *handle, TessPageIteratorLevel level,
-                                                 BOOL text_only, struct Pixa **pixa,
-                                                 int **blockids) {
+int xberg_tess_get_component_images(void *handle, int level, int text_only, void **boxes,
+                                    int **blockids) {
+    if (handle == nullptr) {
+        return -1;
+    }
     try {
-        return TessBaseAPIGetComponentImages(handle, level, text_only, pixa, blockids);
+        *boxes = TessBaseAPIGetComponentImages(static_cast<TessBaseAPI *>(handle),
+                                               static_cast<TessPageIteratorLevel>(level), text_only,
+                                               nullptr, blockids);
+        return 0;
     } catch (...) {
-        return nullptr;
+        discard_partial_results(handle);
+        return -1;
     }
 }
 
