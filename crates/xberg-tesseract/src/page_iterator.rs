@@ -463,6 +463,7 @@ ffi_extern! {
         textline_order: *mut c_int,
         deskew_angle: *mut c_float,
     );
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetIterator")]
     pub fn TessBaseAPIGetIterator(handle: *mut c_void) -> *mut c_void;
     pub fn TessPageIteratorParagraphInfo(
         handle: *mut c_void,

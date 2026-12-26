@@ -164,6 +164,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **ocr:** the bundled Tesseract is 5.5.6, up from 5.5.5: upstream's fixes for crashes, memory errors and unbounded run times on crafted images and models, faster LSTM kernels on ARM64 and x86_64, and changes to layout analysis that can alter the text read from some pages. Source builds revert two of those layout changes (upstream `846d5542` and `e0734441`), which misread a shaded table, dropped a Japanese page and split dot-leader tables, and add the unmerged upstream fix tesseract-ocr/tesseract#4829 for lines of normal text lost on pages with very large letters; Homebrew and distribution packages of Tesseract are not patched. Native builds now compile Tesseract with C++ exceptions and turn a throw at the C boundary into an OCR error; WebAssembly stays without exceptions and traps.
 - **pdf:** link destinations and other page-reference lookups walk the page tree once per document instead of once per lookup, so annotation-heavy documents no longer cost links times pages.
 - **pdf:** plot-heavy content streams and large cross-reference tables parse with less work; number values are unchanged.
 - **pdf:** a page holding one huge glyph no longer makes superscript attachment compare every run with every other.

@@ -93,6 +93,7 @@ for variant in ("core", "full", "manylinux-node", "manylinux-rustler"):
         assert "!" + source in ignore, source
         assert any(source in line for line in copies), (variant, helper)
         count += 1
+    assert any("crates/xberg-tesseract/patches/layout-regressions.diff" in line for line in copies), variant
 assert count == 12, count
 print("OCR source helper copies: expected=12 actual=12")
 PYTHON
@@ -174,8 +175,8 @@ root = Path(sys.argv[1])
 missing = sys.argv[2] == "missing"
 workflow = (root / ".github/workflows/publish.yaml").read_text()
 notices = (
-    "tesseract-5.5.5/LICENSE",
-    "tesseract-5.5.5/AUTHORS",
+    "tesseract-5.5.6/LICENSE",
+    "tesseract-5.5.6/AUTHORS",
     "leptonica-1.87.0/leptonica-license.txt",
 )
 steps = (

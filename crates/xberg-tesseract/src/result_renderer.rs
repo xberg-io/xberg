@@ -125,9 +125,12 @@ impl TessResultRenderer {
     pub fn add_image(&self, api: &TesseractAPI) -> Result<bool> {
         let api_handle = api.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
         let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: Both guards are held. The call borrows the renderer and requires a live, initialized TessBaseAPI.
-        // ~keep
-        Ok(unsafe { TessResultRendererAddImage(*handle, *api_handle) != 0 })
+        // Rendering recognizes on demand, which replaces the page result that iterators read. ~keep
+        api.with_lazy_recognition(*api_handle, || {
+            // SAFETY: Both guards are held. The call borrows the renderer and requires a live, initialized
+            // TessBaseAPI. ~keep
+            Ok(unsafe { TessResultRendererAddImage(*handle, *api_handle) != 0 })
+        })
     }
 
     /// Ends the document.
@@ -226,6 +229,10 @@ ffi_extern! {
     pub fn TessPDFRendererCreate(outputbase: *const c_char, datadir: *const c_char, textonly: c_int) -> *mut c_void;
     pub fn TessDeleteResultRenderer(renderer: *mut c_void);
     pub fn TessResultRendererBeginDocument(renderer: *mut c_void, title: *const c_char) -> c_int;
+    #[cfg_attr(
+        all(feature = "build-tesseract", not(target_arch = "wasm32")),
+        link_name = "xberg_TessResultRendererAddImage"
+    )]
     pub fn TessResultRendererAddImage(renderer: *mut c_void, api: *mut c_void) -> c_int;
     pub fn TessResultRendererEndDocument(renderer: *mut c_void) -> c_int;
     pub fn TessResultRendererExtention(renderer: *mut c_void) -> *const c_char;

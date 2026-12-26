@@ -6,7 +6,8 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test binaries print by design; org logging policy exempts tests
 use std::path::PathBuf;
 use xberg_tesseract::{
-    TessOrientation, TessParagraphJustification, TessTextlineOrder, TessWritingDirection, TesseractAPI, TesseractError,
+    TessOrientation, TessParagraphJustification, TessResultRenderer, TessTextlineOrder, TessWritingDirection,
+    TesseractAPI, TesseractError,
 };
 
 fn tessdata_dir() -> PathBuf {
@@ -350,4 +351,19 @@ fn iterator_over_a_blank_page_fails_once_a_lazy_getter_recognizes_again() {
     api.get_utf8_text().expect("recognize the blank page again");
 
     assert!(matches!(words.extract_all_words(), Err(TesseractError::StaleIterator)));
+}
+
+#[test]
+fn adding_an_image_to_a_renderer_ends_iterators_of_the_replaced_result() {
+    let dir = tempfile::tempdir().expect("scratch dir");
+    let base = dir.path().join("out");
+    let api = new_engine();
+    set_image(&api, "test_hello_world.png");
+    let layout = api.analyse_layout().expect("layout iterator");
+    let renderer = TessResultRenderer::new_text_renderer(base.to_str().expect("utf-8 path")).expect("renderer");
+    assert!(renderer.begin_document("page").expect("begin document"));
+
+    assert!(renderer.add_image(&api).expect("add image"));
+
+    assert!(matches!(layout.orientation(), Err(TesseractError::StaleIterator)));
 }

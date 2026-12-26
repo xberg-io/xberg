@@ -53,7 +53,13 @@ fn sparse_glyph_noise(words: &[TsvWord]) -> bool {
         .iter()
         .filter(|word| word.height > 0 && 3 * word.height <= 5 * word.width && 5 * word.width <= 9 * word.height)
         .count();
-    near_square * 3 >= glyphs.len() * 2
+    // How many clusters merge stacked glyphs depends on the engine's layout analysis, but none of them
+    // gets wider than a glyph, as the words of horizontal text do. ~keep
+    let not_wide = glyphs
+        .iter()
+        .filter(|word| word.height > 0 && 5 * word.width <= 9 * word.height)
+        .count();
+    near_square * 3 >= glyphs.len() * 2 || not_wide * 4 >= glyphs.len() * 3
 }
 
 fn stroke_shaped(word: &TsvWord) -> bool {
@@ -273,6 +279,22 @@ mod tests {
             word.conf = 20.0;
         }
         assert!(!first_read_candidate(&words, 11));
+    }
+
+    #[test]
+    fn sparse_gate_accepts_clusters_of_stacked_glyphs() {
+        let mut words: Vec<_> = (1..=30).map(|line| word(line, "t?", 20.0)).collect();
+        for word in &mut words {
+            word.height = 18;
+        }
+        assert!(first_read_candidate(&words, 11));
+        for word in &mut words[..8] {
+            word.width = 40;
+        }
+        assert!(
+            !first_read_candidate(&words, 11),
+            "8 of 30 clusters are wider than a glyph"
+        );
     }
 
     #[test]

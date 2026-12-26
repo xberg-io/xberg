@@ -6,6 +6,20 @@ These patches are vendored from the [tesseract-wasm](https://github.com/naptha/t
 
 ## Patches
 
+### layout-regressions.diff
+
+Applied to every build of the upstream source: `build.rs` (all targets),
+`scripts/ci/install-system-deps/build-ocr-linux.sh` (Docker and Linux CI) and
+`scripts/ci/install-system-deps/ensure-tesseract-windows.ps1`. It reverts upstream `846d5542`
+and `e0734441`, which made Tesseract 5.5.6 read text that 5.5.5 read correctly wrongly, and adds
+`fd30cbb9` from the unmerged tesseract-ocr/tesseract#4829, without which 5.5.6 drops lines of
+normal text on pages where most of the text is large. It also clears `page_res_` after each delete in
+`baseapi.cpp`, so the engine stays safe to clean up when the shim catches an exception. A hunk
+that no longer matches fails the build. Homebrew and distribution packages of Tesseract are not
+patched.
+
+The patch below is applied to WebAssembly builds only.
+
 ### tesseract.diff
 
 A comprehensive patch that makes Tesseract compatible with WASM compilation. The patch includes the following changes:

@@ -5,12 +5,13 @@ BeforeAll {
 
 Describe 'Tesseract provisioning' {
     BeforeEach {
-        Mock Get-TesseractVersion { [version]'5.5.5' }
+        Mock Get-TesseractVersion { [version]'5.5.6' }
         Mock Invoke-WebRequest {}
-        Mock Get-Item { @{ Length = 2752925 } }
-        Mock Get-FileHash { @{ Hash = 'D590AC276138238EB80E4D5833F65CB057CB90D02088D78A05027190A5318E41' } }
+        Mock Get-Item { @{ Length = 2869291 } }
+        Mock Get-FileHash { @{ Hash = '33843421621614E5B594EF9154E6DD0F64A92A91DDFD16483CDAB204DB6979DC' } }
         Mock Build-TesseractSource {}
         Mock Assert-TesseractRuntime {}
+        Mock Test-TesseractPatched { $true }
         $script:Archive = Join-Path $TestDrive 'source.zip'
     }
 
@@ -25,14 +26,20 @@ Describe 'Tesseract provisioning' {
         Mock Get-TesseractVersion {
             $script:VersionCalls++
             if ($script:VersionCalls -eq 1) { return [version]'5.5.3' }
-            return [version]'5.5.5'
+            return [version]'5.5.6'
         }
         Ensure-Tesseract -Executable (Join-Path $TestDrive 'fixture.exe') -SourceArchive $script:Archive -VcpkgRoot $TestDrive
         Should -Invoke Invoke-WebRequest -Exactly -Times 1 -ParameterFilter {
-            $Uri -eq 'https://codeload.github.com/tesseract-ocr/tesseract/zip/4292f6890aa86ef64eba32090358f40f69dd6d28'
+            $Uri -eq 'https://codeload.github.com/tesseract-ocr/tesseract/zip/fd17c671c51d6f752f5497345b8cd789297042a6'
         }
         Should -Invoke Build-TesseractSource -Exactly -Times 1
         $script:VersionCalls | Should -BeExactly 2
+    }
+
+    It 'should rebuild a current binary that lacks the layout patch' {
+        Mock Test-TesseractPatched { $false }
+        Ensure-Tesseract -Executable (Join-Path $TestDrive 'fixture.exe') -SourceArchive $script:Archive -VcpkgRoot $TestDrive
+        Should -Invoke Build-TesseractSource -Exactly -Times 1
     }
 
     It 'should reject a corrupt source before building' {
@@ -61,7 +68,7 @@ Describe 'Tesseract provisioning' {
     It 'should reject a stale binary after reported source installation success' {
         Mock Get-TesseractVersion { [version]'5.5.3' }
         { Ensure-Tesseract -Executable 'fixture.exe' -SourceArchive $script:Archive -VcpkgRoot $TestDrive } |
-            Should -Throw '*below required 5.5.5*'
+            Should -Throw '*below required 5.5.6*'
     }
 }
 
@@ -84,6 +91,17 @@ Describe 'Tesseract source command status' {
     }
 }
 
+Describe 'Tesseract layout patch' {
+    It 'should fail when the source no longer matches the patch' {
+        $source = Join-Path $TestDrive 'changed-source/src/textord'
+        New-Item -ItemType Directory -Path $source -Force | Out-Null
+        foreach ($name in @('ccnontextdetect.cpp', 'ccnontextdetect.h', 'colpartition.cpp')) {
+            Set-Content -LiteralPath (Join-Path $source $name) -Value 'changed upstream'
+        }
+        { Invoke-TesseractLayoutPatch -Source (Join-Path $TestDrive 'changed-source') } | Should -Throw '*failed with exit*'
+    }
+}
+
 Describe 'Published Tesseract source build orchestration' {
     BeforeEach {
         $script:Commands = [System.Collections.Generic.List[object]]::new()
@@ -101,7 +119,7 @@ Describe 'Published Tesseract source build orchestration' {
         }
         Mock Expand-Archive {
             param($LiteralPath, $DestinationPath)
-            $source = Join-Path $DestinationPath 'tesseract-4292f6890aa86ef64eba32090358f40f69dd6d28'
+            $source = Join-Path $DestinationPath 'tesseract-fd17c671c51d6f752f5497345b8cd789297042a6'
             New-Item -ItemType Directory -Path $source -Force | Out-Null
             foreach ($name in @('CMakeLists.txt', 'LICENSE', 'AUTHORS')) {
                 Set-Content -LiteralPath (Join-Path $source $name) -Value "controlled $name"
@@ -113,16 +131,18 @@ Describe 'Published Tesseract source build orchestration' {
 
     It 'should provision Leptonica and build only the selected source with one native job' {
         Build-TesseractSource -SourceArchive 'verified-source.zip' -VcpkgRoot $TestDrive -InstallRoot $script:InstallRoot
-        $script:Commands.Count | Should -BeExactly 3
-        $script:Commands[0].Arguments | Should -Contain 'leptonica:x64-windows-static-md'
-        $script:Commands[0].Concurrency | Should -BeExactly '1'
+        $script:Commands.Count | Should -BeExactly 4
+        $script:Commands[0].Executable | Should -BeExactly 'git'
+        $script:Commands[0].Arguments | Should -Contain 'apply'
+        $script:Commands[1].Arguments | Should -Contain 'leptonica:x64-windows-static-md'
+        $script:Commands[1].Concurrency | Should -BeExactly '1'
         $env:VCPKG_MAX_CONCURRENCY | Should -BeExactly '13'
-        $script:Commands[1].Arguments | Should -Contain '-DVCPKG_TARGET_TRIPLET=x64-windows-static-md'
-        $script:Commands[1].Arguments | Should -Contain '-DBUILD_TRAINING_TOOLS=OFF'
-        $script:Commands[2].Arguments[-2] | Should -BeExactly '--parallel'
-        $script:Commands[2].Arguments[-1] | Should -BeExactly '1'
+        $script:Commands[2].Arguments | Should -Contain '-DVCPKG_TARGET_TRIPLET=x64-windows-static-md'
+        $script:Commands[2].Arguments | Should -Contain '-DBUILD_TRAINING_TOOLS=OFF'
+        $script:Commands[3].Arguments[-2] | Should -BeExactly '--parallel'
+        $script:Commands[3].Arguments[-1] | Should -BeExactly '1'
         Test-Path -LiteralPath (Join-Path $script:InstallRoot 'tesseract.exe') | Should -BeTrue
-        Get-Content -LiteralPath (Join-Path $script:InstallRoot 'share/licenses/xberg-system-ocr/tesseract-5.5.5/AUTHORS') |
+        Get-Content -LiteralPath (Join-Path $script:InstallRoot 'share/licenses/xberg-system-ocr/tesseract-5.5.6/AUTHORS') |
             Should -BeExactly 'controlled AUTHORS'
         Get-Content -LiteralPath (Join-Path $script:InstallRoot 'share/licenses/xberg-system-ocr/leptonica-1.87.0/leptonica-license.txt') |
             Should -BeExactly 'controlled Leptonica notice'
@@ -181,22 +201,22 @@ Describe 'Tesseract executable version detection' {
 
     BeforeEach {
         $script:ProbeExitCode = 0
-        $script:ProbeOutput = @('tesseract 5.5.5', ' leptonica-1.87.0')
+        $script:ProbeOutput = @('tesseract 5.5.6', ' leptonica-1.87.0')
         Mock Test-Path { $true }
     }
 
     It 'should parse the native banner <Banner>' -ForEach @(
-        @{ Banner = 'tesseract 5.5.5' }
-        @{ Banner = 'tesseract v5.5.5.20261028' }
+        @{ Banner = 'tesseract 5.5.6' }
+        @{ Banner = 'tesseract v5.5.6.20261219' }
         @{ Banner = 'tesseract v5.5.0.20241111' }
     ) {
         $script:ProbeOutput = @($Banner, ' leptonica-1.87.0')
-        $expected = if ($Banner -like '*5.5.0*') { [version]'5.5.0' } else { [version]'5.5.5' }
+        $expected = if ($Banner -like '*5.5.0*') { [version]'5.5.0' } else { [version]'5.5.6' }
         Get-TesseractVersion -Executable 'Invoke-TesseractVersionFixture' | Should -BeExactly $expected
     }
 
     It 'should reject a successful unrecognized banner' {
-        $script:ProbeOutput = @('not tesseract 5.5.5')
+        $script:ProbeOutput = @('not tesseract 5.5.6')
         { Get-TesseractVersion -Executable 'Invoke-TesseractVersionFixture' } |
             Should -Throw '*no recognized version*'
     }
@@ -217,13 +237,13 @@ Describe 'Actual Windows OCR runtime versions' {
     }
     BeforeEach {
         $script:RuntimeExit = 0
-        $script:RuntimeLines = @('tesseract 5.5.5', ' leptonica-1.87.0')
+        $script:RuntimeLines = @('tesseract 5.5.6', ' leptonica-1.87.0')
     }
     It 'should verify the actual selected Tesseract and Leptonica pair' {
         { Assert-TesseractRuntime -Executable 'Invoke-TesseractRuntimeFixture' } | Should -Not -Throw
     }
     It 'should reject current Tesseract linked to stale Leptonica' {
-        $script:RuntimeLines = @('tesseract 5.5.5', ' leptonica-1.86.0')
+        $script:RuntimeLines = @('tesseract 5.5.6', ' leptonica-1.86.0')
         { Assert-TesseractRuntime -Executable 'Invoke-TesseractRuntimeFixture' } | Should -Throw '*actual Tesseract*'
     }
     It 'should reject a runtime command failure despite a valid banner' {

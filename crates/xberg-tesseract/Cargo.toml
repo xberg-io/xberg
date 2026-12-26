@@ -23,6 +23,7 @@ include = [
   "/build.rs",
   "/build_support/**",
   "/licenses/**",
+  "/patches/layout-regressions.diff",
   "/patches/tesseract.diff",
   "!/src/leptonica/tests.rs",
 ]
