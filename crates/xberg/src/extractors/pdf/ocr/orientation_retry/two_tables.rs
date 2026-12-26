@@ -315,7 +315,7 @@ fn primary_inside_tables(
             if !super::recognition::protected(word, thresholds, minimum_protected_length(thresholds)) {
                 return true;
             }
-            rotated.iter().any(|b| contains(*b, rect))
+            rotated.iter().any(|table| reads_within(*table, rect))
                 || claim_primary_prose(word, rect, prose, dims, correction, &mut used)
         })
 }
@@ -494,6 +494,20 @@ fn minimum_protected_length(thresholds: &OcrQualityThresholds) -> usize {
 
 fn contains(outer: BoundingBox, inner: BoundingBox) -> bool {
     outer.x0 <= inner.x0 && inner.x1 <= outer.x1 && outer.y0 <= inner.y0 && inner.y1 <= outer.y1
+}
+
+/// Whether the page's own read has a word in `table`, whose box is the hull of the words of the turned read.
+/// The two reads can place one edge a few pixels apart, so the word can reach over it by a quarter of its
+/// shorter side. ~keep
+fn reads_within(table: BoundingBox, word: BoundingBox) -> bool {
+    let slack = (word.x1 - word.x0).min(word.y1 - word.y0) / 4.0;
+    let grown = BoundingBox {
+        x0: table.x0 - slack,
+        y0: table.y0 - slack,
+        x1: table.x1 + slack,
+        y1: table.y1 + slack,
+    };
+    contains(grown, word)
 }
 
 fn original_frame(bbox: BoundingBox, dims: (u32, u32), correction: u16) -> BoundingBox {
@@ -1076,6 +1090,27 @@ mod tests {
         primary.metadata.additional.insert("word_count".into(), 2.into());
         primary.ocr_elements.as_mut().unwrap().push(outside);
         assert_eq!(prove(&primary), None);
+    }
+
+    /// The noise word `AM` of a page on its side reached 3 pixels over the edge of a table and refused the
+    /// 400 words of the turned read.
+    #[test]
+    fn a_word_that_reaches_a_little_over_a_table_edge_is_a_word_of_the_table() {
+        let bbox = |x0, y0, x1, y1| BoundingBox { x0, y0, x1, y1 };
+        let table = bbox(1808.0, 572.0, 2984.0, 2392.0);
+        assert!(reads_within(table, bbox(2892.0, 1213.0, 2987.0, 1255.0)));
+        assert!(
+            !reads_within(table, bbox(2902.0, 1213.0, 2997.0, 1255.0)),
+            "13 of 42 pixels"
+        );
+        assert!(
+            !reads_within(table, bbox(2990.0, 1213.0, 3085.0, 1255.0)),
+            "beside the table"
+        );
+        assert!(
+            !reads_within(table, bbox(2000.0, 520.0, 2095.0, 562.0)),
+            "above the table"
+        );
     }
 
     #[test]
