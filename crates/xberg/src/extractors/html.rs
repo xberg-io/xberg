@@ -102,15 +102,40 @@ fn source_picture_links(html: &str) -> PictureLinks {
 fn picture_links_for(structure: &html_to_markdown_rs::types::DocumentStructure, html: &str) -> PictureLinks {
     use html_to_markdown_rs::types::NodeContent;
 
-    let has_picture = structure
-        .nodes
-        .iter()
-        .any(|node| matches!(node.content, NodeContent::Image { src: Some(_), .. }));
-    if has_picture {
-        source_picture_links(html)
-    } else {
-        PictureLinks::new()
+    let mut kept: HashMap<&str, usize> = HashMap::new();
+    for node in &structure.nodes {
+        if let NodeContent::Image { src: Some(src), .. } = &node.content {
+            *kept.entry(src.as_str()).or_default() += 1;
+        }
     }
+    if kept.is_empty() {
+        return PictureLinks::new();
+    }
+    let mut pictures = source_picture_links(html);
+    // The conversion drops the pictures of a menu or a hidden block, which shifts the order. Unless
+    // every picture of the address has the same link, no link is better than a wrong one. ~keep
+    pictures.retain(|src, links| {
+        kept.get(src.as_str()) == Some(&links.len()) || links.iter().all(|link| Some(link) == links.front())
+    });
+    pictures
+}
+
+/// The address of each picture written in the cells of `grid`, with how often it stands there.
+fn cell_pictures(grid: &html_to_markdown_rs::types::TableGrid) -> HashMap<String, usize> {
+    let mut pictures = HashMap::new();
+    for cell in &grid.cells {
+        for picture in cell.content.split("![").skip(1) {
+            let Some((_, target)) = picture.split_once("](") else {
+                continue;
+            };
+            let address = match target.strip_prefix('<') {
+                Some(target) => target.split('>').next(),
+                None => target.split([')', ' ']).next(),
+            };
+            *pictures.entry(address.unwrap_or_default().to_owned()).or_default() += 1;
+        }
+    }
+    pictures
 }
 
 /// An HTML `<table>` resolved onto xberg's dense grid, with the source cell
@@ -525,6 +550,8 @@ struct SourceReadings<'a> {
     scripts: &'a [TableScripts],
     cursor: usize,
     pictures: PictureLinks,
+    /// The pictures of the table just written. The structure lists them again right after it.
+    in_table: HashMap<String, usize>,
 }
 
 impl<'a> SourceReadings<'a> {
@@ -559,6 +586,7 @@ impl HtmlExtractor {
             scripts: table_scripts,
             cursor: 0,
             pictures,
+            in_table: HashMap::new(),
         };
 
         let root_indices: Vec<usize> = doc_structure
@@ -600,6 +628,9 @@ impl HtmlExtractor {
             let Some(node) = doc.nodes.get(idx) else {
                 continue;
             };
+            if !matches!(node.content, HC::Image { .. }) {
+                source.in_table.clear();
+            }
 
             match &node.content {
                 HC::Heading { level, text } => {
@@ -650,6 +681,7 @@ impl HtmlExtractor {
                     let cell_count = grid.cells.len();
                     budget.add_cells(cell_count)?;
                     SourceTable::from_grid(grid, source.next()).push(b);
+                    source.in_table = cell_pictures(grid);
                 }
                 HC::Image { description, src, .. } => {
                     let text = plain_structure_text(description.as_deref().unwrap_or(""), &mut []);
@@ -663,7 +695,15 @@ impl HtmlExtractor {
                     if let Some(target) = &link {
                         budget.account_text(target.0.len() + target.1.as_ref().map_or(0, String::len))?;
                     }
-                    if inject_placeholders && (!text.is_empty() || src.is_some()) {
+                    let in_table = src
+                        .as_ref()
+                        .and_then(|src| source.in_table.get_mut(src.as_str()))
+                        .is_some_and(|left| {
+                            let found = *left > 0;
+                            *left = left.saturating_sub(1);
+                            found
+                        });
+                    if inject_placeholders && !in_table && (!text.is_empty() || src.is_some()) {
                         let display = if let Some(src) = src {
                             if text.is_empty() {
                                 format!("![]({})", src)
@@ -3477,6 +3517,59 @@ mod tests {
             })
             .collect();
         assert_eq!(links, [("https://example.org/?q=&amp;&copy=2", Some("A & B"))]);
+    }
+
+    fn paragraphs_and_links(html: &str) -> Vec<(String, Vec<String>)> {
+        HtmlExtractor::new()
+            .extract_sync(html.as_bytes(), "text/html", &ExtractionConfig::default())
+            .unwrap()
+            .elements
+            .into_iter()
+            .filter(|element| matches!(element.kind, crate::types::internal::ElementKind::Paragraph))
+            .map(|element| {
+                let links = element
+                    .annotations
+                    .iter()
+                    .filter_map(|annotation| match &annotation.kind {
+                        crate::types::AnnotationKind::Link { url, .. } => Some(url.clone()),
+                        _ => None,
+                    });
+                (element.text.to_string(), links.collect())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn should_not_give_a_picture_the_link_of_a_dropped_one() {
+        let dropped = [
+            r#"<nav><a href="https://example.org/a"><img src="i.png" alt="first"/></a></nav>"#,
+            r#"<div hidden><a href="https://example.org/a"><img src="i.png" alt="first"/></a></div>"#,
+        ];
+        for dropped in dropped {
+            let page = format!(r#"{dropped}<p><img src="i.png" alt="plain"/></p>"#);
+            assert_eq!(
+                paragraphs_and_links(&page),
+                [("![plain](i.png)".to_owned(), vec![])],
+                "{dropped}"
+            );
+        }
+        let page = r#"<nav><a href="https://example.org/a"><img src="i.png" alt="first"/></a></nav>
+            <p><a href="https://example.org/a"><img src="i.png" alt="second"/></a></p>"#;
+        let link = "https://example.org/a".to_owned();
+        assert_eq!(
+            paragraphs_and_links(page),
+            [("![second](i.png)".to_owned(), vec![link])]
+        );
+    }
+
+    #[test]
+    fn should_print_the_picture_of_a_table_cell_only_in_the_table() {
+        let table = r#"<table><tr><td><a href="https://example.org/a"><img src="i.png" alt="cell"/></a></td>
+            <td><a href="j.png">a plain link</a></td></tr></table>"#;
+        assert_eq!(paragraphs_and_links(table), []);
+        let page = format!(r#"{table}<p><img src="i.png" alt="below"/></p><p><img src="j.png" alt="other"/></p>"#);
+        let texts: Vec<String> = paragraphs_and_links(&page).into_iter().map(|(text, _)| text).collect();
+        assert_eq!(texts, ["![below](i.png)", "![other](j.png)"]);
     }
 
     #[cfg(all(feature = "email", feature = "tokio-runtime"))]

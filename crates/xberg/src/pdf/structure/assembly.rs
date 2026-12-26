@@ -3599,7 +3599,12 @@ fn walk_paragraph(
         let next_seg = &current_line.segments[*next_seg_idx];
 
         let mut separator = "";
-        match classify_line_break_hyphen(previous_word, next_word, previous_seg, next_seg, hyphen_witnesses) {
+        let join = if super::pipeline::line_end_is_in_another_column(previous_line, current_line) {
+            WrapHyphen::NotApplicable
+        } else {
+            classify_line_break_hyphen(previous_word, next_word, previous_seg, next_seg, hyphen_witnesses)
+        };
+        match join {
             WrapHyphen::Weld => {
                 text.pop();
                 clamp_annotations_to(&mut annotations, text.len());
@@ -3794,13 +3799,18 @@ fn join_line_texts_plain(
         let previous_segment = &lines[previous_idx].segments[previous_word.1];
         let next_segment = &lines[line_idx].segments[next_word.1];
 
-        match classify_line_break_hyphen(
-            &previous_word.0,
-            &next_word.0,
-            previous_segment,
-            next_segment,
-            hyphen_witnesses,
-        ) {
+        let join = if super::pipeline::line_end_is_in_another_column(&lines[previous_idx], &lines[line_idx]) {
+            WrapHyphen::NotApplicable
+        } else {
+            classify_line_break_hyphen(
+                &previous_word.0,
+                &next_word.0,
+                previous_segment,
+                next_segment,
+                hyphen_witnesses,
+            )
+        };
+        match join {
             WrapHyphen::Weld => {
                 result.pop();
             }
@@ -7466,6 +7476,64 @@ mod tests {
                 .any(|element| element.text.contains("specifiedcontrol")),
             "the cross-column weld must be gone"
         );
+    }
+
+    /// A Course in Machine Learning, page 83: the side column shares each line with the text.
+    #[test]
+    fn a_hyphen_does_not_join_the_other_column_of_a_row_that_holds_two() {
+        let row = |left: &str, right: &str, baseline: f32| {
+            column_line(
+                vec![
+                    column_segment(left, 50.0, 180.0, baseline),
+                    column_segment(right, 260.0, 280.0, baseline),
+                ],
+                baseline,
+            )
+        };
+        let lines = [
+            row("Similar problems come up all the", "these problems is as (undi-", 660.0),
+            row(
+                "time. Cast the following as",
+                "rected) graph prediction problems",
+                646.0,
+            ),
+        ];
+        let words = paragraph_words(vec![paragraph_from_lines(lines)]);
+        assert!(words.contains(&"time.".to_owned()), "{words:?}");
+        assert!(!words.iter().any(|word| word.contains("unditime")), "{words:?}");
+
+        // The lines of the two columns stand a few points apart, so each is a line of its own.
+        let single =
+            |text: &str, x: f32, baseline: f32| column_line(vec![column_segment(text, x, 200.0, baseline)], baseline);
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("the cleft are summa-", 50.0, 660.0),
+            single("they are techni-", 280.0, 656.0),
+            single("rized to one pulse", 50.0, 646.0),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("summathey")), "{words:?}");
+        assert!(!words.iter().any(|word| word.contains("technirized")), "{words:?}");
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("the cleft are summa-", 50.0, 100.0),
+            single("rized to one pulse", 280.0, 700.0),
+        ])]);
+        assert!(words.contains(&"summarized".to_owned()), "{words:?}");
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("these problems is as (undi-", 50.0, 660.0),
+            single("time. Cast the following", 280.0, 660.2),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("unditime")), "{words:?}");
+
+        // A wide space in justified text, with a short last line, is no gutter.
+        let first = column_line(
+            vec![
+                column_segment("the words of this line stand", 50.0, 180.0, 660.0),
+                column_segment("apart, undi-", 242.0, 60.0, 660.0),
+            ],
+            660.0,
+        );
+        let last = column_line(vec![column_segment("rected.", 50.0, 40.0, 646.0)], 646.0);
+        let words = paragraph_words(vec![paragraph_from_lines([first, last])]);
+        assert_eq!(words.last().map(String::as_str), Some("undirected."), "{words:?}");
     }
 
     #[test]

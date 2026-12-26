@@ -766,7 +766,7 @@ impl SecurityBudget {
     // `office` is here for the PPTX OMML sub-parse (#47): the roxmltree-based slide parser
     // threads no budget of its own, so the nested quick-xml math reader has nothing to
     // inherit and falls back to the default limits. ~keep
-    #[cfg(any(feature = "xml", feature = "office"))]
+    #[cfg(any(feature = "office", all(test, feature = "xml")))]
     pub(crate) fn with_defaults() -> Self {
         Self::from_limits(&SecurityLimits::default())
     }

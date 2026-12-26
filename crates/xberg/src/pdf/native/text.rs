@@ -671,6 +671,9 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
 
 /// Fewest turned strings that read as the labels of a map; a stamp in the margin is one or two.
 const MIN_TURNED_LABELS: usize = 3;
+/// Most level characters to one turned character on a map. The turned axis titles of the figures in an
+/// article are a far smaller part of its page.
+const MAX_LEVEL_TO_TURNED: usize = 5;
 
 /// Whether more of the page's characters are turned than level. The disorder count reads level
 /// pieces only: it says nothing about the turned strings, and a level text block beside several
@@ -689,7 +692,7 @@ fn is_mostly_turned(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
             }
         }
     }
-    turned > level || (labels >= MIN_TURNED_LABELS && turned > level_pieces)
+    turned > level || (labels >= MIN_TURNED_LABELS && turned > level_pieces && turned * MAX_LEVEL_TO_TURNED >= level)
 }
 
 /// Whether the strings of a page are words. A producer that places each glyph or letter group on its
@@ -3542,6 +3545,10 @@ fn is_table_number(text: &str) -> bool {
         })
 }
 
+/// Most lines with a word, as a share of the lines down to a table's last row, on a page that starts
+/// with its table: the title and the column heads.
+const MAX_PROSE_LINES_IN_TABLE: f32 = 0.1;
+
 /// The index of the last line of a numeric table whose value cells the split at `split_x` runs
 /// between, or `None` when it does not run between such cells: at least
 /// [`MIN_NUMERIC_TABLE_ROWS_AT_SPLIT`] lines have a number just right of it and a number or a
@@ -3555,8 +3562,8 @@ fn is_table_number(text: &str) -> bool {
 /// sits in one of its columns. The XY-cut refuses the same cut (`cuts_numeric_table_rows` in
 /// xberg-native-pdf's reading order).
 ///
-/// A span of marks alone is no cell. The text layer of a scan reads a decimal point as a bullet, so
-/// the value after it stands behind that mark (#5009). ~keep
+/// A lone bullet is no cell. The text layer of a scan reads a decimal point as one, so the value after
+/// it stands behind that mark (#5009). ~keep
 fn numeric_table_cut_by_split(
     spans: &[xberg_native_pdf::layout::TextSpan],
     lines: &[SpanLine],
@@ -3575,8 +3582,8 @@ fn numeric_table_cut_by_split(
             .filter(|span| span_has_ink(span))
         {
             let painted = span.page_bbox();
-            let is_mark = !span.text.contains(char::is_alphanumeric);
-            if is_mark && (painted.right() <= split_x || painted.left() >= split_x) {
+            let is_misread_point = span.text.trim().chars().all(|character| character == '\u{2022}');
+            if is_misread_point && (painted.right() <= split_x || painted.left() >= split_x) {
                 continue;
             }
             if painted.right() <= split_x {
@@ -3928,17 +3935,105 @@ fn place_separate_rotated_spans(
     leading.into_iter().chain(order).chain(trailing).collect()
 }
 
+/// Fewest letters in a row that make a word of prose. A misread table cell holds one or two.
+const MIN_PROSE_WORD_LETTERS: usize = 3;
+
+/// Whether `line` holds a word of prose rather than the cells of a table row.
+fn line_holds_a_word(spans: &[TextSpan], line: &SpanLine) -> bool {
+    line.iter().any(|&index| {
+        spans[index]
+            .text
+            .split(|character: char| !character.is_alphabetic())
+            .any(|word| word.chars().count() >= MIN_PROSE_WORD_LETTERS)
+    })
+}
+
+/// Farthest a heading's centre stands from the centre of the text below it, as a share of the width.
+const MAX_HEADING_OFFSET_FRACTION: f32 = 0.05;
+/// Nearest a centred heading starts to the left edge of that text, as a share of the width. A line of
+/// two columns starts at the edge of the left one, or in the right one.
+const MIN_HEADING_INDENT_FRACTION: f32 = 0.2;
+
+/// Whether `line` is a heading centred on the text between `left` and `right`. The gaps between its
+/// words prove nothing: a scan's text layer can draw a word narrower than it is printed. ~keep
+fn line_is_centred_heading(spans: &[TextSpan], line: &[usize], left: f32, right: f32) -> bool {
+    let inked = || {
+        line.iter()
+            .map(|&index| &spans[index])
+            .filter(|span| span_has_ink(span))
+    };
+    let start = inked()
+        .map(|span| span.page_bbox().left())
+        .fold(f32::INFINITY, f32::min);
+    let end = inked()
+        .map(|span| span.page_bbox().right())
+        .fold(f32::NEG_INFINITY, f32::max);
+    let width = right - left;
+    start - left > MIN_HEADING_INDENT_FRACTION * width
+        && ((start + end) - (left + right)).abs() * 0.5 <= MAX_HEADING_OFFSET_FRACTION * width
+}
+
+/// The end of the printed row that starts at `lines[start]`. A scan's text layer can draw the words of
+/// one row a point apart, which makes two lines of it. ~keep
+fn printed_row_end(spans: &[TextSpan], lines: &[SpanLine], start: usize) -> usize {
+    let extent = |line: &SpanLine| {
+        line.iter()
+            .map(|&index| spans[index].page_bbox())
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(bottom, top), painted| {
+                (bottom.min(painted.y), top.max(painted.y + painted.height))
+            })
+    };
+    let (bottom, top) = extent(&lines[start]);
+    let same_row = |line: &&SpanLine| {
+        let (next_bottom, next_top) = extent(line);
+        let shared = top.min(next_top) - bottom.max(next_bottom);
+        shared > 0.5 * (top - bottom).min(next_top - next_bottom)
+    };
+    start + 1 + lines[start + 1..].iter().take_while(same_row).count()
+}
+
 /// The order of a page whose text below a numeric table stands in two columns: the page as it is down
-/// to the table's last row, then the columns with the gutter of the lines below the table alone.
-/// `None` when those lines have no columns to reorder. ~keep
+/// to the table's last row and the heading below it, then the columns with the gutter of the
+/// remaining lines alone. `None` when those lines have no columns to reorder. ~keep
 fn order_columns_below_table(spans: &[TextSpan], lines_below: &[SpanLine], page_width: f32) -> Option<Vec<usize>> {
-    let mut below: Vec<usize> = lines_below.iter().flatten().copied().collect();
+    let mut first_prose = 0;
+    loop {
+        if first_prose == lines_below.len() {
+            return None;
+        }
+        let end = printed_row_end(spans, lines_below, first_prose);
+        if lines_below[first_prose..end]
+            .iter()
+            .any(|line| line_holds_a_word(spans, line))
+        {
+            break;
+        }
+        first_prose = end;
+    }
+    let lines = &lines_below[first_prose..];
+    let boxes = || lines.iter().flatten().map(|&index| spans[index].page_bbox());
+    let left = boxes().map(|painted| painted.left()).fold(f32::INFINITY, f32::min);
+    let right = boxes().map(|painted| painted.right()).fold(f32::NEG_INFINITY, f32::max);
+    let mut heading: Vec<usize> = Vec::new();
+    let mut headings = 0;
+    while headings < lines.len() {
+        let end = printed_row_end(spans, lines, headings);
+        let mut row: Vec<usize> = lines[headings..end].iter().flatten().copied().collect();
+        if !line_is_centred_heading(spans, &row, left, right) {
+            break;
+        }
+        row.sort_by(|&a, &b| spans[a].page_bbox().left().total_cmp(&spans[b].page_bbox().left()));
+        heading.extend(row);
+        headings = end;
+    }
+    let mut below: Vec<usize> = lines[headings..].iter().flatten().copied().collect();
     below.sort_unstable();
     let columns: Vec<TextSpan> = below.iter().map(|&index| spans[index].clone()).collect();
     let columns = dense_two_column_order(&columns, page_width)?;
     let mut order: Vec<usize> = (0..spans.len())
-        .filter(|index| below.binary_search(index).is_err())
+        .filter(|index| below.binary_search(index).is_err() && !heading.contains(index))
         .collect();
+    order.extend(heading);
     order.extend(columns.into_iter().map(|position| below[position]));
     Some(order)
 }
@@ -3967,7 +4062,12 @@ fn dense_two_column_order(spans: &[xberg_native_pdf::layout::TextSpan], page_wid
             split_x,
             "dense two-column split refused between a numeric table's value cells"
         );
-        return order_columns_below_table(spans, &lines[last_row + 1..], page_width);
+        // A page with prose beside or above its table is left to the other ordering rules. ~keep
+        let (above, below) = lines.split_at(last_row + 1);
+        let prose = above.iter().filter(|line| line_holds_a_word(spans, line)).count();
+        return (prose as f32 <= MAX_PROSE_LINES_IN_TABLE * above.len() as f32)
+            .then(|| order_columns_below_table(spans, below, page_width))
+            .flatten();
     }
 
     let separate = rotated_spans_off_columns(spans, split_x);
@@ -5542,6 +5642,31 @@ mod tests {
             !is_fragmented_span_list(&spans),
             "a level text block is not made of pieces"
         );
+    }
+
+    /// arXiv 2403.01333 page 5: the turned axis titles of three figures beside two columns of prose.
+    #[test]
+    fn fragmentation_detection_ignores_the_axis_titles_of_figures() {
+        let mut spans = Vec::new();
+        for y in [700.0, 600.0, 500.0] {
+            spans.push(span_with_width("O", 602.0, y + 1.0, 4.0, 5.5, 5.5));
+            spans.push(span_with_width("I60", 375.0, y, 18.0, 12.0, 12.0));
+            let mut title = span_with_width("Cutoff (rad/s)", 310.0, y, 60.0, 8.0, 8.0);
+            title.rotation_degrees = 90.0;
+            spans.push(title);
+        }
+        for line in 0..8 {
+            let prose = "A line of the page that the span assembler joined into one string.";
+            spans.push(span_with_width(
+                prose,
+                60.0,
+                400.0 - line as f32 * 12.0,
+                300.0,
+                10.0,
+                10.0,
+            ));
+        }
+        assert!(is_fragmented_span_list(&spans));
     }
 
     /// One turned stamp in the margin does not make a page of level pieces and prose a map.
@@ -7542,7 +7667,7 @@ mod tests {
         let order = spans_sorted_top_to_bottom(&spans);
         let lines = group_into_lines(&spans, &order);
 
-        assert_eq!(numeric_table_cut_by_split(&spans, &lines, 290.0), None);
+        assert!(numeric_table_cut_by_split(&spans, &lines, 290.0).is_none());
     }
 
     /// NACA Report 1135 page 40: a wide table whose decimal points the scan reads as bullets, above a
@@ -7552,27 +7677,47 @@ mod tests {
         let mut spans = Vec::new();
         for row in 0..20 {
             let y = 700.0 - row as f32 * 10.0;
-            for (column, x) in [60.0, 130.0, 200.0, 270.0].into_iter().enumerate() {
-                spans.push(span_with_width(&format!("{row}{column}.5"), x, y, 30.0, 8.0, 8.0));
+            for (column, x) in [(0, 60.0), (1, 200.0)] {
+                spans.push(span_with_width(&format!("{row}{column}.5"), x, y, 100.0, 8.0, 8.0));
             }
             spans.push(span_with_width("\u{2022}", 380.0, y, 2.0, 8.0, 8.0));
-            spans.push(span_with_width(&format!("{}", 1000 + row), 384.0, y, 20.0, 8.0, 8.0));
-            spans.push(span_with_width(&format!("{}", 2000 + row), 480.0, y, 20.0, 8.0, 8.0));
+            spans.push(span_with_width(&format!("{}", 1000 + row), 384.0, y, 150.0, 8.0, 8.0));
+        }
+        for (cell, x) in [("5. 9", 200.0), ("_._", 270.0), ("l167", 384.0)] {
+            spans.push(span_with_width(cell, x, 500.0, 20.0, 8.0, 8.0));
+        }
+        // The text layer draws the end of the heading first, one point higher.
+        spans.push(span_with_width("I", 372.0, 491.0, 4.0, 8.0, 8.0));
+        for (word, x) in [("NOTED", 232.0), ("FOR", 282.0), ("TABLES", 332.0)] {
+            spans.push(span_with_width(word, x, 490.0, 16.0, 8.0, 8.0));
         }
         for row in 0..8 {
-            let y = 480.0 - row as f32 * 10.0;
+            let y = 475.0 - row as f32 * 10.0;
             let left = format!("left column definition {row} reads on in prose");
             let right = format!("right column definition {row} reads on in prose");
             spans.push(span_with_width(&left, 60.0, y, 236.0, 8.0, 8.0));
             spans.push(span_with_width(&right, 316.0, y, 236.0, 8.0, 8.0));
         }
-        let table: Vec<String> = spans[..140].iter().map(|span| span.text.clone()).collect();
+        let table: Vec<String> = spans[..83].iter().map(|span| span.text.clone()).collect();
+
+        let mut with_prose = spans.clone();
+        for cell in with_prose
+            .iter_mut()
+            .filter(|span| span.bbox.y > 505.0 && span.bbox.x == 200.0)
+        {
+            cell.text = "prose beside it".to_owned();
+        }
+        assert!(
+            !reorder_dense_two_column_page(&mut with_prose, 612.0),
+            "a page that does not start with its table"
+        );
 
         assert!(reorder_dense_two_column_page(&mut spans, 612.0));
         let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
-        assert_eq!(texts[..140], table.iter().map(String::as_str).collect::<Vec<_>>());
-        assert!(texts[140..148].iter().all(|text| text.starts_with("left")), "{texts:?}");
-        assert!(texts[148..].iter().all(|text| text.starts_with("right")), "{texts:?}");
+        assert_eq!(texts[..83], table.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(texts[83..87], ["NOTED", "FOR", "TABLES", "I"]);
+        assert!(texts[87..95].iter().all(|text| text.starts_with("left")), "{texts:?}");
+        assert!(texts[95..].iter().all(|text| text.starts_with("right")), "{texts:?}");
     }
 
     #[test]

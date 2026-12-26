@@ -38,6 +38,9 @@ const MIN_ALIGNED_SHARE: f64 = 0.5;
 /// heading or a title, whose words the second read does not change. ~keep
 const DISPLAY_LINE_HEIGHT_RATIO: f64 = 1.5;
 
+/// The table of a page: its box, the texts of its cells and the words that they were read from.
+pub(super) type TableRead<'a> = (&'a BoundingBox, &'a [Vec<String>], &'a [HocrWord]);
+
 /// What a second read needs from the page being read.
 pub(super) struct Source<'a> {
     pub(super) api: &'a TesseractAPI,
@@ -179,7 +182,7 @@ fn read_and_merge(
 pub(super) fn rebuild_with_table(
     inputs: &MergeInputs,
     filter: &DictionaryLineFilter<'_>,
-    table: Option<(&BoundingBox, &[Vec<String>], &[HocrWord])>,
+    table: Option<TableRead<'_>>,
     protected: Option<&HashSet<PositionedWord>>,
 ) -> Option<(String, InternalDocument)> {
     let filter = inputs.markdown.then_some(filter);
@@ -503,7 +506,7 @@ fn record_first_read_text(merged: &mut [InternalElement], unworded: &[InternalEl
 ///
 /// Returns whether a line left.
 fn claim_lines_held_by_cells(
-    table: (&BoundingBox, &[Vec<String>], &[HocrWord]),
+    table: TableRead<'_>,
     first: (&[Line], &mut HashSet<[u32; 4]>),
     second: (&[Line], &mut HashSet<[u32; 4]>),
     replacements: &HashMap<[u32; 4], Vec<WordReading>>,
@@ -556,7 +559,7 @@ fn merge_reads_claiming(
     filter: Option<&DictionaryLineFilter<'_>>,
     page_offset: u32,
     first_text: &str,
-    table: Option<(&BoundingBox, &[Vec<String>], &[HocrWord])>,
+    table: Option<TableRead<'_>>,
     protected: Option<&HashSet<PositionedWord>>,
 ) -> Option<Merged> {
     let first: Vec<Line> = hocr_line_summaries(first_hocr, filter, protected)

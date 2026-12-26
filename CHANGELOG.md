@@ -859,6 +859,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **epub, html:** emphasis and links in text with indented or repeated white space cover the right words, and links in EPUB list items are kept, also when the file is attached to an email.
 - **ocr:** text that a table already holds is not printed again beside it when one of its words was read off a ruled line, or when a minus sign was read as `~`.
 - **pdf:** Markdown writes the raised and the lowered mark of one base without a space between them.
+- **pdf:** text whose letter spacing is as wide as its word gaps keeps its words apart, and a word drawn as several runs at kerned letter pairs (`T` + `o`) stays whole in text and in table cells (#4623).
+- **pdf:** two columns below a full-width table are read by their own gutter instead of the gaps of the table, so the lines of the columns no longer mix, and a heading centred above them stays whole (#5009).
 
 ### Security
 

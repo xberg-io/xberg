@@ -118,8 +118,13 @@ pub(crate) fn is_kerned_pair(prev_seg: &SegmentData, prev_word: &str, next_seg: 
             .iter()
             .any(|word| last.eq_ignore_ascii_case(word))
     });
+    // Two styles are two words: an italic word can overlap an upright one that ends in `f`. ~keep
+    let same_style = prev_seg.is_bold == next_seg.is_bold
+        && prev_seg.is_italic == next_seg.is_italic
+        && prev_seg.is_monospace == next_seg.is_monospace;
     prev_word.ends_with(KERNED_LEFT_LETTERS)
         && !is_whole_word
+        && same_style
         && next_word.starts_with(char::is_lowercase)
         && same_line_gap_in_em(prev_seg, next_seg).is_some_and(|gap| (-MAX_KERNED_OVERLAP_EM..0.0).contains(&gap))
 }
@@ -1074,6 +1079,15 @@ mod tests {
         assert!(!touching("PDF", "File", 1.04, 10.0, 700.0), "an upper-case letter next");
         assert!(!touching("T", "o", 1.04, 7.0, 700.0), "another size");
         assert!(!touching("T", "o", 1.04, 10.0, 703.0), "another baseline");
+
+        let upright = segment("brief", 100.0, 20.0, 10.0, 700.0);
+        let mut other = segment("report", 119.0, 20.0, 10.0, 700.0);
+        assert!(segments_are_touching(&upright, "brief", &other, "report"), "one style");
+        other.is_italic = true;
+        assert!(
+            !segments_are_touching(&upright, "brief", &other, "report"),
+            "another style"
+        );
     }
 
     #[test]
