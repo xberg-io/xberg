@@ -6,7 +6,7 @@
 
 use super::{
     LineEnd, PdfParagraph, TableTokenCoverage, TokenCounts, paragraph_effective_text, paragraph_line_texts,
-    positioned_line_rect, table_carries_every_token, table_coverage_tokens,
+    positioned_line_rect, table_carries_tokens, table_word_tokens,
 };
 use crate::extraction::value_signs::{sign_of, value_signs};
 use crate::pdf::structure::pipeline::{HyphenWitnesses, is_wrap_hyphen};
@@ -61,10 +61,11 @@ pub(super) fn without_printed_lines(
     }
     let mut printed = HashSet::new();
     for (table, coverage) in tables {
+        // OCR can read a sign in one copy of a line only, so a block counts by its words alone. ~keep
         let blocks: Vec<&[String]> = gone
             .iter()
             .map(|&index| texts[index].as_slice())
-            .filter(|lines| table_carries_every_token(&lines.join(" "), &coverage.table))
+            .filter(|lines| table_carries_tokens(table_word_tokens(&lines.join(" ")), &coverage.table))
             .collect();
         let taken = lines_printed_by(table, &open, &blocks);
         open.retain(|line| !taken.contains(&(line.paragraph, line.line)));
@@ -119,13 +120,13 @@ fn dashed_words(cells: &[String]) -> Vec<(usize, String)> {
             let after = dash.trim_start_matches(is_dash);
             let mut run = dash[..dash.len() - after.len()].chars();
             let is_hyphen = run.next().is_some_and(is_wrap_hyphen) && run.next().is_none();
-            words.extend(table_coverage_tokens(before).into_iter().map(|word| (cell, word)));
+            words.extend(table_word_tokens(before).into_iter().map(|word| (cell, word)));
             if !(is_hyphen && before.ends_with(char::is_alphabetic)) {
                 words.push((cell, "-".to_string()));
             }
             rest = after;
         }
-        words.extend(table_coverage_tokens(rest).into_iter().map(|word| (cell, word)));
+        words.extend(table_word_tokens(rest).into_iter().map(|word| (cell, word)));
     }
     words
 }
@@ -143,12 +144,12 @@ fn rows_hold_the_dashes(line: &PageLine, rows: &[Vec<(usize, String)>], dashed: 
 
 /// The words of `line` in one string, so that `T O T A L` equals `TOTAL`.
 fn letters_of(line: &str) -> String {
-    table_coverage_tokens(line).concat()
+    table_word_tokens(line).concat()
 }
 
 /// The words of `line` without their order and without signs.
 fn sorted_tokens(line: &str) -> Vec<String> {
-    let mut tokens = table_coverage_tokens(line);
+    let mut tokens = table_word_tokens(line);
     tokens.sort_unstable();
     tokens
 }
@@ -181,7 +182,7 @@ fn items_of(cells: &[String]) -> Vec<(usize, String)> {
     let mut waiting: Vec<(char, bool)> = Vec::new();
     let (mut cell, mut from) = (0, 0);
     for (at, sign) in cuts {
-        for word in table_coverage_tokens(&text[from..at]) {
+        for word in table_word_tokens(&text[from..at]) {
             if is_number(&word) {
                 let signs: String = waiting.drain(..).map(|(sign, _)| sign).collect();
                 items.push((cell, signs + &word));

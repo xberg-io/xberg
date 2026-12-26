@@ -572,7 +572,13 @@ const MIN_TABLE_COVERAGE_AREA_RATIO: f32 = 0.5;
 /// value says, so those signs are tokens too. They are read before the accents are removed,
 /// which drops `~`. ~keep
 fn table_coverage_tokens(text: &str) -> Vec<String> {
-    let signs = value_sign_tokens(text);
+    let mut tokens = table_word_tokens(text);
+    tokens.extend(value_sign_tokens(text));
+    tokens
+}
+
+/// The words and the numbers of `text`, in their order and without any sign.
+fn table_word_tokens(text: &str) -> Vec<String> {
     let text = &*xberg_native_pdf::text::without_accents(text);
     let mut tokens = Vec::new();
     let mut start = 0;
@@ -598,7 +604,6 @@ fn table_coverage_tokens(text: &str) -> Vec<String> {
     if start < text.len() {
         tokens.push(text[start..].to_lowercase());
     }
-    tokens.extend(signs);
     tokens
 }
 
@@ -688,8 +693,12 @@ fn table_coverage_token_counts(table: &crate::types::Table) -> std::collections:
 /// -- order-insensitive containment, so a table whose cell grid reassembled the same words in
 /// a different sequence than the source paragraph still counts as carrying it.
 fn table_carries_every_token(text: &str, table_token_counts: &std::collections::HashMap<String, usize>) -> bool {
+    table_carries_tokens(table_coverage_tokens(text), table_token_counts)
+}
+
+fn table_carries_tokens(tokens: Vec<String>, table_token_counts: &std::collections::HashMap<String, usize>) -> bool {
     let mut remaining = table_token_counts.clone();
-    for token in table_coverage_tokens(text) {
+    for token in tokens {
         match remaining.get_mut(&token) {
             Some(count) if *count > 0 => *count -= 1,
             _ => return false,

@@ -779,14 +779,14 @@ fn a_line_stays_when_the_table_lost_the_number_of_its_twin() {
                 &["Ben", "40", "late"],
             ];
             let printed = [table(rows, &[&text(twin), &text(hours), "Ben 40 late"], &[NOTE])];
+            // The check of the whole block keeps a block with a sign that the table lacks.
             let gone = taken_whole(&page, &printed[0]);
-            assert_eq!(
-                gone,
-                HashSet::from([0]),
-                "the block of the twin {twin:?}, cell {cell:?}"
-            );
-            let (kept, _) = checked(&page, &printed, gone);
-            assert_eq!(kept.is_some(), leaves, "the twin has {twin:?}, its cell {cell:?}");
+            let lacks_the_sign = twin == "< 38" && cell.is_empty();
+            assert_eq!(gone.is_empty(), lacks_the_sign, "the block of {twin:?}, cell {cell:?}");
+            for gone in [gone, HashSet::from([0])] {
+                let (kept, _) = checked(&page, &printed, gone);
+                assert_eq!(kept.is_some(), leaves, "the twin has {twin:?}, its cell {cell:?}");
+            }
         }
     }
 }
@@ -826,6 +826,7 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
     );
     let (mut blocks_taken, mut signs_lost_before) = (0, 0);
     for signed in ["< 38", "-38", "−38", "–38", "(38)", "38-", "38−", "38 %", "$38"] {
+        let is_before = signed.starts_with(['<', '-', '−', '–']);
         let hours = |sign: bool| if sign { signed } else { "38" };
         let text = |sign: bool| format!("Ada {} early", hours(sign));
         for &line in &copies {
@@ -850,9 +851,12 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
                 let gone_before = taken_whole(&page, &printed[0]);
                 let has_row = on_page.iter().any(|copy| copy.1.is_some());
                 let case = format!("{signed}: line {line:?}, twin and whether its block is in the table {twin:?}");
+                // The check of the block compares a sign before the number, and no other sign. ~keep
+                let has_cell = on_page.iter().any(|copy| copy.1.is_some_and(|(_, cell)| cell));
+                let lacks_sign = is_before && twin.is_some_and(|(twin, _)| twin.0) && !has_cell;
                 assert_eq!(
                     gone_before.contains(&0),
-                    is_in_table && has_row,
+                    is_in_table && has_row && !lacks_sign,
                     "the check of the block: {case}"
                 );
                 assert!(
@@ -882,8 +886,8 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
                             .count()
                     };
                     let with_sign = count(&left, true) + cells(true);
-                    // The check of the whole block compares no signs. It took the only copy with the sign, and this
-                    // line has none: the sign is not printed, with or without the line. ~keep
+                    // The check of the whole block does not compare this sign. It took the only copy with the sign,
+                    // and this line has none: the sign is not printed, with or without the line. ~keep
                     let is_lost_before =
                         gone_before.contains(&0) && twin.is_some_and(|(twin, _)| twin.0) && !line.0 && cells(true) == 0;
                     if is_lost_before {
@@ -911,8 +915,9 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
             }
         }
     }
-    // For each of the nine signs, 96 of the 100 pairs: OCR read at least one of the two copies. ~keep
-    assert_eq!((blocks_taken, signs_lost_before), (864, 27));
+    // For each of the nine signs, 96 of the 100 pairs: OCR read at least one of the two copies. For the four
+    // signs before the number, 16 of these blocks stay, because no cell has the sign. ~keep
+    assert_eq!((blocks_taken, signs_lost_before), (800, 15));
 }
 
 /// A known limit: a bracket before a word is often a note. When the table drops it, the line leaves without
@@ -1439,7 +1444,7 @@ fn a_line_of_one_word_leaves_only_between_two_lines_of_the_read() {
 fn a_sign_does_not_make_a_line_of_one_word_longer() {
     let (first, last) = ("Ada early", "Ben late 34 %");
     // The sign is part of a number, but it stands alone before a word. ~keep
-    for word in ["33 %", "< LOD"] {
+    for word in ["33 %", "< LOD", "-33", "< 33", "+33", "~33"] {
         let rows: &[&[&str]] = &[&["Ada", "early", word], &["Ben", "late", "34 %"]];
         let printed = || table(rows, &[first, word, last], &[NOTE]);
         let below = vec![block(&[first, last, word, NOTE])];
@@ -1447,6 +1452,24 @@ fn a_sign_does_not_make_a_line_of_one_word_longer() {
         let between = vec![block(&[first, word, last, NOTE])];
         assert_eq!(text_beside(between, &[printed()]), NOTE, "{word:?}");
     }
+}
+
+/// The rows of a table of negative numbers leave the text, and a line whose minus the table lost stays. ~keep
+#[test]
+fn the_lines_of_a_table_with_negative_numbers_leave() {
+    let lines = ["Ada -5 early", "Ben -29,037 late", "-12", "Cleo < 7 noon"];
+    let cells: &[&[&str]] = &[
+        &["Ada", "-5", "early"],
+        &["Ben", "-29,037", "late"],
+        &["", "-12", ""],
+        &["Cleo", "< 7", "noon"],
+    ];
+    let page = || vec![block(&[&lines[..], &[NOTE]].concat())];
+    assert_eq!(text_beside(page(), &[table(cells, &lines, &[NOTE])]), NOTE);
+    let mut without_minus = cells.to_vec();
+    without_minus[1] = &["Ben", "29,037", "late"];
+    let printed = table(&without_minus, &lines, &[NOTE]);
+    assert_eq!(text_beside(page(), &[printed]), format!("{} {NOTE}", lines[1]));
 }
 
 /// A known limit: OCR can miss the two words below the table, and then they leave with its lines. ~keep
