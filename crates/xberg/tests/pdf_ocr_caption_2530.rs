@@ -130,6 +130,8 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
     let read = async |use_cache: bool| {
         let config = ExtractionConfig {
             use_cache,
+            // The caption constant is the Plain rendering, not the Markdown default. ~keep
+            output_format: xberg::OutputFormat::Plain,
             include_document_structure: true,
             ocr: Some(OcrConfig {
                 tessdata_path: Some(models.path().to_path_buf()),
