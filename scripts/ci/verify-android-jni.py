@@ -34,6 +34,8 @@ SYSTEM_LIBRARIES = frozenset(
         "z",
     ]
 )
+# https://developer.android.com/guide/practices/page-sizes
+PAGE_SIZE = 16384
 PT_LOAD, PT_DYNAMIC = 1, 2
 DT_NULL, DT_NEEDED, DT_STRTAB = 0, 1, 5
 SHT_DYNSYM, SHN_UNDEF, STB_GLOBAL = 11, 0, 1
@@ -170,6 +172,8 @@ def verify_elf(library: BinaryIO, size: int, abi: str, label: str, bundled: froz
             alignment > 1 and (alignment & (alignment - 1) or offset % alignment != address % alignment)
         ):
             raise ValueError(f"{label}: invalid ELF load segment")
+        if alignment < PAGE_SIZE:
+            raise ValueError(f"{label}: ELF load segment aligned to {alignment} bytes, below {PAGE_SIZE}")
         executable_load |= bool(flags & 1 and file_size)
     if not executable_load:
         raise ValueError(f"{label}: no file-backed executable ELF load segment")

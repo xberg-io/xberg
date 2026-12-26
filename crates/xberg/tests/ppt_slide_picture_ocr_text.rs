@@ -87,11 +87,7 @@ struct Run {
 impl Run {
     /// The content of the only slide. The deck has one slide, so the result has one page.
     fn slide_content(&self) -> &str {
-        let pages = self
-            .document
-            .pages
-            .as_ref()
-            .expect("the picture is on slide 1, so the result has pages");
+        let pages = &self.document.pages;
         assert_eq!(pages.len(), 1, "the deck has one slide");
         assert_eq!(pages[0].page_number, 1);
         pages[0].content.as_str()
@@ -376,8 +372,5 @@ fn a_registered_renderer_receives_the_slide_content_of_the_result_without_the_pi
     assert_eq!(run.ocr_calls, 1);
     // Only the picture has a slide number, so the slide content the caller gets is empty.
     assert_eq!(run.document.content, "page 1: \"\"");
-    assert_eq!(
-        run.document.content,
-        pages_written(run.document.pages.as_deref().unwrap_or_default())
-    );
+    assert_eq!(run.document.content, pages_written(run.document.pages.as_slice()));
 }

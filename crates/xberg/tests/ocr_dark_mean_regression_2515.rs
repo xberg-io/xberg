@@ -176,7 +176,7 @@ fn assert_source_words(result: &ExtractedDocument) {
     let expected: Vec<_> = TEXT_ROWS.iter().flat_map(|row| row.split_whitespace()).collect();
     assert_eq!(expected.len(), 20);
     assert_eq!(result.content.split_whitespace().collect::<Vec<_>>(), expected);
-    let pages = result.pages.as_ref().expect("requested image page");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].content.split_whitespace().collect::<Vec<_>>(), expected);
 }
@@ -203,7 +203,7 @@ fn should_retain_every_source_word_beside_three_dark_panels() {
     legacy_words.extend(TEXT_ROWS.iter().flat_map(|row| row.split_whitespace()));
     assert_eq!(legacy_words.len(), 23);
     assert_eq!(result.content.split_whitespace().collect::<Vec<_>>(), legacy_words);
-    let pages = result.pages.as_ref().expect("requested image page");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].content.split_whitespace().collect::<Vec<_>>(), legacy_words);
 }
@@ -349,7 +349,7 @@ fn should_retain_raster_words_on_a_mixed_partial_raster_pdf() {
     )
     .expect("native page and actual text-layer control");
     assert_eq!(native.extraction_method, Some(ExtractionMethod::Native));
-    let native_pages = native.pages.as_ref().unwrap();
+    let native_pages = &native.pages;
     assert_eq!(native_pages.len(), 2);
     assert_eq!(native_pages[0].content.split_whitespace().count(), 60);
     assert_eq!(
@@ -384,7 +384,7 @@ fn should_retain_raster_words_on_a_mixed_partial_raster_pdf() {
     }
     assert!(result.metadata.ocr_used);
     assert_eq!(result.extraction_method, Some(ExtractionMethod::Mixed));
-    let pages = result.pages.as_ref().expect("both actual pages");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].content, native_pages[0].content);
     assert_eq!(pages[1].native_content, Some(native_pages[1].content.clone()));

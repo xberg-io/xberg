@@ -34,7 +34,7 @@ fn page_with_furniture() -> InternalDocument {
 fn should_exclude_header_and_footer_furniture_from_page_content() {
     let result = derive_extraction_result(page_with_furniture(), false, OutputFormat::Plain);
 
-    let pages = result.pages.expect("page-tagged elements must produce pages");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     assert_eq!(pages[0].content, "Body sentence.");
@@ -44,7 +44,7 @@ fn should_exclude_header_and_footer_furniture_from_page_content() {
 fn should_keep_page_content_in_agreement_with_plain_document_content() {
     let result = derive_extraction_result(page_with_furniture(), false, OutputFormat::Plain);
 
-    let pages = result.pages.as_ref().expect("page-tagged elements must produce pages");
+    let pages = &result.pages;
     assert_eq!(pages[0].content, result.content);
 }
 
@@ -64,7 +64,7 @@ fn should_keep_pages_that_contain_only_furniture() {
 
     let result = derive_extraction_result(doc, false, OutputFormat::Plain);
 
-    let pages = result.pages.expect("page-tagged elements must produce pages");
+    let pages = result.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].page_number, 1);
     assert_eq!(pages[0].content, "");

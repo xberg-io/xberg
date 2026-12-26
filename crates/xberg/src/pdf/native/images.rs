@@ -731,7 +731,7 @@ pub(crate) fn ocr_skip_candidate_pages(
     page_structure: Option<&crate::types::PageStructure>,
 ) -> std::collections::HashMap<u32, (f64, f64)> {
     let mut pages = std::collections::HashMap::new();
-    let Some(page_infos) = page_structure.and_then(|structure| structure.pages.as_ref()) else {
+    let Some(page_infos) = page_structure.map(|structure| &structure.pages) else {
         return pages;
     };
     for page in page_infos {

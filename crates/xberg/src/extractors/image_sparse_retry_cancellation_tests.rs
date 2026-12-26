@@ -38,7 +38,7 @@ impl Plugin for SequenceBackend {
 fn document(content: &str, confidence: f64) -> ExtractedDocument {
     ExtractedDocument {
         content: content.into(),
-        ocr_elements: Some(vec![OcrElement {
+        ocr_elements: vec![OcrElement {
             text: content.into(),
             level: OcrElementLevel::Word,
             confidence: OcrConfidence {
@@ -46,7 +46,7 @@ fn document(content: &str, confidence: f64) -> ExtractedDocument {
                 ..Default::default()
             },
             ..Default::default()
-        }]),
+        }],
         ..Default::default()
     }
 }

@@ -40,7 +40,7 @@ fn tesseract_reads_a_title_layer_and_scan_after_its_render_exceeds_native_worksp
     assert_eq!(native.content.trim(), "Signed Native Source Title");
 
     let result = run(&config);
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     let page = &pages[0];
     assert_eq!(
@@ -84,7 +84,7 @@ fn tesseract_reads_a_title_layer_and_scan_after_its_render_exceeds_native_worksp
     assert!(dpi.final_dpi < 41);
     assert_eq!(dpi.calculated_dpi, Some(dpi.final_dpi));
     assert!(dpi.scale_factor < 1.0 && !dpi.skipped_resize);
-    let words = result.ocr_elements.as_ref().expect("requested OCR elements");
+    let words = &result.ocr_elements;
     let heading = words
         .iter()
         .find(|element| element.level == OcrElementLevel::Word && element.text == "Quarterly")

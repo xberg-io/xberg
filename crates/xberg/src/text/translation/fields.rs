@@ -406,7 +406,7 @@ pub(super) async fn translate_secondary_fields(
     usages: &mut Vec<LlmUsage>,
 ) -> crate::Result<()> {
     translate_tables(&mut result.tables, config, usages).await?;
-    translate_pages(result.pages.as_mut(), config, usages).await?;
+    translate_pages(Some(&mut result.pages), config, usages).await?;
     translate_elements(Some(&mut result.elements), config, usages).await?;
     translate_metadata(&mut result.metadata, config, usages).await?;
     translate_document_structure(result.document.as_mut(), config, usages).await?;

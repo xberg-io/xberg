@@ -14,7 +14,7 @@ pub(super) fn complete_region(
     let [paragraph] = candidate.ocr_internal_document.as_ref()?.elements.as_slice() else {
         return None;
     };
-    let elements = candidate.ocr_elements.as_deref()?;
+    let elements = Some(candidate.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let words = checked_words(candidate)?;
     let bbox = paragraph_region(paragraph, original, &words)?;
     let tokens = words.iter().map(|word| word.text.as_str());
@@ -201,7 +201,7 @@ mod tests {
     fn result(elements: Vec<OcrElement>, content: &str, count: u32) -> ExtractedDocument {
         let mut result = ExtractedDocument {
             content: content.into(),
-            ocr_elements: Some(elements),
+            ocr_elements: elements,
             ..Default::default()
         };
         let additional = &mut result.metadata.additional;
@@ -297,17 +297,10 @@ mod tests {
         );
 
         let mut missing = candidate.clone();
-        missing.ocr_elements.as_mut().unwrap().remove(0);
+        missing.ocr_elements.remove(0);
         assert!(!selected(&original, &missing, true), "missing line");
         let mut stray = candidate.clone();
-        stray
-            .ocr_elements
-            .as_mut()
-            .unwrap()
-            .last_mut()
-            .unwrap()
-            .confidence
-            .recognition = 0.4;
+        stray.ocr_elements.last_mut().unwrap().confidence.recognition = 0.4;
         assert!(!selected(&original, &stray, true), "weak trailing word");
         let mut invalid = candidate;
         invalid.content.push_str(" speckle");

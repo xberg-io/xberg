@@ -56,7 +56,7 @@ fn source_document() -> ExtractedDocument {
         total_tokens: Some(42),
         ..Default::default()
     }];
-    result.pages = Some(vec![PageContent {
+    result.pages = vec![PageContent {
         page_number: 3,
         content: "page three".to_string(),
         tables: Vec::new(),
@@ -72,12 +72,12 @@ fn source_document() -> ExtractedDocument {
         geometry: None,
         viewports: Vec::new(),
         image_preprocessing: None,
-    }]);
-    result.ocr_elements = Some(vec![OcrElement {
+    }];
+    result.ocr_elements = vec![OcrElement {
         text: "ocr token".to_string(),
         page_number: 4,
         ..Default::default()
-    }]);
+    }];
     result
 }
 

@@ -370,7 +370,7 @@ fn full_page_blank_page_is_handled_without_calling_recognizer() {
 
     let document = build_full_page_document(segmented, &bytes, &OcrConfig::default()).unwrap();
     assert!(document.content.is_empty());
-    assert!(document.ocr_elements.is_none());
+    assert!(document.ocr_elements.is_empty());
     assert_eq!(document.processing_warnings.len(), 1);
     assert_eq!(document.processing_warnings[0].source, "candle-trocr");
     assert!(
@@ -413,7 +413,7 @@ fn full_page_document_combines_lines_and_geometry() {
     assert_eq!(document.content, "first line\nsecond line");
     assert_eq!(document.mime_type, "text/plain");
     assert!(document.metadata.ocr_used);
-    let elements = document.ocr_elements.as_ref().expect("line geometry must be emitted");
+    let elements = &document.ocr_elements;
     assert_eq!(elements.len(), 2);
     assert_eq!(elements[0].text, "first line");
     assert_eq!(

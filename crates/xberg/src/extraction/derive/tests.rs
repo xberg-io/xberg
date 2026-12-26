@@ -613,7 +613,7 @@ fn words_in_content_and_page_content(
     output_format: crate::core::config::OutputFormat,
 ) -> (usize, String) {
     let result = derive_extraction_result(doc, false, output_format);
-    let mut pages = result.pages.expect("the elements have a page");
+    let mut pages = result.pages;
     assert_eq!(pages.len(), 1);
     (result.content.matches(PICTURE_WORDS).count(), pages.remove(0).content)
 }
@@ -710,7 +710,7 @@ fn json_content_and_json_page_content_have_the_ocr_text_of_a_picture_once() {
 
             let content = result.formatted_content.expect("JSON output is rendered");
             assert_eq!(content.matches(PICTURE_WORDS).count(), 1, "{format}: {content}");
-            let pages = result.pages.expect("the elements have a page");
+            let pages = result.pages;
             assert_eq!(pages.len(), 1);
             assert_eq!(pages[0].content, format!("Stock list\n\n{PICTURE_WORDS}"), "{format}");
         }
@@ -738,7 +738,7 @@ fn the_document_for_a_registered_renderer_has_plain_content_and_page_content_wit
 
     assert_eq!(result.content.matches(PICTURE_WORDS).count(), 1);
     assert!(result.document.is_some(), "the renderer gets the document structure");
-    let mut pages = result.pages.expect("the elements have a page");
+    let mut pages = result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages.remove(0).content, "Stock list");
 }

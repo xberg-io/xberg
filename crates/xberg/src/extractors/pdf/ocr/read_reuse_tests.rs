@@ -931,7 +931,7 @@ fn nested_oversized_reads() -> Vec<(&'static str, ExtractedDocument)> {
             "image ocr_result formatted_content",
             ExtractedDocument {
                 content: "tiny".to_string(),
-                images: Some(vec![image_with_ocr()]),
+                images: vec![image_with_ocr()],
                 ..Default::default()
             },
         ),
@@ -1037,7 +1037,7 @@ fn insert_clones_the_read_before_waiting_for_the_state_lock() {
     });
     let document = ExtractedDocument {
         content: "The committee meets on Tuesday.".to_string(),
-        pages: Some(vec![crate::types::PageContent {
+        pages: vec![crate::types::PageContent {
             page_number: 1,
             content: "The committee meets on Tuesday.".to_string(),
             tables: vec![Arc::clone(&table)],
@@ -1053,7 +1053,7 @@ fn insert_clones_the_read_before_waiting_for_the_state_lock() {
             native_content: None,
             geometry: None,
             viewports: Vec::new(),
-        }]),
+        }],
         ..Default::default()
     };
     assert!(serde_json::to_vec(&document).unwrap().len() < 1 << 16);

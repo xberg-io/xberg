@@ -53,11 +53,11 @@ async fn test_full_hierarchy_extraction() {
         .expect("PDF extraction failed");
 
     assert!(
-        result.pages.is_some(),
+        !result.pages.is_empty(),
         "Pages should be extracted when extract_pages is enabled"
     );
 
-    let pages = result.pages.as_ref().expect("Operation failed");
+    let pages = &result.pages;
     assert!(!pages.is_empty(), "At least one page should be extracted");
 
     let first_page = &pages[0];
@@ -158,9 +158,9 @@ async fn test_hierarchy_disabled() {
         .await
         .expect("PDF extraction failed");
 
-    assert!(result.pages.is_some(), "Pages should be extracted");
+    assert!(!result.pages.is_empty(), "Pages should be extracted");
 
-    let pages = result.pages.as_ref().expect("Operation failed");
+    let pages = &result.pages;
     assert!(!pages.is_empty(), "At least one page should be extracted");
 
     let first_page = &pages[0];
@@ -208,9 +208,9 @@ async fn test_hierarchy_with_explicit_disabled() {
         .await
         .expect("PDF extraction failed");
 
-    assert!(result.pages.is_some(), "Pages should be extracted");
+    assert!(!result.pages.is_empty(), "Pages should be extracted");
 
-    let pages = result.pages.as_ref().expect("Operation failed");
+    let pages = &result.pages;
     assert!(!pages.is_empty(), "At least one page should be extracted");
 
     let first_page = &pages[0];
@@ -259,9 +259,9 @@ async fn test_hierarchy_different_k_clusters() {
             .await
             .expect("PDF extraction failed");
 
-        assert!(result.pages.is_some(), "Pages should be extracted");
+        assert!(!result.pages.is_empty(), "Pages should be extracted");
 
-        let pages = result.pages.as_ref().expect("Operation failed");
+        let pages = &result.pages;
         assert!(!pages.is_empty(), "At least one page should be extracted");
 
         let first_page = &pages[0];

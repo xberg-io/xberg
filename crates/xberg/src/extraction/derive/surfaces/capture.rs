@@ -161,7 +161,7 @@ pub(crate) struct SurfaceContext {
 
 impl SurfaceContext {
     fn markup_preimage_matches(&self, document: &ExtractedDocument, markup: &MarkupSurface) -> bool {
-        let pages = document.pages.as_deref().unwrap_or_default();
+        let pages = document.pages.as_slice();
         let pages_verified = self.page_shape_matches(document)
             && pages.len() == self.capture.markup_pages.len()
             && pages
@@ -322,10 +322,8 @@ impl DerivedResult {
                 processor_changed_page_shape: false,
                 markup_mutated: false,
                 markup_output_seal: None,
-                page_numbers: document
-                    .pages
-                    .as_ref()
-                    .map(|pages| pages.iter().map(|page| page.page_number).collect()),
+                page_numbers: (!document.pages.is_empty())
+                    .then(|| document.pages.iter().map(|page| page.page_number).collect()),
             });
         Self {
             document,
@@ -410,8 +408,6 @@ impl ProcessingDocument for DerivedResult {
             pages: self
                 .document
                 .pages
-                .as_deref()
-                .unwrap_or_default()
                 .iter()
                 .map(|page| Fingerprint::new(&page.content))
                 .collect(),
@@ -426,7 +422,7 @@ impl ProcessingDocument for DerivedResult {
         let (Some(seal), Some(markup)) = (&context.markup_output_seal, &context.capture.markup) else {
             return Ok(());
         };
-        let pages = self.document.pages.as_deref().unwrap_or_default();
+        let pages = self.document.pages.as_slice();
         let unchanged = seal.plain.matches(&self.document.content)
             && match (&seal.formatted, self.document.formatted_content.as_deref()) {
                 (None, None) => true,

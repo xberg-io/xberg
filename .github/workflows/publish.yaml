@@ -6780,33 +6780,28 @@ jobs:
           import sys
 
           built = ["linux-x64", "linux-arm64", "linux-musl-x64", "linux-musl-arm64", "osx-arm64", "win-x64"]
-          # alef renders a runtime package for every PUBLISHED_RUNTIME_IDENTIFIERS entry enabled
-          # in alef.toml, but the publish matrix has no leg for this one. Tracked as a known
-          # gap: any other unbuilt RID in the template is drift and fails below.
-          known_unbuilt = {"win-arm64"}
-          musl_fallbacks = {"linux-musl-x64", "linux-musl-arm64"}
           template = json.loads(pathlib.Path("packages/csharp/Xberg/runtime.json.template").read_text())
           advertised = {
               rid: package
               for rid, entry in template["runtimes"].items()
-              for package in entry
-              if package != "#import"
+              for dependencies in entry.values()
+              if isinstance(dependencies, dict)
+              for package in dependencies
           }
           problems = []
           for rid in built:
               matches = sorted(pathlib.Path("dist/nuget").glob(f"XbergIo.Xberg.runtime.{rid}.*.nupkg"))
               if len(matches) != 1:
                   problems.append(f"RID {rid}: expected one runtime package, found {len(matches)}")
-          unexpected = sorted(set(advertised) - set(built) - known_unbuilt)
+          unexpected = sorted(set(template["runtimes"]) - set(built))
           if unexpected:
               problems.append("runtime.json.template advertises RIDs the matrix does not build: " + ", ".join(unexpected))
-          unadvertised = sorted(set(built) - set(advertised) - musl_fallbacks)
+          unadvertised = sorted(set(built) - set(advertised))
           if unadvertised:
               problems.append("built RIDs missing from runtime.json.template: " + ", ".join(unadvertised))
-          for rid in sorted(known_unbuilt & set(advertised)):
-              print(f"::warning::runtime.json.template advertises {rid}, which has no publish leg", file=sys.stderr)
-          for rid in sorted(musl_fallbacks):
-              print(f"::warning::runtime package {rid} is not referenced by runtime.json.template", file=sys.stderr)
+          for rid, package in sorted(advertised.items()):
+              if package != f"XbergIo.Xberg.runtime.{rid}":
+                  problems.append(f"runtime.json.template gives {rid} the package of another RID: {package}")
           for problem in problems:
               print(f"::error::{problem}", file=sys.stderr)
           if problems:

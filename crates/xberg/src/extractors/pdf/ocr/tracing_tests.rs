@@ -679,7 +679,7 @@ fn public_inline_image_ocr_warns_without_exposing_the_backend_error() {
         &config,
         "inline image OCR failed; image returned without OCR result",
     );
-    let images = result.images.expect("PDF includes its raster image");
+    let images = result.images;
     assert_eq!(images.len(), 1);
     assert!(images[0].ocr_result.is_none());
 }

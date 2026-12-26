@@ -79,7 +79,7 @@ fn automatic_ocr_preserves_the_mapped_expression_on_the_nist_checklist() {
                 ..Default::default()
             };
             let document = helpers::extract_bytes_document_blocking(&bytes, "application/pdf", &config).unwrap();
-            assert_eq!(document.pages.as_ref().unwrap().len(), 1);
+            assert_eq!(document.pages.len(), 1);
             document
         };
         let automatic = extract(false, false);
@@ -127,10 +127,7 @@ fn automatic_ocr_preserves_the_mapped_expression_on_the_nist_checklist() {
                 .all(|warning| warning.message != LOST_GLYPH_WARNING),
             "{format:?}: forced OCR did not retain the native page"
         );
-        for (projection, content) in [
-            ("document", &automatic.content),
-            ("page", &automatic.pages.as_ref().unwrap()[0].content),
-        ] {
+        for (projection, content) in [("document", &automatic.content), ("page", &automatic.pages[0].content)] {
             assert_eq!(
                 content.matches(MAPPED_EXPRESSION).count(),
                 1,

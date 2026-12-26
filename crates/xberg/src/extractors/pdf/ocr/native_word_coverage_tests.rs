@@ -628,7 +628,7 @@ mod ink_ownership {
                 .map(|word| word.text.as_str())
                 .collect::<Vec<_>>()
                 .join(" "),
-            ocr_elements: Some(words),
+            ocr_elements: words,
             metadata,
             ..Default::default()
         }
@@ -1244,9 +1244,9 @@ call puts",
         let pdf = pdf_with("");
         let mut read = read_at_native_boxes(&pdf, |_, native| native.to_owned());
         assert!(placed(&pdf, &read).contains("committee"));
-        read.ocr_elements = None;
+        read.ocr_elements = Vec::new();
         assert!(placed(&pdf, &read).is_empty());
-        read.ocr_elements = Some(Vec::new());
+        read.ocr_elements = Vec::new();
         assert!(placed(&pdf, &read).is_empty());
     }
 
@@ -1254,7 +1254,7 @@ call puts",
     fn should_place_no_word_of_a_read_whose_words_are_not_iterator_words() {
         let pdf = pdf_with("");
         let mut read = read_at_native_boxes(&pdf, |_, native| native.to_owned());
-        for word in read.ocr_elements.as_mut().unwrap() {
+        for word in &mut read.ocr_elements {
             word.backend_metadata.clear();
         }
         assert!(placed(&pdf, &read).is_empty());

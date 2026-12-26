@@ -130,8 +130,8 @@ async fn assert_original_document_route(bytes: &[u8], config: &ExtractionConfig)
             .eq(original_route.content.split_whitespace())
     );
     assert_eq!(
-        super::page_tables_json(&actual.pages.as_ref().unwrap()[0]),
-        super::page_tables_json(&original_route.pages.as_ref().unwrap()[0])
+        super::page_tables_json(&actual.pages[0]),
+        super::page_tables_json(&original_route.pages[0])
     );
 }
 
@@ -162,15 +162,8 @@ async fn replaced_text_without_an_ocr_table_keeps_native_tables_on_both_pages() 
         },
     )
     .await;
-    assert_eq!(native.pages.as_ref().unwrap().len(), 2);
-    assert!(
-        native
-            .pages
-            .as_ref()
-            .unwrap()
-            .iter()
-            .all(|page| !page.tables.is_empty())
-    );
+    assert_eq!(native.pages.len(), 2);
+    assert!(native.pages.iter().all(|page| !page.tables.is_empty()));
     assert_image_ocr_has_no_table(&bytes, &config).await;
     let forced = read(
         &bytes,
@@ -187,8 +180,8 @@ async fn replaced_text_without_an_ocr_table_keeps_native_tables_on_both_pages() 
 }
 
 fn assert_retained_tables(actual: &ExtractedDocument, native: &ExtractedDocument, forced: &ExtractedDocument) {
-    let pages = actual.pages.as_ref().unwrap();
-    let source = native.pages.as_ref().unwrap();
+    let pages = &actual.pages;
+    let source = &native.pages;
     assert_eq!(pages[0].content, source[0].content);
     super::plain_contract::assert_page_ranges(actual);
     super::plain_contract::assert_page_ranges(forced);
@@ -198,7 +191,7 @@ fn assert_retained_tables(actual: &ExtractedDocument, native: &ExtractedDocument
             .lines()
             .filter(|line| !line.is_empty())
             .collect::<Vec<_>>(),
-        forced.pages.as_ref().unwrap()[1]
+        forced.pages[1]
             .content
             .lines()
             .filter(|line| !line.is_empty())

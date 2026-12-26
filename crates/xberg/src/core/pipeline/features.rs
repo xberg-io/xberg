@@ -910,37 +910,33 @@ fn execute_chunking_with_memo(
         let recomputed_boundaries: Option<Vec<PageBoundary>> = source_map
             .and_then(|map| map.page_boundaries(result.content.len()))
             .or_else(|| {
-                result
-                    .pages
-                    .as_deref()
-                    .filter(|_| !chunks_formatted)
-                    .map(|pages| recompute_boundaries_from_pages(&result.content, pages))
+                (!result.pages.is_empty() && !chunks_formatted)
+                    .then(|| recompute_boundaries_from_pages(&result.content, &result.pages))
             });
 
         let page_boundaries: Option<&[PageBoundary]> = recomputed_boundaries
             .as_deref()
             .filter(|s| !s.is_empty())
-            .or_else(|| result.metadata.pages.as_ref().and_then(|ps| ps.boundaries.as_deref()));
+            .or_else(|| result.metadata.pages.as_ref().map(|ps| ps.boundaries.as_slice()))
+            .filter(|boundaries| !boundaries.is_empty());
 
-        let formatted_boundaries: Option<Vec<PageBoundary>> =
-            if config.output_format != crate::core::config::OutputFormat::Plain {
-                result.formatted_content.as_deref().and_then(|formatted| {
-                    // The text search is for a rendering whose renderer recorded no pages. ~keep
-                    result
-                        .plain_source_map
-                        .as_ref()
-                        .and_then(|map| map.formatted_page_boundaries(formatted))
-                        .map(<[PageBoundary]>::to_vec)
-                        .or_else(|| {
-                            result
-                                .pages
-                                .as_deref()
-                                .map(|pages| recompute_boundaries_from_pages(formatted, pages))
-                        })
-                })
-            } else {
-                None
-            };
+        let formatted_boundaries: Option<Vec<PageBoundary>> = if config.output_format
+            != crate::core::config::OutputFormat::Plain
+        {
+            result.formatted_content.as_deref().and_then(|formatted| {
+                // The text search is for a rendering whose renderer recorded no pages. ~keep
+                result
+                    .plain_source_map
+                    .as_ref()
+                    .and_then(|map| map.formatted_page_boundaries(formatted))
+                    .map(<[PageBoundary]>::to_vec)
+                    .or_else(|| {
+                        (!result.pages.is_empty()).then(|| recompute_boundaries_from_pages(formatted, &result.pages))
+                    })
+            })
+        } else {
+            None
+        };
 
         let (chunk_input, effective_page_boundaries, heading_source) =
             if config.output_format != crate::core::config::OutputFormat::Plain {
@@ -967,7 +963,7 @@ fn execute_chunking_with_memo(
 
         // The pages of the heading source, to map plain-text chunk offsets into it (#4452).
         let heading_source_boundaries: Option<Vec<PageBoundary>> = heading_source
-            .zip(result.pages.as_deref())
+            .zip(Some(result.pages.as_slice()).filter(|pages| !pages.is_empty()))
             .map(|(source, pages)| clamp_boundaries_to_text(&recompute_boundaries_from_pages(source, pages), source))
             .filter(|boundaries| !boundaries.is_empty());
 
@@ -1007,7 +1003,8 @@ fn execute_chunking_with_memo(
                         crate::chunking::heading_path_from_context(&chunk.metadata.heading_context);
                 }
 
-                if let Some(ref images) = result.images {
+                if !result.images.is_empty() {
+                    let images = &result.images;
                     let chunks = &mut result.chunks;
                     // Page-addressable chunks (PDF, and any format with page boundaries):
                     // link an image when its page falls within the chunk's page range.
@@ -1332,16 +1329,16 @@ fn move_offsets_to_reduced_content(result: &mut ExtractedDocument) {
         .metadata
         .pages
         .as_ref()
-        .is_some_and(|structure| structure.boundaries.is_some());
+        .is_some_and(|structure| !structure.boundaries.is_empty());
     if has_boundaries
         && !crate::extraction::derive::reconcile_page_boundaries(
             &mut result.metadata,
             &result.content,
-            result.pages.as_deref(),
+            Some(result.pages.as_slice()),
         )
     {
         if let Some(structure) = result.metadata.pages.as_mut() {
-            structure.boundaries = None;
+            structure.boundaries.clear();
         }
         crate::core::diagnostics::push_warning(
             &mut result.processing_warnings,
@@ -1597,7 +1594,7 @@ mod tests {
         let mut result = ExtractedDocument {
             content: format!("{plain_a}\n\n{plain_b}"),
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
-            pages: Some(vec![make_page(1, plain_a), make_page(2, plain_b)]),
+            pages: vec![make_page(1, plain_a), make_page(2, plain_b)],
             ..Default::default()
         };
         let config = crate::core::config::ExtractionConfig {
@@ -1649,7 +1646,7 @@ mod tests {
         let mut result = ExtractedDocument {
             content: format!("{plain_one}\n\n{plain_two}"),
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
-            pages: Some(vec![make_page(1, plain_one), make_page(2, plain_two)]),
+            pages: vec![make_page(1, plain_one), make_page(2, plain_two)],
             ..Default::default()
         };
         let config = crate::core::config::ExtractionConfig {
@@ -1683,7 +1680,7 @@ mod tests {
             content: format!("Alpha\n\n{body}"),
             formatted_content: Some(format!("# Alpha\n\n{body}")),
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
-            pages: Some(vec![make_page(1, format!("Alpha\n\n{body}"))]),
+            pages: vec![make_page(1, format!("Alpha\n\n{body}"))],
             ..Default::default()
         };
         let config = crate::core::config::ExtractionConfig {
@@ -1721,7 +1718,7 @@ mod tests {
                     .to_string(),
             ),
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
-            pages: Some(vec![make_page(1, page_one.to_string()), make_page(2, page_two.to_string())]),
+            pages: vec![make_page(1, page_one.to_string()), make_page(2, page_two.to_string())],
             ..Default::default()
         };
         let config = crate::core::config::ExtractionConfig {
@@ -1768,7 +1765,7 @@ mod tests {
                     .to_string(),
             ),
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
-            pages: Some(vec![make_page(1, page_one.to_string()), make_page(2, page_two.to_string())]),
+            pages: vec![make_page(1, page_one.to_string()), make_page(2, page_two.to_string())],
             ..Default::default()
         };
         result.metadata.format = Some(crate::types::FormatMetadata::Text(crate::types::TextMetadata::default()));
@@ -2416,7 +2413,7 @@ mod tests {
         ExtractedDocument {
             content: plain.to_string(),
             formatted_content: Some(formatted.to_string()),
-            pages: Some(pages),
+            pages,
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
             ..Default::default()
         }
@@ -2615,7 +2612,7 @@ mod tests {
         let mut result = ExtractedDocument {
             content: p1.to_string(),
             formatted_content: Some(markdown),
-            pages: Some(pages),
+            pages,
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
             ..Default::default()
         };
@@ -2654,7 +2651,7 @@ mod tests {
         let mut result = ExtractedDocument {
             content: plain.clone(),
             formatted_content: Some(heading_source),
-            pages: Some(pages),
+            pages,
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
             ..Default::default()
         };
@@ -2698,7 +2695,7 @@ mod tests {
         let mut result = ExtractedDocument {
             content: plain,
             formatted_content: Some(html),
-            pages: Some(pages),
+            pages,
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
             ..Default::default()
         };
@@ -2736,7 +2733,7 @@ mod tests {
         let mut result = ExtractedDocument {
             content: plain,
             formatted_content: Some(html),
-            pages: Some(pages),
+            pages,
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
             ..Default::default()
         };
@@ -2778,7 +2775,7 @@ mod tests {
         let mut result = ExtractedDocument {
             content: plain,
             formatted_content: Some(djot),
-            pages: Some(pages),
+            pages,
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
             ..Default::default()
         };
@@ -2815,7 +2812,7 @@ mod tests {
         let mut result = ExtractedDocument {
             content: plain,
             formatted_content: Some(markdown),
-            pages: Some(pages),
+            pages,
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
             ..Default::default()
         };
@@ -2862,7 +2859,7 @@ mod tests {
         let config = plain_chunking_config();
         let mut result = ExtractedDocument {
             content: p1.to_string(),
-            pages: Some(vec![make_page(1, p1)]),
+            pages: vec![make_page(1, p1)],
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
             ..Default::default()
         };
@@ -2882,7 +2879,7 @@ mod tests {
         let config = plain_chunking_config();
         let mut result = ExtractedDocument {
             content: String::new(),
-            pages: Some(vec![make_page(1, "")]),
+            pages: vec![make_page(1, "")],
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
             ..Default::default()
         };
@@ -3013,7 +3010,7 @@ mod tests {
 
         let mut unformatted = ExtractedDocument {
             content: markdown.clone(),
-            pages: Some(pages()),
+            pages: pages(),
             mime_type: std::borrow::Cow::Borrowed("application/pdf"),
             ..Default::default()
         };
@@ -3122,7 +3119,7 @@ mod tests {
         let markdown = crate::core::config::OutputFormat::Markdown;
         let mut result = derived_two_page_document_as("Alpha heading", "Bravo heading", markdown.clone());
         // Without page texts there is nothing to search for.
-        result.pages = None;
+        result.pages = Vec::new();
 
         execute_chunking(&mut result, &three_page_chunking_config(markdown), None).unwrap();
 
@@ -3140,7 +3137,7 @@ mod tests {
     fn a_rewritten_rendering_does_not_use_the_recorded_pages() {
         let markdown = crate::core::config::OutputFormat::Markdown;
         let mut result = derived_two_page_document_as("Alpha heading", "Bravo heading", markdown.clone());
-        result.pages = None;
+        result.pages = Vec::new();
         let formatted = result.formatted_content.as_mut().expect("a rendering");
         formatted.insert_str(0, "Added line.\n\n");
 
@@ -3301,10 +3298,10 @@ mod tests {
             mime_type: std::borrow::Cow::Borrowed(
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             ),
-            images: Some(vec![ExtractedImage {
+            images: vec![ExtractedImage {
                 page_number: None,
                 ..Default::default()
-            }]),
+            }],
             ..Default::default()
         };
 
@@ -3344,10 +3341,10 @@ mod tests {
         let mut result = ExtractedDocument {
             content: "First chunk text here. Second chunk text here. Third chunk text here.".to_string(),
             mime_type: std::borrow::Cow::Borrowed("text/html"),
-            images: Some(vec![ExtractedImage {
+            images: vec![ExtractedImage {
                 page_number: None,
                 ..Default::default()
-            }]),
+            }],
             ..Default::default()
         };
 

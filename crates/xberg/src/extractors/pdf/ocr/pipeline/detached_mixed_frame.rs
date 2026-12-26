@@ -27,7 +27,7 @@ pub(super) fn stock_mixed_read(read: &ExtractedDocument) -> bool {
         && read.formulas.is_empty()
         && read.form_fields.is_empty()
         && read.annotations.is_empty()
-        && read.images.as_ref().is_none_or(Vec::is_empty)
+        && read.images.is_empty()
         && matches!(read.tables.len(), 1 | 2)
         && read.ocr_internal_document.as_ref().is_some_and(plain_text_block)
         && super::super::document::resolved_ocr_correction_degrees(&read.metadata).unwrap_or(0) == 0

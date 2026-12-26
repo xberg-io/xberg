@@ -119,10 +119,7 @@ fn test_parent_relative_target_resolves_to_package_root_media() {
     let result = extract_bytes_document_blocking(&data, WORD_MIME_TYPE, &config)
         .expect("well-formed parent-relative image relationship must extract successfully");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("extraction with extract_images=true must populate the images field");
+    let images = &result.images;
     assert_eq!(images.len(), 1, "expected exactly one drawing-derived image entry");
     assert_eq!(
         images[0].data.as_ref(),
@@ -144,10 +141,7 @@ fn test_target_escaping_the_package_root_yields_no_image_data() {
     let result = extract_bytes_document_blocking(&data, WORD_MIME_TYPE, &config)
         .expect("malformed relationship target must not fail extraction outright");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("extraction with extract_images=true must populate the images field");
+    let images = &result.images;
     assert_eq!(images.len(), 1, "expected exactly one drawing-derived image entry");
     assert!(
         images[0].data.is_empty(),

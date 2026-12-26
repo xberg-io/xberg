@@ -195,12 +195,12 @@ fn result_with_one_range(content: &str, byte_start: usize, byte_end: usize) -> E
     result.metadata.pages = Some(PageStructure {
         total_count: 1,
         unit_type: PageUnitType::Page,
-        boundaries: Some(vec![PageBoundary {
+        boundaries: vec![PageBoundary {
             byte_start,
             byte_end,
             page_number: 1,
-        }]),
-        pages: None,
+        }],
+        pages: Vec::new(),
     });
     result
 }
@@ -213,7 +213,7 @@ fn nfc_omits_a_page_range_that_splits_a_letter_from_its_accent_and_says_so() {
     normalize_nfc(&mut result, &[]);
 
     assert_eq!(result.content, "\u{00e9}ab");
-    assert!(result.metadata.pages.unwrap().boundaries.is_none());
+    assert!(result.metadata.pages.unwrap().boundaries.is_empty());
     assert!(result.processing_warnings.iter().any(|w| w.source == "page_boundaries"));
 }
 
@@ -227,16 +227,14 @@ async fn the_pipeline_keeps_page_ranges_on_their_page_text_after_nfc() {
     doc.metadata.pages = Some(PageStructure {
         total_count: 3,
         unit_type: PageUnitType::Page,
-        boundaries: Some(
-            (1..=3)
-                .map(|page_number| PageBoundary {
-                    byte_start: 0,
-                    byte_end: 0,
-                    page_number,
-                })
-                .collect(),
-        ),
-        pages: None,
+        boundaries: (1..=3)
+            .map(|page_number| PageBoundary {
+                byte_start: 0,
+                byte_end: 0,
+                page_number,
+            })
+            .collect(),
+        pages: Vec::new(),
     });
 
     let config = ExtractionConfig {
@@ -250,8 +248,8 @@ async fn the_pipeline_keeps_page_ranges_on_their_page_text_after_nfc() {
     let processed = run_pipeline(doc, &config).await.unwrap();
 
     assert!(processed.content.contains(COMPOSED));
-    let boundaries = processed.metadata.pages.unwrap().boundaries.unwrap();
-    let pages = processed.pages.unwrap();
+    let boundaries = processed.metadata.pages.unwrap().boundaries;
+    let pages = processed.pages;
     assert_eq!(boundaries.len(), 3);
     for (boundary, page) in boundaries.iter().zip(&pages) {
         assert_eq!(

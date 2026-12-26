@@ -346,7 +346,7 @@ impl MarkedWords {
     pub(super) fn accounted_for(&self, read: &ExtractedDocument) -> bool {
         let (Some(raster), Some(elements)) = (
             processed_ocr_layout_dimensions(&read.metadata),
-            read.ocr_elements.as_ref(),
+            Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty()),
         ) else {
             return false;
         };
@@ -720,7 +720,7 @@ pub(super) fn test_attempt(
 fn remove_marked_word(read: &mut ExtractedDocument, words: &MarkedWords) {
     let raster = processed_ocr_layout_dimensions(&read.metadata).unwrap();
     let (native, bounds) = &words.words[0];
-    let elements = read.ocr_elements.as_mut().unwrap();
+    let elements = &mut read.ocr_elements;
     let index = elements
         .iter()
         .position(|word| {
@@ -866,7 +866,7 @@ fn assert_retry_equivalent(
     case: usize,
     expected: Vec<&str>,
 ) {
-    let normal_page = &normal.pages.as_ref().unwrap()[0];
+    let normal_page = &normal.pages[0];
     let normal_target = normal_page
         .image_preprocessing
         .as_ref()
@@ -881,7 +881,7 @@ fn assert_retry_equivalent(
             [(false, 1020, 1320, Some(120)), (true, 1275, 1650, normal_target)]
         );
     }
-    let [page] = result.pages.as_deref().unwrap() else {
+    let [page] = result.pages.as_slice() else {
         panic!("expected one page");
     };
     for content in [&page.content, &result.content] {

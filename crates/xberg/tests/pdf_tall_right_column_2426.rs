@@ -199,10 +199,10 @@ async fn ordered_right_column_adds_only_source_lines_and_preserves_both_original
     let config = pinned_config(false, false, tessdata.path());
     let doc = read_pinned(&xberg::engine::Engine::new_default(), &bytes, &config).await;
     let stock = read_stock(&bytes, tessdata.path()).await;
-    let [page] = doc.pages.as_ref().unwrap().as_slice() else {
+    let [page] = doc.pages.as_slice() else {
         panic!("exactly one page")
     };
-    let [stock_page] = stock.pages.as_ref().unwrap().as_slice() else {
+    let [stock_page] = stock.pages.as_slice() else {
         panic!("exactly one stock page")
     };
     assert_eq!(page.page_number, 1);
@@ -273,10 +273,10 @@ async fn synthetic_singleton_flate_spelling_preserves_the_certified_right_column
         serde_json::to_value(&doc.tables).unwrap(),
         serde_json::to_value(&stock.tables).unwrap()
     );
-    let [page] = doc.pages.as_deref().unwrap() else {
+    let [page] = doc.pages.as_slice() else {
         panic!("one original guide page")
     };
-    let [stock_page] = stock.pages.as_deref().unwrap() else {
+    let [stock_page] = stock.pages.as_slice() else {
         panic!("one original stock guide page")
     };
     assert_eq!(
@@ -332,10 +332,7 @@ async fn cached_pdf_recovers_the_same_certified_strips_on_cold_and_warm_reads() 
     let cold = read_pinned(&engine, &bytes, &config).await;
     let stock = read_stock(&bytes, tessdata.path()).await;
     assert_projection(&cold.content, &stock.content);
-    assert_projection(
-        &cold.pages.as_deref().unwrap()[0].content,
-        &stock.pages.as_deref().unwrap()[0].content,
-    );
+    assert_projection(&cold.pages[0].content, &stock.pages[0].content);
     assert_eq!(cache.hits.load(Ordering::SeqCst), 0);
     assert_eq!(cache.writes.load(Ordering::SeqCst), 1);
 

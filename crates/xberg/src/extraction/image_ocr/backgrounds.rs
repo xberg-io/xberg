@@ -174,6 +174,6 @@ fn note_an_unread_picture(first: &crate::Result<ExtractedDocument>, page: Option
 }
 
 fn measures_confidence(read: &ExtractedDocument) -> bool {
-    let elements = read.ocr_elements.as_deref().unwrap_or_default();
+    let elements = read.ocr_elements.as_slice();
     read.content.trim().is_empty() || elements.iter().any(OcrElement::has_recognition_confidence)
 }

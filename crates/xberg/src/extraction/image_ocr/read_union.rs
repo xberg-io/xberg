@@ -53,10 +53,10 @@ enum Repeat {
 }
 
 fn join_read(first: &mut ExtractedDocument, second: &ExtractedDocument, repeat: Repeat) {
-    let elements = second.ocr_elements.as_deref().unwrap_or_default();
+    let elements = second.ocr_elements.as_slice();
     let scale = scale_between(&second.metadata, &first.metadata);
     let held = scale.map_or_else(HashMap::new, |(scale_x, scale_y)| {
-        let words = first.ocr_elements.as_deref().unwrap_or_default();
+        let words = first.ocr_elements.as_slice();
         word_places(words, (scale_x.recip(), scale_y.recip()), &word_counts(&first.content))
     });
     let union = union_of_reads(
@@ -67,7 +67,7 @@ fn join_read(first: &mut ExtractedDocument, second: &ExtractedDocument, repeat: 
     if let Some(scale) = scale {
         let added = added_elements(&union.added, scale);
         if !added.is_empty() {
-            first.ocr_elements.get_or_insert_default().extend(added);
+            first.ocr_elements.extend(added);
         }
     }
     first.content = union.content;
@@ -552,7 +552,7 @@ mod tests {
     ) -> ExtractedDocument {
         let mut document = ExtractedDocument {
             content: content.to_string(),
-            ocr_elements: Some(elements),
+            ocr_elements: elements,
             ..Default::default()
         };
         for (key, value) in metadata {
@@ -569,7 +569,7 @@ mod tests {
     }
 
     fn texts(document: &ExtractedDocument) -> Vec<&str> {
-        let elements = document.ocr_elements.iter().flatten();
+        let elements = document.ocr_elements.iter();
         elements.map(|element| element.text.as_str()).collect()
     }
 
@@ -709,7 +709,7 @@ mod tests {
                 );
                 words.reverse();
             }
-            first.ocr_elements = None;
+            first.ocr_elements.clear();
             let second = read("START\nSTART", words, &sized(4000, 4000));
             join_second_read(&mut first, &second);
             assert_eq!(first.content, expected, "without places the count decides");
@@ -942,7 +942,7 @@ mod tests {
         let mut first = read("", Vec::new(), &[]);
         join_second_read(&mut first, &second);
         assert_eq!(first.content, "VALVE");
-        let elements = first.ocr_elements.expect("the word is an element");
+        let elements = first.ocr_elements;
         assert_eq!(elements.len(), 2, "a line and its word");
         assert!(elements.iter().all(|element| !element.has_recognition_confidence()));
     }
@@ -978,7 +978,6 @@ mod tests {
         let words: Vec<_> = first
             .ocr_elements
             .iter()
-            .flatten()
             .filter(|element| element.level == OcrElementLevel::Word)
             .map(|element| element.geometry.to_aabb())
             .collect();

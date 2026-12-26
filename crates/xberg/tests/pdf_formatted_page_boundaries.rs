@@ -27,7 +27,8 @@ fn page_slices(result: &ExtractedDocument) -> Vec<(u32, String)> {
         .metadata
         .pages
         .as_ref()
-        .and_then(|pages| pages.boundaries.as_ref())
+        .map(|pages| pages.boundaries.as_slice())
+        .filter(|boundaries| !boundaries.is_empty())
         .expect("page boundaries must be present");
     boundaries
         .iter()
@@ -41,7 +42,7 @@ fn page_ranges_select_their_own_footer_in_every_output_format() {
         for structure in [false, true] {
             let result =
                 extract_bytes_document_blocking(SYNTHETIC, "application/pdf", &config(format, structure)).unwrap();
-            let located = result.metadata.pages.as_ref().is_some_and(|p| p.boundaries.is_some());
+            let located = result.metadata.pages.as_ref().is_some_and(|p| !p.boundaries.is_empty());
             if format == "plain" && structure {
                 // The structured plain rendering is not page-verifiable; ranges are either exact or omitted.
                 if !located {

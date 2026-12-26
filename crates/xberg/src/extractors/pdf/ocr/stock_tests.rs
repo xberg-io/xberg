@@ -272,7 +272,7 @@ async fn stock_public_mixed_route_reads_the_wrong_script_page_once() {
         "{:?}",
         result.processing_warnings
     );
-    let pages = result.pages.as_ref().expect("pages were requested");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 3);
     assert_source_prose(&pages[0].content);
     for (page, words) in [(&pages[1], ["mackerel", "seawall"]), (&pages[2], ["orchard", "cider"])] {

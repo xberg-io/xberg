@@ -434,7 +434,7 @@ mod tests {
         let mut result = ExtractedDocument {
             content: String::new(),
             mime_type: std::borrow::Cow::Borrowed("text/plain"),
-            pages: Some(vec![crate::types::PageContent {
+            pages: vec![crate::types::PageContent {
                 page_number: 1,
                 content: String::new(),
                 tables: Vec::new(),
@@ -450,13 +450,13 @@ mod tests {
                 native_content: Some("text layer".to_string()),
                 geometry: None,
                 viewports: Vec::new(),
-            }]),
+            }],
             ..Default::default()
         };
 
         translate_result(&mut result, &config).await.unwrap();
 
-        let page = &result.pages.as_ref().expect("the page is kept")[0];
+        let page = &result.pages[0];
         assert_eq!(page.native_content.as_deref(), Some("CAPA DE TEXTO"));
         assert_eq!(
             call_count.load(Ordering::SeqCst),

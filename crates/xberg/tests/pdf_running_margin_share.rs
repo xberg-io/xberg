@@ -119,7 +119,7 @@ fn pages_keeping_the_line(label: &str, carriers: &[usize], footer: bool) -> Vec<
         ..Default::default()
     };
     let result = extract_uri_document_blocking(&path, None, &config).expect("fixture must extract");
-    let pages = result.pages.as_deref().expect("page text was requested");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 12, "every page is extracted");
     for number in [2, 5, 9] {
         assert!(

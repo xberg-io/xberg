@@ -5,7 +5,7 @@
 //!
 //! # Recursion Prevention
 //!
-//! The OCR results produced here set `images: None` to prevent any
+//! The OCR results produced here leave `images` empty to prevent any
 //! downstream consumer from triggering further image extraction on
 //! OCR output. This breaks the potential cycle:
 //! document → extract images → OCR images → (no further image extraction).
@@ -111,7 +111,7 @@ impl WordBoxes {
 
     fn keep(&mut self, image: &ExtractedImage, read: &ExtractedDocument) {
         if let Some(boxes) = self.by_image.get_mut(&image.image_index) {
-            *boxes = read.ocr_elements.clone().unwrap_or_default();
+            *boxes = read.ocr_elements.clone();
         }
     }
 }
@@ -206,7 +206,7 @@ fn image_bytes_key(data: &[u8]) -> (usize, u64) {
 /// # Recursion Safety
 ///
 /// The produced `ExtractedDocument` for each image explicitly sets
-/// `images: None`, preventing further image extraction cycles when
+/// an empty `images`, preventing further image extraction cycles when
 /// OCR results are consumed by archive or recursive extraction paths.
 ///
 /// # Concurrency
@@ -644,7 +644,7 @@ fn apply_ocr_result(
                 crate::extraction::derive::backfill_public_tables(&mut ocr_document);
                 // Recursion guard: OCR output must never carry nested images, or an
                 // archive/recursive consumer would extract images out of OCR output. ~keep
-                ocr_document.images = None;
+                ocr_document.images.clear();
                 word_boxes.keep(&images[idx], &ocr_document);
                 ocr_config.apply_public_element_policy(&mut ocr_document);
                 images[idx].ocr_result = Some(Box::new(ocr_document));
@@ -1158,11 +1158,11 @@ mod tests {
         async fn process_image(&self, _image_bytes: &[u8], _config: &OcrConfig) -> crate::Result<ExtractedDocument> {
             Ok(ExtractedDocument {
                 content: "embedded OCR".to_string(),
-                ocr_elements: Some(vec![crate::types::OcrElement {
+                ocr_elements: vec![crate::types::OcrElement {
                     text: "backend element".to_string(),
                     page_number: 1,
                     ..Default::default()
-                }]),
+                }],
                 ..Default::default()
             })
         }
@@ -1504,7 +1504,7 @@ mod tests {
         let nested = images[0].ocr_result.as_ref().expect("OCR result must be preserved");
 
         assert_eq!(nested.content, "embedded OCR");
-        assert!(nested.ocr_elements.is_none());
+        assert!(nested.ocr_elements.is_empty());
         assert!(warnings.is_empty());
     }
 
@@ -2408,7 +2408,7 @@ mod tests {
         };
         let mut document = ExtractedDocument {
             content: content.to_string(),
-            ocr_elements: Some(words),
+            ocr_elements: words,
             ..Default::default()
         };
         for (key, size) in [
@@ -2557,7 +2557,6 @@ mod tests {
         document
             .ocr_elements
             .iter()
-            .flatten()
             .filter(|element| element.level == level)
             .map(|element| (element.text.as_str(), element.geometry.to_aabb()))
             .collect()
@@ -2676,7 +2675,7 @@ mod tests {
     async fn the_second_read_adds_no_elements_for_a_caller_who_asks_for_none() {
         let read = joined_reads(None, large_words_read(), small_labels_read()).await;
         assert_eq!(read.content, "SCHEMATIC\nSTART STOP\nPROTECTION ACTIVE");
-        assert!(read.ocr_elements.is_none());
+        assert!(read.ocr_elements.is_empty());
     }
 
     /// The bytes of the first read stay as they are, and an added line ends like its lines do.

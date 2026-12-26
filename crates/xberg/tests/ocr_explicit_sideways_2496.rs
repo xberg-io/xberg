@@ -144,8 +144,8 @@ fn explicit_language_block_retains_the_sideways_source_table() {
     let primary = extract("explicit-primary-evidence", PDF, &evidence_config);
     assert_eq!(primary.content, actual.content);
     assert_source_table(&primary);
-    assert_osd_original_geometry(primary.ocr_elements.as_deref().unwrap());
-    assert!(actual.ocr_elements.is_none(), "private retry evidence must not leak");
+    assert_osd_original_geometry(&primary.ocr_elements);
+    assert!(actual.ocr_elements.is_empty(), "private retry evidence must not leak");
     assert!(actual.metadata.additional.get("auto_rotated").is_none());
     for (name, result) in [
         ("implicit", &implicit),
@@ -184,7 +184,7 @@ fn explicit_language_block_recovers_without_classifier_features() {
     let result = extract("native-only-explicit", PDF, &config);
     report("native-only-explicit", &result);
     assert_source_table(&result);
-    assert!(result.ocr_elements.is_none());
+    assert!(result.ocr_elements.is_empty());
     assert!(result.metadata.additional.get("auto_rotated").is_none());
 }
 
@@ -204,7 +204,7 @@ fn explicit_language_block_recovers_the_counterclockwise_source_grid() {
     config.ocr = Some(OcrConfig::default());
     let actual = extract("explicit-counterclockwise", &counterclockwise, &config);
     assert_source_table(&actual);
-    assert!(actual.ocr_elements.is_none());
+    assert!(actual.ocr_elements.is_empty());
     assert!(!actual.metadata.additional.contains_key("auto_rotated"));
 }
 
@@ -232,13 +232,13 @@ fn explicit_language_block_recovers_the_upside_down_source_grid() {
     assert_source_table(&upright);
     let actual = extract("explicit-180-upside-down", &upside_down_pdf, &config);
     assert_source_table(&actual);
-    let [page] = actual.pages.as_deref().unwrap() else {
+    let [page] = actual.pages.as_slice() else {
         panic!("one physical page");
     };
     assert!(source_matches(&page.content) >= 456, "95% page token retention");
     assert_eq!(page.tables.len(), 1);
     assert_eq!(page.tables[0].cells, actual.tables[0].cells);
-    assert!(actual.ocr_elements.is_none(), "private evidence must not leak");
+    assert!(actual.ocr_elements.is_empty(), "private evidence must not leak");
     assert!(!actual.metadata.additional.contains_key("auto_rotated"));
     assert!(!actual.metadata.additional.contains_key("ocr_recognition_page_down"));
 }
@@ -273,13 +273,7 @@ fn caller_psm1_word_elements_on_an_upside_down_page_carry_no_internal_marker() {
         .psm = Some(1);
     let result = extract("caller-psm1-elements", &upside_down_pdf, &config);
     assert_psm(&result, "1");
-    assert!(
-        result
-            .ocr_elements
-            .as_ref()
-            .is_some_and(|elements| !elements.is_empty()),
-        "the caller asked for word elements"
-    );
+    assert!(!result.ocr_elements.is_empty(), "the caller asked for word elements");
     assert!(
         !result.metadata.additional.contains_key("ocr_recognition_page_down"),
         "internal orientation evidence must not reach a caller"
@@ -406,7 +400,7 @@ fn assert_original_read(result: &ExtractedDocument) {
     assert_eq!(result.content.split_whitespace().count(), 153);
     assert_eq!(source_matches(&result.content), 0);
     assert!(result.tables.is_empty());
-    assert!(result.ocr_elements.is_none(), "private primary evidence must not leak");
+    assert!(result.ocr_elements.is_empty(), "private primary evidence must not leak");
     assert_eq!(
         hex::encode(Sha256::digest(result.content.as_bytes())),
         NO_OSD_ORIGINAL_SHA256
@@ -426,7 +420,7 @@ fn language_only_without_cached_osd_recovers_through_the_classifier() {
     let config = no_osd_config(models.path(), None);
     let result = extract("unset-no-osd", PDF, &config);
     assert_source_table(&result);
-    assert!(result.ocr_elements.is_none(), "private retry evidence must not leak");
+    assert!(result.ocr_elements.is_empty(), "private retry evidence must not leak");
     assert_eq!(
         std::fs::read_dir(models.path()).unwrap().count(),
         1,
@@ -454,7 +448,7 @@ fn language_only_without_cached_osd_recovers_the_counterclockwise_and_upside_dow
     ] {
         let result = extract(name, &image_pdf(&raster), &config);
         assert_source_table(&result);
-        assert!(result.ocr_elements.is_none(), "{name}: private evidence must not leak");
+        assert!(result.ocr_elements.is_empty(), "{name}: private evidence must not leak");
     }
 }
 
@@ -526,7 +520,7 @@ fn cached_file_recovers_case() {
     config.cache_namespace = Some("explicit-osd-transition".into());
     let read = |config: &ExtractionConfig| {
         let result = helpers::extract_uri_document_blocking(&source, Some("application/pdf"), config).unwrap();
-        assert_eq!(result.pages.as_ref().unwrap().len(), 1);
+        assert_eq!(result.pages.len(), 1);
         assert_eq!(result.extraction_method, Some(ExtractionMethod::Ocr));
         result
     };
@@ -754,10 +748,7 @@ fn osd_recognition_control(base: &ExtractionConfig) -> ExtractedDocument {
     assert_eq!(ocr.auto_rotate, None);
     let result = extract("psm1-osd-no-rotation", PDF, &config);
     assert_psm(&result, "1");
-    let words = result
-        .ocr_elements
-        .as_ref()
-        .expect("private word geometry requested for qualification");
+    let words = &result.ocr_elements;
     let word_count = words
         .iter()
         .filter(|word| word.level == xberg::types::OcrElementLevel::Word)
@@ -839,7 +830,7 @@ fn report(name: &str, result: &ExtractedDocument) {
         source_matches = source_matches(&result.content),
         ordered_cells = source_cell_matches(result),
         tables = result.tables.len(),
-        pages = result.pages.as_ref().unwrap().len(),
+        pages = result.pages.len(),
         method = ?result.extraction_method,
         "Explicit sideways OCR qualification"
     );
@@ -1030,7 +1021,7 @@ fn image_pdf(image: &RgbImage) -> Vec<u8> {
 fn extract(name: &str, bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
     let result = helpers::extract_bytes_document_blocking(bytes, "application/pdf", config)
         .expect("actual public PDF extraction");
-    assert_eq!(result.pages.as_ref().expect("requested pages").len(), 1);
+    assert_eq!(result.pages.len(), 1);
     assert!(
         !result.content.trim().is_empty(),
         "{name}: actual text must be nonempty"

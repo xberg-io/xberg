@@ -26,8 +26,8 @@ pub(super) fn complete_text(
         return None;
     };
     let (dims, correction) = candidate_frame(result, original)?;
-    let read = result.ocr_elements.as_deref()?;
-    let primary = original.ocr_elements.as_deref()?;
+    let read = Some(result.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
+    let primary = Some(original.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let remaining_work = remaining_work([first, second], [result, original], read, primary, limits)?;
     if !plain_page_payload(result)
         || !super::recognition::primary_covers_output(original)
@@ -88,7 +88,7 @@ fn plain_page_payload(result: &ExtractedDocument) -> bool {
         && result.annotations.is_empty()
         && result.uris.is_empty()
         && result.form_fields.is_empty()
-        && result.images.as_ref().is_none_or(Vec::is_empty)
+        && result.images.is_empty()
         && result.llm_usage.is_empty()
         && result.ocr_internal_document.as_ref().is_none_or(|doc| {
             doc.elements.iter().all(plain_prose_element)
@@ -381,10 +381,7 @@ pub(super) fn keep_unread_words(
         }
         document.ocr_text_claimed_by_tables = false;
     }
-    result
-        .ocr_elements
-        .get_or_insert_default()
-        .extend(words.into_iter().map(|(_, word)| word));
+    result.ocr_elements.extend(words.into_iter().map(|(_, word)| word));
 }
 
 /// Words with their boxes, all in one frame.
@@ -400,7 +397,7 @@ fn unread_words(
     let (dims, correction) = candidate_frame(result, original)?;
     let minimum_length = minimum_protected_length(thresholds);
     let words = |read: &ExtractedDocument| {
-        let words = read.ocr_elements.iter().flatten();
+        let words = read.ocr_elements.iter();
         words
             .filter(|word| word.level == OcrElementLevel::Word)
             .cloned()
@@ -599,7 +596,7 @@ mod tests {
             .additional
             .insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), 400.into());
         candidate.metadata.additional.insert("word_count".into(), 18.into());
-        let words = candidate.ocr_elements.as_mut().unwrap();
+        let words = &mut candidate.ocr_elements;
         for word in words.iter_mut() {
             word.page_number = 1;
         }
@@ -621,7 +618,7 @@ mod tests {
         };
         let mut primary = ExtractedDocument {
             content: "49".into(),
-            ocr_elements: Some(vec![supported]),
+            ocr_elements: vec![supported],
             ..Default::default()
         };
         primary
@@ -643,13 +640,13 @@ mod tests {
             complete_text(&candidate, primary, &Default::default(), &Default::default(), 0.5)
         };
         assert_eq!(prove(&primary).as_deref(), Some(candidate.content.as_str()));
-        let word = &mut primary.ocr_elements.as_mut().unwrap()[0];
+        let word = &mut primary.ocr_elements[0];
         let OcrBoundingGeometry::Rectangle { left, .. } = &mut word.geometry else {
             unreachable!()
         };
         *left = 200;
         assert_eq!(prove(&primary), None);
-        primary.ocr_elements.as_mut().unwrap()[0].confidence.recognition = 0.10;
+        primary.ocr_elements[0].confidence.recognition = 0.10;
         assert_eq!(prove(&primary).as_deref(), Some(candidate.content.as_str()));
         primary
             .metadata
@@ -699,8 +696,8 @@ mod tests {
 
     /// A sure word of the sideways page at `turned`, a place in the frame of the turned read.
     fn sideways_word(text: &str, turned: [u32; 2]) -> OcrElement {
-        let (_, primary) = two_table_candidate();
-        let mut word = primary.ocr_elements.unwrap().remove(0);
+        let (_, mut primary) = two_table_candidate();
+        let mut word = primary.ocr_elements.remove(0);
         word.text = text.into();
         // The page is 200 wide once turned by 90 degrees; every word of these tests is 10 by 10.
         word.geometry = OcrBoundingGeometry::Rectangle {
@@ -715,7 +712,7 @@ mod tests {
     /// `both_reads` with so many lines of its second read that the page with both reads refuses the turned read.
     fn primary_with(first: Vec<OcrElement>, second: Vec<OcrElement>) -> ExtractedDocument {
         let mut merged = both_reads(first, second);
-        let elements = merged.ocr_elements.as_mut().unwrap();
+        let elements = &mut merged.ocr_elements;
         let line = OcrElement {
             level: OcrElementLevel::Line,
             ..elements[0].clone()
@@ -739,10 +736,10 @@ mod tests {
             .metadata
             .additional
             .insert("word_count".into(), first.len().into());
-        first_read.ocr_elements = Some(first);
+        first_read.ocr_elements = first;
         let mut merged = first_read.clone();
-        merged.ocr_elements.as_mut().unwrap().extend(second);
-        merged.content = content(merged.ocr_elements.as_ref().unwrap());
+        merged.ocr_elements.extend(second);
+        merged.content = content(&merged.ocr_elements);
         merged.ocr_first_read = Some(Box::new(first_read));
         merged
     }
@@ -868,7 +865,7 @@ mod tests {
         assert_eq!((line.text.as_str(), line.page), ("482", Some(1)));
         let bbox = line.bbox.unwrap();
         assert_eq!([bbox.x0, bbox.y0, bbox.x1, bbox.y1], [130., 80., 140., 90.]);
-        let words = selected.ocr_elements.unwrap();
+        let words = selected.ocr_elements;
         let word = words
             .iter()
             .find(|word| word.text == "482")
@@ -936,14 +933,14 @@ mod tests {
     fn a_confident_first_read_word_outside_both_tables_still_refuses_the_read() {
         let (candidate, _) = two_table_candidate();
         let mut primary = merged_primary("77");
-        let mut outside = primary.ocr_elements.as_ref().unwrap()[0].clone();
+        let mut outside = primary.ocr_elements[0].clone();
         outside.confidence.recognition = 0.95;
         outside.text = "88".into();
         let OcrBoundingGeometry::Rectangle { left, .. } = &mut outside.geometry else {
             unreachable!()
         };
         *left = 200;
-        primary.ocr_elements.as_mut().unwrap().push(outside);
+        primary.ocr_elements.push(outside);
         primary.content = "49 88 77".into();
         primary.metadata.additional.insert("word_count".into(), 2.into());
         assert!(!adopted(&select(candidate, primary)));
@@ -954,7 +951,7 @@ mod tests {
     fn unbinarized_primary() -> ExtractedDocument {
         let first_read = unmerged_primary();
         let mut merged = first_read.clone();
-        let elements = merged.ocr_elements.as_mut().unwrap();
+        let elements = &mut merged.ocr_elements;
         let mut added = elements[0].clone();
         added.text = "Final".into();
         let OcrBoundingGeometry::Rectangle { left, .. } = &mut added.geometry else {
@@ -1024,8 +1021,8 @@ mod tests {
     #[test]
     fn table_only_reads_do_not_pay_for_absent_prose_matching() {
         let (candidate, mut primary) = two_table_candidate();
-        let word = primary.ocr_elements.as_ref().unwrap()[0].clone();
-        primary.ocr_elements = Some(vec![word; 600]);
+        let word = primary.ocr_elements[0].clone();
+        primary.ocr_elements = vec![word; 600];
         primary.content = vec!["49"; 600].join(" ");
         primary.metadata.additional.insert("word_count".into(), 600.into());
         assert_eq!(
@@ -1037,17 +1034,15 @@ mod tests {
 
     fn covering_primary(content: &str, evidence: &[&str]) -> ExtractedDocument {
         let (_, mut primary) = two_table_candidate();
-        let template = primary.ocr_elements.as_ref().unwrap()[0].clone();
-        primary.ocr_elements = Some(
-            evidence
-                .iter()
-                .map(|text| {
-                    let mut word = template.clone();
-                    word.text = (*text).into();
-                    word
-                })
-                .collect(),
-        );
+        let template = primary.ocr_elements[0].clone();
+        primary.ocr_elements = evidence
+            .iter()
+            .map(|text| {
+                let mut word = template.clone();
+                word.text = (*text).into();
+                word
+            })
+            .collect();
         primary.content = content.into();
         let reported = content.split_whitespace().count();
         primary.metadata.additional.insert("word_count".into(), reported.into());
@@ -1086,7 +1081,7 @@ mod tests {
         let prove = |primary: &ExtractedDocument| {
             complete_text(&candidate, primary, &Default::default(), &Default::default(), 0.5)
         };
-        let mut outside = primary.ocr_elements.as_ref().unwrap()[0].clone();
+        let mut outside = primary.ocr_elements[0].clone();
         outside.confidence.recognition = 0.95;
         outside.text = "77".into();
         let OcrBoundingGeometry::Rectangle { left, .. } = &mut outside.geometry else {
@@ -1095,7 +1090,7 @@ mod tests {
         *left = 200;
         primary.content = "49 77".into();
         primary.metadata.additional.insert("word_count".into(), 2.into());
-        primary.ocr_elements.as_mut().unwrap().push(outside);
+        primary.ocr_elements.push(outside);
         assert_eq!(prove(&primary), None);
     }
 
@@ -1152,10 +1147,10 @@ mod tests {
             .y0 = 150.;
         assert_eq!(prove(&overlap, &Default::default()), None);
         let mut foreign_word = candidate.clone();
-        foreign_word.ocr_elements.as_mut().unwrap()[0].page_number = 2;
+        foreign_word.ocr_elements[0].page_number = 2;
         assert_eq!(prove(&foreign_word, &Default::default()), None);
         let mut displaced = candidate.clone();
-        let word = &mut displaced.ocr_elements.as_mut().unwrap()[0];
+        let word = &mut displaced.ocr_elements[0];
         let OcrBoundingGeometry::Rectangle { top, .. } = &mut word.geometry else {
             unreachable!()
         };
@@ -1232,14 +1227,14 @@ mod tests {
         document.elements[0].anchor = Some("retained-link-target".into());
         rich.ocr_internal_document = Some(document);
         let mut crosses = primary.clone();
-        crosses.ocr_elements.as_mut().unwrap()[0].geometry = OcrBoundingGeometry::Rectangle {
+        crosses.ocr_elements[0].geometry = OcrBoundingGeometry::Rectangle {
             left: 215,
             top: 70,
             width: 12,
             height: 10,
         };
         let mut incomplete_iterator = primary;
-        incomplete_iterator.ocr_elements = None;
+        incomplete_iterator.ocr_elements = Vec::new();
         for unproved in [incomplete, rich, crosses, incomplete_iterator] {
             let result = select(unproved);
             assert!(result.tables.is_empty());
@@ -1290,7 +1285,7 @@ mod tests {
             markdowns[1].trim()
         );
         candidate.metadata.additional.insert("word_count".into(), 24.into());
-        let prototype = candidate.ocr_elements.as_ref().unwrap()[0].clone();
+        let prototype = candidate.ocr_elements[0].clone();
         for (text, left, top) in [
             ("Overview", 30, 10),
             ("7", 60, 10),
@@ -1307,7 +1302,7 @@ mod tests {
                 width: 10,
                 height: 10,
             };
-            candidate.ocr_elements.as_mut().unwrap().push(word);
+            candidate.ocr_elements.push(word);
         }
         let mut heading = prototype;
         heading.text = "Overview".into();
@@ -1318,7 +1313,7 @@ mod tests {
             width: 10,
             height: 10,
         };
-        primary.ocr_elements.as_mut().unwrap().push(heading);
+        primary.ocr_elements.push(heading);
         primary.content = "49 Overview".into();
         primary.metadata.additional.insert("word_count".into(), 2.into());
         (candidate, primary)
@@ -1380,16 +1375,10 @@ mod tests {
         let mut reordered = candidate.clone();
         reordered.content = reordered.content.replace("Overview 7", "7 Overview");
         let mut missing = candidate.clone();
-        missing
-            .ocr_elements
-            .as_mut()
-            .unwrap()
-            .retain(|word| word.text != "Subtotal");
+        missing.ocr_elements.retain(|word| word.text != "Subtotal");
         let mut crossing = candidate.clone();
         let word = crossing
             .ocr_elements
-            .as_mut()
-            .unwrap()
             .iter_mut()
             .find(|word| word.text == "Subtotal")
             .unwrap();
@@ -1402,8 +1391,6 @@ mod tests {
         let mut beside = candidate.clone();
         let word = beside
             .ocr_elements
-            .as_mut()
-            .unwrap()
             .iter_mut()
             .find(|word| word.text == "Subtotal")
             .unwrap();
@@ -1434,18 +1421,18 @@ mod tests {
             "valid primary prose must reach occurrence protection"
         );
         let mut changed = primary.clone();
-        changed.ocr_elements.as_mut().unwrap()[1].text = "Other".into();
+        changed.ocr_elements[1].text = "Other".into();
         changed.content = "49 Other".into();
         let mut displaced = primary.clone();
-        displaced.ocr_elements.as_mut().unwrap()[1].geometry = OcrBoundingGeometry::Rectangle {
+        displaced.ocr_elements[1].geometry = OcrBoundingGeometry::Rectangle {
             left: 200,
             top: 190,
             width: 10,
             height: 10,
         };
         let mut duplicate = primary.clone();
-        let word = duplicate.ocr_elements.as_ref().unwrap()[1].clone();
-        duplicate.ocr_elements.as_mut().unwrap().push(word);
+        let word = duplicate.ocr_elements[1].clone();
+        duplicate.ocr_elements.push(word);
         duplicate.content.push_str(" Overview");
         duplicate.metadata.additional.insert("word_count".into(), 3.into());
         for (reason, invalid) in [("changed", changed), ("displaced", displaced), ("duplicate", duplicate)] {
@@ -1463,8 +1450,8 @@ mod tests {
     #[test]
     fn the_prose_work_budget_alone_refuses_the_mixed_two_table_read() {
         let (candidate, primary) = mixed_two_table_candidate();
-        let read = candidate.ocr_elements.as_deref().unwrap();
-        let primary_words = primary.ocr_elements.as_deref().unwrap();
+        let read = &candidate.ocr_elements;
+        let primary_words = &primary.ocr_elements;
         let dims = (200, 400);
         let boxes = canonical_table_boxes([&candidate.tables[0], &candidate.tables[1]], dims).unwrap();
         let (_, bands) = partition_words(read, boxes, dims).unwrap();
@@ -1505,7 +1492,7 @@ mod tests {
     #[test]
     fn a_word_whose_box_crosses_a_table_edge_refuses_even_without_tokens() {
         let (mut candidate, primary) = mixed_two_table_candidate();
-        let mut straddler = candidate.ocr_elements.as_ref().unwrap()[0].clone();
+        let mut straddler = candidate.ocr_elements[0].clone();
         straddler.text = String::new();
         straddler.geometry = OcrBoundingGeometry::Rectangle {
             left: 100,
@@ -1513,7 +1500,7 @@ mod tests {
             width: 10,
             height: 10,
         };
-        candidate.ocr_elements.as_mut().unwrap().push(straddler);
+        candidate.ocr_elements.push(straddler);
         assert_eq!(
             complete_text(&candidate, &primary, &Default::default(), &Default::default(), 0.5),
             None,
@@ -1535,7 +1522,7 @@ mod tests {
             "the mixed read must reach the occurrence claim"
         );
         // The primary box holds the read occurrence's centre, but its own centre is outside.
-        primary.ocr_elements.as_mut().unwrap()[1].geometry = OcrBoundingGeometry::Rectangle {
+        primary.ocr_elements[1].geometry = OcrBoundingGeometry::Rectangle {
             left: 0,
             top: 150,
             width: 100,
@@ -1545,7 +1532,7 @@ mod tests {
         // The primary box's centre is inside the read occurrence, but the read occurrence's
         // centre is outside the primary box.
         let (candidate, mut primary) = mixed_two_table_candidate();
-        primary.ocr_elements.as_mut().unwrap()[1].geometry = OcrBoundingGeometry::Rectangle {
+        primary.ocr_elements[1].geometry = OcrBoundingGeometry::Rectangle {
             left: 16,
             top: 160,
             width: 4,

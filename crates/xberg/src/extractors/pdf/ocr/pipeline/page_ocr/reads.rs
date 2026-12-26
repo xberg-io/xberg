@@ -695,7 +695,7 @@ impl PageOcrContext<'_> {
                         .and_then(|(raster, document)| {
                             super::tall_source::augmentation::PrimaryProof::capture(
                                 document,
-                                document.ocr_elements.as_deref()?,
+                                Some(document.ocr_elements.as_slice()).filter(|items| !items.is_empty())?,
                                 raster,
                             )
                         });

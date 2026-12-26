@@ -82,7 +82,7 @@ impl Slots {
             return false;
         };
         let block = &read.ocr_internal_document.as_ref().expect("validated slots").elements[block];
-        let line = &read.ocr_elements.as_ref().expect("validated slots")[line];
+        let line = &read.ocr_elements[line];
         block.annotations.is_empty()
             && block.anchor.is_none()
             && literal_text(&block.text[block_range], words)
@@ -114,7 +114,7 @@ impl Slots {
                 range: right.range.start..right.range.start,
             })
         };
-        let public = primary.ocr_elements.as_ref()?;
+        let public = Some(primary.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
         let words: Vec<_> = old.indexes[missing]
             .iter()
             .map(|&index| public[index].clone())
@@ -125,7 +125,8 @@ impl Slots {
             .collect::<Vec<_>>()
             .join(" ")
             + " ";
-        let destination = &retry.ocr_elements.as_ref()?[self.lines[anchors.start].as_ref()?.element];
+        let destination = &Some(retry.ocr_elements.as_slice()).filter(|items| !items.is_empty())?
+            [self.lines[anchors.start].as_ref()?.element];
         if destination.element_id().is_some()
             || destination.parent_id.is_some()
             || words.iter().any(|word| {

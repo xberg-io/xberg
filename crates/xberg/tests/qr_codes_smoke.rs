@@ -122,11 +122,11 @@ async fn qr_post_processor_populates_extracted_image() {
     let png = render_qr_png(PAYLOAD);
     let mut result = ExtractedDocument::default();
     result.mime_type = Cow::Borrowed("application/octet-stream");
-    result.images = Some(vec![ExtractedImage {
+    result.images = vec![ExtractedImage {
         data: Bytes::from(png),
         format: Cow::Borrowed("png"),
         ..Default::default()
-    }]);
+    }];
     let config = ExtractionConfig {
         qr_codes: Some(true),
         ..Default::default()
@@ -135,7 +135,7 @@ async fn qr_post_processor_populates_extracted_image() {
     let processor = SmokeQrProcessor;
     processor.process(&mut result, &config).await.expect("processor failed");
 
-    let images = result.images.as_ref().expect("images should still be Some");
+    let images = &result.images;
     let codes = &images[0].qr_codes;
     assert_eq!(codes.len(), 1);
     assert_eq!(codes[0].payload, PAYLOAD);
@@ -166,10 +166,7 @@ impl PostProcessor for SmokeQrProcessor {
         if config.qr_codes != Some(true) {
             return Ok(());
         }
-        let Some(images) = result.images.as_mut() else {
-            return Ok(());
-        };
-        for image in images.iter_mut() {
+        for image in &mut result.images {
             let codes = xberg::extractors::qr::detect_qr_codes(image.data.as_ref(), Some(image.format.as_ref()));
             image.qr_codes = codes;
         }
