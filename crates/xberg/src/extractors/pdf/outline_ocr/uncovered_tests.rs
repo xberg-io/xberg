@@ -824,6 +824,176 @@ fn an_added_page_is_read_as_textless_only_when_it_paints_text() {
     }
 }
 
+/// The pages that the measure adds to a CCITT scan under `max_iterations`, when each page has a short text.
+fn uncovered_scan_pages(pdf: &[u8], page_count: usize, max_iterations: usize) -> Vec<u32> {
+    let doc = PdfDocument::from_bytes(pdf.to_vec()).unwrap();
+    let text = vec![BODY_LINE; page_count].join("\n");
+    let boundaries: Vec<PageBoundary> = (0..page_count)
+        .map(|page| PageBoundary {
+            byte_start: page * (BODY_LINE.len() + 1),
+            byte_end: page * (BODY_LINE.len() + 1) + BODY_LINE.len(),
+            page_number: page as u32 + 1,
+        })
+        .collect();
+    candidates(&doc, &config_with_iterations(max_iterations), &text, &boundaries).uncovered
+}
+
+fn config_with_iterations(max_iterations: usize) -> ExtractionConfig {
+    ExtractionConfig {
+        security_limits: Some(crate::extractors::security::SecurityLimits {
+            max_iterations,
+            ..Default::default()
+        }),
+        ..ocr_config()
+    }
+}
+
+/// The picture costs 9.7 million units of work, and one iteration buys 16.
+#[test]
+fn a_scan_that_costs_more_than_the_work_limit_of_a_page_is_not_measured() {
+    let scan = include_bytes!("../../../../tests/fixtures/ocr/hidden_layer_ccitt_2425/ccitt-partial.pdf");
+    assert_eq!(uncovered_scan_pages(scan, 1, 700_000), vec![1]);
+    assert_eq!(uncovered_scan_pages(scan, 1, 500_000), Vec::<u32>::new());
+}
+
+/// A page costs 27 million units and the limit buys 30 million for each page, six times for the document.
+#[test]
+fn the_measure_stops_at_the_work_limit_of_a_document() {
+    let scan = include_bytes!("../../../../tests/fixtures/ocr/hidden_layer_ccitt_2694/seven-page-junk-layer.pdf");
+    assert_eq!(uncovered_scan_pages(scan, 7, 1_875_000), (1..=6).collect::<Vec<u32>>());
+    assert_eq!(uncovered_scan_pages(scan, 7, 10_000_000), (1..=7).collect::<Vec<u32>>());
+}
+
+/// The first six pages hold more text than the measure looks at. The hidden-layer probe pays for them.
+#[test]
+fn the_pages_before_a_measured_page_spend_the_work_limit_first() {
+    let scan = include_bytes!("../../../../tests/fixtures/ocr/hidden_layer_ccitt_2694/seven-page-junk-layer.pdf");
+    let doc = PdfDocument::from_bytes(scan.to_vec()).unwrap();
+    let boundaries = [PageBoundary {
+        byte_start: 0,
+        byte_end: BODY_LINE.len(),
+        page_number: 7,
+    }];
+    let added =
+        |max_iterations| candidates(&doc, &config_with_iterations(max_iterations), BODY_LINE, &boundaries).uncovered;
+    assert_eq!(added(1_875_000), Vec::<u32>::new());
+    assert_eq!(added(10_000_000), vec![7]);
+}
+
+#[test]
+fn the_measure_looks_at_no_more_pages_than_the_iteration_limit() {
+    let page = text_at(600, BODY_LINE) + &short_rows();
+    let added =
+        |max_iterations| candidates_of_pages(&vec![page.clone(); 3], &config_with_iterations(max_iterations)).uncovered;
+    assert_eq!(added(0), Vec::<u32>::new());
+    assert_eq!(added(2), vec![1, 2]);
+    assert_eq!(added(3), vec![1, 2, 3]);
+}
+
+/// A page of marks that also draws a small picture in a place that the list of its pictures leaves out.
+fn page_with_picture_in(place: &str, filter: &str, samples: &str) -> PdfDocument {
+    let stream = |dictionary: &str, content: &str| {
+        format!(
+            "<< {dictionary} /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+    };
+    let box_and_picture = "/BBox [0 0 60 30] /Resources << /XObject << /P 6 0 R >> >>";
+    let form = format!("/Type /XObject /Subtype /Form /Group << /S /Transparency /CS /DeviceGray >> {box_and_picture}");
+    let draw = "q 60 0 0 30 0 0 cm /P Do Q";
+    let (page, resources, ops, drawn) = match place {
+        "annotation" => (
+            "/Annots [<< /Type /Annot /Subtype /Stamp /F 4 /Rect [500 10 560 40] /AP << /N 7 0 R >> >>]",
+            "",
+            "",
+            stream(&form, draw),
+        ),
+        "pattern" => (
+            "",
+            "/Pattern << /T 7 0 R >>",
+            "/Pattern cs /T scn 500 10 60 30 re f\n",
+            stream(
+                &format!("/PatternType 1 /PaintType 1 /TilingType 1 /XStep 60 /YStep 30 {box_and_picture}"),
+                draw,
+            ),
+        ),
+        "soft mask" => (
+            "",
+            "/ExtGState << /M << /SMask << /S /Luminosity /G 7 0 R >> >> >>",
+            "q /M gs 0 g 500 10 60 30 re f Q\n",
+            stream(&form, draw),
+        ),
+        "font" => (
+            "",
+            "",
+            "BT /F3 20 Tf 500 10 Td (a) Tj ET\n",
+            stream("", "1000 0 d0 1000 0 0 1000 0 0 cm /P Do"),
+        ),
+        _ => unreachable!("{place}"),
+    };
+    let content = text_at(600, BODY_LINE) + &short_rows() + ops;
+    pdf_of_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R {page} \
+             /Resources << /Font << /F1 5 0 R /F3 8 0 R >> {resources} >> >>"
+        ),
+        stream("", &content),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 1 /ColorSpace /DeviceGray {filter}"
+            ),
+            samples,
+        ),
+        drawn,
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /FirstChar 97 \
+         /LastChar 97 /Widths [1000] /Encoding << /Type /Encoding /Differences [97 /a] >> /CharProcs << /a 7 0 R >> \
+         /Resources << /XObject << /P 6 0 R >> >> >>"
+            .to_string(),
+    ])
+}
+
+/// The work limit counts the CCITT pictures in the list, and the render would decode these too.
+#[test]
+fn a_page_with_a_ccitt_picture_that_is_not_in_the_list_is_not_measured() {
+    // Eight white rows of eight pixels, and the end of the block. ~keep
+    let ccitt = "/Filter [/ASCIIHexDecode /CCITTFaxDecode] /DecodeParms [null << /K -1 /Columns 8 /Rows 8 >>]";
+    let places = ["annotation", "pattern", "soft mask", "font"];
+    let measured = |filter: &str, samples: &str| {
+        let boundaries = [PageBoundary {
+            byte_start: 0,
+            byte_end: BODY_LINE.len(),
+            page_number: 1,
+        }];
+        let mut measured = places.to_vec();
+        measured.retain(|place| {
+            let doc = page_with_picture_in(place, filter, samples);
+            candidates(&doc, &ocr_config(), BODY_LINE, &boundaries).uncovered == [1]
+        });
+        measured
+    };
+    assert_eq!(measured("/Filter /ASCIIHexDecode", "ffffffffffffffff>"), places);
+    assert_eq!(measured(ccitt, "ff001001>"), Vec::<&str>::new());
+}
+
+/// A letter page at 100 dpi takes 3.7 MB of pixels.
+#[test]
+fn a_page_that_renders_past_the_byte_limit_is_not_measured() {
+    let page = text_at(600, BODY_LINE) + &short_rows();
+    let added = |max_content_size| {
+        let mut config = ocr_config();
+        config.security_limits = Some(crate::extractors::security::SecurityLimits {
+            max_content_size,
+            ..Default::default()
+        });
+        candidates_of_pages(std::slice::from_ref(&page), &config).uncovered
+    };
+    assert_eq!(added(1_000_000), Vec::<u32>::new());
+    assert_eq!(added(100_000_000), vec![1]);
+}
+
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
 fn the_checks_of_a_document_take_half_a_second_of_a_limit_of_five_seconds() {

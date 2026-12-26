@@ -144,3 +144,34 @@ async fn the_document_ceiling_is_six_per_page_budgets() {
         document.content
     );
 }
+
+/// The first page keeps one of its three junk rows, so the check for unread text sends it to OCR. The probe skips a
+/// page that OCR reads anyway, so the ceiling of six pages covers the other six. (#4790)
+#[tokio::test]
+async fn a_page_with_a_short_junk_layer_is_read_without_a_share_of_the_ceiling() {
+    const ROW: &[u8] = b"(47110 20960 33850 18420 90210 55730 61240 70380)";
+    let mut scan = SEVEN_SCAN.to_vec();
+    let rows: Vec<usize> = (0..scan.len())
+        .filter(|&at| scan[at..].starts_with(ROW))
+        .take(3)
+        .collect();
+    assert_eq!(rows.len(), 3, "regenerate with the fixture README");
+    for &row in &rows[1..] {
+        scan[row + 1..row + ROW.len() - 1].fill(b' ');
+    }
+    let document = read_bytes(
+        scan,
+        Some(xberg::extractors::security::SecurityLimits {
+            max_iterations: PER_PAGE_ONE_SCAN_AND_A_BIT,
+            ..Default::default()
+        }),
+    )
+    .await;
+    for word in SEVEN_PAGE_WORDS {
+        assert!(
+            document.content.contains(word),
+            "{word} missing from {:?}",
+            document.content
+        );
+    }
+}

@@ -4,7 +4,6 @@ use crate::plugins::OcrBackend;
 use image::{GrayImage, ImageBuffer, Luma, Rgb, imageops};
 use std::ops::Range;
 use std::sync::Arc;
-use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::content::Operator;
 use xberg_native_pdf::content::parser::visit_complete_content_stream;
 use xberg_native_pdf::decoders::{
@@ -13,6 +12,7 @@ use xberg_native_pdf::decoders::{
 use xberg_native_pdf::document::{PageRotation, ReadingOrder};
 use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::object::Object;
+use xberg_native_pdf::{PdfDocument, PdfFilter};
 
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "hidden_layer/embedded_gap.rs"]
@@ -36,6 +36,7 @@ pub(super) use layer_judgement::{
 };
 mod source_audit;
 use source_audit::audited_image_name;
+mod unlisted_ccitt;
 
 const MAX_CONTENT_BYTES: usize = 64 * 1024;
 const MAX_OPERATORS: usize = 4096;
@@ -156,6 +157,92 @@ impl PreviewWorkBudget {
         self.remaining = self.remaining.saturating_sub(granted.saturating_sub(page_work));
         result
     }
+}
+
+/// The work limits of the hidden-layer probe, for a check that draws a page before the probe runs. A page
+/// that the probe cannot afford is not drawn either, so it keeps its native text.
+pub(in crate::extractors::pdf) struct PageAdmission {
+    work: PreviewWorkBudget,
+    pages_left: usize,
+    next: usize,
+}
+
+impl PageAdmission {
+    pub(in crate::extractors::pdf) fn new(config: &ExtractionConfig) -> Self {
+        Self {
+            work: PreviewWorkBudget::new(config),
+            pages_left: preview_page_limit(config),
+            next: 0,
+        }
+    }
+
+    /// Whether the limits let a check draw `page`. Ask for the pages in document order. The probe spends in
+    /// that order, so the pages before this one spend first, but only once a page has a picture to pay for:
+    /// a document without such a picture is not searched for one. ~keep
+    pub(in crate::extractors::pdf) fn admits(&mut self, doc: &PdfDocument, page: usize) -> bool {
+        let Some(pages_left) = self.pages_left.checked_sub(1) else {
+            return false;
+        };
+        let Some(work) = page_ccitt_work(doc, page) else {
+            return false;
+        };
+        // The cost of a picture that is not in the list is not known. ~keep
+        if unlisted_ccitt::may_draw_unlisted_ccitt(doc, page) {
+            return false;
+        }
+        if work > 0 {
+            for earlier in self.next..page {
+                if let Some(work) = page_ccitt_work(doc, earlier) {
+                    self.spend(work);
+                }
+            }
+            self.next = page + 1;
+            if !self.spend(work) {
+                return false;
+            }
+        }
+        self.pages_left = pages_left;
+        true
+    }
+
+    fn spend(&mut self, work: usize) -> bool {
+        self.work
+            .probe_page(|left| {
+                *left = left.checked_sub(work)?;
+                Some(())
+            })
+            .is_some()
+    }
+}
+
+/// The work that the CCITT pictures of a page cost. `None` when the pictures cannot be listed or the sum is
+/// too large to count.
+fn page_ccitt_work(doc: &PdfDocument, page: usize) -> Option<usize> {
+    doc.page_image_handles(page)
+        .ok()?
+        .iter()
+        .filter(|handle| handle.filter_chain.contains(&PdfFilter::CCITTFaxDecode))
+        .try_fold(0_usize, |sum, handle| {
+            let pixels = (handle.width as usize).checked_mul(handle.height as usize)?;
+            sum.checked_add(ccitt_work(pixels, usize::try_from(handle.byte_size_compressed).ok()?)?)
+        })
+}
+
+/// The work that the decode of one CCITT picture costs.
+fn ccitt_work(pixels: usize, encoded_bytes: usize) -> Option<usize> {
+    // A unit is a pixel/edge visit or a bounded prefix probe, not an individual bit
+    // inspection. Charge packing, grayscale expansion, and the forward edge walk
+    // by pixel. Each Huffman code tests at most 104 prefixes and consumes at least
+    // two bits. The rest of the per-bit allowance covers mode probes and backward
+    // steps (at most three columns). A terminal bad code can consume zero bits.
+    const WORK_PER_PIXEL: usize = 3;
+    const WORK_PER_ENCODED_BIT: usize = 64;
+    const TERMINAL_CODE_WORK: usize = 128;
+    let input = encoded_bytes.checked_mul(8)?.checked_mul(WORK_PER_ENCODED_BIT)?;
+    pixels
+        .checked_mul(WORK_PER_PIXEL)?
+        .checked_add(input)?
+        .checked_add(TERMINAL_CODE_WORK)
 }
 
 /// Whether the OCR probe reads a page. `needed` is the coverage verdict of [`needs_ocr`]: `None`
@@ -471,18 +558,7 @@ impl ImageSource {
 
     fn charge_ccitt_work(&self, remaining: &mut usize) -> Option<()> {
         if matches!(self.encoding, ImageEncoding::CcittGroup4 { .. }) {
-            // A unit is a pixel/edge visit or a bounded prefix probe, not an individual bit
-            // inspection. Charge packing, grayscale expansion, and the forward edge walk
-            // by pixel. Each Huffman code tests at most 104 prefixes and consumes at least
-            // two bits. The rest of the per-bit allowance covers mode probes and backward
-            // steps (at most three columns). A terminal bad code can consume zero bits.
-            const WORK_PER_PIXEL: usize = 3;
-            const WORK_PER_ENCODED_BIT: usize = 64;
-            const TERMINAL_CODE_WORK: usize = 128;
-            let pixels = self.decoded_size()?.checked_mul(WORK_PER_PIXEL)?;
-            let input = self.data.len().checked_mul(8)?.checked_mul(WORK_PER_ENCODED_BIT)?;
-            let work = pixels.checked_add(input)?.checked_add(TERMINAL_CODE_WORK)?;
-            *remaining = remaining.checked_sub(work)?;
+            *remaining = remaining.checked_sub(ccitt_work(self.decoded_size()?, self.data.len())?)?;
         }
         Some(())
     }

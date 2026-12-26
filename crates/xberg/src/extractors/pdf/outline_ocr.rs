@@ -65,6 +65,7 @@ pub(super) fn candidates(
     let mut raster = super::ocr::VisibleRasterProof::new(config);
     let max_bytes = super::ocr::preview_byte_limit(config);
     let page_wide_only = only_page_wide_pictures_count(config);
+    let mut admission = super::ocr::PageAdmission::new(config);
     let mut pages = OutlinedPages::default();
     let mut unchecked = 0;
     let budget = check_budget(config);
@@ -107,7 +108,7 @@ pub(super) fn candidates(
                 return None;
             }
             let start = now();
-            let added = added_page(doc, index, max_bytes, allowance, page_wide_only);
+            let added = admission.admits(doc, index) && added_page(doc, index, max_bytes, allowance, page_wide_only);
             spent += now().saturating_duration_since(start);
             added.then(|| {
                 let hidden = super::ocr::VisibleRasterProof::paints_no_text(doc, index);
