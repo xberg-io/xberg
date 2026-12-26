@@ -111,6 +111,7 @@ struct RenderedLayoutPage {
     page_index: usize,
     page_width_pts: f32,
     page_height_pts: f32,
+    page_origin_pts: (f32, f32),
     rotation: u32,
     image: Option<image::RgbImage>,
     raster_dpi: Option<crate::pdf::render::OcrRasterDpi>,
@@ -300,18 +301,8 @@ fn merge_render_warning(
     }
 }
 
-/// Runs the layout pass and returns it paired with any `xberg_native_pdf`
-/// glyph-drop warnings captured while rendering its pages (#353).
-///
-/// On the `tokio-runtime` path the whole pass — including every render call
-/// — executes inside `spawn_blocking`, on a blocking-pool OS thread distinct
-/// from the extracting task's thread. [`crate::pdf::render::take_xberg_native_pdf_render_warnings`]
-/// drains a *thread-local* buffer, so it must be called from that same
-/// blocking-pool thread before the closure returns; nothing else ever visits
-/// that thread again to drain it later. The drained warnings are threaded
-/// back out through the return value instead, so the caller can merge them
-/// into the document's `processing_warnings` the same way the same-thread
-/// drain in `extractors::pdf::mod` already does for OCR rasterization.
+/// Runs the layout pass and returns it paired with the warnings of its page
+/// renders, for the caller to add to the document's `processing_warnings`.
 #[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
 async fn run_layout_for_pdf_pages_async(
     content: &[u8],
@@ -329,9 +320,13 @@ async fn run_layout_for_pdf_pages_async(
         RenderBudget {
             security_limits,
             images_config,
+            render_warnings: None,
         },
         None,
-        crate::pdf::native::PdfReopen::default(),
+        crate::pdf::native::PdfReopen {
+            limits: crate::pdf::native::limits::native_limits(Some(security_limits), None),
+            ..Default::default()
+        },
         None,
     )
     .await
@@ -370,6 +365,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
             let execution_provider_overridden = crate::ort_discovery::execution_provider_override().is_some();
             let acceleration_override =
                 rtdetr_acceleration_override_on(&owned_config, execution_provider_overridden, cpu_for_auto);
+            let render_warnings = crate::core::diagnostics::RenderWarnings::default();
             let result = run_layout_with_auto_cpu_retry(
                 &owned_config,
                 execution_provider_overridden,
@@ -387,6 +383,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
                         RenderBudget {
                             security_limits: &owned_limits,
                             images_config: owned_images_config.as_ref(),
+                            render_warnings: Some(&render_warnings),
                         },
                         owned_pages.as_ref(),
                         reopen.clone(),
@@ -395,15 +392,10 @@ async fn run_layout_for_pdf_pages_async_with_pages(
                 },
             )
             .map(merge_render_warning);
-            // Drain this blocking-pool thread's captured glyph-drop warnings
-            // before returning: still on the thread that rendered the pages,
-            // which is the only place `ENGINE_PENDING_WARNINGS` (thread-local)
-            // can be observed from. See the function doc comment above.
-            let glyph_drop_warnings = crate::pdf::render::take_xberg_native_pdf_render_warnings();
-            (result, glyph_drop_warnings)
+            (result, render_warnings.take())
         })
         .await
-        .map_err(|error| XbergError::Other(format!("layout runner task failed: {error}")))?;
+        .map_err(crate::core::runtime::join_error)?;
         result.map(|attempt| (attempt, glyph_drop_warnings))
     }
 }
@@ -470,6 +462,7 @@ pub(super) fn stub_layout_output(pages: Vec<(image::RgbImage, crate::layout::Det
             page_index,
             page_width_pts: 612.,
             page_height_pts: 792.,
+            page_origin_pts: (0.0, 0.0),
             rotation: 0,
             image: Some(image),
             raster_dpi: None,
@@ -504,6 +497,7 @@ fn test_selected_page_layout(
         page_index: 0,
         page_width_pts: 612.,
         page_height_pts: 792.,
+        page_origin_pts: (0.0, 0.0),
         rotation: 0,
         image: Some(image::RgbImage::new(detection.page_width, detection.page_height)),
         raster_dpi: None,
@@ -627,6 +621,17 @@ fn gate_selects_page(gate_decisions: Option<&[PageGateDecision]>, page_index: us
 struct RenderBudget<'a> {
     security_limits: &'a crate::extractors::security::SecurityLimits,
     images_config: Option<&'a crate::core::config::ImageExtractionConfig>,
+    /// Receives the warnings of the renders, in page order.
+    render_warnings: Option<&'a crate::core::diagnostics::RenderWarnings>,
+}
+
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+impl RenderBudget<'_> {
+    fn report(&self, warnings: Vec<crate::types::ProcessingWarning>) {
+        if let Some(sink) = self.render_warnings {
+            sink.extend(warnings);
+        }
+    }
 }
 
 #[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
@@ -639,9 +644,22 @@ fn render_layout_chunk(
     gated_handling: GatedPageHandling,
     budget: RenderBudget<'_>,
 ) -> Vec<RenderedLayoutPage> {
-    (chunk_start..chunk_end)
-        .map(|page_index| render_layout_slot(doc, page_rotations, page_index, gate_decisions, gated_handling, budget))
-        .collect()
+    let mut warnings = Vec::new();
+    let pages = (chunk_start..chunk_end)
+        .map(|page_index| {
+            render_layout_slot(
+                doc,
+                page_rotations,
+                page_index,
+                gate_decisions,
+                gated_handling,
+                budget,
+                &mut warnings,
+            )
+        })
+        .collect();
+    budget.report(warnings);
+    pages
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
@@ -652,11 +670,12 @@ fn render_layout_slot(
     gate_decisions: Option<&[PageGateDecision]>,
     gated_handling: GatedPageHandling,
     budget: RenderBudget<'_>,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> RenderedLayoutPage {
-    let (media_width, media_height) = doc
+    let (page_origin_pts, (media_width, media_height)) = doc
         .get_page_media_box(page_index)
-        .map(|(llx, lly, urx, ury)| ((urx - llx).abs(), (ury - lly).abs()))
-        .unwrap_or((612.0, 792.0));
+        .map(|(llx, lly, urx, ury)| ((llx.min(urx), lly.min(ury)), ((urx - llx).abs(), (ury - lly).abs())))
+        .unwrap_or(((0.0, 0.0), (612.0, 792.0)));
     let rotation = page_rotations.get(page_index).copied().unwrap_or(0);
     let normalize_for_ocr = gated_handling == GatedPageHandling::RenderWithoutInference;
     let (page_width_pts, page_height_pts) = if normalize_for_ocr {
@@ -681,6 +700,7 @@ fn render_layout_slot(
             rotation,
             normalize_for_ocr,
             budget,
+            warnings,
         ) {
             Ok((image, dpi, degraded)) => (Some(image), None, dpi, degraded),
             Err(reason) => (None, Some(reason), None, None),
@@ -696,6 +716,7 @@ fn render_layout_slot(
         page_index,
         page_width_pts,
         page_height_pts,
+        page_origin_pts,
         rotation,
         image,
         raster_dpi,
@@ -953,7 +974,7 @@ struct LayoutPages<'a> {
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 impl LayoutPages<'_> {
-    fn render(&self, page_index: usize) -> RenderedLayoutPage {
+    fn render(&self, page_index: usize, warnings: &mut Vec<crate::types::ProcessingWarning>) -> RenderedLayoutPage {
         render_layout_slot(
             self.doc,
             self.page_rotations,
@@ -961,6 +982,7 @@ impl LayoutPages<'_> {
             self.gate_decisions,
             self.gated_handling,
             self.budget,
+            warnings,
         )
     }
 
@@ -981,15 +1003,23 @@ impl LayoutPages<'_> {
         page_indices: std::ops::Range<usize>,
         cancel: Option<&crate::cancellation::CancellationToken>,
     ) -> Result<Vec<RenderedLayoutPage>> {
-        let render = |page_index: usize| {
+        let render = |page_index: usize, warnings: &mut Vec<crate::types::ProcessingWarning>| {
             crate::cancellation::check_cancelled(cancel)?;
-            Ok(self.render(page_index))
+            Ok(self.render(page_index, warnings))
         };
         #[cfg(not(target_arch = "wasm32"))]
         if page_indices.len() > 1 {
-            return crate::pdf::render::par_render_pages_collecting_warnings(page_indices.collect(), render);
+            let (pages, warnings) =
+                crate::pdf::render::par_render_pages_collecting_warnings(page_indices.collect(), render)?;
+            self.budget.report(warnings);
+            return Ok(pages);
         }
-        page_indices.map(render).collect()
+        let mut warnings = Vec::new();
+        let pages = page_indices
+            .map(|page_index| render(page_index, &mut warnings))
+            .collect();
+        self.budget.report(warnings);
+        pages
     }
 }
 
@@ -1295,6 +1325,7 @@ fn shift_into_page_frame(page: &RenderedLayoutPage, detection: &mut crate::layou
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[allow(clippy::too_many_arguments)]
 fn render_layout_page(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
@@ -1303,6 +1334,7 @@ fn render_layout_page(
     rotation: u32,
     normalize_for_ocr: bool,
     budget: RenderBudget<'_>,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> std::result::Result<
     (
         image::RgbImage,
@@ -1313,10 +1345,16 @@ fn render_layout_page(
 > {
     // OCR and layout-only renders retain their distinct DPI policies.
     let (rendered, raster_dpi) = if normalize_for_ocr {
-        crate::pdf::render::render_pdf_ocr_page_with_dpi(doc, page_index, budget.images_config, budget.security_limits)
-            .map(|(image, dpi)| (crate::pdf::render::LayoutRaster::Png(image), Some(dpi)))
+        crate::pdf::render::render_pdf_ocr_page_with_dpi(
+            doc,
+            page_index,
+            budget.images_config,
+            budget.security_limits,
+            warnings,
+        )
+        .map(|(image, dpi)| (crate::pdf::render::LayoutRaster::Png(image), Some(dpi)))
     } else {
-        crate::pdf::render::render_pdf_layout_page(doc, page_index, budget.security_limits.max_content_size)
+        crate::pdf::render::render_pdf_layout_page(doc, page_index, budget.security_limits.max_content_size, warnings)
             .map(|image| (image, None))
     }
     .map_err(|error| {
@@ -1494,6 +1532,7 @@ fn assemble_layout_page(
         image.height(),
         page.page_width_pts,
         page.page_height_pts,
+        page.page_origin_pts,
     );
 
     tracing::debug!(
@@ -1514,6 +1553,7 @@ fn assemble_layout_page(
         result: PageLayoutResult {
             page_width_pts: page.page_width_pts,
             page_height_pts: page.page_height_pts,
+            page_origin_pts: page.page_origin_pts,
         },
         hints,
         detection,
@@ -1586,6 +1626,7 @@ fn run_layout_for_pdf_pages_with_security_limits(
         RenderBudget {
             security_limits,
             images_config,
+            render_warnings: None,
         },
         None,
         crate::pdf::native::PdfReopen::default(),
@@ -1606,7 +1647,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> {
     crate::cancellation::check_cancelled(cancel)?;
-    let doc = reopen.open(content).map_err(|e| XbergError::Parsing {
+    let doc = reopen.open_shared(&content).map_err(|e| XbergError::Parsing {
         message: format!("layout runner: failed to open PDF: {e}"),
         source: None,
     })?;
@@ -1812,7 +1853,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
             Vec::new(),
         );
     }
-    let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+    let thread_budget = config.thread_budget();
     let default_security_limits = crate::extractors::security::SecurityLimits::default();
     let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
     let outcome = run_layout_for_pdf_pages_async_with_pages(
@@ -1823,10 +1864,11 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
         RenderBudget {
             security_limits,
             images_config: config.images.as_ref(),
+            render_warnings: None,
         },
         pages,
         super::pdf_reopen(config),
-        config.cancel_token.as_ref(),
+        config.runtime.cancel_token.as_ref(),
     )
     .await;
 
@@ -1950,7 +1992,7 @@ pub(super) fn ocr_layout_run_count() -> usize {
 ))]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_layout_for_ocr_with_pages(
-    content: &[u8],
+    content: &bytes::Bytes,
     layout_config: &LayoutDetectionConfig,
     thread_budget: usize,
     security_limits: &crate::extractors::security::SecurityLimits,
@@ -1966,13 +2008,14 @@ pub(super) async fn run_layout_for_ocr_with_pages(
     // OCR consumes the layout pass's rasters as its input images, so gated
     // pages still render; only model inference is skipped for them.
     run_layout_for_pdf_pages_async_with_pages(
-        bytes::Bytes::copy_from_slice(content),
+        content.clone(),
         layout_config,
         thread_budget,
         GatedPageHandling::RenderWithoutInference,
         RenderBudget {
             security_limits,
             images_config,
+            render_warnings: None,
         },
         pages,
         reopen,
@@ -2201,6 +2244,7 @@ mod tests {
             RenderBudget {
                 security_limits: &crate::extractors::security::SecurityLimits::default(),
                 images_config: None,
+                render_warnings: None,
             },
             None,
             crate::pdf::native::PdfReopen::default(),
@@ -2326,6 +2370,7 @@ mod tests {
             page_index,
             page_width_pts,
             page_height_pts: 200.0,
+            page_origin_pts: (0.0, 0.0),
             rotation: 0,
             image: Some(image::RgbImage::new(width, 20)),
             run_inference: true,
@@ -2433,7 +2478,7 @@ mod tests {
 
     fn assert_xberg_native_pdf_applies_rotation(bytes: Vec<u8>) {
         let document = xberg_native_pdf::PdfDocument::from_bytes(bytes.clone()).expect("fixture PDF must open");
-        let rendered = crate::pdf::render::render_page_with_safeguards(&document, 0, 72, None)
+        let rendered = crate::pdf::render::render_page_with_safeguards(&document, 0, 72, None, &mut Vec::new())
             .expect("rotated fixture must render");
         let rotations = crate::pdf::render::get_page_rotations(&document, 1);
         let (media_width, media_height) = document
@@ -3011,6 +3056,7 @@ mod tests {
                 RenderBudget {
                     security_limits: &crate::extractors::security::SecurityLimits::default(),
                     images_config: None,
+                    render_warnings: None,
                 },
             )
             .remove(0)
@@ -3046,6 +3092,7 @@ mod tests {
             RenderBudget {
                 security_limits: &crate::extractors::security::SecurityLimits::default(),
                 images_config: None,
+                render_warnings: None,
             },
         );
         assert!(skipped[0].image.is_none(), "gated page must not render");
@@ -3061,6 +3108,7 @@ mod tests {
             RenderBudget {
                 security_limits: &crate::extractors::security::SecurityLimits::default(),
                 images_config: None,
+                render_warnings: None,
             },
         );
         assert!(rendered[0].image.is_some(), "OCR-path gated page must still render");
@@ -3075,6 +3123,7 @@ mod tests {
         let budget = RenderBudget {
             security_limits: &crate::extractors::security::SecurityLimits::default(),
             images_config: None,
+            render_warnings: None,
         };
 
         let skipped = render_layout_chunk(
@@ -3133,6 +3182,7 @@ mod tests {
                 RenderBudget {
                     security_limits: &crate::extractors::security::SecurityLimits::default(),
                     images_config: None,
+                    render_warnings: None,
                 },
             );
             let layout = layout_pages
@@ -3462,23 +3512,6 @@ mod tests {
         bytes
     }
 
-    /// Regression test for #353.
-    ///
-    /// Layout-detection rasterization runs the whole layout pass — including
-    /// every render call — inside `tokio::task::spawn_blocking`, which always
-    /// executes on a blocking-pool OS thread distinct from the thread that
-    /// called it. `take_xberg_native_pdf_render_warnings` drains a *thread-local*
-    /// buffer (`ENGINE_PENDING_WARNINGS`), so before this fix nothing ever
-    /// visited that blocking-pool thread again to drain it: any glyph-drop
-    /// warning captured during layout rendering was silently lost, and kept
-    /// accumulating, unbounded, on that pooled thread across documents.
-    ///
-    /// This drives the real `spawn_blocking` boundary
-    /// (`run_layout_for_pdf_pages_async`, gated on the default-on
-    /// `tokio-runtime` feature) with a page whose font resource is
-    /// structurally invalid, so `xberg_native_pdf` drops every glyph drawn with it
-    /// and reports the drop through `tracing::warn!` (see `crate::pdf::render`
-    /// and the #291/#1364 fixture in `tests/issue_291_dropped_glyph_warning.rs`).
     #[cfg(feature = "tokio-runtime")]
     /// A failed layout pass leaves the document without its hints, so it must not be cached.
     #[tokio::test]
@@ -3504,24 +3537,15 @@ mod tests {
         .await;
     }
 
+    /// Regression test for #353: the layout pass renders inside `spawn_blocking`, on another
+    /// thread than the extraction's, and returns the warnings of those renders with its result.
+    ///
+    /// The page's font resource is structurally invalid, so `xberg_native_pdf` drops every glyph
+    /// drawn with it and reports the drop (see the fixture of
+    /// `tests/issue_291_dropped_glyph_warning.rs`).
     #[tokio::test]
     async fn glyph_drop_warnings_survive_the_spawn_blocking_layout_pass() {
         use crate::core::config::layout::LayoutStrategy;
-
-        // Capture is opt-in: unless an application (here, the test) asks for it,
-        // `render_page_capturing_glyph_drops` arms nothing. Asserting the return value
-        // (rather than ignoring it) is required, not cosmetic — a test binary where some
-        // other component already owns the `tracing` dispatcher would otherwise pass this
-        // test for the wrong reason: no warnings would ever be captured at all, layout
-        // render or not. ~keep
-        assert!(
-            crate::pdf::render::install_pdf_render_diagnostics(),
-            "no other component should own the tracing dispatcher in this test binary"
-        );
-        // Drain any residual state left on this thread by an earlier test
-        // that happened to reuse it, so the empty-buffer assertion below is
-        // exact rather than "no worse than before".
-        let _ = crate::pdf::render::take_xberg_native_pdf_render_warnings();
 
         let bytes = malformed_font_layout_fixture();
         let config = LayoutDetectionConfig {
@@ -3548,8 +3572,7 @@ mod tests {
         assert_eq!(
             glyph_drop_warnings.len(),
             1,
-            "the spawn_blocking closure must return exactly the one glyph-drop warning it captured on its own \
-             thread, got: {glyph_drop_warnings:?}"
+            "the layout pass must return exactly the one glyph-drop warning of its render, got: {glyph_drop_warnings:?}"
         );
         let warning = &glyph_drop_warnings[0];
         assert_eq!(
@@ -3568,18 +3591,48 @@ mod tests {
              diagnosis now lives in structured tracing fields, not the message, got: {}",
             warning.message
         );
+    }
 
-        // The critical assertion: the calling (test) thread's own thread-local
-        // buffer must stay empty. The render happened on a blocking-pool
-        // thread; before this fix, that thread's captured warning was never
-        // returned to the caller and nothing else ever drained it, so it
-        // would neither show up here nor above.
-        let leaked_to_caller_thread = crate::pdf::render::take_xberg_native_pdf_render_warnings();
-        assert!(
-            leaked_to_caller_thread.is_empty(),
-            "glyph-drop warnings must come back through the spawn_blocking closure's return value, not leak into \
-             (or vanish from) the caller thread's own thread-local buffer: {leaked_to_caller_thread:?}"
+    #[test]
+    fn layout_hints_of_a_page_whose_media_box_starts_off_the_origin_are_in_user_space() {
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 100, 612, 892]))
+            .expect("offset fixture must open");
+        let limits = crate::extractors::security::SecurityLimits::default();
+        let mut pages = render_layout_chunk(
+            &doc,
+            &[0],
+            0,
+            1,
+            None,
+            GatedPageHandling::SkipRender,
+            RenderBudget {
+                security_limits: &limits,
+                images_config: None,
+                render_warnings: None,
+            },
         );
+        let page = pages.pop().expect("one physical page");
+        let (width, height) = page.image.as_ref().expect("actual layout raster").dimensions();
+        let detected = crate::layout::DetectionResult {
+            page_width: width,
+            page_height: height,
+            detections: vec![crate::layout::LayoutDetection::new(
+                crate::layout::LayoutClass::Table,
+                0.9,
+                crate::layout::BBox::new(0.0, 0.0, width as f32 / 2.0, height as f32 / 2.0),
+            )],
+            deformation: None,
+        };
+
+        let assembled = super::assemble_layout_page(page, Some(detected));
+
+        assert_eq!(assembled.result.page_origin_pts, (0.0, 100.0));
+        assert_eq!(assembled.result.page_height_pts, 792.0);
+        let [hint] = assembled.hints.as_slice() else {
+            panic!("expected one projected detection");
+        };
+        assert!(hint.left.abs() < 0.001 && (hint.right - 306.0).abs() < 0.001);
+        assert!((hint.top - 892.0).abs() < 0.001 && (hint.bottom - 496.0).abs() < 0.001);
     }
 
     #[test]
@@ -3597,6 +3650,7 @@ mod tests {
             RenderBudget {
                 security_limits: &limits,
                 images_config: None,
+                render_warnings: None,
             },
         );
         let page = pages.pop().expect("one physical page");
@@ -3654,6 +3708,7 @@ mod tests {
             RenderBudget {
                 security_limits: &Default::default(),
                 images_config: Some(&images),
+                render_warnings: None,
             },
         );
         assert!(pages[0].render_failure.is_none(), "{:?}", pages[0].render_failure);
@@ -3664,12 +3719,13 @@ mod tests {
     #[test]
     fn layout_render_rejects_over_budget_raster_at_final_dpi() {
         let security_limits = crate::extractors::security::SecurityLimits {
-            max_content_size: 2 << 20,
+            max_content_size: 1 << 20,
             ..Default::default()
         };
         let budget = RenderBudget {
             security_limits: &security_limits,
             images_config: None,
+            render_warnings: None,
         };
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 0, 20000, 8]))
             .expect("long narrow fixture must open");
@@ -3680,8 +3736,8 @@ mod tests {
             .as_deref()
             .expect("budget must reject the raster");
         assert!(
-            failure.contains("PDF raster 20000x8 exceeds security_limits.max_content_size"),
-            "native render must reject the exact raster at the 72 DPI floor: {failure}"
+            failure.contains("PDF raster 16112x7 exceeds security_limits.max_content_size"),
+            "native render must reject the exact raster at the safeguard DPI: {failure}"
         );
         assert!(pages[0].image.is_none());
     }
@@ -3695,6 +3751,7 @@ mod tests {
         let budget = RenderBudget {
             security_limits: &security_limits,
             images_config: None,
+            render_warnings: None,
         };
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[-100, 0]))
             .expect("short MediaBox fixture must open");
@@ -3732,6 +3789,7 @@ mod tests {
             RenderBudget {
                 security_limits: &security_limits,
                 images_config: None,
+                render_warnings: None,
             },
         );
         assert!(pages[0].image.is_none());
@@ -3751,6 +3809,7 @@ mod tests {
         let budget = RenderBudget {
             security_limits: &security_limits,
             images_config: None,
+            render_warnings: None,
         };
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[-100, 0]))
             .expect("short MediaBox fixture must open");
@@ -3787,6 +3846,7 @@ mod tests {
         let budget = RenderBudget {
             security_limits: &security_limits,
             images_config: None,
+            render_warnings: None,
         };
 
         let ocr_pages = render_layout_chunk(
@@ -3827,6 +3887,7 @@ mod tests {
             let budget = RenderBudget {
                 security_limits: &security_limits,
                 images_config,
+                render_warnings: None,
             };
             let pages = render_layout_chunk(&doc, &[0], 0, 1, None, GatedPageHandling::SkipRender, budget);
             pages[0].image.as_ref().expect("page must render").dimensions()
@@ -3864,6 +3925,7 @@ mod tests {
             RenderBudget {
                 security_limits: &limits,
                 images_config: None,
+                render_warnings: None,
             },
         );
         assert_eq!(pages[0].image.as_ref().unwrap().dimensions(), (250, 250));
@@ -3899,6 +3961,7 @@ mod tests {
             RenderBudget {
                 security_limits: &limits,
                 images_config: None,
+                render_warnings: None,
             },
         );
         assert!(
@@ -4001,6 +4064,7 @@ mod tests {
             (0..8)
                 .map(|page_index| RenderedLayoutPage {
                     page_height_pts: 792.0,
+                    page_origin_pts: (0.0, 0.0),
                     image: Some(image::RgbImage::new(1_275, 1_650)),
                     inference_crop,
                     ..rendered_page(page_index, 1, 612.0)
@@ -4039,6 +4103,7 @@ mod tests {
         let pages: Vec<RenderedLayoutPage> = (0..8)
             .map(|page_index| RenderedLayoutPage {
                 page_height_pts: 792.0,
+                page_origin_pts: (0.0, 0.0),
                 image: Some(image::RgbImage::new(1_275, 1_650)),
                 ..rendered_page(page_index, 1, 612.0)
             })
@@ -4196,6 +4261,7 @@ mod tests {
                 budget: RenderBudget {
                     security_limits: &limits,
                     images_config: None,
+                    render_warnings: None,
                 },
             },
             render_ahead,
@@ -4289,6 +4355,7 @@ mod tests {
             budget: RenderBudget {
                 security_limits: &limits,
                 images_config: None,
+                render_warnings: None,
             },
         };
         let mut ahead = super::RenderedAhead {
@@ -4333,6 +4400,7 @@ mod tests {
             budget: RenderBudget {
                 security_limits: &limits,
                 images_config: None,
+                render_warnings: None,
             },
         };
 

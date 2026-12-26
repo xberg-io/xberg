@@ -141,6 +141,21 @@ pub(crate) fn convert_html_page_text(text: &str) -> String {
     }
 }
 
+/// Whether the match at `start..end` of `text` is a token of its own rather than a piece of a
+/// longer word or number: `2` is one in "page 2" and none in "2024". Scripts written without
+/// spaces between words give no such boundary, so their characters always stand alone.
+pub(crate) fn stands_alone(text: &str, start: usize, end: usize) -> bool {
+    let spaced = |c: char| {
+        c.is_alphanumeric()
+            && c < '\u{2E80}'
+            && !('\u{0E00}'..='\u{109F}').contains(&c)
+            && !('\u{1780}'..='\u{17FF}').contains(&c)
+    };
+    let joined =
+        |at: usize| text[..at].chars().next_back().is_some_and(spaced) && text[at..].chars().next().is_some_and(spaced);
+    !joined(start) && !joined(end)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -94,7 +94,7 @@ fn extract(bytes: &[u8], output_format: OutputFormat, chunker_type: ChunkerType)
 
 /// The last chunk, which holds the paragraphs after the page break.
 fn assert_full_path_to_the_end(document: &ExtractedDocument, expected_pages: u32) {
-    let chunks = document.chunks.as_ref().expect("chunks");
+    let chunks = document.chunks.as_slice();
     let last = chunks.last().expect("at least one chunk");
     assert!(last.content.contains("Point 3."), "{last:?}");
     assert_eq!(last.metadata.last_page, Some(expected_pages), "{last:?}");
@@ -147,7 +147,7 @@ fn registered_renderer_keeps_the_heading_paths_of_markdown_output() {
 
     assert_eq!(custom.content, markdown.content);
     let paths = |document: &ExtractedDocument| -> Vec<Vec<String>> {
-        let chunks = document.chunks.as_ref().expect("chunks");
+        let chunks = document.chunks.as_slice();
         chunks.iter().map(|c| c.metadata.heading_path.clone()).collect()
     };
     assert!(paths(&markdown).len() > 1);

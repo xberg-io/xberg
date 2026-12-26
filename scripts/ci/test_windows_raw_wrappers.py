@@ -313,6 +313,9 @@ def assert_raw_workflow(source: str, job: str, root: str, archive_argument: str)
     elif job == "c-ffi-libraries":
         assert conditions == ["if: contains(matrix.target, '-pc-windows-msvc')"]
         assert 'tar -czf "dist/c-ffi/${STAGE}.tar.gz"' in steps[vendor[0]]
+    elif job in DIRECTORY_CLOSURE_JOBS or job == "go-ffi-libraries":
+        assert conditions == ["if: runner.os == 'Windows'"], f"unexpected release gate condition for {job}"
+        assert "-RequireCrtNotices" in step
     else:
         assert conditions == ["if: runner.os == 'Windows'"], f"unexpected release gate condition for {job}"
         assert "foreach ($archive in " in step
@@ -330,8 +333,15 @@ RAW_RUNNER_SELECTORS = {
     "php-extension": "matrix.platform.os",
     "cli-binaries": "matrix.os",
     "c-ffi-libraries": "matrix.os",
+    "go-ffi-libraries": "matrix.os",
     "elixir-natives": "matrix.os",
+    "node-bindings": "matrix.os",
+    "java-natives": "matrix.os",
+    "csharp-natives": "matrix.os",
+    "dart-server-natives": "matrix.os",
 }
+
+DIRECTORY_CLOSURE_JOBS = {"node-bindings", "java-natives", "csharp-natives", "dart-server-natives"}
 
 
 def raw_job_block(source: str, job: str) -> str:
@@ -387,12 +397,26 @@ class RawWorkflowTests(unittest.TestCase):
                 assert f'"{archive.name}" => "sha256:{digest}"' in checksum.read_text()
             assert original.name not in checksum.read_text()
 
+    def test_a_node_addon_is_audited_as_a_native_root(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            (directory / "xberg-node.win32-x64-msvc.node").write_bytes(pe(["onnxruntime.dll", "node.exe"]))
+            with expected_error(ValueError, "missing onnxruntime.dll alongside native module"):
+                closure.audit_raw_archive(directory, "*.node")
+            (directory / "onnxruntime.dll").write_bytes(pe())
+            assert closure.audit_raw_archive(directory, "*.node") == {"files": 2, "edges": 2, "roots": 1}
+
     def test_publish_checks_each_exact_final_windows_archive(self) -> None:
         cases = [
             ("php-extension", "xberg.dll", "-Artifact $archive.FullName"),
             ("cli-binaries", "xberg.exe", '-Artifact "${STAGE}.zip"'),
             ("c-ffi-libraries", "xberg_ffi.dll", '-Artifact "dist/c-ffi/xberg-ffi-${{ matrix.platform }}.tar.gz"'),
+            ("go-ffi-libraries", "xberg_ffi.dll", "-Artifact $archive"),
             ("elixir-natives", "xberg_nif-*.dll", "-Artifact $archive.FullName"),
+            ("node-bindings", "*.node", '-Artifact "node-bindings-${{ matrix.target }}.tar.gz"'),
+            ("java-natives", "xberg_ffi.dll", '-Artifact "dist/java-natives/native/windows-x86_64"'),
+            ("csharp-natives", "xberg_ffi.dll", '-Artifact "dist/csharp-natives/runtimes/win-x64/native"'),
+            ("dart-server-natives", "xberg_dart.dll", '-Artifact "dist/server-natives"'),
         ]
         for job, root, artifact in cases:
             with self.subTest(job=job):

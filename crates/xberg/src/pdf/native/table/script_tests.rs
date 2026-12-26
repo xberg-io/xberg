@@ -132,3 +132,52 @@ fn should_annotate_nothing_when_a_neighbour_hides_the_cell_text() {
     let spans = page_spans_of(vec![span("R", 40.0, 381.4, 5.0, 8.0), span("N", 40.0, 392.5, 5.0, 8.0)]);
     assert!(cell_annotations(&short_cell(), "R2", &spans).is_empty());
 }
+
+fn one_cell_table(text: &str, bbox: Rect) -> Table {
+    let mut cell = TableCell::new(text.to_owned(), false);
+    cell.bbox = Some(bbox);
+    let mut row = xberg_native_pdf::structure::table_extractor::TableRow::new(false);
+    row.cells.push(cell);
+    let mut table = Table::new();
+    table.add_row(row);
+    table
+}
+
+#[test]
+fn should_capture_nothing_from_an_inverted_or_non_finite_cell_box() {
+    let spans = page_spans_of(vec![span("N", 40.0, 340.0, 5.0, 8.0)]);
+    let cells = vec![vec!["R2".to_owned()]];
+    for (y, height) in [
+        (390.0, -100.0),
+        (f32::NAN, 12.5),
+        (378.6, f32::NAN),
+        (378.6, f32::INFINITY),
+    ] {
+        let table = one_cell_table(
+            "R2",
+            Rect {
+                x: 36.0,
+                y,
+                width: 60.0,
+                height,
+            },
+        );
+        assert!(capture(&table, &cells, &spans).is_none(), "y {y}, height {height}");
+    }
+}
+
+#[test]
+fn should_read_a_cell_box_with_a_negative_height_from_its_lower_edge() {
+    let spans = page_spans_of(vec![span("R", 40.0, 381.4, 5.0, 8.0), span("2", 45.1, 384.9, 3.0, 5.3)]);
+    let mut cell = short_cell();
+    cell.bbox = Some(Rect {
+        x: 36.0,
+        y: 391.1,
+        width: 60.0,
+        height: -12.5,
+    });
+    assert_eq!(
+        cell_annotations(&cell, "R2", &spans),
+        vec![crate::types::builder::superscript(1, 2)]
+    );
+}

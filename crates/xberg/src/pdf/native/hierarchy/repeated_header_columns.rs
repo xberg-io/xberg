@@ -19,6 +19,14 @@ use super::{
 const MIN_REPEATED_HEADER_WORDS: usize = 2;
 /// Largest distance of the gutter from the middle of the content, as a fraction of its width.
 const MAX_GUTTER_OFFSET_FRACTION: f32 = 0.1;
+/// Most repeated rows tried as the header: each one reads the whole page below it.
+const MAX_HEADER_CANDIDATES: usize = 64;
+
+#[cfg(test)]
+thread_local! {
+    /// Repeated rows tried as the header on this thread, for the operation-count test.
+    static HEADERS_TRIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Reorder `spans` into the text above the repeated header row, then the left half, then the
 /// right half, each keeping its incoming order, returning whether the page is such a layout.
@@ -57,8 +65,13 @@ fn repeated_header_gutter(spans: &[TextSpan]) -> Option<(f32, f32)> {
         return None;
     }
     let content_mid = (content_min + content_max) * 0.5;
-    group_spans_into_lines(&usable).into_iter().find_map(|line| {
-        let (corridor_left, corridor_right) = repeated_header_corridor(&line)?;
+    let mut candidates = group_spans_into_lines(&usable)
+        .into_iter()
+        .filter_map(|line| repeated_header_corridor(&line).map(|corridor| (line, corridor)))
+        .take(MAX_HEADER_CANDIDATES);
+    candidates.find_map(|(line, (corridor_left, corridor_right))| {
+        #[cfg(test)]
+        HEADERS_TRIED.set(HEADERS_TRIED.get() + 1);
         let header_top = line.iter().map(|span| span.bbox.y).fold(f32::NEG_INFINITY, f32::max);
         let body: Vec<&TextSpan> = usable
             .iter()
@@ -306,6 +319,23 @@ mod tests {
         assert!(!read_repeated_header_halves(&mut spans));
 
         assert_eq!(texts(&spans), before);
+    }
+
+    #[test]
+    fn only_the_first_repeated_rows_are_tried_as_the_header() {
+        let mut spans = rows(
+            (0..1_000)
+                .flat_map(|row| {
+                    let y = 20_000.0 - row as f32 * ROW_LEADING;
+                    [span("Alpha Beta", 20.0, y, 60.0), span("Alpha Beta", 320.0, y, 60.0)]
+                })
+                .collect(),
+        );
+        HEADERS_TRIED.set(0);
+
+        assert!(!read_repeated_header_halves(&mut spans));
+
+        assert_eq!(HEADERS_TRIED.get(), MAX_HEADER_CANDIDATES);
     }
 
     #[test]

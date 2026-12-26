@@ -14,16 +14,16 @@ try
         {
             content.Add(new StreamContent(fileStream), "files", "document.pdf");
 
-            var response = await client.PostAsync("http://localhost:8000/extract", content);
+            var response = await client.PostAsync("http://localhost:8000/v2/extract", content);
 
             if (!response.IsSuccessStatusCode)
             {
                 var errorJson = await response.Content.ReadAsStringAsync();
                 var errorDoc = JsonDocument.Parse(errorJson);
-                var errorType = errorDoc.RootElement.GetProperty("error_type").GetString();
+                var code = errorDoc.RootElement.GetProperty("code").GetString();
                 var message = errorDoc.RootElement.GetProperty("message").GetString();
 
-                Console.WriteLine($"Error: {errorType}: {message}");
+                Console.WriteLine($"Error: {code}: {message}");
                 return;
             }
 

@@ -1,17 +1,12 @@
 //! PDF page rendering using xberg_native_pdf.
 
 use crate::Result;
-use crate::core::diagnostics::{push_warning_deduped, warning};
+use crate::core::diagnostics::{dedup_extend_warnings, warning};
 use crate::error::XbergError;
 use crate::types::ProcessingWarning;
-use std::cell::RefCell;
-use std::sync::Once;
-use std::sync::atomic::{AtomicBool, Ordering};
+use xberg_native_pdf::diagnostics::RenderDiagnosticKind;
 
 /// `ProcessingWarning::source` used for glyphs the rasterizer could not paint.
-///
-/// See [`take_xberg_native_pdf_render_warnings`] for why this exists and where the
-/// gap is upstream vs. xberg-side.
 const PDF_RENDER_WARNING_SOURCE: &str = "pdf-render";
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
@@ -19,69 +14,6 @@ const ROTATED_PNG_ENCODE_BYTES_PER_PIXEL: u64 = 4;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
 const ROTATED_PNG_ENCODE_FIXED_BYTES: u64 = 256 * 1024;
 
-thread_local! {
-    /// Buffer for `xberg_native_pdf`'s `tracing::warn!` records emitted while a render
-    /// call made by this thread is in flight. `None` when no render call is
-    /// currently capturing (the default, and the state between calls).
-    static ENGINE_LOG_CAPTURE: RefCell<Option<Vec<EngineWarning>>> = const { RefCell::new(None) };
-    /// Deduped warnings drained from completed render calls on this thread,
-    /// awaiting collection by [`take_xberg_native_pdf_render_warnings`].
-    static ENGINE_PENDING_WARNINGS: RefCell<Vec<ProcessingWarning>> = const { RefCell::new(Vec::new()) };
-}
-
-static ENGINE_LOGGER_INIT: Once = Once::new();
-
-/// Whether [`install_pdf_render_diagnostics`] actually won the process's
-/// global `tracing` [`Subscriber`](tracing::Subscriber) slot. Capture is
-/// skipped entirely while this is false, so the render path costs nothing for
-/// the overwhelming majority of embedders who never opt in.
-static ENGINE_CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
-
-/// A [`tracing::Subscriber`] that captures `xberg_native_pdf`'s warning-level events
-/// into the calling thread's [`ENGINE_LOG_CAPTURE`] buffer.
-///
-/// # Why this exists (#1364)
-///
-/// `xberg_native_pdf`'s rasterizer can silently drop a glyph — no font resolves for
-/// the current run (`text_rasterizer.rs`: "No font found for '{}'..."),
-/// parsing an embedded font fails (`page_renderer.rs`'s `load_resources` logs the
-/// sanitized static message "rendering text with fallback font data", carrying the
-/// actual diagnosis in structured tracing fields instead), the CJK predefined-CIDFont
-/// substitution face is unavailable, or
-/// direct CID/CFF glyph-outline rendering errors mid-run. In every one of
-/// those cases `xberg_native_pdf` still returns `Ok(RenderedImage { .. })` — the
-/// page just has a gap where the glyph should be, with the text-space cursor
-/// advanced as if it painted. `RenderedImage` carries no diagnostic field, so
-/// none of this is visible to callers through the return value.
-///
-/// `xberg_native_pdf` *does* report every one of these cases through `tracing::warn!`,
-/// but this crate never installed a [`tracing::Subscriber`], so — independent
-/// of this fix — those records went to whatever the process's default
-/// dispatcher was (typically none) and were dropped a second time. That is
-/// the exact upstream-plus-local gap #1364 describes: xberg_native_pdf's own
-/// diagnostic channel existed but nothing was listening.
-///
-/// # The migration off `log` (xberg_native_pdf 1.0.1, fork commit `0aed9f1b`)
-///
-/// This module used to install a [`log::Log`] backend instead, because at the
-/// time `xberg_native_pdf` reported these through `log::warn!`. As of xberg_native_pdf
-/// 1.0.1 the fork migrated its diagnostics off the `log` facade entirely
-/// ("refactor!: migrate from the log facade to tracing") — its `Cargo.toml`
-/// carries no `log` dependency at all any more, and every site this module
-/// cares about is now `tracing::warn!(target: "xberg_xberg_native_pdf::...", "{}",
-/// ...)`. A `log::Log` backend receives nothing from that, which is why the
-/// old capture silently went dark on this upgrade. This struct is the
-/// tracing-side replacement, installed the same way as before: opt-in, once
-/// per process, whichever side wins the single global slot keeps it.
-///
-/// This is the xberg-side fix: install a capturing subscriber (once per
-/// process; if the host application has already claimed the `tracing`
-/// dispatcher for its own subscriber, [`install_pdf_render_diagnostics`]
-/// leaves it alone and this capture path silently yields nothing — no worse
-/// than today), and during each render call collect `xberg_native_pdf`'s own
-/// target-prefixed warnings into a `ProcessingWarning`. The actual *decision*
-/// about which glyph gets dropped and why remains entirely inside
-/// `xberg_native_pdf`/`ttf-parser` — that part is upstream and is not touched here.
 /// The `tracing` target root of the native PDF engine, re-exported so consumers -- notably
 /// `xberg-cli`'s log filter -- match on a value rather than on a copied string literal.
 ///
@@ -89,203 +21,7 @@ static ENGINE_CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// engine's `[lib] name` automatically and cannot go stale.
 pub const ENGINE_LOG_TARGET_ROOT: &str = xberg_native_pdf::LOG_TARGET_ROOT;
 
-/// Whether a `tracing` target belongs to the PDF engine whose warnings this module captures.
-///
-/// Matches on [`ENGINE_LOG_TARGET_ROOT`] rather than a literal. That distinction is the whole
-/// point: in #697 this predicate held a hardcoded prefix, the engine's crate name moved, every
-/// record was rejected, and for twelve days no warning about unparseable fonts reached a
-/// caller. Nothing failed to compile, the test asserting warnings ARE captured went red, and
-/// its sibling asserting NO warnings kept passing vacuously. Deriving the prefix from the
-/// engine itself removes the class.
-fn is_pdf_engine_target(target: &str) -> bool {
-    target.starts_with(ENGINE_LOG_TARGET_ROOT)
-}
-
-struct EngineWarningCapture;
-
-impl EngineWarningCapture {
-    fn interested(metadata: &tracing::Metadata<'_>) -> bool {
-        *metadata.level() <= tracing::Level::WARN && is_pdf_engine_target(metadata.target())
-    }
-}
-
-/// Pulls the `message` field out of a `tracing::Event`.
-///
-/// A `tracing` event's message is a *field* (named `"message"`), not
-/// something `Event` exposes as a plain string. `tracing::warn!("{}", x)` —
-/// the form xberg_native_pdf uses at `text_rasterizer.rs:502` — records it via
-/// [`record_debug`](tracing::field::Visit::record_debug): the value handed in
-/// is the formatted `fmt::Arguments`, and `fmt::Arguments`'s `Debug` impl
-/// forwards to its `Display` impl, so `format!("{value:?}")` below is the
-/// plain formatted text, not a debug-quoted string. A bare string-literal
-/// message (`tracing::warn!("literal")`, used by some other sites in the
-/// fork) instead reaches [`record_str`](tracing::field::Visit::record_str).
-/// Both are implemented so either form is captured. Same pattern as the
-/// `MessageVisitor` already used for tracing-capture tests elsewhere in this
-/// crate (`tests/gpu_acceleration.rs`).
-///
-/// The `operation` field is captured beside the message: it names what the engine was
-/// doing, which is what decides how the warning is worded (GH#1794). ~keep
-#[derive(Default)]
-struct MessageVisitor(EngineWarning);
-
-/// One captured engine warning: its message and the engine's `operation` field, if any.
-#[derive(Debug, Default)]
-struct EngineWarning {
-    message: String,
-    operation: Option<String>,
-}
-
-impl tracing::field::Visit for MessageVisitor {
-    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-        match field.name() {
-            "message" => self.0.message = format!("{value:?}"),
-            "operation" => self.0.operation = Some(format!("{value:?}")),
-            _ => {}
-        }
-    }
-
-    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-        match field.name() {
-            "message" => self.0.message = value.to_string(),
-            "operation" => self.0.operation = Some(value.to_string()),
-            _ => {}
-        }
-    }
-}
-
-impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for EngineWarningCapture {
-    /// Capture the engine's warnings into this thread's buffer; ignore every other event.
-    ///
-    /// This is deliberately the **only** trait method overridden. `Layer::enabled` and
-    /// `Layer::max_level_hint` are filters over the *whole subscriber stack*, not per-layer
-    /// ones: narrowing either here would silence the host application's own `fmt` layer for
-    /// every non-`xberg_native_pdf` event, and cap the process at `WARN`. A library must not make
-    /// that trade on its embedder's behalf. Filtering inside the callback instead costs one
-    /// level check and one target comparison per event and affects nobody else.
-    ///
-    /// Re-emitting a captured record through another facade is the obvious instinct and must
-    /// not be reintroduced. The `tracing/log` feature is enabled in this build (pulled in
-    /// through `tower`), which makes a `tracing::warn!` also emit a `log::Record` whenever no
-    /// global `tracing` dispatcher is set. If this method forwarded what it captured by
-    /// calling `log::warn!`, that record would round-trip back into `tracing` through the same
-    /// bridge, back to this layer, forever. That is not hypothetical: forwarding between the
-    /// two facades is exactly what produced the #1364 regression test's `fatal runtime error:
-    /// stack overflow`. This method only ever appends to a thread-local `Vec<String>`.
-    ///
-    /// The buffer is thread-local *by design*, and the layout pass runs the render inside
-    /// `tokio::task::spawn_blocking`. That works because a layer's `on_event` runs
-    /// synchronously on whichever thread emitted the event, so the warning lands in the same
-    /// thread's buffer that `render_page_capturing_glyph_drops` armed and will drain.
-    /// `glyph_drop_warnings_survive_the_spawn_blocking_layout_pass` exists to pin that.
-    fn on_event(&self, event: &tracing::Event<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
-        if !Self::interested(event.metadata()) {
-            return;
-        }
-        let mut visitor = MessageVisitor::default();
-        event.record(&mut visitor);
-        ENGINE_LOG_CAPTURE.with(|cell| {
-            if let Some(buffer) = cell.borrow_mut().as_mut() {
-                buffer.push(visitor.0);
-            }
-        });
-    }
-}
-
-/// A `tracing` [`Layer`](tracing_subscriber::Layer) that captures the PDF engine's glyph-drop
-/// warnings, for composing into an application's existing subscriber stack.
-///
-/// Prefer this over [`install_pdf_render_diagnostics`] whenever the application installs a
-/// subscriber of its own, because `tracing` has exactly **one** global dispatcher slot and
-/// composing shares it instead of racing for it:
-///
-/// ```ignore
-/// tracing_subscriber::fmt()
-///     .with_env_filter(env_filter)
-///     .finish()
-///     .with(xberg::pdf::render::glyph_drop_capture_layer())
-///     .try_init();
-/// ```
-///
-/// Constructing the layer arms the capture — [`render_page_capturing_glyph_drops`] is a no-op
-/// until something does, so that the render path costs nothing for the majority of embedders
-/// who never opt in. Building a layer you then discard leaves the render path arming and
-/// draining an empty buffer: harmless, but pointless.
-#[cfg_attr(alef, alef(skip))]
-pub fn glyph_drop_capture_layer<S: tracing::Subscriber>() -> impl tracing_subscriber::Layer<S> {
-    ENGINE_CAPTURE_ACTIVE.store(true, Ordering::Release);
-    EngineWarningCapture
-}
-
-/// Install the glyph-drop capture as the process-wide `tracing`
-/// [`Subscriber`](tracing::Subscriber), exactly once.
-///
-/// **Prefer [`glyph_drop_capture_layer`] if the application installs a subscriber of its own.**
-/// `tracing` has exactly one global default dispatcher slot per process, and this function
-/// claims it. If something else already holds it — an application wiring
-/// `tracing_subscriber::fmt()...try_init()`, which is what `xberg-cli` does in `main()` —
-/// `set_global_default` fails and this is a no-op, so the engine's glyph-drop records go to
-/// that other subscriber and [`take_xberg_native_pdf_render_warnings`] stays empty. This function is
-/// the fallback for embedders that have no subscriber at all; composing the layer is what
-/// works when they do.
-///
-/// ★ That distinction is not theoretical, and it does not show up in tests. A test binary
-/// installs no `fmt` subscriber, so the capture always wins the slot there and every test
-/// passes — while the CLI, which claims the slot first, captures nothing. The port that
-/// introduced this function in its `set_global_default`-only form would have gone green on all
-/// three glyph-drop tests with the real CLI path still dead. Warnings arriving in a test are
-/// not evidence that they arrive in production; the contested resource only exists once
-/// something else has claimed it.
-///
-/// **Opt-in.** Nothing calls this automatically: a library that seizes the global dispatcher on
-/// its own behalf breaks its embedder, because a host that later calls
-/// `tracing_subscriber::fmt()...init()` panics (`.try_init()` instead returns `Err`). That
-/// decision belongs to the application.
-///
-/// Returns whether the capture is active — `true` if this call installed it, an earlier call
-/// did, or a [`glyph_drop_capture_layer`] was composed into someone else's stack; `false` if
-/// some other component owns the dispatcher slot and no layer was composed.
-///
-/// Extraction carries the caller's subscriber into its render workers, so a scoped subscriber
-/// (`set_default`, `with_subscriber`) active during extraction must compose
-/// [`glyph_drop_capture_layer`] itself; the global capture installed here does not see renders
-/// that run under it.
-///
-/// Without one of the two opt-ins the #1364 warnings are not produced. The glyph drop itself is
-/// decided inside `xberg_native_pdf`, which reports it only through `tracing::warn!`; there is no
-/// return-value channel to read instead.
-pub fn install_pdf_render_diagnostics() -> bool {
-    ENGINE_LOGGER_INIT.call_once(|| {
-        use tracing_subscriber::layer::SubscriberExt as _;
-
-        // A bare `Registry` carrying only this layer: it neither filters nor caps the level for
-        // anything else, so the earlier form's side effect — every event in the process below
-        // `WARN` silently discarded, via a `max_level_hint` that applied stack-wide — is gone.
-        let subscriber = tracing_subscriber::registry().with(EngineWarningCapture);
-        if tracing::subscriber::set_global_default(subscriber).is_ok() {
-            ENGINE_CAPTURE_ACTIVE.store(true, Ordering::Release);
-            // Re-resolve any callsite whose interest was already cached (as
-            // `never()`, from being reached with no global dispatcher
-            // installed at all) before this call. This is safe here
-            // specifically *because* `set_global_default` just above
-            // succeeded: by the time this runs, the process has a global
-            // default (this subscriber) for every thread to resolve interest
-            // against. Calling this with no global default set at all is the
-            // known hazard that disables `tracing` process-wide.
-            tracing::callsite::rebuild_interest_cache();
-        }
-    });
-    ENGINE_CAPTURE_ACTIVE.load(Ordering::Acquire)
-}
-
-/// Engine `operation`s whose warning means glyph ink is missing from the render: a
-/// dropped glyph, a font that could not be found or loaded for rendering, and the CJK
-/// substitution face being unavailable. Every other engine warning (a Type 3 glyph-name
-/// fallback while loading a font, an embedded font replaced by a system font, a shading
-/// or mask skipped) keeps its own cause and is not reported as missing ink (GH#1794). ~keep
-const GLYPH_INK_LOSS_OPERATIONS: [&str; 4] = ["render_glyph", "resolve_font", "load_render_font", "load_cjk_fallback"];
-
-/// Turn one captured `xberg_native_pdf` log line into a `(page, message)`
+/// Turn one `xberg_native_pdf` diagnostic into a `(page, message)`
 /// [`ProcessingWarning`], naming the page so a multi-page document does not
 /// read as "somewhere in this PDF, something happened".
 fn glyph_drop_warning(page_index: usize, cause: &str) -> ProcessingWarning {
@@ -297,21 +33,6 @@ fn glyph_drop_warning(page_index: usize, cause: &str) -> ProcessingWarning {
             page_index + 1
         ),
     )
-}
-
-/// Whether a captured engine warning means a whole image XObject failed to rasterize
-/// (e.g. its stream failed to decode, tripped a decompression-bomb guard, or carried an
-/// unsupported colour space), as opposed to a single glyph being dropped.
-///
-/// Matches the exact wording `xberg_native_pdf::rendering::page_renderer::render_xobject` logs
-/// at its `render_image`/`render_image_mask` catch sites ("Skipping unrenderable image
-/// XObject '{name}': {e}" / "Skipping unrenderable ImageMask XObject '{name}': {e}") when
-/// `render_image` returns `Err` and the page is left with a blank region instead. That is a
-/// materially different defect from a dropped glyph — a whole picture is missing, not one
-/// character's ink — and reporting it as "glyph ink is missing" would misdescribe the cause
-/// to anyone reading `processing_warnings`.
-fn indicates_unrenderable_image(cause: &str) -> bool {
-    cause.contains("unrenderable image XObject") || cause.contains("unrenderable ImageMask XObject")
 }
 
 fn image_render_failure_warning(page_index: usize, cause: &str) -> ProcessingWarning {
@@ -334,200 +55,44 @@ fn render_notice_warning(page_index: usize, cause: &str) -> ProcessingWarning {
     )
 }
 
-/// Word one captured engine warning by what it reports: a whole image left blank,
+/// Word one engine diagnostic by what it reports: a whole image left blank,
 /// glyph ink missing, or any other warning passed through with its own cause.
-fn classify_engine_warning(page_index: usize, captured: &EngineWarning) -> ProcessingWarning {
-    let cause = captured.message.as_str();
-    if indicates_unrenderable_image(cause) {
-        image_render_failure_warning(page_index, cause)
-    } else if captured
-        .operation
-        .as_deref()
-        .is_some_and(|operation| GLYPH_INK_LOSS_OPERATIONS.contains(&operation))
-    {
-        glyph_drop_warning(page_index, cause)
-    } else {
-        render_notice_warning(page_index, cause)
+fn classify_engine_warning(page_index: usize, kind: RenderDiagnosticKind, cause: &str) -> ProcessingWarning {
+    match kind {
+        RenderDiagnosticKind::ImageSkipped => image_render_failure_warning(page_index, cause),
+        RenderDiagnosticKind::GlyphLoss => glyph_drop_warning(page_index, cause),
+        _ => render_notice_warning(page_index, cause),
     }
 }
 
-/// Render a page while capturing any `xberg_native_pdf` render-degradation warnings it
-/// logs during the call — dropped glyphs and unrenderable image XObjects alike — deduping
-/// them into [`ENGINE_PENDING_WARNINGS`] for later collection via
-/// [`take_xberg_native_pdf_render_warnings`].
-///
-/// Capture is opt-in: unless the application called
-/// [`install_pdf_render_diagnostics`], this arms nothing and is exactly
-/// equivalent to calling `render` directly, at no cost.
-fn render_page_capturing_glyph_drops<T>(
-    page_index: usize,
-    render: impl FnOnce() -> std::result::Result<T, xberg_native_pdf::Error>,
-) -> std::result::Result<T, xberg_native_pdf::Error> {
-    let (result, warnings) = render_page_collecting_warnings(page_index, render);
-    queue_render_warnings(warnings);
-    result
-}
-
-/// [`render_page_capturing_glyph_drops`] without queueing: the classified warnings come back with
-/// the result, so a caller that retries can keep only the attempt it stands behind.
+/// Run one page render and return its result with the engine's diagnostics of it, worded as
+/// warnings. A caller that retries keeps only those of the attempt it stands behind.
 fn render_page_collecting_warnings<T>(
     page_index: usize,
     render: impl FnOnce() -> std::result::Result<T, xberg_native_pdf::Error>,
 ) -> (std::result::Result<T, xberg_native_pdf::Error>, Vec<ProcessingWarning>) {
-    if !ENGINE_CAPTURE_ACTIVE.load(Ordering::Acquire) {
-        return (render(), Vec::new());
-    }
-    ENGINE_LOG_CAPTURE.with(|cell| *cell.borrow_mut() = Some(Vec::new()));
-    let result = render();
-    let captured = ENGINE_LOG_CAPTURE.with(|cell| cell.borrow_mut().take().unwrap_or_default());
-    // GH#1548: this used to also filter out any cause containing "PDF spec compliant",
-    // to exclude the Latin-1-fallback message. That message now stays below the
-    // capture threshold (TRACE, gated on <= WARN by `EngineWarningCapture::interested`)
-    // so it can never reach here, and the substring match was a trap for whoever next
-    // wrote a genuinely actionable warning that happened to share the phrase. Every
-    // captured cause is classified instead of pre-filtered. ~keep
-    let warnings = captured
+    let (result, diagnostics) = xberg_native_pdf::diagnostics::collect(render);
+    let warnings = diagnostics
         .iter()
-        .map(|engine_warning| classify_engine_warning(page_index, engine_warning))
+        .map(|diagnostic| classify_engine_warning(page_index, diagnostic.kind, &diagnostic.message))
         .collect();
     (result, warnings)
 }
 
-fn queue_render_warnings(warnings: Vec<ProcessingWarning>) {
-    if warnings.is_empty() {
-        return;
-    }
-    ENGINE_PENDING_WARNINGS.with(|pending| {
-        let mut pending = pending.borrow_mut();
-        for warning in warnings {
-            push_warning_deduped(&mut pending, warning);
-        }
-    });
-}
-
-/// Drain the glyph-drop [`ProcessingWarning`]s accumulated on this thread by
-/// render calls since the last call to this function.
-///
-/// Callers that render pages as part of extraction should call this after
-/// their render pass and merge the result into
-/// `InternalDocument::processing_warnings` (see the module-level convention
-/// in `crate::core::diagnostics`) so a page with missing glyphs is never
-/// returned to the user without a signal. Warnings are already deduped
-/// per-thread across all pages rendered before this call.
-///
-/// `pub` (rather than `pub(crate)`) so both in-tree render-consumers and the
-/// regression test for #1364 can observe capture without depending on any
-/// one extractor's internal state.
-///
-/// As of #340, `crate::extractors::pdf::mod` drains this unconditionally right
-/// after assembling a document's `processing_warnings`, so every PDF
-/// extraction that renders at least one page picks up any captured
-/// glyph-drop warnings for free. ~keep: that drain only ever observes
-/// warnings from render calls polled as part of the extracting task, because
-/// [`ENGINE_PENDING_WARNINGS`] is thread-local and [`with_task_render_warnings`]
-/// carries it between workers. OCR page rendering runs inline on that task, so
-/// it is covered.
-/// Layout-detection rasterization runs inside `tokio::task::spawn_blocking`,
-/// which always executes on a different OS thread, so this function alone
-/// would never see those warnings. As of #353,
-/// `extractors::pdf::layout_runner::run_layout_for_pdf_pages_async` drains
-/// this function itself from inside its `spawn_blocking` closure — the only
-/// place that can observe the blocking-pool thread's thread-local buffer —
-/// and threads the drained warnings back through its return value for the
-/// caller in `extractors::pdf::mod` to merge, so layout-path glyph drops are
-/// no longer silently lost.
-pub fn take_xberg_native_pdf_render_warnings() -> Vec<ProcessingWarning> {
-    ENGINE_PENDING_WARNINGS.with(|pending| std::mem::take(&mut *pending.borrow_mut()))
-}
-
-// ~keep Liveness is configuration-dependent: the only consumers are compiled out on
-// narrow feature legs, so `-D dead-code` fires there and nowhere else. A hand-kept
-// union-of-consumers `cfg` is what drifted here and failed the 1.3.0 publish (GH#1951).
-#[cfg(feature = "pdf")]
-#[allow(dead_code)]
-pub(crate) fn record_render_warning(warning: ProcessingWarning) {
-    ENGINE_PENDING_WARNINGS.with(|pending| push_warning_deduped(&mut pending.borrow_mut(), warning));
-}
-
-/// Keep the warnings `future` records with `future` instead of with the thread polling it.
-///
-/// [`ENGINE_PENDING_WARNINGS`] is thread-local, but an extraction renders, awaits OCR and drains
-/// afterwards, and a multi-thread runtime can resume it on another worker. So each poll installs
-/// the task's warnings and puts the worker's own back on the way out, which also stops two
-/// extractions sharing a worker from draining each other's warnings.
-pub(crate) async fn with_task_render_warnings<F: std::future::Future>(future: F) -> F::Output {
-    struct RestoreWorkerWarnings<'a> {
-        task: &'a mut Vec<ProcessingWarning>,
-        worker: Vec<ProcessingWarning>,
-    }
-
-    impl Drop for RestoreWorkerWarnings<'_> {
-        fn drop(&mut self) {
-            let worker = std::mem::take(&mut self.worker);
-            *self.task = ENGINE_PENDING_WARNINGS.with(|pending| pending.replace(worker));
-        }
-    }
-
-    let mut future = std::pin::pin!(future);
-    let mut task = Vec::new();
-    std::future::poll_fn(move |context| {
-        let worker = ENGINE_PENDING_WARNINGS.with(|pending| pending.replace(std::mem::take(&mut task)));
-        let _restore = RestoreWorkerWarnings {
-            task: &mut task,
-            worker,
-        };
-        future.as_mut().poll(context)
-    })
-    .await
-}
-
-/// Capture this synchronous render's warnings without leaving them on a worker that
-/// may poll another extraction while the current request awaits OCR.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
-pub(crate) fn capture_render_warnings<T>(render: impl FnOnce() -> Result<T>) -> Result<(T, Vec<ProcessingWarning>)> {
-    let prior = take_xberg_native_pdf_render_warnings();
-    let result = render();
-    let warnings = ENGINE_PENDING_WARNINGS.with(|pending| pending.replace(prior));
-    result.map(|value| (value, warnings))
-}
-
-/// Roll back warnings from a failed sequential render batch. Recording only appends, so
-/// retaining the original length preserves warnings already pending on the same thread.
-#[cfg(all(
-    feature = "pdf",
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    any(test, not(feature = "tokio-runtime"), target_arch = "wasm32")
-))]
-pub(crate) fn discard_new_render_warnings_on_error<T>(render: impl FnOnce() -> Result<T>) -> Result<T> {
-    let prior_count = ENGINE_PENDING_WARNINGS.with(|pending| pending.borrow().len());
-    let result = render();
-    if result.is_err() {
-        ENGINE_PENDING_WARNINGS.with(|pending| pending.borrow_mut().truncate(prior_count));
-    }
+/// [`render_page_collecting_warnings`] for a render that is not retried: its warnings are added to
+/// `warnings`, whether or not it succeeds.
+fn render_page_reporting_warnings<T>(
+    page_index: usize,
+    warnings: &mut Vec<ProcessingWarning>,
+    render: impl FnOnce() -> std::result::Result<T, xberg_native_pdf::Error>,
+) -> std::result::Result<T, xberg_native_pdf::Error> {
+    let (result, raised) = render_page_collecting_warnings(page_index, render);
+    dedup_extend_warnings(warnings, raised);
     result
 }
 
-/// Deposit warnings drained on another thread into *this* thread's pending buffer, so a later
-/// [`take_xberg_native_pdf_render_warnings`] here returns them.
-///
-/// [`ENGINE_PENDING_WARNINGS`] is thread-local, so a render performed on a worker thread fills
-/// that worker's buffer and the extracting thread's drain never sees it. The layout route
-/// already handles this by draining inside its own `spawn_blocking` closure and threading the
-/// result back (#353); the rayon-parallel `force_ocr` and `force_ocr_pages` render paths had no
-/// equivalent, so on a multi-core host every page of a multi-page document lost its render
-/// warnings -- missing glyph ink, a blank image, a fallback font -- while a single-page document
-/// kept them, because rayon runs an unsplit batch on the calling thread (#1847).
-///
-/// Deduped on arrival, matching the per-thread drain's own behaviour: the same engine
-/// diagnostic raised on several pages is one warning to the caller. ~keep
-/// Render `page_indices` across the rayon pool, keeping each page's render warnings **in page
-/// order**.
-///
-/// The per-page drain has to happen on the worker that rendered, because
-/// [`ENGINE_PENDING_WARNINGS`] is thread-local; the collected set is then deposited into the
-/// calling thread's buffer, where the extractor's own drain finds it. Lives here rather than at
-/// the two call sites so the thread-affinity rule is stated once, next to the buffer it is about
-/// (xberg-io/xberg#1847).
+/// Render `page_indices` across the rayon pool and return the pages with their render warnings
+/// merged **in page order**.
 ///
 /// Each page's warnings ride back with that page's result rather than going into one shared list
 /// as workers finish, because a shared list holds them in completion order and makes the caller's
@@ -541,37 +106,30 @@ pub(crate) fn discard_new_render_warnings_on_error<T>(render: impl FnOnce() -> R
 ))]
 pub(crate) fn par_render_pages_collecting_warnings<T: Send>(
     page_indices: Vec<usize>,
-    render: impl Fn(usize) -> crate::Result<T> + Sync + Send,
-) -> crate::Result<Vec<T>> {
+    render: impl Fn(usize, &mut Vec<ProcessingWarning>) -> crate::Result<T> + Sync + Send,
+) -> crate::Result<(Vec<T>, Vec<ProcessingWarning>)> {
     use rayon::prelude::*;
 
     use crate::core::config::concurrency::ForkSafeCollect as _;
 
-    // The caller can also execute a page. Save its pending warnings so a failed batch
-    // cannot drop unrelated diagnostics when the per-page drain runs on that thread.
-    let mut warnings = take_xberg_native_pdf_render_warnings();
-    let pages = page_indices
+    let rendered = page_indices
         .into_par_iter()
         .map(|page_index| {
-            let result = render(page_index);
-            let page_warnings = take_xberg_native_pdf_render_warnings();
-            result.map(|page| (page, page_warnings))
+            let mut page_warnings = Vec::new();
+            render(page_index, &mut page_warnings).map(|page| (page, page_warnings))
         })
-        .fork_safe_collect::<crate::Result<Vec<_>>>()
-        .map(|rendered| {
-            let mut pages = Vec::with_capacity(rendered.len());
-            for (page, page_warnings) in rendered {
-                pages.push(page);
-                for warning in page_warnings {
-                    push_warning_deduped(&mut warnings, warning);
-                }
-            }
-            pages
-        });
-    ENGINE_PENDING_WARNINGS.with(|pending| *pending.borrow_mut() = warnings);
-    pages
+        .fork_safe_collect::<crate::Result<Vec<_>>>()?;
+    let mut pages = Vec::with_capacity(rendered.len());
+    let mut warnings = Vec::new();
+    for (page, page_warnings) in rendered {
+        pages.push(page);
+        dedup_extend_warnings(&mut warnings, page_warnings);
+    }
+    Ok((pages, warnings))
 }
 
+/// [`par_render_pages_collecting_warnings`] for a caller that keeps the pages that rendered when
+/// others fail; the warnings of the failed pages are returned too.
 #[cfg(all(
     feature = "pdf",
     any(feature = "ocr", feature = "ocr-pipeline"),
@@ -580,8 +138,8 @@ pub(crate) fn par_render_pages_collecting_warnings<T: Send>(
 ))]
 pub(crate) fn par_render_pages_collecting_results<T: Send>(
     page_indices: Vec<usize>,
-    render: impl Fn(usize) -> crate::Result<T> + Sync + Send,
-) -> Vec<(usize, crate::Result<T>)> {
+    render: impl Fn(usize, &mut Vec<ProcessingWarning>) -> crate::Result<T> + Sync + Send,
+) -> (Vec<(usize, crate::Result<T>)>, Vec<ProcessingWarning>) {
     use rayon::prelude::*;
 
     use crate::core::config::concurrency::ForkSafeCollect as _;
@@ -589,8 +147,9 @@ pub(crate) fn par_render_pages_collecting_results<T: Send>(
     let rendered: Vec<(usize, crate::Result<T>, Vec<ProcessingWarning>)> = page_indices
         .into_par_iter()
         .map(|page_index| {
-            let result = render(page_index);
-            (page_index, result, take_xberg_native_pdf_render_warnings())
+            let mut page_warnings = Vec::new();
+            let result = render(page_index, &mut page_warnings);
+            (page_index, result, page_warnings)
         })
         .fork_safe_collect();
 
@@ -598,32 +157,9 @@ pub(crate) fn par_render_pages_collecting_results<T: Send>(
     let mut warnings = Vec::new();
     for (page_index, result, page_warnings) in rendered {
         outcomes.push((page_index, result));
-        warnings.extend(page_warnings);
+        dedup_extend_warnings(&mut warnings, page_warnings);
     }
-    absorb_render_warnings(warnings);
-    outcomes
-}
-
-// ~keep The cfg is the caller's, not a looser one: this has one call site,
-// `par_render_pages_collecting_warnings` above, and a helper gated wider than the union of
-// its call sites is dead code on whichever leg falls in the gap -- here `wasm-target`, which
-// no local gate builds (GH#1861).
-#[cfg(all(
-    feature = "pdf",
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
-fn absorb_render_warnings(warnings: Vec<ProcessingWarning>) {
-    if warnings.is_empty() {
-        return;
-    }
-    ENGINE_PENDING_WARNINGS.with(|pending| {
-        let mut pending = pending.borrow_mut();
-        for warning in warnings {
-            crate::core::diagnostics::push_warning_deduped(&mut pending, warning);
-        }
-    });
+    (outcomes, warnings)
 }
 
 /// Reasonable max pixel dimension (on either axis) for a rendered page before we
@@ -639,24 +175,33 @@ fn absorb_render_warnings(warnings: Vec<ProcessingWarning>) {
 /// test in this module for the exact repro input that previously failed.
 const MAX_RENDER_DIMENSION_PX: f32 = 16384.0;
 
+/// Most pixels of one rendered page; the native engine's default canvas bound.
+const MAX_RENDER_PIXELS: f32 = 200_000_000.0;
+
+/// Highest DPI a page is rendered at, whatever was asked for.
+const MAX_RENDER_DPI: u32 = 2_400;
+
 /// Compute a safe DPI for the given page MediaBox so that the rendered pixel
-/// size stays within practical limits for the underlying rasterizer (tiny-skia
-/// Pixmap + path/text rasterization in xberg_native_pdf).
+/// size stays within the native engine's canvas bounds, on both the longer edge
+/// and the area.
 ///
-/// Falls back to 72 DPI minimum. Returns the (possibly reduced) DPI to use.
+/// Returns the (possibly reduced) DPI to use: at most [`MAX_RENDER_DPI`], and below 72
+/// only for a page that would not fit at 72.
 fn choose_safe_dpi(w_pt: f32, h_pt: f32, base_dpi: u32) -> u32 {
     if w_pt <= 0.0 || h_pt <= 0.0 {
         return base_dpi.max(72);
     }
+    let base_dpi = base_dpi.min(MAX_RENDER_DPI);
     let scale = base_dpi as f32 / 72.0;
     let w_px = w_pt * scale;
     let h_px = h_pt * scale;
-    let max_dim = w_px.max(h_px);
-    if max_dim <= MAX_RENDER_DIMENSION_PX {
+    let edge_factor = MAX_RENDER_DIMENSION_PX / w_px.max(h_px);
+    let area_factor = (MAX_RENDER_PIXELS / (w_px * h_px)).sqrt();
+    let factor = edge_factor.min(area_factor);
+    if factor >= 1.0 {
         return base_dpi;
     }
-    let factor = MAX_RENDER_DIMENSION_PX / max_dim;
-    (base_dpi as f32 * factor).max(72.0) as u32
+    (base_dpi as f32 * factor).max(1.0) as u32
 }
 
 /// Fetch page MediaBox (in points) with a sane Letter fallback.
@@ -867,7 +412,7 @@ pub(crate) fn get_page_rotations_from_bytes(
     page_count: usize,
     reopen: &crate::pdf::native::PdfReopen,
 ) -> Vec<u32> {
-    match reopen.open(content.clone()) {
+    match reopen.open_shared(content) {
         Ok(doc) => get_page_rotations(&doc, page_count),
         Err(error) => {
             tracing::warn!(%error, "failed to open PDF to read page rotations; assuming none");
@@ -1032,12 +577,13 @@ fn guard_render_panic<T>(
 ///
 /// Uses the opened document (so callers that batch multiple pages only parse once).
 /// When a byte limit is supplied, native rendering checks the actual raster at the final DPI
-/// before allocating the canvas, including when the 72 DPI floor applies.
+/// before allocating the canvas, including when the safeguard DPI floor applies.
 pub(crate) fn render_page_with_safeguards(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
     base_dpi: u32,
     max_png_working_bytes: Option<usize>,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> std::result::Result<xberg_native_pdf::rendering::RenderedImage, xberg_native_pdf::Error> {
     let options = safeguarded_render_options(page_index, base_dpi, get_page_dimensions_pt(doc, page_index));
     render_page_with_options(
@@ -1048,6 +594,7 @@ pub(crate) fn render_page_with_safeguards(
             working_bytes,
             canvas: None,
         }),
+        warnings,
     )
 }
 
@@ -1067,6 +614,7 @@ pub(crate) fn render_pdf_layout_page(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
     max_working_bytes: usize,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> std::result::Result<LayoutRaster, xberg_native_pdf::Error> {
     const POINT_DPI: u32 = 72;
     let media = doc.get_page_media_box(page_index).ok();
@@ -1088,6 +636,7 @@ pub(crate) fn render_pdf_layout_page(
                 working_bytes: max_working_bytes,
                 canvas: None,
             }),
+            warnings,
         )
         .map(LayoutRaster::Png);
     }
@@ -1121,16 +670,16 @@ pub(crate) fn render_pdf_layout_page(
     };
     // Each attempt's warnings stay with it. An attempt another one replaces is dropped with its
     // warnings, so a refused render cannot report a region as blank that the retry painted. ~keep
-    let omitting_render = |earlier: Vec<ProcessingWarning>| {
-        queue_render_warnings(earlier);
-        let (result, warnings) = render(minimum_dpi, true);
-        queue_render_warnings(warnings);
+    let omitting_render = |warnings: &mut Vec<ProcessingWarning>, earlier: Vec<ProcessingWarning>| {
+        dedup_extend_warnings(warnings, earlier);
+        let (result, raised) = render(minimum_dpi, true);
+        dedup_extend_warnings(warnings, raised);
         result?.map_err(|(error, _)| error)
     };
     let (first, first_warnings) = render(options.dpi, false);
     let (raster, dpi, omitted_images) = match first {
         Ok(Ok(rendered)) => {
-            queue_render_warnings(first_warnings);
+            dedup_extend_warnings(warnings, first_warnings);
             rendered
         }
         // A source refusal does not step the DPI down, so the permitted floor is tried before any
@@ -1140,23 +689,23 @@ pub(crate) fn render_pdf_layout_page(
             let (floor, floor_warnings) = render(minimum_dpi, false);
             match floor {
                 Ok(Ok(rendered)) => {
-                    queue_render_warnings(floor_warnings);
+                    dedup_extend_warnings(warnings, floor_warnings);
                     rendered
                 }
                 Ok(Err((_, true))) => {
-                    queue_render_warnings(first_warnings);
-                    omitting_render(floor_warnings)?
+                    dedup_extend_warnings(warnings, first_warnings);
+                    omitting_render(warnings, floor_warnings)?
                 }
                 Ok(Err((error, false))) | Err(error) => {
-                    queue_render_warnings(first_warnings);
-                    queue_render_warnings(floor_warnings);
+                    dedup_extend_warnings(warnings, first_warnings);
+                    dedup_extend_warnings(warnings, floor_warnings);
                     return Err(error);
                 }
             }
         }
-        Ok(Err((_, true))) => omitting_render(first_warnings)?,
+        Ok(Err((_, true))) => omitting_render(warnings, first_warnings)?,
         Ok(Err((error, false))) | Err(error) => {
-            queue_render_warnings(first_warnings);
+            dedup_extend_warnings(warnings, first_warnings);
             return Err(error);
         }
     };
@@ -1239,8 +788,17 @@ pub(crate) fn render_pdf_ocr_page_with_dpi(
     page_index: usize,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     security_limits: &crate::extractors::security::SecurityLimits,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> std::result::Result<(xberg_native_pdf::rendering::RenderedImage, OcrRasterDpi), xberg_native_pdf::Error> {
-    render_pdf_ocr_page_with_budget_evidence(doc, page_index, images_config, security_limits, &mut false, None)
+    render_pdf_ocr_page_with_budget_evidence(
+        doc,
+        page_index,
+        images_config,
+        security_limits,
+        &mut false,
+        None,
+        warnings,
+    )
 }
 
 #[cfg(any(
@@ -1254,6 +812,7 @@ pub(crate) fn render_pdf_ocr_page_with_budget_evidence(
     security_limits: &crate::extractors::security::SecurityLimits,
     source_budget_exceeded: &mut bool,
     preprocessing_dpi: Option<i32>,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> std::result::Result<(xberg_native_pdf::rendering::RenderedImage, OcrRasterDpi), xberg_native_pdf::Error> {
     render_pdf_ocr_page_through(
         (doc, page_index),
@@ -1262,6 +821,7 @@ pub(crate) fn render_pdf_ocr_page_with_budget_evidence(
         source_budget_exceeded,
         preprocessing_dpi,
         xberg_native_pdf::rendering::render_png_page_with_budget_evidence,
+        warnings,
     )
 }
 
@@ -1275,6 +835,7 @@ pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
     security_limits: &crate::extractors::security::SecurityLimits,
     source_budget_exceeded: &mut bool,
     preprocessing_dpi: Option<i32>,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> std::result::Result<(xberg_native_pdf::rendering::Rgb8Raster, OcrRasterDpi), xberg_native_pdf::Error> {
     render_pdf_ocr_page_through(
         (doc, page_index),
@@ -1283,6 +844,7 @@ pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
         source_budget_exceeded,
         preprocessing_dpi,
         xberg_native_pdf::rendering::render_rgb8_page_with_budget_evidence,
+        warnings,
     )
 }
 
@@ -1345,6 +907,7 @@ fn render_pdf_ocr_page_through<T>(
     source_budget_exceeded: &mut bool,
     preprocessing_dpi: Option<i32>,
     render: OcrPageRenderer<T>,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> std::result::Result<(T, OcrRasterDpi), xberg_native_pdf::Error> {
     *source_budget_exceeded = false;
     let (requested, planned) = match preprocessing_dpi {
@@ -1359,12 +922,15 @@ fn render_pdf_ocr_page_through<T>(
     };
     let media = doc.get_page_info(page_index)?.media_box;
     let options = safeguarded_render_options(page_index, planned.max(1) as u32, (media.width, media.height));
-    let floor = if options.dpi == 72 && media.width.max(media.height) > MAX_RENDER_DIMENSION_PX {
-        72
+    // An oversized page already at its highest safe DPI is not shrunk further to fit the budget.
+    let floor = if media.width.max(media.height) > MAX_RENDER_DIMENSION_PX
+        && options.dpi == choose_safe_dpi(media.width, media.height, MAX_RENDER_DPI)
+    {
+        options.dpi
     } else {
         1
     };
-    let (rendered, dpi, type0_ink_loss) = render_page_capturing_glyph_drops(page_index, || {
+    let (rendered, dpi, type0_ink_loss) = render_page_reporting_warnings(page_index, warnings, || {
         guard_render_panic(page_index, || {
             render(doc, page_index, options.dpi, floor, security_limits.max_content_size).map_err(
                 |(error, exceeded)| {
@@ -1384,15 +950,18 @@ fn render_pdf_ocr_page_through<T>(
         type0_ink_loss,
     };
     if raster_dpi.budget_clamped {
-        record_render_warning(warning(
-            PDF_RENDER_WARNING_SOURCE,
-            format!(
-                "Page {} OCR render DPI was reduced from {} to {} to fit security_limits.max_content_size",
-                page_index + 1,
-                raster_dpi.requested,
-                raster_dpi.actual
+        crate::core::diagnostics::push_warning_deduped(
+            warnings,
+            warning(
+                PDF_RENDER_WARNING_SOURCE,
+                format!(
+                    "Page {} OCR render DPI was reduced from {} to {} to fit security_limits.max_content_size",
+                    page_index + 1,
+                    raster_dpi.requested,
+                    raster_dpi.actual
+                ),
             ),
-        ));
+        );
     }
     Ok((rendered, raster_dpi))
 }
@@ -1426,11 +995,11 @@ fn render_page_with_options(
     page_index: usize,
     options: &xberg_native_pdf::rendering::RenderOptions,
     budget: Option<PngBudget>,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> std::result::Result<xberg_native_pdf::rendering::RenderedImage, xberg_native_pdf::Error> {
-    // The panic guard sits inside the capture wrapper, not around it, so a
-    // panicking page still lets the wrapper take its thread-local buffer back
-    // instead of leaving it armed on a pooled thread.
-    render_page_capturing_glyph_drops(page_index, || {
+    // The panic guard sits inside the diagnostics collection, so the warnings raised before a
+    // contained panic are still reported. ~keep
+    render_page_reporting_warnings(page_index, warnings, || {
         guard_render_panic(page_index, || match budget {
             Some(PngBudget {
                 working_bytes,
@@ -1464,10 +1033,24 @@ fn render_page_with_options(
 ///
 /// Returns `XbergError::Parsing` if the PDF cannot be opened or authenticated.
 pub(crate) fn open_pdf_document(pdf_bytes: &[u8], password: Option<&str>) -> Result<xberg_native_pdf::PdfDocument> {
-    let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_bytes.to_vec()).map_err(|e| XbergError::Parsing {
-        message: format!("Failed to open PDF: {e}"),
-        source: None,
-    })?;
+    open_pdf_document_with_limits(
+        pdf_bytes,
+        password,
+        crate::pdf::native::limits::native_limits(None, None),
+    )
+}
+
+/// [`open_pdf_document`] under the caller's engine limits.
+///
+/// # Errors
+///
+/// As [`open_pdf_document`].
+pub(crate) fn open_pdf_document_with_limits(
+    pdf_bytes: &[u8],
+    password: Option<&str>,
+    limits: xberg_native_pdf::ResourceLimits,
+) -> Result<xberg_native_pdf::PdfDocument> {
+    let doc = parse_pdf_document(bytes::Bytes::copy_from_slice(pdf_bytes), limits)?;
 
     if let Some(pwd) = password {
         // `authenticate` reports a rejected password as `Ok(false)`, not as an `Err`, so the
@@ -1488,6 +1071,19 @@ pub(crate) fn open_pdf_document(pdf_bytes: &[u8], password: Option<&str>) -> Res
     Ok(doc)
 }
 
+/// Parse a PDF from a shared buffer, which the document keeps without copying it.
+fn parse_pdf_document(
+    pdf_bytes: bytes::Bytes,
+    limits: xberg_native_pdf::ResourceLimits,
+) -> Result<xberg_native_pdf::PdfDocument> {
+    #[cfg(test)]
+    crate::pdf::native::record_native_document_open(&pdf_bytes);
+    xberg_native_pdf::PdfDocument::from_bytes_with_limits(pdf_bytes, limits).map_err(|e| XbergError::Parsing {
+        message: format!("Failed to open PDF: {e}"),
+        source: None,
+    })
+}
+
 /// Read the page count from an already-open document.
 ///
 /// # Errors
@@ -1499,6 +1095,10 @@ pub(crate) fn document_page_count(doc: &xberg_native_pdf::PdfDocument) -> Result
         source: None,
     })
 }
+
+/// Resolution, in dots per inch, of a page render whose caller names none.
+#[cfg_attr(alef, alef(skip))]
+pub const DEFAULT_RENDER_DPI: i32 = 150;
 
 /// Render one page of an already-open document to PNG bytes via the
 /// extreme-dimension DPI safeguard.
@@ -1516,23 +1116,24 @@ pub(crate) fn render_open_pdf_page_to_png(
     page_index: usize,
     dpi: Option<i32>,
     max_raster_working_bytes: Option<usize>,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<Vec<u8>> {
-    let render_dpi = dpi.unwrap_or(150).max(1) as u32;
-    let rendered = render_page_with_safeguards(doc, page_index, render_dpi, max_raster_working_bytes).map_err(|e| {
-        XbergError::Parsing {
+    let render_dpi = dpi.unwrap_or(DEFAULT_RENDER_DPI).max(1) as u32;
+    let rendered = render_page_with_safeguards(doc, page_index, render_dpi, max_raster_working_bytes, warnings)
+        .map_err(|e| XbergError::Parsing {
             message: format!("Failed to render page {page_index}: {e}"),
             source: None,
-        }
-    })?;
+        })?;
 
     Ok(rendered.data)
 }
 
 /// An open PDF document that can render multiple pages without reparsing the file.
 ///
-/// This Rust-only session keeps the native PDF engine private while exposing the
-/// efficient open-once rendering path. Use [`render_pdf_page_to_png`] for a single
-/// page and this type when rendering several pages from the same document.
+/// This Rust-only session and [`BoundedPdfRenderSession`], which adds admission limits, are the
+/// canonical render surface; the free functions of this module open a session and call it. The
+/// session keeps the native PDF engine private and parses the document once, so use it when
+/// rendering several pages from the same document.
 #[cfg_attr(alef, alef(skip))]
 pub struct PdfRenderSession {
     document: xberg_native_pdf::PdfDocument,
@@ -1563,11 +1164,30 @@ impl PdfRenderSession {
     ///
     /// # Errors
     ///
-    /// Returns `XbergError::Parsing` if `page_index` is out of range or the page
-    /// cannot be rendered.
+    /// Returns `XbergError::Validation` if `page_index` is out of range, and
+    /// `XbergError::Parsing` if the page cannot be rendered.
     pub fn render_page_to_png(&self, page_index: usize, dpi: Option<i32>) -> Result<Vec<u8>> {
+        self.render_page_to_png_with_warnings(page_index, dpi)
+            .map(|(png, _)| png)
+    }
+
+    /// Render a zero-based page index to PNG bytes and report what the render could not draw.
+    ///
+    /// The warnings have the source `pdf-render` and name the page: glyph ink that is missing, an
+    /// image that left its region blank, or any other warning of the PDF engine.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::render_page_to_png`].
+    pub fn render_page_to_png_with_warnings(
+        &self,
+        page_index: usize,
+        dpi: Option<i32>,
+    ) -> Result<(Vec<u8>, Vec<ProcessingWarning>)> {
         self.check_page_index(page_index)?;
-        render_open_pdf_page_to_png(&self.document, page_index, dpi, None)
+        let mut warnings = Vec::new();
+        let png = render_open_pdf_page_to_png(&self.document, page_index, dpi, None, &mut warnings)?;
+        Ok((png, warnings))
     }
 
     /// Return the page's placement-proven source resolution, in DPI, when the page is a scan.
@@ -1581,7 +1201,7 @@ impl PdfRenderSession {
     ///
     /// # Errors
     ///
-    /// Returns `XbergError::Parsing` if `page_index` is out of range.
+    /// Returns `XbergError::Validation` if `page_index` is out of range.
     pub fn page_proven_source_dpi(&self, page_index: usize) -> Result<Option<f64>> {
         self.check_page_index(page_index)?;
         Ok(crate::pdf::native::proven_dpi::proven_page_source_dpi(
@@ -1592,13 +1212,10 @@ impl PdfRenderSession {
 
     fn check_page_index(&self, page_index: usize) -> Result<()> {
         if page_index >= self.page_count {
-            return Err(XbergError::Parsing {
-                message: format!(
-                    "Page index {page_index} out of range (document has {} pages)",
-                    self.page_count
-                ),
-                source: None,
-            });
+            return Err(XbergError::validation(format!(
+                "Page index {page_index} out of range (document has {} pages)",
+                self.page_count
+            )));
         }
 
         Ok(())
@@ -1624,7 +1241,7 @@ impl PdfRenderSession {
 /// # Errors
 ///
 /// Returns `XbergError::Parsing` if the PDF cannot be opened, authenticated,
-/// or rendered, or if `page_index` is out of range.
+/// or rendered, and `XbergError::Validation` if `page_index` is out of range.
 pub fn render_pdf_page_to_png(
     pdf_bytes: &[u8],
     page_index: usize,
@@ -1667,8 +1284,8 @@ pub struct PdfPageRenderLimits {
 /// # Errors
 ///
 /// Returns a validation error when the input is empty or over its limit, the DPI is not positive,
-/// or the encoded PNG exceeds its limit. Invalid PDFs, out-of-range pages and failures under the
-/// raster allowance return errors.
+/// the page index is out of range, or the encoded PNG exceeds its limit. Invalid PDFs and failures
+/// under the raster allowance return errors.
 #[cfg_attr(alef, alef(skip))]
 pub fn render_pdf_page_to_png_with_limits(
     pdf_bytes: &[u8],
@@ -1680,7 +1297,7 @@ pub fn render_pdf_page_to_png_with_limits(
     validate_bounded_render_input(pdf_bytes, limits.max_input_bytes)?;
     validate_bounded_render_dpi(dpi)?;
     let session = PdfRenderSession::open(pdf_bytes, password)?;
-    render_bounded_page(&session, page_index, dpi, limits, None)
+    render_bounded_page(&session, page_index, dpi, limits, None, &mut Vec::new())
 }
 
 /// Admission limits for an open-once PDF render and its per-page PNG output.
@@ -1699,8 +1316,9 @@ pub struct PdfRenderSessionLimits {
 
 /// One parsed PDF with immutable input, page census and per-page PNG budgets.
 ///
-/// This Rust-only session renders pages independently so callers can stage each PNG
-/// before requesting another. For untrusted inputs, cap reads before opening and use
+/// This Rust-only session is, with [`PdfRenderSession`], the canonical render surface. It
+/// renders pages independently so callers can stage each PNG before requesting another.
+/// For untrusted inputs, cap reads before opening and use
 /// an isolated, killable process with memory and wall-clock limits. This API does not
 /// enforce process memory, cancellation, a deadline or an aggregate output limit.
 #[cfg_attr(alef, alef(skip))]
@@ -1738,6 +1356,25 @@ impl BoundedPdfRenderSession {
         })
     }
 
+    /// [`Self::open`] for a caller that also renders damaged documents. Pages are counted by the
+    /// recovering walk, which accepts a page tree that [`Self::open`] refuses, and a document
+    /// without pages is admitted. The inner `Err` is the page count of a document over the limit.
+    #[cfg(feature = "heuristics")]
+    pub(crate) fn open_recovering_page_tree(
+        pdf_bytes: bytes::Bytes,
+        limits: PdfRenderSessionLimits,
+        engine_limits: xberg_native_pdf::ResourceLimits,
+    ) -> Result<std::result::Result<Self, usize>> {
+        validate_bounded_render_input(&pdf_bytes, limits.page.max_input_bytes)?;
+        let document = parse_pdf_document(pdf_bytes, engine_limits)?;
+        let page_count = document_page_count(&document)?;
+        if page_count > limits.max_pages.get() {
+            return Ok(Err(page_count));
+        }
+        let session = PdfRenderSession { document, page_count };
+        Ok(Ok(Self { session, limits }))
+    }
+
     /// Return the admitted physical page count.
     #[must_use]
     pub fn page_count(&self) -> usize {
@@ -1748,11 +1385,36 @@ impl BoundedPdfRenderSession {
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid page index, a non-positive DPI, a render outside the native
-    /// geometry or working-set limits, or a PNG larger than the encoded-output limit.
+    /// Returns `XbergError::Validation` for a page index out of range, a non-positive DPI or a PNG
+    /// larger than the encoded-output limit, and an error for a render outside the native geometry
+    /// or working-set limits.
     pub fn render_page_to_png(&self, page_index: usize, dpi: Option<i32>) -> Result<Vec<u8>> {
+        self.render_page_to_png_with_warnings(page_index, dpi)
+            .map(|(png, _)| png)
+    }
+
+    /// [`Self::render_page_to_png`] that also reports what the render could not draw, as
+    /// [`PdfRenderSession::render_page_to_png_with_warnings`] does.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::render_page_to_png`].
+    pub fn render_page_to_png_with_warnings(
+        &self,
+        page_index: usize,
+        dpi: Option<i32>,
+    ) -> Result<(Vec<u8>, Vec<ProcessingWarning>)> {
         let canvas = (self.limits.max_raster_edge.get(), self.limits.max_raster_pixels.get());
-        render_bounded_page(&self.session, page_index, dpi, self.limits.page, Some(canvas))
+        let mut warnings = Vec::new();
+        let png = render_bounded_page(
+            &self.session,
+            page_index,
+            dpi,
+            self.limits.page,
+            Some(canvas),
+            &mut warnings,
+        )?;
+        Ok((png, warnings))
     }
 }
 
@@ -1784,18 +1446,19 @@ fn render_bounded_page(
     dpi: Option<i32>,
     limits: PdfPageRenderLimits,
     canvas: Option<(u32, u64)>,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<Vec<u8>> {
     validate_bounded_render_dpi(dpi)?;
     session.check_page_index(page_index)?;
     let doc = &session.document;
-    let render_dpi = dpi.unwrap_or(150).max(1) as u32;
+    let render_dpi = dpi.unwrap_or(DEFAULT_RENDER_DPI).max(1) as u32;
     let mut options = safeguarded_render_options(page_index, render_dpi, get_page_dimensions_pt(doc, page_index));
     options.honor_crop_box = canvas.is_some();
     let budget = PngBudget {
         working_bytes: limits.max_raster_working_bytes.get(),
         canvas,
     };
-    let png = render_page_with_options(doc, page_index, &options, Some(budget))
+    let png = render_page_with_options(doc, page_index, &options, Some(budget), warnings)
         .map_err(|error| XbergError::Parsing {
             message: format!("Failed to render page {page_index}: {error}"),
             source: None,
@@ -1847,7 +1510,7 @@ pub fn pdf_page_count(pdf_bytes: &[u8], password: Option<&str>) -> Result<usize>
 /// # Errors
 ///
 /// Returns `XbergError::Parsing` if the PDF cannot be opened, authenticated, or its page count
-/// read, or if `page_index` is out of range.
+/// read, and `XbergError::Validation` if `page_index` is out of range.
 #[cfg_attr(alef, alef(skip))]
 pub fn pdf_page_proven_source_dpi(pdf_bytes: &[u8], page_index: usize, password: Option<&str>) -> Result<Option<f64>> {
     PdfRenderSession::open(pdf_bytes, password)?.page_proven_source_dpi(page_index)
@@ -2074,7 +1737,29 @@ mod tests {
     #[test]
     fn test_choose_safe_dpi_extreme_wide_reduced() {
         let dpi = choose_safe_dpi(20000.0, 200.0, 150);
-        assert_eq!(dpi, 72);
+        assert_eq!(dpi, 58);
+    }
+
+    #[test]
+    fn choose_safe_dpi_bounds_the_page_area_as_well_as_the_edge() {
+        let dpi = choose_safe_dpi(14400.0, 14400.0, 300);
+        assert_eq!(dpi, 70);
+        let side = 14_400 * u64::from(dpi) / 72;
+        assert!(side * side <= 200_000_000, "{side}");
+        assert_eq!(choose_safe_dpi(612.0, 792.0, 300), 300);
+    }
+
+    #[test]
+    fn choose_safe_dpi_clamps_the_requested_dpi() {
+        assert_eq!(choose_safe_dpi(72.0, 72.0, 10_000), 2_400);
+    }
+
+    #[test]
+    fn a_page_too_large_at_72_dpi_renders_within_the_canvas_edge() {
+        let pdf = build_minimal_pdf_with_mediabox(20000.0, 300.0);
+        let png = render_pdf_page_to_png(&pdf, 0, None, None).expect("the page renders at a reduced DPI");
+        let decoded = image::load_from_memory(&png).expect("a PNG");
+        assert_eq!(decoded.width(), 16_112);
     }
 
     /// The raster's own pixel width is the only honest record of the resolution a page was
@@ -2089,14 +1774,12 @@ mod tests {
         assert_eq!(rendered_page_dpi(1275, 612.0), Some(150.0));
     }
 
-    /// The same derivation on a page `choose_safe_dpi` reduced: a 20000pt-wide sheet asked for
-    /// at 150 DPI comes back at 72 (see `test_choose_safe_dpi_extreme_wide_reduced`), i.e.
-    /// 20000px, and must read back as the 72 it really is rather than the 150 that was asked
-    /// for.
+    /// The same derivation on a reduced render: a 20000pt-wide sheet 10000px wide was rendered
+    /// at 36 DPI, whatever DPI was asked for.
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     #[test]
     fn should_derive_reduced_render_dpi_when_safe_dpi_clamped_the_page() {
-        assert_eq!(rendered_page_dpi(20000, 20000.0), Some(72.0));
+        assert_eq!(rendered_page_dpi(10_000, 20000.0), Some(36.0));
     }
 
     /// A degenerate MediaBox or an empty raster yields no resolution at all, so the caller
@@ -2189,6 +1872,82 @@ mod tests {
             .render_page_to_png(1, Some(72))
             .expect_err("out-of-range page must fail");
         assert!(error.to_string().contains("document has 1 pages"));
+    }
+
+    fn three_page_pdf() -> Vec<u8> {
+        use lopdf::{Document, Object, dictionary};
+
+        let mut document = Document::with_version("1.5");
+        let pages_id = document.new_object_id();
+        let kids: Vec<Object> = (0..3)
+            .map(|_| {
+                document
+                    .add_object(dictionary! {
+                        "Type" => "Page", "Parent" => pages_id,
+                        "MediaBox" => vec![0.into(), 0.into(), 71.into(), 43.into()],
+                    })
+                    .into()
+            })
+            .collect();
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 3 }),
+        );
+        let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        document.trailer.set("Root", catalog);
+        let mut pdf = Vec::new();
+        document.save_to(&mut pdf).expect("serialize three-page PDF");
+        pdf
+    }
+
+    #[test]
+    fn a_render_session_parses_the_document_once_for_all_its_pages() {
+        let pdf = three_page_pdf();
+        crate::pdf::native::reset_native_document_opens(&pdf);
+
+        let session = PdfRenderSession::open(&pdf, None).expect("valid PDF should open");
+        for page in 0..session.page_count() {
+            session.render_page_to_png(page, Some(72)).expect("render the page");
+        }
+
+        assert_eq!(session.page_count(), 3);
+        assert_eq!(crate::pdf::native::native_document_opens(&pdf), 1);
+    }
+
+    #[test]
+    fn a_page_index_past_the_last_page_is_a_validation_error_on_every_render_path() {
+        use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+
+        let pdf = build_minimal_pdf_with_mediabox(612.0, 792.0);
+        let session = BoundedPdfRenderSession::open(
+            &pdf,
+            None,
+            PdfRenderSessionLimits {
+                page: PdfPageRenderLimits {
+                    max_input_bytes: NonZeroUsize::MAX,
+                    max_raster_working_bytes: NonZeroUsize::MAX,
+                    max_output_bytes: NonZeroUsize::MAX,
+                },
+                max_pages: NonZeroUsize::MIN,
+                max_raster_edge: NonZeroU32::MAX,
+                max_raster_pixels: NonZeroU64::MAX,
+            },
+        )
+        .expect("valid session");
+
+        for error in [
+            render_pdf_page_to_png(&pdf, 1, Some(72), None).expect_err("free function"),
+            session.render_page_to_png(1, Some(72)).expect_err("bounded session"),
+            pdf_page_proven_source_dpi(&pdf, 1, None).expect_err("proven DPI"),
+        ] {
+            assert!(matches!(error, XbergError::Validation { .. }), "{error:?}");
+            assert!(
+                error
+                    .to_string()
+                    .contains("Page index 1 out of range (document has 1 pages)"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
@@ -2447,21 +2206,27 @@ mod tests {
         let malformed = BoundedPdfRenderSession::open(b"not a PDF", None, limits);
         assert!(matches!(malformed, Err(XbergError::Parsing { .. })));
 
-        for strict in [
-            PdfRenderSessionLimits {
-                max_raster_edge: NonZeroU32::new(99).unwrap(),
-                ..limits
-            },
-            PdfRenderSessionLimits {
-                max_raster_pixels: NonZeroU64::new(3_999).unwrap(),
-                ..limits
-            },
+        for (strict, bound) in [
+            (
+                PdfRenderSessionLimits {
+                    max_raster_edge: NonZeroU32::new(99).unwrap(),
+                    ..limits
+                },
+                "canvas_edge",
+            ),
+            (
+                PdfRenderSessionLimits {
+                    max_raster_pixels: NonZeroU64::new(3_999).unwrap(),
+                    ..limits
+                },
+                "canvas_pixels",
+            ),
         ] {
             let session = BoundedPdfRenderSession::open(&pdf, None, strict).expect("parse before geometry admission");
             let refused = session
                 .render_page_to_png(0, Some(72))
                 .expect_err("actual canvas exceeds a limit");
-            assert!(refused.to_string().contains("canvas geometry limits"));
+            assert!(refused.to_string().contains(bound), "{refused}");
             assert!(session.render_page_to_png(1, Some(72)).is_ok());
         }
     }
@@ -2756,186 +2521,60 @@ mod tests {
         assert_eq!(get_page_rotations(&doc, 3), vec![0, 0, 0]);
     }
 
-    /// #697: the PDF engine's `log` target follows the fork's own `[lib] name`, so when it was
-    /// republished as `xberg-native` every glyph-drop warning silently stopped being captured
-    /// -- for twelve days, in production, not just in tests. The prefix this filter matches is
-    /// therefore load-bearing and easy to break invisibly, so it is pinned directly here rather
-    /// than only through the render-path tests that depend on it.
-    #[test]
-    fn engine_log_targets_are_captured_under_both_the_current_and_former_crate_names() {
-        assert!(
-            is_pdf_engine_target(&format!("{ENGINE_LOG_TARGET_ROOT}::rendering::page_renderer")),
-            "the CURRENT engine crate name must be captured -- this is the assertion that was \
-             failing in production"
-        );
-        assert!(
-            is_pdf_engine_target(&format!("{ENGINE_LOG_TARGET_ROOT}::fonts")),
-            "explicit-target sites inside the engine must be captured too"
-        );
-        assert!(
-            is_pdf_engine_target(ENGINE_LOG_TARGET_ROOT),
-            "the FORMER crate name must stay accepted so a revert or a rename back is not a \
-             silent regression"
-        );
-        assert!(
-            !is_pdf_engine_target("tower::buffer::worker"),
-            "unrelated crates must not be captured: this sink owns the process's only log \
-             backend, so anything it accepts is diverted from every other consumer"
-        );
-        assert!(
-            !is_pdf_engine_target("xberg::extractors::pdf"),
-            "xberg's own records must not be captured"
-        );
-    }
-
-    /// Polls `future` once on a fresh OS thread, as a multi-thread runtime does when a task
-    /// resumes on another worker. Thread-local state left by an earlier poll is not visible.
-    fn poll_on_new_thread<F: std::future::Future + Send>(future: std::pin::Pin<&mut F>) -> std::task::Poll<F::Output>
-    where
-        F::Output: Send,
-    {
-        std::thread::scope(|scope| {
-            scope
-                .spawn(|| future.poll(&mut std::task::Context::from_waker(std::task::Waker::noop())))
-                .join()
-                .expect("the polled future must not panic")
-        })
-    }
-
-    fn pending_once() -> impl std::future::Future<Output = ()> + Send {
-        let mut polled = false;
-        std::future::poll_fn(move |_| {
-            if std::mem::replace(&mut polled, true) {
-                std::task::Poll::Ready(())
-            } else {
-                std::task::Poll::Pending
-            }
-        })
-    }
-
-    fn plain_warning(message: &str) -> ProcessingWarning {
-        warning(PDF_RENDER_WARNING_SOURCE, message.to_string())
-    }
-
-    /// The extractor drains after awaiting OCR, and a multi-thread runtime can resume it on
-    /// another worker. The render warnings must arrive anyway, so this polls each half of the
-    /// extraction on its own thread rather than hoping a runtime migrates the task.
-    #[test]
-    fn render_warnings_follow_the_task_to_another_thread() {
-        let mut extraction = Box::pin(with_task_render_warnings(async {
-            record_render_warning(plain_warning("rendered before the await"));
-            pending_once().await;
-            take_xberg_native_pdf_render_warnings()
-        }));
-
-        assert!(poll_on_new_thread(extraction.as_mut()).is_pending());
-        let std::task::Poll::Ready(warnings) = poll_on_new_thread(extraction.as_mut()) else {
-            panic!("the extraction must finish on its second poll");
-        };
-
-        assert_eq!(
-            warnings.iter().map(|warning| &*warning.message).collect::<Vec<_>>(),
-            ["rendered before the await"]
-        );
-    }
-
-    /// Two extractions can share a worker while one awaits OCR, so neither may drain the
-    /// other's warnings, and whatever the worker already held must survive both.
-    #[test]
-    fn render_warnings_stay_with_their_task_on_a_shared_thread() {
-        let _ = take_xberg_native_pdf_render_warnings();
-        record_render_warning(plain_warning("held by the worker"));
-        let context = &mut std::task::Context::from_waker(std::task::Waker::noop());
-
-        let mut suspended = Box::pin(with_task_render_warnings(async {
-            record_render_warning(plain_warning("from the suspended task"));
-            pending_once().await;
-            take_xberg_native_pdf_render_warnings()
-        }));
-        assert!(suspended.as_mut().poll(context).is_pending());
-
-        let mut other = Box::pin(with_task_render_warnings(async {
-            take_xberg_native_pdf_render_warnings()
-        }));
-        let std::task::Poll::Ready(other_warnings) = other.as_mut().poll(context) else {
-            panic!("a task with no await must finish on its first poll");
-        };
-        assert!(
-            other_warnings.is_empty(),
-            "drained another task's warnings: {other_warnings:?}"
-        );
-
-        let std::task::Poll::Ready(suspended_warnings) = suspended.as_mut().poll(context) else {
-            panic!("the extraction must finish on its second poll");
-        };
-        assert_eq!(suspended_warnings.len(), 1, "got {suspended_warnings:?}");
-
-        let worker_warnings = take_xberg_native_pdf_render_warnings();
-        assert_eq!(
-            worker_warnings
-                .iter()
-                .map(|warning| &*warning.message)
-                .collect::<Vec<_>>(),
-            ["held by the worker"]
-        );
-    }
-
-    /// GH#1548: `render_page_capturing_glyph_drops` used to exclude any captured cause
-    /// containing the literal substring "PDF spec compliant" -- originally meant only to skip
-    /// the Latin-1-fallback message, which is now emitted at TRACE and never reaches this
-    /// capture at all (see `EngineWarningCapture::interested`, gated on `<= Level::WARN`).
-    /// A genuine WARN-level engine event whose text incidentally shares that phrase must still
-    /// surface as a `ProcessingWarning` rather than being silently dropped by a substring trap.
+    /// A warning is classified by the diagnostic's kind alone, so one whose text shares a phrase
+    /// with an engine message of another level is still reported (GH#1548).
     #[test]
     fn genuine_warning_sharing_the_old_substring_is_not_silently_excluded() {
-        assert!(
-            install_pdf_render_diagnostics(),
-            "no other component should own the tracing dispatcher in this test binary"
-        );
-        let _ = take_xberg_native_pdf_render_warnings();
+        let cause = "a genuine problem that happens to mention PDF spec compliant wording";
 
-        let result = render_page_capturing_glyph_drops(0, || {
-            tracing::warn!(
-                target: "xberg_native_pdf::fonts",
-                "a genuine problem that happens to mention PDF spec compliant wording"
-            );
-            Ok(xberg_native_pdf::rendering::RenderedImage {
-                data: vec![0u8; 4],
-                width: 1,
-                height: 1,
-                format: xberg_native_pdf::rendering::ImageFormat::RawRgba8,
-            })
-        });
-        assert!(result.is_ok(), "capturing a warning must not change the render outcome");
+        let warning = classify_engine_warning(0, RenderDiagnosticKind::Other, cause);
 
-        let warnings = take_xberg_native_pdf_render_warnings();
+        assert_eq!(warning.source, "pdf-render");
         assert_eq!(
-            warnings.len(),
-            1,
-            "a captured WARN-level engine event must be reported even when its text incidentally \
-             contains the retired Latin-1-fallback substring; got: {warnings:?}"
+            warning.message,
+            format!("Page 1 rendering logged a warning and continued: {cause}")
         );
     }
 
-    /// The refused attempt at the requested DPI logs an unrenderable-image warning that the floor
+    /// GH#1794: only a diagnostic about a glyph the render could not paint is reported as missing
+    /// glyph ink. A font-load notice keeps its own cause, and a skipped image is a blank region.
+    #[test]
+    fn only_a_dropped_glyph_is_reported_as_missing_glyph_ink() {
+        let notice = classify_engine_warning(0, RenderDiagnosticKind::Other, "using Type 3 glyph-name fallback");
+        let dropped = classify_engine_warning(1, RenderDiagnosticKind::GlyphLoss, "glyph rendering omitted content");
+        let image = classify_engine_warning(2, RenderDiagnosticKind::ImageSkipped, "Skipping unrenderable image");
+
+        assert_eq!(
+            notice.message,
+            "Page 1 rendering logged a warning and continued: using Type 3 glyph-name fallback"
+        );
+        assert_eq!(
+            dropped.message,
+            "Page 2 rendering could not paint one or more glyphs and continued anyway \
+             (advance-only, so layout is preserved but the glyph ink is missing): glyph rendering omitted content"
+        );
+        assert_eq!(
+            image.message,
+            "Page 3 could not rasterize one or more images and left that region blank: Skipping unrenderable image"
+        );
+    }
+
+    /// The refused attempt at the requested DPI raises an unrenderable-image warning that the floor
     /// retry's successful render makes false: it must not reach the page's warnings.
     #[cfg(feature = "layout-detection")]
     #[test]
     fn layout_floor_retry_discards_the_refused_attempts_image_warning() {
         const SCAN: &[u8] =
             include_bytes!("../../../../fixtures/repros/label-scan-over-image-budget/label-scan-progressive.pdf");
-        assert!(
-            install_pdf_render_diagnostics(),
-            "no other component should own the tracing dispatcher in this test binary"
-        );
-        let _ = take_xberg_native_pdf_render_warnings();
         let doc = xberg_native_pdf::PdfDocument::from_bytes(SCAN.to_vec()).expect("fixture PDF must open");
-        let raster = render_pdf_layout_page(&doc, 0, 70 * 1024 * 1024).expect("the floor render fits");
+        let mut warnings = Vec::new();
+
+        let raster = render_pdf_layout_page(&doc, 0, 70 * 1024 * 1024, &mut warnings).expect("the floor render fits");
+
         assert!(
             matches!(raster, LayoutRaster::Rgb { omitted_images: 0, .. }),
             "the floor render keeps the image"
         );
-        let warnings = take_xberg_native_pdf_render_warnings();
         assert!(
             !warnings
                 .iter()
@@ -2944,152 +2583,58 @@ mod tests {
         );
     }
 
-    /// Only the refused attempt's warnings are dropped: the successful retry's own are kept.
     #[test]
-    fn collected_attempt_warnings_are_queued_only_when_kept() {
-        assert!(
-            install_pdf_render_diagnostics(),
-            "no other component should own the tracing dispatcher in this test binary"
-        );
-        let _ = take_xberg_native_pdf_render_warnings();
-        let (refused, refused_warnings) = render_page_collecting_warnings(0, || {
-            tracing::warn!(target: "xberg_native_pdf::fonts", "skipping unrenderable image XObject");
-            blank_render()
-        });
-        let (retried, retried_warnings) = render_page_collecting_warnings(0, || {
-            tracing::warn!(
-                target: "xberg_native_pdf::fonts",
-                operation = "render_glyph",
-                error_code = "glyph_dropped",
-                "glyph rendering omitted content"
-            );
-            blank_render()
-        });
-        assert!(refused.is_ok() && retried.is_ok());
-        assert!(
-            take_xberg_native_pdf_render_warnings().is_empty(),
-            "collecting queues nothing"
-        );
-        assert_eq!(refused_warnings.len(), 1, "{refused_warnings:?}");
-        drop(refused_warnings);
-        queue_render_warnings(retried_warnings);
-        let kept = take_xberg_native_pdf_render_warnings();
-        assert_eq!(kept.len(), 1, "{kept:?}");
-        assert!(kept[0].message.contains("glyph rendering omitted content"), "{kept:?}");
-    }
-
-    fn blank_render() -> std::result::Result<xberg_native_pdf::rendering::RenderedImage, xberg_native_pdf::Error> {
-        Ok(xberg_native_pdf::rendering::RenderedImage {
-            data: vec![0u8; 4],
-            width: 1,
-            height: 1,
-            format: xberg_native_pdf::rendering::ImageFormat::RawRgba8,
-        })
-    }
-
-    /// GH#1794: only an engine warning about a glyph the render could not paint is
-    /// reported as missing glyph ink. A font-load notice keeps its own cause.
-    #[test]
-    fn only_a_dropped_glyph_is_reported_as_missing_glyph_ink() {
-        assert!(
-            install_pdf_render_diagnostics(),
-            "no other component should own the tracing dispatcher in this test binary"
-        );
-        let _ = take_xberg_native_pdf_render_warnings();
-
-        let result = render_page_capturing_glyph_drops(0, || {
-            tracing::warn!(
-                target: "xberg_native_pdf::fonts",
-                operation = "load_font",
-                error_code = "type3_font",
-                "using Type 3 glyph-name fallback"
-            );
-            tracing::warn!(
-                target: "xberg_native_pdf::fonts",
-                operation = "render_glyph",
-                error_code = "glyph_dropped",
-                "glyph rendering omitted content"
-            );
-            blank_render()
-        });
-        assert!(result.is_ok(), "capturing a warning must not change the render outcome");
-
-        let warnings = take_xberg_native_pdf_render_warnings();
-        assert_eq!(warnings.len(), 2, "both warnings are reported; got: {warnings:?}");
-        let notice = warnings
-            .iter()
-            .find(|w| w.message.contains("using Type 3 glyph-name fallback"))
-            .expect("the font-load notice is reported with its cause");
-        assert!(
-            !notice.message.contains("glyph ink is missing"),
-            "a font-load notice drops no glyph, got: {}",
-            notice.message
-        );
-        assert!(notice.message.starts_with("Page 1 "), "got: {}", notice.message);
-        let dropped = warnings
-            .iter()
-            .find(|w| w.message.contains("glyph rendering omitted content"))
-            .expect("the dropped glyph is reported");
-        assert!(
-            dropped.message.contains("glyph ink is missing"),
-            "a dropped glyph is missing ink, got: {}",
-            dropped.message
-        );
-    }
-
-    /// An `operation` recorded as a Display value (`operation = %value`) reaches the
-    /// visitor through `record_debug`, not `record_str`, and must classify the same way.
-    #[test]
-    fn a_display_valued_operation_is_classified_like_a_string_one() {
-        assert!(
-            install_pdf_render_diagnostics(),
-            "no other component should own the tracing dispatcher in this test binary"
-        );
-        let _ = take_xberg_native_pdf_render_warnings();
-
-        let operation = "render_glyph";
-        let result = render_page_capturing_glyph_drops(0, || {
-            tracing::warn!(
-                target: "xberg_native_pdf::fonts",
-                operation = %operation,
-                "glyph rendering omitted content"
-            );
-            blank_render()
-        });
-        assert!(result.is_ok(), "capturing a warning must not change the render outcome");
-
-        let warnings = take_xberg_native_pdf_render_warnings();
-        assert_eq!(warnings.len(), 1, "the warning is reported; got: {warnings:?}");
-        assert!(
-            warnings[0].message.contains("glyph ink is missing"),
-            "a dropped glyph is missing ink, got: {}",
-            warnings[0].message
-        );
-    }
-
-    /// The engine end to end: a page set in a Type 3 font logs the glyph-name fallback
-    /// while loading the font, and every glyph still renders, so no warning may say the
-    /// ink is missing.
-    #[test]
-    fn a_type3_font_page_reports_no_missing_glyph_ink() {
-        assert!(
-            install_pdf_render_diagnostics(),
-            "no other component should own the tracing dispatcher in this test binary"
-        );
-        let _ = take_xberg_native_pdf_render_warnings();
+    fn a_bounded_session_render_reports_the_engine_warnings() {
+        use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/pdf/regressions/type3/gh1782-2-readable-lines.pdf");
         let pdf = std::fs::read(&path).expect("read the Type 3 fixture");
-        let png = render_pdf_page_to_png(&pdf, 0, Some(72), None).expect("the Type 3 page renders");
-        assert!(!png.is_empty());
+        let limits = PdfRenderSessionLimits {
+            page: PdfPageRenderLimits {
+                max_input_bytes: NonZeroUsize::MAX,
+                max_raster_working_bytes: NonZeroUsize::new(256 * 1024 * 1024).unwrap(),
+                max_output_bytes: NonZeroUsize::MAX,
+            },
+            max_pages: NonZeroUsize::new(100).unwrap(),
+            max_raster_edge: NonZeroU32::new(10_000).unwrap(),
+            max_raster_pixels: NonZeroU64::new(100_000_000).unwrap(),
+        };
+        let session = BoundedPdfRenderSession::open(&pdf, None, limits).expect("the Type 3 fixture opens");
 
-        let warnings = take_xberg_native_pdf_render_warnings();
+        let (png, warnings) = session
+            .render_page_to_png_with_warnings(0, Some(72))
+            .expect("the Type 3 page renders");
+
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         assert!(
             warnings
                 .iter()
                 .any(|w| w.message.contains("using Type 3 glyph-name fallback")),
-            "the fixture must log the Type 3 notice for this test to mean anything; got: {warnings:?}"
+            "{warnings:?}"
+        );
+    }
+
+    /// The engine end to end: a page set in a Type 3 font raises the glyph-name fallback
+    /// while loading the font, and every glyph still renders, so no warning may say the
+    /// ink is missing.
+    #[test]
+    fn a_type3_font_page_reports_no_missing_glyph_ink() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/pdf/regressions/type3/gh1782-2-readable-lines.pdf");
+        let pdf = std::fs::read(&path).expect("read the Type 3 fixture");
+        let session = PdfRenderSession::open(&pdf, None).expect("the Type 3 fixture opens");
+
+        let (png, warnings) = session
+            .render_page_to_png_with_warnings(0, Some(72))
+            .expect("the Type 3 page renders");
+
+        assert!(!png.is_empty());
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.message.contains("using Type 3 glyph-name fallback")),
+            "the fixture must raise the Type 3 notice for this test to mean anything; got: {warnings:?}"
         );
         assert!(
             warnings.iter().all(|w| !w.message.contains("glyph ink is missing")),

@@ -12,7 +12,7 @@ spec:
     runAsUser: 65534
   containers:
     - name: wget
-      image: busybox:1.37-glibc
+      image: {{ include "xberg.helperImage" .Values.testImage | quote }}
       command: ['wget']
       args: ['--spider', '--timeout=5', '{{ include "xberg.fullname" . }}:{{ .Values.service.port }}/health']
       securityContext:

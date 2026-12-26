@@ -96,6 +96,11 @@ fn check_decoded_pixel_cap(width: u32, height: u32) -> Result<()> {
     Ok(())
 }
 
+/// Most components, palette columns, or component mappings an image is decoded with. The decoder holds
+/// a 32-bit float plane for each, so the count multiplies the memory the pixel cap allows; 32 is the most a PDF
+/// `/DeviceN` colour space can name (ISO 32000-1 Annex C). ~keep
+const MAX_COMPONENTS: usize = 32;
+
 /// `SOC`, the marker that opens every JPEG 2000 codestream (ISO/IEC 15444-1 A.4.1). ~keep
 const SOC_MARKER: [u8; 2] = [0xFF, 0x4F];
 /// `SOC` immediately followed by `SIZ` (`0xFF51`), which A.5.1 requires of every codestream: the
@@ -142,34 +147,81 @@ fn codestream_component_count(bytes: &[u8]) -> Option<u8> {
 /// a tile-part of its own, so it cannot hold more tiles than it has bytes. ~keep
 fn check_tile_count(bytes: &[u8]) -> Result<()> {
     const MAX_TILES: u64 = 65_535;
-    let Some(codestream) = locate_codestream(bytes).filter(|codestream| codestream.starts_with(&SOC_THEN_SIZ)) else {
-        return Ok(());
-    };
+    match codestreams(bytes).filter_map(siz_tile_count).max() {
+        Some(tiles) if tiles > MAX_TILES.min(bytes.len() as u64) => Err(Error::UnsupportedFilter(format!(
+            "JPXDecode: {tiles} tiles declared in a {}-byte codestream; it is not decoded",
+            bytes.len()
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// The number of tiles the `SIZ` segment of `codestream` declares.
+fn siz_tile_count(codestream: &[u8]) -> Option<u64> {
+    if !codestream.starts_with(&SOC_THEN_SIZ) {
+        return None;
+    }
     // Xsiz, Ysiz, XOsiz, YOsiz, XTsiz, YTsiz, XTOsiz, YTOsiz follow SOC, SIZ, Lsiz and Rsiz. ~keep
     let field = |index: usize| {
         let at = 8 + 4 * index;
         let value = codestream.get(at..at + 4)?.try_into().ok()?;
         Some(u64::from(u32::from_be_bytes(value)))
     };
-    let (Some(width), Some(height), Some(tile_width), Some(tile_height), Some(x_origin), Some(y_origin)) =
-        (field(0), field(1), field(4), field(5), field(6), field(7))
-    else {
-        return Ok(());
-    };
+    let (width, height, tile_width, tile_height) = (field(0)?, field(1)?, field(4)?, field(5)?);
+    let (x_origin, y_origin) = (field(6)?, field(7)?);
     if tile_width == 0 || tile_height == 0 {
-        return Ok(());
+        return None;
     }
-    let tiles = width
-        .saturating_sub(x_origin)
-        .div_ceil(tile_width)
-        .saturating_mul(height.saturating_sub(y_origin).div_ceil(tile_height));
-    if tiles > MAX_TILES.min(bytes.len() as u64) {
-        return Err(Error::UnsupportedFilter(format!(
-            "JPXDecode: {tiles} tiles declared in a {}-byte codestream; it is not decoded",
-            bytes.len()
-        )));
+    let across = width.saturating_sub(x_origin).div_ceil(tile_width);
+    let down = height.saturating_sub(y_origin).div_ceil(tile_height);
+    Some(across.saturating_mul(down))
+}
+
+/// Every codestream the decoder may read: `bytes` itself when it is bare, otherwise the contents of
+/// each top-level `jp2c` box, of which the decoder uses the last.
+fn codestreams(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let bare = bytes.starts_with(&SOC_MARKER);
+    let boxed: &[u8] = if bare { &[] } else { bytes };
+    bare.then_some(bytes)
+        .into_iter()
+        .chain(boxes(boxed).filter_map(|(kind, contents)| (kind == JP2C_BOX_TYPE).then_some(contents)))
+}
+
+/// Refuses a header declaring more than [`MAX_COMPONENTS`]. Every codestream, palette box and
+/// component mapping box is counted, because the decoder uses the last of each rather than the first.
+/// A mapping box holds one four-byte entry per plane the decoder builds, whatever the palette's
+/// column count (ISO/IEC 15444-1 I.5.3.5).
+fn check_component_count(bytes: &[u8]) -> Result<()> {
+    let components = codestreams(bytes).filter_map(siz_component_count);
+    let boxed: &[u8] = if bytes.starts_with(&SOC_MARKER) { &[] } else { bytes };
+    let header_counts = boxes(boxed)
+        .filter(|(kind, _)| kind == b"jp2h")
+        .flat_map(|(_, header)| boxes(header))
+        .filter_map(|(kind, contents)| match &kind {
+            b"pclr" => contents.get(2).copied().map(usize::from),
+            b"cmap" => Some(contents.len() / 4),
+            _ => None,
+        });
+    match components.map(usize::from).chain(header_counts).max() {
+        Some(count) if count > MAX_COMPONENTS => Err(Error::UnsupportedFilter(format!(
+            "JPXDecode: {count} components declared, more than the {MAX_COMPONENTS} that are decoded"
+        ))),
+        _ => Ok(()),
     }
-    Ok(())
+}
+
+/// `Csiz` as the `SIZ` segment states it, whatever `Lsiz` says: the decoder reads it that way.
+fn siz_component_count(codestream: &[u8]) -> Option<u16> {
+    if !codestream.starts_with(&SOC_THEN_SIZ) {
+        return None;
+    }
+    let field = codestream.get(CSIZ_OFFSET_IN_CODESTREAM..CSIZ_OFFSET_IN_CODESTREAM + 2)?;
+    Some(u16::from_be_bytes(field.try_into().ok()?))
+}
+
+fn component_count_u8(count: usize) -> Result<u8> {
+    u8::try_from(count)
+        .map_err(|_| Error::UnsupportedFilter(format!("JPXDecode: {count} colour components are not decoded")))
 }
 
 /// The codestream within `bytes`: `bytes` itself when it is bare, otherwise the contents of the
@@ -182,17 +234,25 @@ fn locate_codestream(bytes: &[u8]) -> Option<&[u8]> {
 }
 
 /// The contents of the first box of type `wanted` among the boxes laid end to end in `bytes`.
+fn find_box<'a>(bytes: &'a [u8], wanted: &[u8; 4]) -> Option<&'a [u8]> {
+    boxes(bytes).find_map(|(kind, contents)| (&kind == wanted).then_some(contents))
+}
+
+/// The boxes laid end to end in `bytes`, each as its type and contents.
 ///
 /// ISO/IEC 15444-1 Annex I.4: a JP2 box is `LBox`(4) `TBox`(4) `DBox`, where `LBox == 1` means the
 /// real length follows as a 64-bit `XLBox` and `LBox == 0` means the box runs to end of file. A box
 /// whose length runs past the end of `bytes` yields what is there. ~keep
-fn find_box<'a>(bytes: &'a [u8], wanted: &[u8; 4]) -> Option<&'a [u8]> {
+fn boxes(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
     let mut offset = 0usize;
-    // `checked_add` rather than `offset + 8 <= len`: a 64-bit `XLBox` is attacker-controlled and
-    // can advance `offset` to anywhere in the usize range. ~keep
-    while offset.checked_add(8).is_some_and(|end| end <= bytes.len()) {
+    std::iter::from_fn(move || {
+        // `checked_add` rather than `offset + 8 <= len`: a 64-bit `XLBox` is read from the file and
+        // can advance `offset` to anywhere in the usize range. ~keep
+        if offset.checked_add(8).is_none_or(|end| end > bytes.len()) {
+            return None;
+        }
         let lbox = u32::from_be_bytes(bytes.get(offset..offset + 4)?.try_into().ok()?);
-        let box_type = bytes.get(offset + 4..offset + 8)?;
+        let box_type: [u8; 4] = bytes.get(offset + 4..offset + 8)?.try_into().ok()?;
         let (header_len, box_len) = match lbox {
             1 => {
                 let xlbox = u64::from_be_bytes(bytes.get(offset + 8..offset + 16)?.try_into().ok()?);
@@ -204,13 +264,11 @@ fn find_box<'a>(bytes: &'a [u8], wanted: &[u8; 4]) -> Option<&'a [u8]> {
         if box_len < header_len {
             return None;
         }
-        if box_type == wanted {
-            let end = offset.saturating_add(box_len).min(bytes.len());
-            return bytes.get(offset + header_len..end);
-        }
-        offset = offset.checked_add(box_len)?;
-    }
-    None
+        let end = offset.saturating_add(box_len).min(bytes.len());
+        let contents = bytes.get(offset + header_len..end)?;
+        offset = offset.saturating_add(box_len);
+        Some((box_type, contents))
+    })
 }
 
 /// The number of columns in a JP2 file's `pclr` palette box (ISO/IEC 15444-1 I.5.3.4), the
@@ -265,6 +323,7 @@ pub fn decode_jpx_at(bytes: &[u8], declared_components: Option<u8>, target: Opti
     let declared_components = declared_components.or_else(|| undeclared_component_count(bytes));
 
     check_tile_count(bytes)?;
+    check_component_count(bytes)?;
 
     let settings = DecodeSettings {
         target_resolution: target,
@@ -314,7 +373,7 @@ pub fn decode_jpx_at(bytes: &[u8], declared_components: Option<u8>, target: Opti
         }
         return Ok(JpxImage {
             samples,
-            num_components: colour_components as u8,
+            num_components: component_count_u8(colour_components)?,
             width,
             height,
             opacity,
@@ -353,6 +412,9 @@ pub fn codestream_size(bytes: &[u8]) -> Option<(u32, u32)> {
 pub fn decode_jpx_indices(bytes: &[u8], highest_index: u8) -> Result<JpxImage> {
     use hayro_jpeg2000::{DecodeSettings, DecoderContext, Image};
 
+    check_tile_count(bytes)?;
+    check_component_count(bytes)?;
+
     let settings = DecodeSettings {
         resolve_palette_indices: false,
         ..DecodeSettings::default()
@@ -390,7 +452,7 @@ pub fn decode_jpx_indices(bytes: &[u8], highest_index: u8) -> Result<JpxImage> {
             })
         });
     if clamped > 0 {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             clamped,
             total = indices.len(),
             highest_index,
@@ -494,7 +556,7 @@ fn decode_subsampled(
     }
     Ok(JpxImage {
         samples,
-        num_components: colour_components as u8,
+        num_components: component_count_u8(colour_components)?,
         width,
         height,
         opacity: planes.get(colour_components).cloned(),
@@ -532,6 +594,7 @@ mod tests {
         MAX_DECODED_PIXELS, alpha_is_droppable, check_decoded_pixel_cap, decode_jpx, decode_jpx_at, decode_jpx_indices,
         upsample_nearest_u8,
     };
+    use crate::error::Error;
 
     /// Grayscale JP2 codestream from the minimal repro (816x1056 DeviceGray).
     const SAMPLE_JP2: &[u8] = include_bytes!("../../tests/fixtures/jpx/sample_gray.jp2");
@@ -566,6 +629,59 @@ mod tests {
     /// A lossily coded index plane for a 16-entry palette, ink at index 0 and paper at 15, in a plain
     /// greyscale JP2. The lossy coding rings samples up to 16, one past the last palette entry. ~keep
     const HIVAL15_LOSSY_JP2: &[u8] = include_bytes!("../../tests/fixtures/jpx/gh1885_hival15_lossy.jp2");
+
+    /// `SOC` and a `SIZ` segment for a 1x1 image of `components` 8-bit components.
+    fn codestream_header(components: u16) -> Vec<u8> {
+        let mut codestream = vec![0xFF, 0x4F, 0xFF, 0x51];
+        codestream.extend_from_slice(&(38 + 3 * components).to_be_bytes());
+        codestream.extend_from_slice(&[0, 0]);
+        for field in [1u32, 1, 0, 0, 1, 1, 0, 0] {
+            codestream.extend_from_slice(&field.to_be_bytes());
+        }
+        codestream.extend_from_slice(&components.to_be_bytes());
+        codestream.extend([7, 1, 1].repeat(usize::from(components)));
+        codestream
+    }
+
+    #[test]
+    fn a_header_declaring_too_many_components_is_refused() {
+        let jp2c = |components| {
+            let codestream = codestream_header(components);
+            let mut boxed = u32::try_from(codestream.len() + 8).unwrap().to_be_bytes().to_vec();
+            boxed.extend_from_slice(b"jp2c");
+            boxed.extend(codestream);
+            boxed
+        };
+        let second_box_is_over = [jp2c(3), jp2c(33)].concat();
+
+        for bytes in [codestream_header(33), second_box_is_over] {
+            for result in [decode_jpx(&bytes, None), decode_jpx_indices(&bytes, u8::MAX)] {
+                assert!(
+                    matches!(&result, Err(Error::UnsupportedFilter(message)) if message.contains("33 components")),
+                    "{result:?}"
+                );
+            }
+        }
+        assert!(super::check_component_count(&codestream_header(32)).is_ok());
+    }
+
+    #[test]
+    fn a_component_mapping_with_too_many_entries_is_refused() {
+        let header = |entries: usize| {
+            let palette = jp2_box(b"pclr", &[0, 1, 1, 7, 0]);
+            let mapping = jp2_box(b"cmap", &[0, 0, 1, 0].repeat(entries));
+            jp2_box(b"jp2h", &[palette, mapping].concat())
+        };
+        let over = header(33);
+
+        for result in [decode_jpx(&over, None), decode_jpx_indices(&over, u8::MAX)] {
+            assert!(
+                matches!(&result, Err(Error::UnsupportedFilter(message)) if message.contains("33 components")),
+                "{result:?}"
+            );
+        }
+        assert!(super::check_component_count(&header(32)).is_ok());
+    }
 
     #[test]
     fn a_lossy_palette_codestream_decodes_to_clamped_indices() {
@@ -938,6 +1054,19 @@ mod tests {
         let error = super::decode_jpx(&siz_only_codestream(1000, 1), Some(1)).err().unwrap();
 
         assert!(error.to_string().contains("1000000 tiles"), "{error}");
+    }
+
+    #[test]
+    fn the_tile_count_of_every_codestream_box_is_checked() {
+        let jp2c = |side| jp2_box(b"jp2c", &siz_only_codestream(side, 1));
+        let bytes = [jp2c(1), jp2c(1000)].concat();
+
+        for result in [decode_jpx(&bytes, Some(1)), decode_jpx_indices(&bytes, u8::MAX)] {
+            assert!(
+                matches!(&result, Err(Error::UnsupportedFilter(message)) if message.contains("1000000 tiles")),
+                "{result:?}"
+            );
+        }
     }
 
     /// The `SIZ` reader against every JPEG 2000 fixture in the tree, bare and JP2-boxed, with the

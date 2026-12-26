@@ -9,7 +9,7 @@ impl FrozenPlan {
         #[cfg(feature = "runtime")]
         for candidate in &self.candidates {
             for variant in candidate.variants.values() {
-                xberg::local_classification::LocalTextClassifier::new(variant.config.clone())?;
+                xberg::classification::local::LocalTextClassifier::new(variant.config.clone())?;
             }
         }
         Ok(())

@@ -289,8 +289,6 @@ fn plain_spelling(c: char) -> Option<&'static str> {
         '$' => "\\$",
         '_' => "\\_",
         '^' => "\\hat{}",
-        '~' => "\\sim",
-        '\\' => "\\backslash",
         _ => return None,
     })
 }
@@ -470,6 +468,12 @@ pub(crate) fn spell_glyph(c: char, font: Option<MathFont>) -> Spelling {
     }
     if let Some(name) = greek_command(c).or_else(|| symbol_command(c)) {
         return Spelling::command(name);
+    }
+    // Command words, so that a following letter is kept apart from the name. ~keep
+    match c {
+        '~' => return Spelling::command("sim"),
+        '\\' => return Spelling::command("backslash"),
+        _ => {}
     }
     if let Some(spelling) = plain_spelling(c) {
         return Spelling::literal(spelling);

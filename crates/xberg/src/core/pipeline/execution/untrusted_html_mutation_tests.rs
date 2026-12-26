@@ -8,7 +8,7 @@ use crate::extractors::SyncExtractor;
 use crate::extractors::html::HtmlExtractor;
 use crate::plugins::{Plugin, PostProcessor};
 use async_trait::async_trait;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RecursiveRwLock as RwLock};
 
 #[derive(Clone, Copy)]
 enum Edit {

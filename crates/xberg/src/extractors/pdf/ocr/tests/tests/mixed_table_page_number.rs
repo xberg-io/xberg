@@ -2,6 +2,7 @@ use super::{build_minimal_pdf_with_media_boxes, pdf_config_with_disabled_page_ma
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig, OcrPipelineStage, OutputFormat};
 use crate::extractors::pdf::ocr::document::merge_structured_ocr_pages_into_internal_document;
 use crate::extractors::pdf::ocr::pipeline::extract_mixed_ocr_native;
+use crate::extractors::pdf::page_model::MixedOcrPages;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -50,6 +51,7 @@ fn pipeline_of_the_backend() -> OcrPipelineConfig {
             backend: BACKEND.to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -181,9 +183,8 @@ fn native_three_page_document() -> InternalDocument {
 /// holds is dropped: each word is written once, in every output format. Page 1 is the control for
 /// the rebuild; in Markdown and HTML it is also the page that the document-wide pass reads.
 #[tokio::test]
-#[serial_test::serial]
 async fn mixed_ocr_writes_a_table_on_every_page_once() {
-    crate::plugins::register_ocr_backend(Arc::new(TablePageBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(TablePageBackend)]);
     let pdf = build_minimal_pdf_with_media_boxes(&[(612, 792); 3]);
     let native = "native page 1\nnative page 2\nnative page 3";
     let bounds: Vec<PageBoundary> = (0..3usize)
@@ -209,7 +210,8 @@ async fn mixed_ocr_writes_a_table_on_every_page_once() {
             output_format: output_format.clone(),
             pdf_options: Some(pdf_config_with_disabled_page_margins()),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         outputs.push((
             (output_format, through_pipeline),
             extract_mixed_ocr_native(
@@ -223,10 +225,13 @@ async fn mixed_ocr_writes_a_table_on_every_page_once() {
             .await,
         ));
     }
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
     let mut failures: Vec<String> = Vec::new();
     for (format, output) in outputs {
-        let (_, replacements, pages, ..) = output.unwrap();
+        let MixedOcrPages {
+            results_map: replacements,
+            structured_pages: pages,
+            ..
+        } = output.unwrap();
         for page in [1u32, 2, 3] {
             let mut single = InternalDocument::new("test");
             let structured = pages

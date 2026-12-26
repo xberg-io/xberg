@@ -16,13 +16,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let form = reqwest::multipart::Form::new().part("file", part);
 
     let response = client
-        .post("http://localhost:8000/extract")
+        .post("http://localhost:8000/v2/extract")
         .multipart(form)
         .send()
         .await?;
 
     let result: serde_json::Value = response.error_for_status()?.json().await?;
-    println!("{}", result["content"].as_str().unwrap_or(""));
+    println!("{}", result["results"][0]["content"].as_str().unwrap_or(""));
     Ok(())
 }
 ```

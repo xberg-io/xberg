@@ -2,17 +2,16 @@
 
 use crate::ocr_metadata_keys::{
     OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_CONFIDENCE_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY,
-    OCR_PAGE_SEGMENTATION_MODES_METADATA_KEY, OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY,
-    OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+    OCR_PAGE_SEGMENTATION_MODES_METADATA_KEY,
 };
+use crate::ocr_receipt::{copy_processed_size, set_psm};
 use crate::types::internal::InternalDocument;
+use crate::types::metadata_keys;
 
-const ORIENTATION_KEYS: [&str; 5] = [
+const ORIENTATION_KEYS: [&str; 3] = [
     OCR_AUTO_ROTATED_METADATA_KEY,
     OCR_ORIENTATION_DEGREES_METADATA_KEY,
     OCR_ORIENTATION_CONFIDENCE_METADATA_KEY,
-    OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
-    OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY,
 ];
 
 /// The whole-document route copies the backend metadata of the first page it reads onto the
@@ -36,12 +35,9 @@ pub(super) fn lift(document: &mut InternalDocument, structured_pages: &ahash::AH
         .get("page_number")
         .and_then(serde_json::Value::as_u64)
         .and_then(|page| u32::try_from(page).ok());
-    let psm = first.get("psm").and_then(serde_json::Value::as_i64);
+    let psm = first.get(metadata_keys::PSM).and_then(serde_json::Value::as_i64);
     if let Some(psm) = psm {
-        document
-            .metadata
-            .additional
-            .insert("psm".into(), serde_json::Value::String(psm.to_string()));
+        set_psm(&mut document.metadata.additional, psm);
     }
     if let Some(read) = page.and_then(|page| structured_pages.get(&page)) {
         for key in ORIENTATION_KEYS {
@@ -49,6 +45,7 @@ pub(super) fn lift(document: &mut InternalDocument, structured_pages: &ahash::AH
                 document.metadata.additional.insert(key.into(), value.clone());
             }
         }
+        copy_processed_size(&read.metadata, &mut document.metadata);
     }
 }
 

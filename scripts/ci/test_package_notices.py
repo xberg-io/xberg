@@ -22,9 +22,10 @@ ROOT = SCRIPT.parents[2]
 REWRITE_SCRIPT = Path(__file__).with_name("rewrite_wheel_record.py").resolve()
 NOTICES = ("LICENSE", "THIRD_PARTY_LICENSES.md")
 
-# The files that the musl Java jars ship beside libxberg_ffi.so: the closure of libonnxruntime.so.1 from the
-# Alpine edge packages (onnxruntime 1.30.0-r0), walked the way vendor-native-closure.sh walks it. A library the
-# Alpine packages add to the closure appears in the jar and needs a row, which `libraries` rejects until one exists.
+# A sample of the files that the musl Java jars ship beside libxberg_ffi.so: the closure of libonnxruntime.so.1,
+# walked the way vendor-native-closure.sh walks it. The soname versions are sample values, not those of the Alpine
+# release the builds use; the notice rows match on file-name patterns. A library the Alpine packages add to the
+# closure appears in the jar and needs a row, which `libraries` rejects until one exists.
 MUSL_CLOSURE = (
     "libxberg_ffi.so",
     "libonnxruntime.so.1",

@@ -56,7 +56,6 @@ pub mod extraction_dump;
 pub mod fixture;
 pub mod gap_report;
 pub mod groups;
-pub mod json_quality;
 pub mod markdown_quality;
 pub mod model_benchmark;
 pub mod monitoring;

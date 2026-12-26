@@ -2,6 +2,7 @@ use super::{insert_dictionary_line_counts, insert_retained_word_confidence_metad
 use crate::ocr::error::OcrError;
 use crate::ocr::hocr_parser::RetainedWordConfidenceStats;
 use crate::ocr::types::TesseractConfig;
+use crate::ocr_receipt::{set_processed_size, set_psm};
 use crate::types::ImagePreprocessingMetadata;
 use std::collections::HashMap;
 
@@ -12,6 +13,7 @@ pub(super) struct PrimaryRead<'a> {
     pub(super) dimensions: (u32, u32),
     pub(super) image_preprocessing: Option<ImagePreprocessingMetadata>,
     pub(super) auto_rotate_unavailable: bool,
+    pub(super) auto_rotate_failed: bool,
     pub(super) dictionary_line_counts: (usize, usize),
     pub(super) retained_hocr_confidence_stats: Option<&'a RetainedWordConfidenceStats>,
     pub(super) mean_text_conf: i32,
@@ -21,7 +23,7 @@ pub(super) struct PrimaryRead<'a> {
 
 pub(super) fn build(read: PrimaryRead<'_>) -> Result<HashMap<String, serde_json::Value>, OcrError> {
     let (ocr_image_width, ocr_image_height) = read.dimensions;
-    let mut metadata = HashMap::new();
+    let mut metadata: HashMap<String, serde_json::Value> = HashMap::new();
     if let Some(image_preprocessing) = read.image_preprocessing {
         let value = serde_json::to_value(image_preprocessing).map_err(|error| {
             OcrError::ProcessingFailed(format!("Failed to serialize image preprocessing metadata: {error}"))
@@ -31,22 +33,12 @@ pub(super) fn build(read: PrimaryRead<'_>) -> Result<HashMap<String, serde_json:
             value,
         );
     }
-    metadata.insert(
-        crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.to_string(),
-        serde_json::Value::Number(ocr_image_width.into()),
-    );
-    metadata.insert(
-        crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.to_string(),
-        serde_json::Value::Number(ocr_image_height.into()),
-    );
+    set_processed_size(&mut metadata, ocr_image_width, ocr_image_height);
     metadata.insert(
         "language".to_string(),
         serde_json::Value::String(read.config.language.clone()),
     );
-    metadata.insert(
-        "psm".to_string(),
-        serde_json::Value::String(read.config.psm.to_string()),
-    );
+    set_psm(&mut metadata, read.config.psm);
     metadata.insert("table_count".to_string(), serde_json::Value::Number(0.into()));
     metadata.insert("tables_detected".to_string(), serde_json::Value::Number(0.into()));
     if read.config.output_format == "markdown" {
@@ -57,6 +49,12 @@ pub(super) fn build(read: PrimaryRead<'_>) -> Result<HashMap<String, serde_json:
     }
     if read.auto_rotate_unavailable {
         metadata.insert("auto_rotate_unavailable".to_string(), serde_json::Value::Bool(true));
+    }
+    if read.auto_rotate_failed {
+        metadata.insert(
+            crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY.to_string(),
+            serde_json::Value::Bool(true),
+        );
     }
     insert_dictionary_line_counts(
         &mut metadata,
@@ -155,6 +153,7 @@ mod tests {
             dimensions: (400, 200),
             image_preprocessing: None,
             auto_rotate_unavailable: false,
+            auto_rotate_failed: false,
             dictionary_line_counts: (0, 0),
             retained_hocr_confidence_stats: None,
             mean_text_conf: 80,

@@ -4,25 +4,13 @@
 //! including ZIP archive operations and container.xml parsing.
 
 use crate::Result;
+use crate::extraction::package::Package;
 use roxmltree;
 use std::io::Cursor;
-use zip::ZipArchive;
 
-/// Maximum bytes read from any single ZIP member (container.xml, the OPF, a spine
-/// XHTML document, or an embedded image), mirroring the `.take()` precedent set by
-/// DOCX (`crate::extraction::docx::MAX_UNCOMPRESSED_FILE_SIZE`).
-///
-/// `ZipBombValidator::validate` (called once at archive open, see
-/// `EpubExtractor::extract_content`) already bounds every entry's *declared*
-/// uncompressed size via the central directory -- but it trusts that header
-/// completely, never decompressing anything itself. This constant instead bounds
-/// the actual bytes read via `.take()`, so a member whose real decompressed stream
-/// exceeds what its header claims (a lying header, not just an honest large file)
-/// still cannot exhaust memory.
-///
-/// 16 MiB is generous for any real EPUB: a spine XHTML chapter is normally tens of
-/// KB of text, and even an unusually large embedded cover image rarely exceeds a
-/// few MB. No legitimate EPUB member is expected to approach this ceiling.
+/// The largest EPUB member that is read, when tighter than the configured
+/// `SecurityLimits::max_content_size`. Members are parsed into a tree, and no real chapter or
+/// cover image approaches this size.
 pub(super) const MAX_EPUB_MEMBER_SIZE: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,35 +57,25 @@ pub(super) fn parse_container_xml(xml: &str) -> Result<String> {
 }
 
 /// Read a file from the ZIP archive
-pub(super) fn read_file_from_zip(archive: &mut ZipArchive<Cursor<&[u8]>>, path: &str) -> Result<String> {
+pub(super) fn read_file_from_zip(package: &mut Package<Cursor<&[u8]>>, path: &str) -> Result<String> {
     // A manifest writes its hrefs as URLs, so the path arrives decoded. A
     // package whose entry name holds a literal `%` needs the name as written,
     // so the encoded form is tried when the decoded one is absent.
-    let path = if archive.index_for_name(path).is_some() {
+    let path = if package.contains(path) {
         std::borrow::Cow::Borrowed(path)
     } else {
         let encoded = urlencoding::encode(path).replace("%2F", "/");
-        if archive.index_for_name(&encoded).is_some() {
+        if package.contains(&encoded) {
             std::borrow::Cow::Owned(encoded)
         } else {
             std::borrow::Cow::Borrowed(path)
         }
     };
     let path: &str = &path;
-    match archive.by_name(path) {
-        Ok(file) => {
-            let mut bytes = Vec::new();
-            let mut bounded = std::io::Read::take(file, MAX_EPUB_MEMBER_SIZE);
-            match std::io::Read::read_to_end(&mut bounded, &mut bytes) {
-                Ok(_) => decode_member_text(bytes),
-                Err(e) => Err(crate::XbergError::Parsing {
-                    message: format!("Failed to read file from EPUB: {}", e),
-                    source: None,
-                }),
-            }
-        }
-        Err(e) => Err(crate::XbergError::Parsing {
-            message: format!("File not found in EPUB: {} ({})", path, e),
+    match package.read_member_within(path, MAX_EPUB_MEMBER_SIZE)? {
+        Some(bytes) => decode_member_text(bytes),
+        None => Err(crate::XbergError::Parsing {
+            message: format!("File not found in EPUB: {path}"),
             source: None,
         }),
     }
@@ -288,10 +266,10 @@ mod tests {
             std::io::Write::write_all(&mut writer, b"<p>text</p>").unwrap();
             writer.finish().unwrap();
         }
-        let mut archive = ZipArchive::new(Cursor::new(buffer.as_slice())).unwrap();
+        let mut package = Package::open(Cursor::new(buffer.as_slice()), &Default::default()).unwrap();
 
         // `resolve_path` decodes `%20` to a space, which is not the entry name.
-        let content = read_file_from_zip(&mut archive, "OEBPS/chapter 1.xhtml").expect("reads");
+        let content = read_file_from_zip(&mut package, "OEBPS/chapter 1.xhtml").expect("reads");
         assert!(content.contains("text"));
     }
 

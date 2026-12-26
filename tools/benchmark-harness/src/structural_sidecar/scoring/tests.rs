@@ -203,7 +203,7 @@ fn test_math_fence_in_a_list_item_is_a_display_formula() {
     assert!(
         matches!(
             &s.nodes[..],
-            [StructuralNode::Formula { display: true, text }, StructuralNode::ListItem { text: label, .. }]
+            [StructuralNode::ListItem { text: label, .. }, StructuralNode::Formula { display: true, text }]
                 if text == "E = mc^2" && label == "Energy"
         ),
         "{:?}",
@@ -616,4 +616,50 @@ fn test_unbind_caption_drops_still_holds_with_edges_including_unbound() {
     // binding stripped, GT keeps its bound edge) must still drop the score
     // after BUG3 widens `edges()` to include unbound nodes.
     assert_drops(&unbind_caption(baseline()), "unbind-caption");
+}
+
+#[test]
+fn inline_image_stays_inside_its_heading_and_table_cell() {
+    let sidecar =
+        StructuralSidecar::from_markdown("# Title ![logo](x.png)\n\n| a ![icon](y.png) | b |\n|---|---|\n| c | d |\n");
+
+    assert_eq!(sidecar.nodes.len(), 2, "{:?}", sidecar.nodes);
+    assert!(
+        matches!(&sidecar.nodes[0], StructuralNode::Heading { text, .. } if text == "Title logo"),
+        "{:?}",
+        sidecar.nodes[0]
+    );
+    let StructuralNode::Table(table) = &sidecar.nodes[1] else {
+        panic!("expected a table, got {:?}", sidecar.nodes[1]);
+    };
+    let cells: Vec<&str> = table.cells.iter().map(|cell| cell.text.as_str()).collect();
+    assert_eq!(cells, ["a icon", "b", "c", "d"]);
+}
+
+#[test]
+fn nested_list_items_follow_their_parent() {
+    let sidecar = StructuralSidecar::from_markdown("- first\n  - child\n    - grandchild\n- second\n");
+
+    let items: Vec<(&str, usize, Option<usize>)> = sidecar
+        .nodes
+        .iter()
+        .map(|node| match node {
+            StructuralNode::ListItem {
+                text,
+                depth,
+                parent_item,
+                ..
+            } => (text.as_str(), *depth, *parent_item),
+            other => panic!("expected a list item, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        items,
+        [
+            ("first", 0, None),
+            ("child", 1, Some(0)),
+            ("grandchild", 2, Some(1)),
+            ("second", 0, None),
+        ]
+    );
 }

@@ -3,9 +3,12 @@
 //! These tests verify that the CLI commands work correctly end-to-end,
 //! including input validation, file processing, and output formatting.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::tempdir;
+
+mod support;
+use support::skip_if_missing;
 
 /// Get the path to the xberg binary.
 fn get_binary_path() -> String {
@@ -58,8 +61,7 @@ fn doctor_json_reports_sorted_ocr_capabilities_and_layout_checks() {
 #[test]
 fn test_extract_text_file() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -81,8 +83,7 @@ fn test_extract_text_file() {
 #[test]
 fn test_extract_with_json_output() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -122,8 +123,7 @@ fn test_extract_with_json_output() {
 #[test]
 fn test_extract_with_chunking() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -132,7 +132,6 @@ fn test_extract_with_chunking() {
             "extract",
             test_file.as_str(),
             "--chunk",
-            "true",
             "--chunk-size",
             "100",
             "--chunk-overlap",
@@ -200,8 +199,7 @@ fn test_extract_directory_not_file() {
 #[test]
 fn test_extract_invalid_chunk_size_zero() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -224,8 +222,7 @@ fn test_extract_invalid_chunk_size_zero() {
 #[test]
 fn test_extract_invalid_chunk_size_too_large() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -248,8 +245,7 @@ fn test_extract_invalid_chunk_size_too_large() {
 #[test]
 fn test_extract_invalid_overlap_equals_chunk_size() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -281,8 +277,7 @@ fn test_extract_invalid_overlap_equals_chunk_size() {
 #[test]
 fn test_detect_mime_type() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -307,10 +302,25 @@ fn test_detect_mime_type() {
 }
 
 #[test]
+fn test_detect_judges_a_misnamed_file_by_its_content() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("misnamed.txt");
+    std::fs::write(&path, b"%PDF-1.7\n").expect("write");
+
+    let output = Command::new(get_binary_path())
+        .args(["detect", "--format", "json"])
+        .arg(&path)
+        .output()
+        .expect("Failed to execute detect command");
+
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("detect stdout must be JSON");
+    assert_eq!(report["mime_type"], "application/pdf");
+}
+
+#[test]
 fn test_detect_with_json_output() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -357,8 +367,7 @@ fn test_batch_multiple_files() {
     let file1 = get_test_file("text/simple.txt");
     let file2 = get_test_file("text/simple.txt");
 
-    if !PathBuf::from(&file1).exists() {
-        tracing::debug!("Skipping test: {} not found", file1);
+    if skip_if_missing(Path::new(&file1)) {
         return;
     }
 
@@ -396,8 +405,7 @@ fn test_batch_multiple_files() {
 fn test_batch_with_missing_file() {
     let valid_file = get_test_file("text/simple.txt");
 
-    if !PathBuf::from(&valid_file).exists() {
-        tracing::debug!("Skipping test: {} not found", valid_file);
+    if skip_if_missing(Path::new(&valid_file)) {
         return;
     }
 
@@ -807,13 +815,13 @@ fn test_extract_layout_false_with_confidence_error() {
     let (_dir, file_path) = create_temp_file();
 
     let output = Command::new(get_binary_path())
-        .args(["extract", "--layout", "false", "--layout-confidence", "0.5", &file_path])
+        .args(["extract", "--no-layout", "--layout-confidence", "0.5", &file_path])
         .output()
         .expect("Failed to execute extract command");
 
     assert!(
         !output.status.success(),
-        "Should fail when --layout false is combined with --layout-confidence"
+        "Should fail when --no-layout is combined with --layout-confidence"
     );
 }
 
@@ -927,6 +935,11 @@ fn test_embed_help_shows_correct_flags() {
         "Embed help should describe embedding generation, got: {}",
         stdout
     );
+    assert!(
+        !stdout.contains("--plugin"),
+        "Embed help should not offer --plugin, got: {}",
+        stdout
+    );
 }
 
 #[cfg(any(feature = "core-cli", feature = "analysis"))]
@@ -982,3 +995,79 @@ fn test_chunk_help_shows_correct_flags() {
 // compile on its own and, if it somehow did, run every #[test] in it twice.
 // A subdirectory is not auto-discovered. ~keep
 include!("commands_test/part2.rs");
+
+/// Run the binary in an empty repository, so no config file of this one is discovered.
+fn exit_code_in(directory: &Path, arguments: &[&str]) -> Option<i32> {
+    std::fs::create_dir_all(directory.join(".git")).expect("repository marker");
+    let output = Command::new(get_binary_path())
+        .current_dir(directory)
+        .args(arguments)
+        .output()
+        .expect("failed to execute xberg");
+    output.status.code()
+}
+
+#[test]
+fn should_exit_with_the_documented_code() {
+    let directory = tempdir().expect("tempdir");
+    let path = directory.path();
+    std::fs::write(path.join("good.txt"), "hello\n").expect("write input");
+    std::fs::write(path.join("broken.pdf"), b"%PDF-1.7\nbroken").expect("write input");
+    std::fs::write(path.join("unknown-key.toml"), "no_such_key = 1\n").expect("write config");
+
+    std::fs::write(path.join("configs.json"), r#"{"good.txt": {"pdf_page_limit": "one"}}"#).expect("write config");
+
+    let cases: [(&[&str], i32); 12] = [
+        (&["extract", "good.txt"], 0),
+        (&["extract", "broken.pdf"], 1),
+        (&["extract", "good.txt", "--nope"], 2),
+        (&["batch", "good.txt", "broken.pdf", "--format", "json"], 3),
+        (&["batch", "good.txt", "broken.pdf", "--format", "json", "--stream"], 3),
+        (&["batch", "good.txt", "broken.pdf", "--format", "text"], 3),
+        (&["batch", "good.txt", "broken.pdf", "--format", "toon"], 3),
+        (&["batch", "broken.pdf", "--format", "json"], 1),
+        (&["extract", "good.txt", "--config", "unknown-key.toml"], 5),
+        (&["extract", "good.txt", "--config-json", "{"], 5),
+        (&["batch", "good.txt", "--file-configs", "configs.json"], 5),
+        (
+            &["batch", "good.txt", "--format", "text", "--content-format", "docx"],
+            2,
+        ),
+    ];
+    for (arguments, expected) in cases {
+        assert_eq!(exit_code_in(path, arguments), Some(expected), "{arguments:?}");
+    }
+}
+
+#[cfg(feature = "mcp-http")]
+#[test]
+fn should_exit_5_when_the_mcp_server_refuses_its_settings() {
+    let directory = tempdir().expect("tempdir");
+    std::fs::create_dir_all(directory.path().join(".git")).expect("repository marker");
+    let code = |host: &str, variables: &[(&str, &str)]| {
+        Command::new(get_binary_path())
+            .current_dir(directory.path())
+            .args(["mcp", "--transport", "http", "--host", host, "--port", "0"])
+            .env_remove("XBERG_API_TOKEN")
+            .env_remove("XBERG_ALLOW_UNAUTHENTICATED")
+            .envs(variables.iter().copied())
+            .output()
+            .expect("failed to execute xberg")
+            .status
+            .code()
+    };
+
+    assert_eq!(code("0.0.0.0", &[]), Some(5));
+    assert_eq!(code("127.0.0.1", &[("XBERG_MAX_REQUEST_BODY_BYTES", "lots")]), Some(5));
+}
+
+#[cfg(feature = "ocr-surface")]
+#[test]
+fn should_exit_2_for_a_flag_the_cli_itself_rejects() {
+    let directory = tempdir().expect("tempdir");
+    std::fs::write(directory.path().join("good.txt"), "hello\n").expect("write input");
+
+    let code = exit_code_in(directory.path(), &["extract", "good.txt", "--ocr-backend", "vlm"]);
+
+    assert_eq!(code, Some(2));
+}

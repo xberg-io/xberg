@@ -57,8 +57,8 @@ fn explicit_sparse_plain_stops_without_publishing_rows() {
 
             let token = CancellationToken::new();
             let config = ExtractionConfig {
-                cancel_token: Some(token.clone()),
-                extraction_timeout_secs: Some(LIMIT_SECS),
+                runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
+                extraction_timeout_secs: LIMIT_SECS,
                 ..sparse_plain_config()
             };
             let mut extraction = Box::pin(extract_bytes(IMAGE, "image/png", &config));

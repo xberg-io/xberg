@@ -41,13 +41,13 @@ the fallback path.
 
 ### `ChunkingConfig` fields and their serde wire names
 
-| Field | Wire name (config file) | Default |
-| --- | --- | --- |
-| `max_characters` | `max_chars` (alias `max_characters`) | 1000 |
-| `overlap` | `max_overlap` (alias `overlap`) | 200 |
-| `trim` | `trim` | true |
-| `chunker_type` | `chunker_type` | `Text` |
-| `preset` | `preset` | none |
+| Field            | Wire name (config file)              | Default |
+| ---------------- | ------------------------------------ | ------- |
+| `max_characters` | `max_chars` (alias `max_characters`) | 1000    |
+| `overlap`        | `max_overlap` (alias `overlap`)      | 200     |
+| `trim`           | `trim`                               | true    |
+| `chunker_type`   | `chunker_type`                       | `Text`  |
+| `preset`         | `preset`                             | none    |
 
 The renames are load-bearing: a config file that writes `max_characters` works only via the
 alias, and a typo'd key is silently ignored (see `config-loading-precedence`).
@@ -59,16 +59,16 @@ alias, and a typo'd key is silently ignored (see `config-loading-precedence`).
 name does nothing**. A preset overrides `max_characters` and `overlap` and, if no embedding
 config was given, selects the model.
 
-| Preset | chunk_size | overlap | dims | backend |
-| --- | --- | --- | --- | --- |
-| `fast` | 512 | 50 | 384 | ONNX |
-| `balanced` | 1024 | 100 | 768 | ONNX |
-| `quality` | 2000 | 200 | 1024 | ONNX |
-| `multilingual` | 1024 | 100 | 768 | ONNX |
-| `gte-modernbert-base` | 1024 | 100 | 768 | ONNX |
-| `lightweight` | 512 | 50 | 256 | static (model2vec) |
-| `arctic-embed-m-v2.0` | 1024 | 100 | 768 | ONNX |
-| `qwen3-embedding-0.6b` | 2000 | 200 | 1024 | ONNX |
+| Preset                 | chunk_size | overlap | dims | backend            |
+| ---------------------- | ---------- | ------- | ---- | ------------------ |
+| `fast`                 | 512        | 50      | 384  | ONNX               |
+| `balanced`             | 1024       | 100     | 768  | ONNX               |
+| `quality`              | 2000       | 200     | 1024 | ONNX               |
+| `multilingual`         | 1024       | 100     | 768  | ONNX               |
+| `gte-modernbert-base`  | 1024       | 100     | 768  | ONNX               |
+| `lightweight`          | 512        | 50      | 256  | static (model2vec) |
+| `arctic-embed-m-v2.0`  | 1024       | 100     | 768  | ONNX               |
+| `qwen3-embedding-0.6b` | 2000       | 200     | 1024 | ONNX               |
 
 Source of truth: `EMBEDDING_PRESETS` in `crates/xberg/src/embeddings/mod.rs`.
 

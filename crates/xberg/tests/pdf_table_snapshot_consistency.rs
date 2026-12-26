@@ -10,12 +10,16 @@ const WILDOMAR: &[u8] =
     include_bytes!("../../../fixtures/repros/table-snapshot-consistency/fixture/wildomar-p17-repro.pdf");
 
 fn config(format: &str, structure: bool, pages: bool, tables: bool) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     serde_json::from_value(serde_json::json!({
         "use_cache": false, "disable_ocr": true, "enable_quality_processing": false,
         "output_format": format, "include_document_structure": structure,
         "pages": {"extract_pages": pages, "insert_page_markers": false},
-        "pdf_options": {"extract_tables": tables, "hierarchy": {"enabled": false}},
-        "concurrency": {"max_threads": 1}
+        "pdf_options": {"extract_tables": tables, "hierarchy": {"enabled": false}}
     }))
     .unwrap()
 }

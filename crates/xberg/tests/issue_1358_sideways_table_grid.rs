@@ -101,12 +101,10 @@ fn row_text(table: &Table, row_index: usize) -> String {
 #[ignore = "GH#1358: fixture yields zero tables in BOTH orientations -- see module docs"]
 fn should_keep_alabama_label_and_its_total_in_the_same_row() {
     if !helpers::test_documents_available() {
-        eprintln!("skipping: test_documents submodule not available");
         return;
     }
     let path = get_test_file_path(FIXTURE_RELATIVE_PATH);
-    if !path.exists() {
-        eprintln!("skipping: fixture not found at {}", path.display());
+    if helpers::skip_if_missing(FIXTURE_RELATIVE_PATH) {
         return;
     }
     let config = ExtractionConfig::default();
@@ -162,12 +160,10 @@ fn should_keep_alabama_label_and_its_total_in_the_same_row() {
 #[ignore = "GH#1358: fixture yields zero tables in BOTH orientations -- see module docs"]
 fn should_keep_alaska_label_and_its_total_in_the_same_row_distinct_from_alabama() {
     if !helpers::test_documents_available() {
-        eprintln!("skipping: test_documents submodule not available");
         return;
     }
     let path = get_test_file_path(FIXTURE_RELATIVE_PATH);
-    if !path.exists() {
-        eprintln!("skipping: fixture not found at {}", path.display());
+    if helpers::skip_if_missing(FIXTURE_RELATIVE_PATH) {
         return;
     }
     let config = ExtractionConfig::default();

@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 use std::io::{Cursor, Read, Seek};
 
 use crate::error::{Result, XbergError};
+use crate::extraction::ooxml::rels::{Relationship, parse_relationships};
 use crate::extractors::security::{SecurityError, SecurityLimits};
 use crate::types::{ExcelSheet, ProcessingWarning};
 
@@ -291,17 +292,17 @@ pub(super) fn part_names_match(entry: &str, name: &str) -> bool {
 /// `xl/workbook.xml` would lose the visibility hints of such a workbook.
 pub(super) fn workbook_part_path<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, limit: usize) -> Option<String> {
     let relationships = read_zip_member(archive, "_rels/.rels", limit)?;
-    let relationships = std::str::from_utf8(&relationships).ok()?;
-    let relationships = Document::parse(relationships).ok()?;
-    relationships
-        .descendants()
-        .filter(|node| node.tag_name().name() == "Relationship")
-        .find(|node| {
-            node.attribute("Type")
-                .is_some_and(|kind| kind.ends_with("/officeDocument"))
-        })
-        .and_then(|node| node.attribute("Target"))
-        .map(|target| target.trim_start_matches('/').to_string())
+    well_formed_relationships(&relationships)?
+        .into_iter()
+        .find(|relationship| relationship.rel_type.ends_with("/officeDocument"))
+        .filter(|relationship| !relationship.target.is_empty())
+        .map(|relationship| relationship.target.trim_start_matches('/').to_string())
+}
+
+/// The relationships of a `.rels` part, or `None` when it is not UTF-8 or not well-formed.
+pub(super) fn well_formed_relationships(part: &[u8]) -> Option<Vec<Relationship>> {
+    let parsed = parse_relationships(std::str::from_utf8(part).ok()?);
+    parsed.error.is_none().then_some(parsed.entries)
 }
 
 /// Split a package part path into its directory (with trailing slash) and name.
@@ -387,14 +388,13 @@ pub(super) fn sheet_paths(
     workbook_dir: &str,
 ) -> Option<HashMap<String, String>> {
     let workbook = std::str::from_utf8(workbook).ok()?;
-    let relationships = std::str::from_utf8(relationships).ok()?;
     let workbook = Document::parse(workbook).ok()?;
-    let relationships = Document::parse(relationships).ok()?;
+    let relationships = well_formed_relationships(relationships)?;
 
     let targets: HashMap<&str, &str> = relationships
-        .descendants()
-        .filter(|node| node.tag_name().name() == "Relationship")
-        .filter_map(|node| Some((node.attribute("Id")?, node.attribute("Target")?)))
+        .iter()
+        .filter(|relationship| !relationship.id.is_empty() && !relationship.target.is_empty())
+        .map(|relationship| (relationship.id.as_str(), relationship.target.as_str()))
         .collect();
 
     let mut paths = HashMap::new();
@@ -1151,6 +1151,40 @@ fn builtin_format_code(id: u16) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sheet_paths_follow_escaped_targets_and_reject_a_damaged_relationships_part() {
+        let workbook = br#"<workbook xmlns:r="urn:r"><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>"#;
+        let relationships = br#"<pr:Relationships xmlns:pr="urn:pr"><pr:Relationship Id="rId1" Target="worksheets/a&amp;b.xml"/></pr:Relationships>"#;
+        assert_eq!(
+            sheet_paths(workbook, relationships, "xl/"),
+            Some(HashMap::from([("S".to_string(), "xl/worksheets/a&b.xml".to_string())]))
+        );
+        let damaged = br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/>"#;
+        assert_eq!(sheet_paths(workbook, damaged, "xl/"), None);
+        for rootless in [&b""[..], &b"not xml"[..]] {
+            assert_eq!(sheet_paths(workbook, rootless, "xl/"), None);
+        }
+    }
+
+    #[test]
+    fn a_part_is_found_by_any_case_and_separator_and_left_out_over_the_limit() {
+        use std::io::Write as _;
+
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file("XL\\Workbook.xml", zip::write::SimpleFileOptions::default())
+            .expect("start member");
+        writer.write_all(b"abcd").expect("write member");
+        let data = writer.finish().expect("finish archive").into_inner();
+        let mut archive = zip::ZipArchive::new(Cursor::new(data)).expect("open archive");
+
+        assert_eq!(
+            read_zip_member(&mut archive, "xl/workbook.xml", 4),
+            Some(b"abcd".to_vec())
+        );
+        assert_eq!(read_zip_member(&mut archive, "xl/workbook.xml", 3), None);
+    }
 
     #[test]
     fn should_drop_hidden_rows_and_columns() {

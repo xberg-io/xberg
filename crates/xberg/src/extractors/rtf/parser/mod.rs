@@ -1,17 +1,22 @@
 //! Core RTF parsing logic.
 //!
 //! Split by responsibility to keep individual files under the repository's
-//! line-count limit: this file holds the types and helpers shared by both
-//! passes; [`formatting_extract`] holds the formatting-metadata pass;
+//! line-count limit: this file holds the shared types and helpers;
 //! [`text_extract`] holds the text-extraction pass; [`control_word`] holds
-//! its control-word dispatch. ~keep
+//! its control-word dispatch; [`furniture`] collects header and footer text;
+//! [`annotations`] turns spans into paragraph annotations. ~keep
 
+mod annotations;
 mod control_word;
+#[cfg(test)]
 mod formatting_extract;
+mod furniture;
 mod group_close;
 mod text_extract;
 
-pub(crate) use formatting_extract::{extract_rtf_formatting, spans_to_annotations};
+pub(crate) use annotations::AnnotationIndex;
+#[cfg(test)]
+pub(crate) use annotations::RANGE_VISITS;
 pub(crate) use text_extract::extract_document_parts_from_rtf;
 #[cfg(test)]
 pub(crate) use text_extract::extract_text_from_rtf;
@@ -427,7 +432,7 @@ fn resolve_decode_codepage(
 
 /// Close a `\fldinst` (field-instruction) destination if this `}` ends it,
 /// recording a pending hyperlink URL when the instruction is a `HYPERLINK`
-/// field. Shared by [`extract_rtf_formatting`] and [`extract_text_from_rtf`],
+/// field. Shared by the text pass and the test-only formatting pass,
 /// which both track field instructions identically. ~keep
 fn close_fldinst_group(
     group_depth: i32,
@@ -468,7 +473,7 @@ struct FldrsltCloseState<'a> {
 
 /// Close a `\fldrslt` destination if this `}` ends it, recording a hyperlink
 /// span when a URL is pending from the sibling `\fldinst`. Shared by
-/// [`extract_rtf_formatting`] and [`extract_text_from_rtf`]. ~keep
+/// the text pass and the test-only formatting pass. ~keep
 fn close_fldrslt_group(group_depth: i32, current_offset: usize, state: FldrsltCloseState) {
     if !*state.in_fldrslt || group_depth >= state.fldrslt_depth {
         return;

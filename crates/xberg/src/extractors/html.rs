@@ -1,11 +1,13 @@
 //! HTML document extractor.
 
 mod encoding;
+mod pictures;
 
 use crate::Result;
 use crate::core::config::{ExtractionConfig, OutputFormat};
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
+use crate::plugins::extractor::BuiltinExtractor;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::text::utf8_validation;
 #[cfg(test)]
@@ -20,6 +22,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use encoding::{declared_html_encoding, xml_declared_encoding};
 use html_to_markdown_rs::InlineImageFormat;
+use pictures::{Pictures, read_pictures};
 use std::borrow::Cow;
 #[cfg(feature = "tokio-runtime")]
 use std::path::Path;
@@ -62,13 +65,17 @@ struct SourceTable {
     /// be inferred structure, not preserved structure.
     columns: Option<Vec<String>>,
     /// The cells' `<sup>`/`<sub>` the conversion wrote, as annotations on cell text without them.
-    scripts: Vec<crate::rendering::table_scripts::CellScriptAnnotation>,
+    scripts: Vec<crate::types::TableCellAnnotation>,
 }
 
 impl SourceTable {
     /// `source_scripts` is, per source cell in document order, the number of `<sub>`/`<sup>`
     /// elements it holds, `None` for a cell that spells a script tag; see [`source_table_scripts`].
-    fn from_grid(source: &html_to_markdown_rs::types::TableGrid, source_scripts: Option<&[Option<usize>]>) -> Self {
+    fn from_grid(
+        source: &html_to_markdown_rs::types::TableGrid,
+        source_scripts: Option<&[Option<usize>]>,
+        budget: &mut SecurityBudget,
+    ) -> std::result::Result<Self, SecurityError> {
         let (mut cells, mut grid) = crate::extraction::grid_flatten::flatten_positioned_cells_with_roles(
             source.rows as usize,
             source.cells.iter().map(|cell| {
@@ -80,7 +87,8 @@ impl SourceTable {
                     plain_structure_text(&cell.content, &mut []).into_owned(),
                 )
             }),
-        );
+            budget,
+        )?;
         let scripts = match source_scripts {
             Some(source_scripts) if grid.cells.len() == source_scripts.len() => {
                 // The flattening keeps each row's cells in order and the rows in order, so a
@@ -103,12 +111,12 @@ impl SourceTable {
             _ => Vec::new(),
         };
         let columns = first_row_labels(&cells, &grid);
-        Self {
+        Ok(Self {
             cells,
             grid,
             columns,
             scripts,
-        }
+        })
     }
 
     /// Whether the source grid carries structure the dense cell grid cannot:
@@ -125,18 +133,16 @@ impl SourceTable {
     /// lets HTML output emit the source roles and spans.
     fn push(self, b: &mut InternalDocumentBuilder) -> u32 {
         let carries_structure = self.carries_structure();
+        // The source declares a header row by marking cells of its first row. ~keep
+        let has_header = self.grid.cells.iter().any(|cell| cell.row == 0 && cell.is_header);
         let SourceTable {
             cells,
             grid,
             columns,
             scripts,
         } = self;
-        let annotations = crate::rendering::table_math::EncodedCellAnnotations {
-            math: None,
-            scripts: (!scripts.is_empty())
-                .then(|| serde_json::to_string(&scripts).expect("table script annotations are serialisable")),
-        };
-        let element = b.push_annotated_table(&cells, annotations, &[], columns, None);
+        let element = b.push_table_from_cells_with_header(&cells, has_header, columns, None, None);
+        b.set_cell_annotations(element, scripts);
         if carries_structure {
             let encoded = serde_json::to_string(&grid).expect("a table grid is always serialisable");
             b.merge_attribute(element, crate::types::internal::NATIVE_TABLE_GRID_ATTRIBUTE, encoded);
@@ -156,7 +162,7 @@ fn split_cell_scripts(
     cells: &mut [Vec<String>],
     grid: &mut TableGrid,
     expected: &ahash::AHashMap<(usize, usize), usize>,
-) -> Vec<crate::rendering::table_scripts::CellScriptAnnotation> {
+) -> Vec<crate::types::TableCellAnnotation> {
     let mut split = Vec::new();
     for (row, values) in cells.iter().enumerate() {
         for (col, cell) in values.iter().enumerate() {
@@ -194,7 +200,11 @@ fn split_cell_scripts(
         scripts.extend(
             annotations
                 .into_iter()
-                .map(|annotation| crate::rendering::table_scripts::CellScriptAnnotation { row, col, annotation }),
+                .map(|annotation| crate::types::TableCellAnnotation {
+                    row: row as u32,
+                    col: col as u32,
+                    annotation,
+                }),
         );
     }
     scripts
@@ -456,13 +466,15 @@ fn first_row_labels(cells: &[Vec<String>], grid: &TableGrid) -> Option<Vec<Strin
     saw_header_cell.then(|| cells.first().cloned().unwrap_or_default())
 }
 
-/// Cursor over the source script counts, in the order tables are visited.
-struct ScriptCursor<'a> {
+/// What is read from the source beside the structure: script counts in the order tables are visited,
+/// and what each image node's `<img>` holds.
+struct SourceReadings<'a> {
     scripts: &'a [TableScripts],
     cursor: usize,
+    pictures: Pictures,
 }
 
-impl<'a> ScriptCursor<'a> {
+impl<'a> SourceReadings<'a> {
     /// The counts of the next table in document order, when the source reading
     /// reached this table at all.
     fn next(&mut self) -> Option<&'a [Option<usize>]> {
@@ -485,13 +497,15 @@ impl HtmlExtractor {
     fn map_document_structure(
         doc_structure: &html_to_markdown_rs::types::DocumentStructure,
         table_scripts: &[TableScripts],
+        pictures: Pictures,
         inject_placeholders: bool,
         budget: &mut SecurityBudget,
     ) -> crate::Result<InternalDocument> {
         let mut b = InternalDocumentBuilder::new("html");
-        let mut scripts = ScriptCursor {
+        let mut source = SourceReadings {
             scripts: table_scripts,
             cursor: 0,
+            pictures,
         };
 
         let root_indices: Vec<usize> = doc_structure
@@ -506,7 +520,7 @@ impl HtmlExtractor {
             doc_structure,
             &root_indices,
             &mut b,
-            &mut scripts,
+            &mut source,
             inject_placeholders,
             budget,
         )?;
@@ -521,7 +535,7 @@ impl HtmlExtractor {
         doc: &html_to_markdown_rs::types::DocumentStructure,
         indices: &[usize],
         b: &mut InternalDocumentBuilder,
-        scripts: &mut ScriptCursor<'_>,
+        source: &mut SourceReadings<'_>,
         inject_placeholders: bool,
         budget: &mut SecurityBudget,
     ) -> crate::Result<()> {
@@ -556,7 +570,7 @@ impl HtmlExtractor {
                     budget.enter()?;
                     b.push_list(*ordered);
                     let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                    Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
+                    Self::walk_nodes(doc, &child_indices, b, source, inject_placeholders, budget)?;
                     b.end_list();
                     budget.leave();
                 }
@@ -575,19 +589,23 @@ impl HtmlExtractor {
 
                     if !node.children.is_empty() {
                         let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                        Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
+                        Self::walk_nodes(doc, &child_indices, b, source, inject_placeholders, budget)?;
                     }
                     budget.leave();
                 }
                 HC::Table { grid } => {
-                    let cell_count = grid.cells.len();
-                    budget.add_cells(cell_count)?;
-                    SourceTable::from_grid(grid, scripts.next()).push(b);
+                    SourceTable::from_grid(grid, source.next(), budget)?.push(b);
                 }
                 HC::Image { description, src, .. } => {
                     let text = plain_structure_text(description.as_deref().unwrap_or(""), &mut []);
                     let text = text.as_ref();
-                    if inject_placeholders && (!text.is_empty() || src.is_some()) {
+                    let picture = source.pictures.remove(&idx).unwrap_or_default();
+                    let link = picture.link;
+                    // Each picture of a link holds its own copy of the address and title. ~keep
+                    if let Some(target) = &link {
+                        budget.account_text(target.0.len() + target.1.as_ref().map_or(0, String::len))?;
+                    }
+                    if inject_placeholders && !picture.in_table && (!text.is_empty() || src.is_some()) {
                         let display = if let Some(src) = src {
                             if text.is_empty() {
                                 format!("![]({})", src)
@@ -598,10 +616,36 @@ impl HtmlExtractor {
                             text.to_string()
                         };
                         budget.account_text(display.len())?;
-                        b.push_paragraph(&display, vec![], None, None);
+                        let annotations = link
+                            .iter()
+                            .map(|target| {
+                                crate::types::builder::link(0, display.len() as u32, &target.0, target.1.as_deref())
+                            })
+                            .collect();
+                        let element = b.push_paragraph(&display, annotations, None, None);
+                        if let Some(src) = src {
+                            let picture = crate::types::internal::MarkdownInlineImage {
+                                alt: text.to_string(),
+                                url: src.to_string(),
+                                picture: None,
+                            };
+                            b.merge_attribute(
+                                element,
+                                crate::types::internal::PICTURE_PLACEHOLDER_ATTRIBUTE,
+                                serde_json::to_string(&picture).expect("a picture is always serialisable"),
+                            );
+                        }
                     }
                     if let Some(img_src) = src.as_ref().filter(|s| !s.is_empty()) {
                         b.push_uri(ExtractedUri::image(img_src.as_str(), description.clone()));
+                    }
+                    if let Some(target) = link {
+                        b.push_uri(ExtractedUri {
+                            kind: classify_uri(&target.0),
+                            url: target.0.clone(),
+                            label: (!text.is_empty()).then(|| text.to_string()),
+                            page: None,
+                        });
                     }
                 }
                 HC::Code { text, language } => {
@@ -612,14 +656,14 @@ impl HtmlExtractor {
                     budget.enter()?;
                     b.push_quote_start();
                     let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                    Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
+                    Self::walk_nodes(doc, &child_indices, b, source, inject_placeholders, budget)?;
                     b.push_quote_end();
                     budget.leave();
                 }
                 HC::DefinitionList => {
                     budget.enter()?;
                     let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                    Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
+                    Self::walk_nodes(doc, &child_indices, b, source, inject_placeholders, budget)?;
                     budget.leave();
                 }
                 HC::DefinitionItem { term, definition } => {
@@ -634,7 +678,7 @@ impl HtmlExtractor {
                     budget.enter()?;
                     b.push_group_start(label.as_deref(), None);
                     let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                    Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
+                    Self::walk_nodes(doc, &child_indices, b, source, inject_placeholders, budget)?;
                     b.push_group_end();
                     budget.leave();
                 }
@@ -776,9 +820,12 @@ fn map_annotations(annotations: &[html_to_markdown_rs::types::TextAnnotation]) -
                 AK::Subscript => crate::types::document_structure::AnnotationKind::Subscript,
                 AK::Superscript => crate::types::document_structure::AnnotationKind::Superscript,
                 AK::Highlight => crate::types::document_structure::AnnotationKind::Highlight,
+                // The structure holds both attributes as the source writes them.
                 AK::Link { url, title } => crate::types::document_structure::AnnotationKind::Link {
-                    url: url.clone(),
-                    title: title.clone(),
+                    url: crate::extraction::html::decode_attribute(url).into_owned(),
+                    title: title
+                        .as_deref()
+                        .map(|title| crate::extraction::html::decode_attribute(title).into_owned()),
                 },
                 // An inline formula's linear text stays in the node it sits in, but the document
                 // structure has no math annotation and the formula element comes from
@@ -1318,6 +1365,7 @@ impl SyncExtractor for HtmlExtractor {
         // The structure's own conversion builds the table elements and their `doc.tables` entries,
         // so the separately rendered table data is not requested. Its images are the ones
         // appended below when the config wants them.
+        let picture_options = html_options.clone();
         let (content_text, mut html_metadata, _, doc_structure, conversion_warnings, inline_images) =
             crate::extraction::html::convert_html_structured(
                 &html,
@@ -1374,7 +1422,9 @@ impl SyncExtractor for HtmlExtractor {
 
         let mut doc = if let Some(ref structure) = doc_structure {
             let table_scripts = source_script_readings(&html, &content_text, table_count(structure));
-            let mapped = Self::map_document_structure(structure, &table_scripts, inject_placeholders, &mut budget)?;
+            let pictures = read_pictures(structure, &html, picture_options, config.output_format.clone());
+            let mapped =
+                Self::map_document_structure(structure, &table_scripts, pictures, inject_placeholders, &mut budget)?;
             if mapped.elements.is_empty() && !content_text.is_empty() {
                 let mut b = InternalDocumentBuilder::new("html");
                 b.push_paragraph(&content_text, vec![], None, None);
@@ -1450,17 +1500,6 @@ impl SyncExtractor for HtmlExtractor {
                     InlineImageFormat::Other(ref s) => Cow::Owned(s.clone()),
                 };
 
-                let (image_kind, kind_confidence) =
-                    crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-                        bytes: &img.data,
-                        format: format.as_ref(),
-                        width,
-                        height,
-                        colorspace: None,
-                        bits_per_component: None,
-                        is_mask: false,
-                    });
-
                 let extracted = ExtractedImage {
                     data: Bytes::from(img.data),
                     format,
@@ -1475,11 +1514,11 @@ impl SyncExtractor for HtmlExtractor {
                     ocr_result: None,
                     bounding_box: None,
                     source_path: None,
-                    image_kind: Some(image_kind),
-                    kind_confidence: Some(kind_confidence),
+                    image_kind: None,
+                    kind_confidence: None,
                     cluster_id: None,
                     caption: None,
-                    qr_codes: None,
+                    qr_codes: Vec::new(),
                 };
                 let description = extracted.description.clone();
                 let image_index = doc.push_image(extracted);
@@ -1490,6 +1529,7 @@ impl SyncExtractor for HtmlExtractor {
                     0,
                 ));
             }
+            crate::extractors::markdown_utils::classify_images(&mut doc.images, config);
         }
 
         if config.runs_ocr_on_embedded_images() && !doc.images.is_empty() {
@@ -1527,7 +1567,7 @@ impl InternalDocumentExtractor for HtmlExtractor {
                 HtmlExtractor::new().extract_sync(&content_owned, &mime_owned, &config_owned)
             })
             .await
-            .map_err(|e| crate::error::XbergError::parsing(format!("HTML extraction task failed: {e}")))?;
+            .map_err(crate::core::runtime::join_error)?;
         }
         crate::core::io::extract_bytes_offloaded(content, mime_type, config, html_extract_sync).await
     }
@@ -1550,7 +1590,7 @@ impl InternalDocumentExtractor for HtmlExtractor {
                 HtmlExtractor::new().extract_sync(&content, &mime_owned, &config_owned)
             })
             .await
-            .map_err(|e| crate::error::XbergError::parsing(format!("HTML extraction task failed: {e}")))?;
+            .map_err(crate::core::runtime::join_error)?;
         }
         crate::core::io::extract_shared_offloaded(content, mime_type, config, html_extract_sync).await
     }
@@ -1559,7 +1599,7 @@ impl InternalDocumentExtractor for HtmlExtractor {
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, path, config),
         fields(
-            extractor.name = self.name(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
         )
     ))]
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
@@ -1580,6 +1620,10 @@ impl InternalDocumentExtractor for HtmlExtractor {
 
     fn priority(&self) -> i32 {
         50
+    }
+
+    fn builtin_kind(&self) -> BuiltinExtractor {
+        BuiltinExtractor::Html
     }
 }
 
@@ -1657,7 +1701,8 @@ mod tests {
             .into_iter()
             .enumerate()
             .map(|(i, t)| {
-                let source = SourceTable::from_grid(&t.grid, None);
+                let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
+                let source = SourceTable::from_grid(&t.grid, None, &mut budget).expect("table fits the budget");
                 Table {
                     cells: source.cells.clone(),
                     page_number: (i + 1) as u32,
@@ -1921,6 +1966,94 @@ mod tests {
         assert_eq!(table.cells[2], vec!["Bob", "25"]);
     }
 
+    #[tokio::test]
+    async fn should_carry_the_same_text_in_the_content_and_the_elements() {
+        let html = "<html><body><h1>Title</h1><p>First <em>bold</em> paragraph.</p>\
+            <p>See <a href=\"https://example.com/a\">the docs</a></p><ul><li>One item</li></ul>\
+            <table><tr><th>Name</th></tr><tr><td>Alice</td></tr></table></body></html>";
+        let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Markdown,
+            ..Default::default()
+        };
+
+        let document = HtmlExtractor::new()
+            .extract_content(html.as_bytes(), "text/html", &config)
+            .await
+            .expect("extraction should succeed");
+
+        let content = document.pre_rendered_content.clone().expect("Markdown is pre-rendered");
+        let words = |text: &str| -> Vec<String> {
+            text.split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        // A table element holds its cells in `tables`, and a link's target is markup, not text.
+        let element_words: Vec<String> = document
+            .elements
+            .iter()
+            .flat_map(|element| match element.kind {
+                crate::types::internal::ElementKind::Table { table_index } => document.tables[table_index as usize]
+                    .cells
+                    .iter()
+                    .flatten()
+                    .flat_map(|cell| words(cell))
+                    .collect(),
+                _ => words(&element.text),
+            })
+            .collect();
+        assert_eq!(words(&content.replace("(https://example.com/a)", "")), element_words);
+        assert_eq!(
+            element_words,
+            [
+                "Title",
+                "First",
+                "bold",
+                "paragraph",
+                "See",
+                "the",
+                "docs",
+                "One",
+                "item",
+                "Name",
+                "Alice"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_report_a_header_row_only_for_tables_that_mark_one() {
+        let html = r#"<table><tr><th>Name</th></tr><tr><td>Alice</td></tr></table>
+            <table><tr><td>Bob</td></tr><tr><td>Carol</td></tr></table>"#;
+
+        let document = HtmlExtractor::new()
+            .extract_content(html.as_bytes(), "text/html", &ExtractionConfig::default())
+            .await
+            .expect("extraction should succeed");
+
+        let headers: Vec<bool> = document.tables.iter().map(|table| table.has_header).collect();
+        assert_eq!(headers, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn should_fail_when_table_spans_imply_more_cells_than_the_limit() {
+        let html = r#"<table><tr><td colspan="1000">wide</td></tr><tr><td>a</td></tr></table>"#;
+        let config = ExtractionConfig {
+            security_limits: Some(SecurityLimits {
+                max_table_cells: 100,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let error = HtmlExtractor::new()
+            .extract_content(html.as_bytes(), "text/html", &config)
+            .await
+            .expect_err("2000 cells exceed a limit of 100");
+
+        assert!(error.to_string().contains("max_table_cells"), "{error}");
+    }
+
     /// Regression test: `extract_sync` used to additionally re-push every table via the raw,
     /// element-less `InternalDocument::push_table`, on top of the correctly-created table
     /// element from `map_document_structure`. That created a duplicate, unreferenced entry in
@@ -2075,9 +2208,20 @@ mod tests {
         assert_eq!(doc.tables[1].cells, [vec!["H2O"], vec!["<sub>x</sub>"]]);
         let markdown = crate::rendering::render_markdown(&doc);
         let rows: Vec<_> = markdown.lines().filter(|line| line.starts_with('|')).collect();
-        assert_eq!(rows[2], "| 10<sup>9</sup> H<sub>2</sub>O |", "{markdown}");
-        assert_eq!(rows[3], "| H<sub>2</sub>O |", "{markdown}");
-        assert_eq!(rows[5], "| \\<sub\\>x\\</sub\\> |", "{markdown}");
+        // The second table marks no header cell, so its header row is empty.
+        assert_eq!(
+            rows,
+            [
+                "| Value |",
+                "| --- |",
+                "| 10<sup>9</sup> H<sub>2</sub>O |",
+                "|  |",
+                "| --- |",
+                "| H<sub>2</sub>O |",
+                "| \\<sub\\>x\\</sub\\> |",
+            ],
+            "{markdown}"
+        );
     }
 
     async fn markdown_document(html: &str) -> InternalDocument {
@@ -2092,11 +2236,7 @@ mod tests {
     }
 
     fn has_cell_scripts(doc: &InternalDocument) -> bool {
-        doc.elements.iter().any(|element| {
-            element.attributes.as_ref().is_some_and(|attributes| {
-                attributes.contains_key(crate::rendering::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE)
-            })
-        })
+        doc.tables.iter().any(|table| !table.cell_annotations.is_empty())
     }
 
     #[tokio::test]
@@ -2108,10 +2248,13 @@ mod tests {
         assert_eq!(doc.tables[0].cells[0][3], "H2O");
         assert!(has_cell_scripts(&doc));
         let rendered = crate::rendering::render_markdown(&doc);
-        let first_row = rendered.lines().next().map(str::to_owned);
         assert_eq!(
-            first_row.as_deref(),
-            Some("| \\`k\\` | \\~\\~old\\~\\~ | \\<https://x.io\\> | H<sub>2</sub>O |"),
+            rendered.lines().collect::<Vec<_>>(),
+            [
+                "|  |  |  |  |",
+                "| --- | --- | --- | --- |",
+                "| \\`k\\` | \\~\\~old\\~\\~ | \\<https://x.io\\> | H<sub>2</sub>O |",
+            ],
             "{rendered}"
         );
     }
@@ -2395,7 +2538,8 @@ mod tests {
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc_structure = doc_structure.expect("should have document structure");
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
-        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], true, &mut budget).unwrap();
+        let doc =
+            HtmlExtractor::map_document_structure(&doc_structure, &[], Pictures::new(), true, &mut budget).unwrap();
         assert!(!doc.elements.is_empty(), "Should have elements");
     }
 
@@ -2443,7 +2587,8 @@ mod tests {
             ds.expect("should have document structure")
         };
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
-        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], true, &mut budget).unwrap();
+        let doc =
+            HtmlExtractor::map_document_structure(&doc_structure, &[], Pictures::new(), true, &mut budget).unwrap();
 
         for elem in &doc.elements {
             let text = elem.text.as_str();
@@ -2472,7 +2617,8 @@ mod tests {
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc_structure = doc_structure.expect("should have document structure");
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
-        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], true, &mut budget).unwrap();
+        let doc =
+            HtmlExtractor::map_document_structure(&doc_structure, &[], Pictures::new(), true, &mut budget).unwrap();
         let content = doc.content();
         assert!(
             content.contains("!["),
@@ -2488,7 +2634,8 @@ mod tests {
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc_structure = doc_structure.expect("should have document structure");
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
-        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], false, &mut budget).unwrap();
+        let doc =
+            HtmlExtractor::map_document_structure(&doc_structure, &[], Pictures::new(), false, &mut budget).unwrap();
         let content = doc.content();
         assert!(
             !content.contains("!["),
@@ -3305,6 +3452,247 @@ mod tests {
             if with.pre_rendered_content.is_some() {
                 assert_eq!(with.pre_rendered_content, without.pre_rendered_content, "{format:?}");
             }
+        }
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[tokio::test]
+    async fn should_classify_images_under_the_configured_limits() {
+        use crate::extractors::markdown_utils::classification_fixture;
+        use crate::types::ImageKind;
+
+        let content = format!(
+            r#"<html><body><img src="data:image/png;base64,{}" alt="a"></body></html>"#,
+            classification_fixture::png_base64()
+        );
+
+        let images = Some(crate::core::config::ImageExtractionConfig {
+            extract_images: true,
+            ..Default::default()
+        });
+        // The HTML converter supplies the dimensions, so only the entropy decode is refused. ~keep
+        for (config, expected) in [
+            (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+            (
+                classification_fixture::limits_refusing_the_image(),
+                (ImageKind::Unknown, 0.50),
+            ),
+        ] {
+            let config = ExtractionConfig {
+                images: images.clone(),
+                ..config
+            };
+            let document = HtmlExtractor::new()
+                .extract_content(content.as_bytes(), "text/html", &config)
+                .await
+                .expect("extraction should succeed");
+
+            let image = &document.images[0];
+            assert_eq!(
+                (image.image_kind, image.kind_confidence),
+                (Some(expected.0), Some(expected.1))
+            );
+        }
+    }
+
+    const LINKED_PAGE: &str = concat!(
+        "<p>See <a href=\"https://example.org/q?a=1&amp;b=2\">here</a> now.</p>\n",
+        "<p><a href=\"https://example.org/page\"><img src=\"https://example.org/i.png\" alt=\"An icon\"/></a></p>\n"
+    );
+
+    #[test]
+    fn should_list_decoded_addresses_and_the_link_around_a_picture_in_uris() {
+        let doc = HtmlExtractor::new()
+            .extract_sync(LINKED_PAGE.as_bytes(), "text/html", &ExtractionConfig::default())
+            .unwrap();
+        let urls: Vec<&str> = doc.uris.iter().map(|uri| uri.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://example.org/q?a=1&b=2",
+                "https://example.org/i.png",
+                "https://example.org/page"
+            ]
+        );
+    }
+
+    #[test]
+    fn should_count_the_address_of_a_link_for_every_picture_it_holds() {
+        let page = |pictures: usize| {
+            let address = "a".repeat(1000);
+            let pictures = "<img src=\"i.png\" alt=\"i\"/>".repeat(pictures);
+            format!("<p><a href=\"https://example.org/{address}\">{pictures}</a></p>")
+        };
+        let config = ExtractionConfig {
+            security_limits: Some(crate::extractors::security::SecurityLimits {
+                max_content_size: 20_000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let extract = |pictures| HtmlExtractor::new().extract_sync(page(pictures).as_bytes(), "text/html", &config);
+        assert!(extract(3).is_ok());
+        assert!(matches!(extract(100), Err(crate::XbergError::Security { .. })));
+    }
+
+    #[test]
+    fn should_decode_a_link_address_and_title_once() {
+        use crate::types::document_structure::AnnotationKind;
+
+        let html = "<p><a href=\"https://example.org/?q=&amp;amp;&copy=2\" title=\"A &#38; B\">x</a></p>";
+        let doc = HtmlExtractor::new()
+            .extract_sync(html.as_bytes(), "text/html", &ExtractionConfig::default())
+            .unwrap();
+        let links: Vec<(&str, Option<&str>)> = doc
+            .elements
+            .iter()
+            .flat_map(|element| &element.annotations)
+            .filter_map(|annotation| match &annotation.kind {
+                AnnotationKind::Link { url, title } => Some((url.as_str(), title.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(links, [("https://example.org/?q=&amp;&copy=2", Some("A & B"))]);
+    }
+
+    fn paragraphs_and_links(html: &str) -> Vec<(String, Vec<String>)> {
+        HtmlExtractor::new()
+            .extract_sync(html.as_bytes(), "text/html", &ExtractionConfig::default())
+            .unwrap()
+            .elements
+            .into_iter()
+            .filter(|element| matches!(element.kind, crate::types::internal::ElementKind::Paragraph))
+            .map(|element| {
+                let links = element
+                    .annotations
+                    .iter()
+                    .filter_map(|annotation| match &annotation.kind {
+                        crate::types::AnnotationKind::Link { url, .. } => Some(url.clone()),
+                        _ => None,
+                    });
+                (element.text.to_string(), links.collect())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn should_not_give_a_picture_the_link_of_a_dropped_one() {
+        let dropped = [
+            r#"<nav><a href="https://example.org/a"><img src="i.png" alt="first"/></a></nav>"#,
+            r#"<div hidden><a href="https://example.org/a"><img src="i.png" alt="first"/></a></div>"#,
+        ];
+        for dropped in dropped {
+            let page = format!(r#"{dropped}<p><img src="i.png" alt="plain"/></p>"#);
+            assert_eq!(
+                paragraphs_and_links(&page),
+                [("![plain](i.png)".to_owned(), vec![])],
+                "{dropped}"
+            );
+        }
+        let page = r#"<nav><a href="https://example.org/a"><img src="i.png" alt="first"/></a></nav>
+            <p><a href="https://example.org/a"><img src="i.png" alt="second"/></a></p>"#;
+        let link = "https://example.org/a".to_owned();
+        assert_eq!(
+            paragraphs_and_links(page),
+            [("![second](i.png)".to_owned(), vec![link])]
+        );
+    }
+
+    #[test]
+    fn should_print_the_picture_of_a_table_cell_only_in_the_table() {
+        let table = r#"<table><tr><td><a href="https://example.org/a"><img src="i.png" alt="cell"/></a></td>
+            <td><a href="j.png">a plain link</a></td></tr></table>"#;
+        assert_eq!(paragraphs_and_links(table), []);
+        let page = format!(r#"{table}<p><img src="i.png" alt="below"/></p><p><img src="j.png" alt="other"/></p>"#);
+        let texts: Vec<String> = paragraphs_and_links(&page).into_iter().map(|(text, _)| text).collect();
+        assert_eq!(texts, ["![below](i.png)", "![other](j.png)"]);
+    }
+
+    #[test]
+    fn should_not_give_a_lazy_or_srcset_picture_the_link_of_a_dropped_one() {
+        for source in [r#"data-src="i.png""#, r#"srcset="i.png 1x""#] {
+            let page = format!(
+                r#"<nav><a href="https://example.org/a"><img src="i.png" alt="nav"/></a></nav>
+                <p><img {source} alt="lazy"/></p>"#
+            );
+            assert_eq!(
+                paragraphs_and_links(&page),
+                [("![lazy](i.png)".to_owned(), vec![])],
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_keep_the_link_of_a_picture_that_shares_its_address_with_a_dropped_one() {
+        let page = r#"<div hidden><a href="https://example.org/a"><img src="i.png" alt="one"/></a></div>
+            <p><a href="https://example.org/b"><img src="i.png" alt="two"/></a></p>"#;
+        let link = "https://example.org/b".to_owned();
+        assert_eq!(paragraphs_and_links(page), [("![two](i.png)".to_owned(), vec![link])]);
+    }
+
+    #[test]
+    fn should_print_no_picture_again_after_a_table_that_writes_it() {
+        for table in [
+            r#"<table><tr><td><h4>Title</h4><table><tr><td><img src="i.png" alt="pic"/></td></tr></table></td></tr></table>"#,
+            r#"<table><tr><td><img src="img(1).png" alt="pic"/></td></tr></table>"#,
+            r#"<table><tr><td><img alt="pic"/></td></tr></table>"#,
+        ] {
+            assert_eq!(paragraphs_and_links(table), [], "{table}");
+        }
+    }
+
+    #[test]
+    fn should_keep_a_picture_that_a_cell_only_spells_as_text() {
+        let page = r#"<table><tr><td>see ![x](i.png) here</td></tr></table><p><img src="i.png" alt="below"/></p>"#;
+        let texts: Vec<String> = paragraphs_and_links(page).into_iter().map(|(text, _)| text).collect();
+        assert_eq!(texts, ["![below](i.png)"]);
+    }
+
+    #[test]
+    fn should_print_a_picture_after_a_table_that_writes_only_its_alt_text() {
+        let table = r#"<table><tr><td><h4><img src="i.png" alt="pic"/></h4></td></tr></table>"#;
+        assert_eq!(paragraphs_and_links(table), [("![pic](i.png)".to_owned(), vec![])]);
+    }
+
+    #[cfg(all(feature = "email", feature = "tokio-runtime"))]
+    #[tokio::test]
+    async fn should_keep_the_addresses_of_an_attached_page_in_the_message() {
+        let message = format!(
+            "From: a@example.com\r\nTo: b@example.com\r\nSubject: page\r\n\
+             Content-Type: multipart/mixed; boundary=part\r\n\r\n\
+             --part\r\nContent-Type: text/plain\r\n\r\nBody.\r\n\
+             --part\r\nContent-Type: text/html\r\n\
+             Content-Disposition: attachment; filename=\"page.html\"\r\n\r\n\
+             {LINKED_PAGE}\r\n--part--\r\n"
+        );
+        // Markdown reads `&amp;` in a link address as `&`.
+        for (output_format, link, picture) in [
+            (
+                OutputFormat::Markdown,
+                "[here](https://example.org/q?a=1&amp;b=2)",
+                "[![An icon](https://example.org/i.png)](https://example.org/page)",
+            ),
+            (
+                OutputFormat::Djot,
+                "[here](https://example.org/q?a=1&b=2)",
+                "[![An icon](https://example.org/i.png)](https://example.org/page)",
+            ),
+        ] {
+            let config = ExtractionConfig {
+                output_format: output_format.clone(),
+                ..Default::default()
+            };
+            let result = crate::core::extractor::extract_bytes(message.as_bytes(), "message/rfc822", &config)
+                .await
+                .unwrap();
+            let lines: Vec<&str> = result
+                .content
+                .lines()
+                .filter(|line| line.contains("example.org/"))
+                .collect();
+            let expected = [format!("See {link} now."), picture.to_string()];
+            assert_eq!(lines, expected, "{output_format:?}");
         }
     }
 }

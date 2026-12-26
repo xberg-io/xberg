@@ -262,7 +262,6 @@ fn assert_background_retains_labels(pipeline: bool, background_read: BackgroundR
     assert!(
         doc.ocr_page_failures
             .iter()
-            .flatten()
             .all(|f| !f.error.contains("the retry read was rejected as noise"))
     );
 }

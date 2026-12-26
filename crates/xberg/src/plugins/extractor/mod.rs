@@ -8,6 +8,7 @@ mod r#trait;
 #[cfg(feature = "otel")]
 pub(crate) mod instrumented;
 
+pub(crate) use r#trait::BuiltinExtractor;
 pub use r#trait::{DocumentExtractor, InternalDocumentExtractor};
 
 use std::sync::Arc;
@@ -22,13 +23,41 @@ use std::sync::Arc;
 ///
 /// - [`crate::XbergError::Validation`] if the plugin name is empty or
 ///   contains whitespace.
+/// - [`crate::XbergError::Plugin`] if an extractor with that name is already registered.
 /// - Any error returned by the extractor's `initialize()` method.
 pub fn register_document_extractor(extractor: Arc<dyn DocumentExtractor>) -> crate::Result<()> {
-    use crate::plugins::registry::get_document_extractor_registry;
+    use crate::plugins::registry::{RegisteredDocumentExtractor, get_document_extractor_registry, register_unlocked};
 
-    let registry = get_document_extractor_registry();
-    let mut registry = registry.write();
-    registry.register(extractor)
+    // Built-ins load lazily; their names must count as taken before the first extraction. ~keep
+    crate::extractors::ensure_seeded()?;
+    register_unlocked(
+        &get_document_extractor_registry(),
+        RegisteredDocumentExtractor::public(extractor),
+    )
+}
+
+/// Register a document extractor, shutting down any registered under the same name.
+///
+/// [`register_document_extractor`] rejects a name in use. Use this function to swap a plugin and
+/// release the old one's resources. The new plugin is initialized first; if that fails, the
+/// previous one stays registered. If the displaced plugin's `shutdown()` fails, the new one is
+/// already registered and the error is returned.
+///
+/// Returns `true` when a plugin was replaced and `false` when the name was free.
+///
+/// # Errors
+///
+/// - [`crate::XbergError::Validation`] for an invalid name.
+/// - Any error from the new plugin's `initialize()` or the displaced one's `shutdown()`.
+#[cfg_attr(alef, alef(skip))]
+pub fn replace_document_extractor(extractor: Arc<dyn DocumentExtractor>) -> crate::Result<bool> {
+    use crate::plugins::registry::{RegisteredDocumentExtractor, get_document_extractor_registry, replace_unlocked};
+
+    crate::extractors::ensure_seeded()?;
+    replace_unlocked(
+        &get_document_extractor_registry(),
+        RegisteredDocumentExtractor::public(extractor),
+    )
 }
 
 /// Unregister a document extractor by name.
@@ -40,11 +69,11 @@ pub fn register_document_extractor(extractor: Arc<dyn DocumentExtractor>) -> cra
 ///
 /// - Any error returned by the extractor's `shutdown()` method.
 pub fn unregister_document_extractor(name: &str) -> crate::Result<()> {
-    use crate::plugins::registry::get_document_extractor_registry;
+    use crate::plugins::registry::{get_document_extractor_registry, unregister_unlocked};
 
-    let registry = get_document_extractor_registry();
-    let mut registry = registry.write();
-    registry.remove(name)
+    // Unregistering a built-in that is not loaded yet would let it load afterwards. ~keep
+    crate::extractors::ensure_seeded()?;
+    unregister_unlocked(&get_document_extractor_registry(), name)
 }
 
 /// List names of all registered document extractors.
@@ -63,14 +92,12 @@ pub fn list_document_extractors() -> crate::Result<Vec<String>> {
 ///
 /// # Errors
 ///
-/// - Any error returned by an extractor's `shutdown()` method. The first error
-///   encountered stops processing of remaining extractors.
+/// - Any error returned by an extractor's `shutdown()` method. Every
+///   extractor is still shut down, and the first error is returned.
 pub fn clear_document_extractors() -> crate::Result<()> {
-    use crate::plugins::registry::get_document_extractor_registry;
+    use crate::plugins::registry::{clear_unlocked, get_document_extractor_registry};
 
-    let registry = get_document_extractor_registry();
-    let mut registry = registry.write();
-    registry.shutdown_all()
+    clear_unlocked(&get_document_extractor_registry())
 }
 
 #[cfg(test)]
@@ -437,6 +464,44 @@ mod tests {
             !list_document_extractors().unwrap().contains(&mime),
             "the unregistered extractor must no longer be listed"
         );
+    }
+
+    const EMPTIED_REGISTRY_CHILD: &str = "XBERG_EMPTIED_EXTRACTOR_REGISTRY_CHILD";
+
+    #[test]
+    fn registry_changes_after_a_clear_do_not_restore_builtins() {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let child = "registry_changes_after_a_clear_do_not_restore_builtins_child";
+        crate::utils::test_support::run_child_test(
+            &format!("{module}::{child}"),
+            EMPTIED_REGISTRY_CHILD,
+            child,
+            |_| {},
+        );
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by registry_changes_after_a_clear_do_not_restore_builtins"]
+    fn registry_changes_after_a_clear_do_not_restore_builtins_child() {
+        if crate::utils::test_support::child_test_root(EMPTIED_REGISTRY_CHILD).is_none() {
+            return;
+        }
+        let name = "application/x-mock-emptied".to_string();
+        let mock = || Arc::new(LifecycleMock { mime: name.clone() }) as Arc<dyn DocumentExtractor>;
+
+        crate::extractors::ensure_initialized().unwrap();
+        assert!(!list_document_extractors().unwrap().is_empty());
+
+        clear_document_extractors().unwrap();
+        register_document_extractor(mock()).unwrap();
+        assert_eq!(list_document_extractors().unwrap(), std::slice::from_ref(&name));
+
+        unregister_document_extractor(&name).unwrap();
+        unregister_document_extractor(&name).unwrap();
+        assert_eq!(list_document_extractors().unwrap(), Vec::<String>::new());
+
+        assert!(!replace_document_extractor(mock()).unwrap());
+        assert_eq!(list_document_extractors().unwrap(), std::slice::from_ref(&name));
     }
 
     /// Exercises register/list/clear against a *local* registry instance instead of the

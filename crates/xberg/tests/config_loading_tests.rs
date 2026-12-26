@@ -281,6 +281,28 @@ enabled = true
     );
 }
 
+#[test]
+#[serial_test::serial]
+fn discover_with_path_returns_the_loaded_file() {
+    let temp_dir = TempDir::new().expect("Operation failed");
+    fs::write(temp_dir.path().join("xberg.toml"), "use_cache = false\n").expect("Operation failed");
+
+    let original_dir = std::env::current_dir().expect("Operation failed");
+    std::env::set_current_dir(temp_dir.path()).expect("Operation failed");
+
+    let result = ExtractionConfig::discover_with_path();
+
+    std::env::set_current_dir(original_dir).expect("Operation failed");
+
+    let (path, config) = result.expect("Operation failed").expect("Should find config");
+    let expected = temp_dir.path().join("xberg.toml");
+    assert_eq!(
+        path.canonicalize().expect("Operation failed"),
+        expected.canonicalize().expect("Operation failed")
+    );
+    assert!(!config.use_cache);
+}
+
 /// Test discover() returns None when no config found.
 #[test]
 #[serial_test::serial]

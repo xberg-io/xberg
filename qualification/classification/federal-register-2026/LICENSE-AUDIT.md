@@ -41,21 +41,21 @@ than 2021.
 The gold label comes from the Federal Register's own `type` metadata, never from text, filename,
 path or agency. Leakage was then audited in the frozen text:
 
-| check | result |
-| --- | --- |
-| documents whose retained text still contains the metadata banner `[Rules]`, `[Proposed Rules]`, `[Notices]`, `[Presidential Documents]` | 0 / 408 |
-| documents whose retained text still contains an `ACTION:` metadata line | 0 / 408 |
-| exact text duplicates across splits | 0 (checked before and after token truncation) |
-| families spanning two splits | 0 (61 families, 24 / 12 / 25) |
+| check                                                                                                                                   | result                                        |
+| --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| documents whose retained text still contains the metadata banner `[Rules]`, `[Proposed Rules]`, `[Notices]`, `[Presidential Documents]` | 0 / 408                                       |
+| documents whose retained text still contains an `ACTION:` metadata line                                                                 | 0 / 408                                       |
+| exact text duplicates across splits                                                                                                     | 0 (checked before and after token truncation) |
+| families spanning two splits                                                                                                            | 0 (61 families, 24 / 12 / 25)                 |
 
 Residual **semantic** cue, disclosed rather than removed:
 
-| class | held-out with the label phrase in the body | held-out without it |
-| --- | --- | --- |
-| final rule | 37 | 12 |
-| proposed rule | 32 | 16 |
-| public notice | 2 | 39 |
-| total | 71 | 67 |
+| class         | held-out with the label phrase in the body | held-out without it |
+| ------------- | ------------------------------------------ | ------------------- |
+| final rule    | 37                                         | 12                  |
+| proposed rule | 32                                         | 16                  |
+| public notice | 2                                          | 39                  |
+| total         | 71                                         | 67                  |
 
 "Label phrase" means the literal class name: `final rule`, `proposed rule`, `public notice`.
 Notice documents almost never say "public notice"; they say "this notice" or "notice of", so the
@@ -77,4 +77,4 @@ the stripping is inspectable document by document. The stripping rule is part of
 The issuing-agency block and the document title are **retained**: `DEPARTMENT OF …`,
 `Federal Aviation Administration`, `14 CFR Part 71`, docket/RIN lines and the title line above
 `AGENCY:`. They are ordinary document content, and the agency is not the gold label. Only the
-lines that state the document *type* are removed.
+lines that state the document _type_ are removed.

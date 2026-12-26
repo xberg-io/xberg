@@ -95,7 +95,14 @@ export XBERG_API_TOKEN="$(openssl rand -hex 32)"
 
 ### Endpoints
 
-#### POST /extract
+The native routes are served under `/v2`. `/health`, `/ready` and the OpenWebUI and Docling routes
+(`/process`, `/v1/*`) are at the root.
+
+The OpenWebUI and Docling routes need the `api-compat` Cargo feature. The published CLI binaries and container
+images enable it. For your own build, add it (`cargo install xberg-cli --features api,api-compat`); without it
+those paths answer 404.
+
+#### POST /v2/extract
 
 Extract text from uploaded files via multipart form data.
 
@@ -107,15 +114,15 @@ Extract text from uploaded files via multipart form data.
 
 ```bash title="Terminal"
 # Single file
-curl -F "files=@document.pdf" http://localhost:8000/extract
+curl -F "files=@document.pdf" http://localhost:8000/v2/extract
 
 # Multiple files
-curl -F "files=@doc1.pdf" -F "files=@doc2.docx" http://localhost:8000/extract
+curl -F "files=@doc1.pdf" -F "files=@doc2.docx" http://localhost:8000/v2/extract
 
 # With config overrides
 curl -F "files=@scanned.pdf" \
      -F 'config={"ocr":{"language":"eng"},"ocr_mode":{"mode":"force"}}' \
-     http://localhost:8000/extract
+     http://localhost:8000/v2/extract
 ```
 
 ```json title="Response"
@@ -140,30 +147,30 @@ curl -F "files=@scanned.pdf" \
 }
 ```
 
-#### POST /extract-async
+#### POST /v2/extract-async
 
 Queue an extraction job and return immediately. Accepts the same multipart form
-data or JSON body as `/extract`. Returns `202 Accepted` with a job identifier.
+data or JSON body as `/v2/extract`. Returns `202 Accepted` with a job identifier.
 Returns `429 Too Many Requests` when the concurrent job limit or the queued
 input byte budget (`XBERG_MAX_QUEUED_JOB_BYTES`) is reached.
 At most `XBERG_MAX_CONCURRENT_REQUESTS` jobs extract at once, in slots separate
 from synchronous requests; a queued job stays `pending` until one is free. The
 limit counts running jobs: a job that times out frees its slot at once, while
 blocking work it started may still finish in the background. Across every path
-(synchronous `/extract`, async jobs, MCP and embedded calls), extraction of
+(synchronous `/v2/extract`, async jobs, MCP and embedded calls), extraction of
 documents is additionally bounded by one process-wide semaphore sized to the
 thread budget (`ConcurrencyConfig.max_threads`, the cgroup CPU quota, or the
 default cap).
 
 ```bash title="Terminal"
-curl -F "files=@document.pdf" http://localhost:8000/extract-async
+curl -F "files=@document.pdf" http://localhost:8000/v2/extract-async
 ```
 
 ```json title="Response (202)"
 { "job_id": "550e8400-e29b-41d4-a716-446655440000" }
 ```
 
-#### GET `/jobs/{job_id}`
+#### GET `/v2/jobs/{job_id}`
 
 Poll the status of an async job. `state` is one of `pending`, `running`,
 `completed`, or `failed`. The `result` field is present only when
@@ -171,7 +178,7 @@ Poll the status of an async job. `state` is one of `pending`, `running`,
 expire 5 minutes after they finish and return `404` once evicted.
 
 ```bash title="Terminal"
-curl http://localhost:8000/jobs/550e8400-e29b-41d4-a716-446655440000
+curl http://localhost:8000/v2/jobs/550e8400-e29b-41d4-a716-446655440000
 ```
 
 ```json title="Response"
@@ -189,20 +196,20 @@ curl http://localhost:8000/jobs/550e8400-e29b-41d4-a716-446655440000
 | Endpoint          | Method | Description                                                               |
 | ----------------- | ------ | ------------------------------------------------------------------------- |
 | `/health`         | GET    | `{"status":"healthy","version":"<current-version>"}`                   |
-| `/version`        | GET    | `{"version":"<current-version>"}`                                        |
-| `/detect`         | POST   | MIME type detection (multipart)                                           |
-| `/formats`        | GET    | List supported formats                                                   |
-| `/cache/stats`    | GET    | Cache statistics                                                          |
-| `/cache/warm`     | POST   | Pre-download models                                                       |
-| `/cache/manifest` | GET    | Model manifest with checksums                                             |
-| `/cache/clear`    | DELETE | Clear all cached files                                                    |
-| `/info`           | GET    | `{"version":"...","rust_backend":true}`                                   |
+| `/v2/version`        | GET    | `{"version":"<current-version>"}`                                        |
+| `/v2/detect`         | POST   | MIME type detection (multipart)                                           |
+| `/v2/formats`        | GET    | List supported formats                                                   |
+| `/admin/cache/stats`    | GET    | Cache statistics (admin token)                                          |
+| `/admin/cache/warm`     | POST   | Pre-download models (admin token)                                       |
+| `/admin/cache/manifest` | GET    | Model manifest with checksums (admin token)                             |
+| `/admin/cache/clear`    | DELETE | Clear all cached files (admin token)                                    |
+| `/admin/metrics`        | GET    | Prometheus metrics, with the `prometheus` feature (admin token)         |
 | `/process`        | PUT    | OpenWebUI External engine (raw body, returns `page_content`)              |
 | `/v1/convert/file` | POST  | OpenWebUI Docling engine synchronous conversion (multipart `files`)       |
 | `/v1/convert/file/async` | POST | Docling-compatible async conversion; returns `task_id` and `task_status` |
 | `/v1/status/poll/{task_id}` | GET | Poll a Docling conversion task status                            |
 | `/v1/result/{task_id}` | GET | Fetch a Docling result (`document.md_content`; `errors` on failure)      |
-| `/openapi.json`   | GET    | OpenAPI 3.1 schema                                                        |
+| `/v2/openapi.json`   | GET    | OpenAPI 3.1 schema                                                        |
 
 ### Client Examples
 
@@ -248,25 +255,42 @@ curl http://localhost:8000/jobs/550e8400-e29b-41d4-a716-446655440000
 
 ```json title="Error response"
 {
-  "error_type": "ValidationError",
-  "message": "Invalid file format",
-  "status_code": 400
+  "code": "validation",
+  "message": "Validation error: Invalid file format",
+  "request_id": "0b9f0a3e-5c1d-4a7e-9a53-3f6f0d2f6c1a"
 }
 ```
 
-| Status | Error type                 | Meaning           |
-| ------ | -------------------------- | ----------------- |
-| 400    | `ValidationError`          | Invalid input     |
-| 422    | `ParsingError`, `OcrError`, `SecurityError` | Processing failed or refused by a security limit |
-| 499    | `CancelledError`           | Extraction cancelled (`/process`, `/v1/convert/file`) |
-| 500    | Internal errors            | Server errors     |
-| 501    | `MissingDependencyError`   | A required optional dependency is missing (`/process`, `/v1/convert/file`) |
-| 503    | `Error`                    | Every request admission slot was busy at the request deadline (or startup warming is unfinished on `/ready`) |
-| 504    | `TimeoutError` / `Error`   | Extraction exceeded its time limit, or the request exceeded `XBERG_REQUEST_TIMEOUT_SECS`, including while waiting for the process-wide document slot (`/process`, `/v1/convert/file`, `/extract`, `/extract-async`, `/v1/convert/file/async`) |
+`code` is stable and safe to branch on; `message` is for people. `request_id` equals the `x-request-id` response header: send that header to choose the value.
+
+| Status | `code` | Meaning |
+| ------ | ------ | ------- |
+| 400 | `validation`, `unsupported_format` | Invalid input |
+| 400 | `invalid_json`, `invalid_multipart` | The request body could not be read |
+| 401 | `unauthorized` | Missing or invalid API token, or no credential on an `/admin` route |
+| 403 | `forbidden` | An `/admin` route got another token than the admin token, or the server has no admin token |
+| 404 | `not_found` | Unknown route, job or task |
+| 405 | `method_not_allowed` | The route does not accept the method |
+| 408 | `request_timeout` | The body of `POST /admin/cache/warm` did not arrive within 30 seconds |
+| 409 | `conflict` | The job already finished and cannot be cancelled |
+| 413 | `payload_too_large` | The request body, or one multipart field, exceeds the configured limit |
+| 415 | `unsupported_media_type` | The `Content-Type` is not accepted |
+| 422 | `parsing`, `ocr`, `security`, `encrypted`, `invalid_json` | Processing failed or was refused by a security limit, the document is password protected, or the JSON does not match the request |
+| 429 | `too_many_requests` | The async job queue is full |
+| 499 | `cancelled` | Extraction cancelled |
+| 500 | `internal_panic` and the other extraction codes, such as `plugin`, `runtime`, `inference`, `ocr_all_pages_failed` | Server errors |
+| 501 | `missing_dependency` | A required optional dependency is missing |
+| 502 | `network` | A URL fetch or a model download failed |
+| 503 | `service_unavailable` | Every request admission slot was busy at the request deadline. `/ready` also answers 503 while warm-up is unfinished, with its own body |
+| 504 | `timeout`, `request_timeout` | `timeout`: the extraction or a URL fetch exceeded its time limit. `request_timeout`: the request exceeded `XBERG_REQUEST_TIMEOUT_SECS`, including while waiting for the process-wide document slot |
+
+In `crawl` URL mode, a start page that answers with an HTTP error status or whose connection fails does not produce `502`: the response lists it in `errors` with `error_type` `crawl` and `code` `1099`.
 
 Async Docling conversions report conversion failures in `GET /v1/status/poll/{task_id}` (`task_status: "failure"` with `error_message`) and in `GET /v1/result/{task_id}` (`status: "failure"` with `errors[].error_message`) rather than as an HTTP error status.
 
 In `message`, and in the per-input `errors` of a batch result, file I/O and cache errors get a fixed text such as `IO error: file not found` and other errors show `<path>` in place of a server path. The server logs the full error; `5xx` errors are always logged.
+
+A panic inside an extraction is answered like a panic in a request handler: status `500`, `code` `internal_panic` and `message` `internal server error`, without the panic text. In the per-input `errors` of a batch result it has `error_type` `internal_panic`, `code` `1017` and the same message.
 
 <Tabs syncKey="lang">
 <TabItem label="Python">
@@ -306,37 +330,59 @@ In `message`, and in the per-input `errors` of a batch result, file I/O and cach
 </TabItem>
 </Tabs>
 
-A client reads the error body from any non-2xx response. This Node example uploads a file, prints `error_type` and `message` when the request fails, and prints the content when it succeeds:
+A client reads the error body from any non-2xx response. This Node example uploads a file, prints `code` and `message` when the request fails, and prints the content when it succeeds:
 
 <Snip_typescript_api_client_extract_single_file />
 
 ### Configuration
 
-The server discovers `xberg.toml`, `xberg.yaml`, `xberg.yml`, or `xberg.json` in the current and parent directories. Pass `--config path/to/file` to use a different file.
+The server discovers `xberg.toml`, `xberg.yaml`, `xberg.yml`, or `xberg.json` as described in [Automatic Discovery](/guides/configuration/#automatic-discovery) and logs the path it loads. Pass `--config path/to/file` to use a different file, or `--no-config-discovery` to start from built-in defaults.
+
+A discovered file supplies extraction settings only. The `[server]` table is read only from a file passed with
+`--config`: when a discovered file sets something in it, `serve` stops and names the file.
 
 | Variable                          | Default     | Description                        |
 | --------------------------------- | ----------- | ---------------------------------- |
 | `XBERG_MAX_REQUEST_BODY_BYTES`    | `104857600` | Max request body size in bytes     |
 | `XBERG_MAX_MULTIPART_FIELD_BYTES` | `104857600` | Max multipart field size in bytes  |
-| `XBERG_API_TOKEN`                 | unset       | Bearer token (or `X-Api-Key`) required on every route except `GET /health` and `GET /ready` |
+| `XBERG_API_TOKEN`                 | unset       | Bearer token (or `X-Api-Key`) required on every route except `GET /health`, `GET /ready` and `/admin/*` |
+| `XBERG_ADMIN_TOKEN`               | unset       | Bearer token of the `/admin` routes, which are refused without it |
 | `XBERG_ALLOW_UNAUTHENTICATED`     | `false`     | Allow binding a non-loopback host without a token          |
 | `XBERG_CORS_ORIGINS`              | unset       | Comma-separated allowed origins (`*` allows all)           |
-| `XBERG_WARM`                      | unset       | Model families to build at startup: `layout`, `embeddings`; `serve --warm` takes an equivalent value and overrides it (an empty value disables warming). `embeddings` needs `chunking.embedding` in the config, otherwise `serve` exits. `GET /ready` returns 503 until warm-up finishes |
-| `XBERG_REQUEST_TIMEOUT_SECS`      | unset       | Deadline for one extraction request, including its wait for a request admission slot and a document slot. A request still queued on request admission gets `503`; an admitted request that hits the deadline, including while waiting for a document slot or running, is cancelled and gets `504`. Async jobs are bounded by `XBERG_JOB_TIMEOUT_SECS` instead |
-| `XBERG_MAX_INPUTS_PER_REQUEST`    | unset       | Most inputs one `/extract` or `/extract-async` request, or one MCP `extract_batch` call, may carry; more gets `400` (HTTP) or an invalid-params error (MCP) |
+| `XBERG_WARM`                      | unset       | Model families to build at startup: `layout`, `embeddings`; `serve --warm` takes an equivalent value and overrides it (an empty value disables warming). `embeddings` needs `chunking.embedding` in the config, otherwise `serve` exits. `GET /ready` returns 503 until warm-up finishes. If a family fails to load, `serve` exits with an error |
+| `XBERG_REQUEST_TIMEOUT_SECS`      | `300`       | Deadline for one extraction request, including its wait for a request admission slot and a document slot. A request still queued on request admission gets `503`; an admitted request that hits the deadline, including while waiting for a document slot or running, is cancelled and gets `504`. `/v2/detect` takes the deadline and a slot of a second pool of the same size, `XBERG_MAX_CONCURRENT_REQUESTS`, so it answers while every extraction slot is busy. `0` removes the deadline. Async jobs are bounded by `XBERG_JOB_TIMEOUT_SECS` instead |
+| `XBERG_MAX_INPUTS_PER_REQUEST`    | `64`        | Most inputs one `/v2/extract` or `/v2/extract-async` request, or one MCP `extract_batch` call, may carry; more gets `400` (HTTP) or an invalid-params error (MCP). `0` removes the limit |
 | `XBERG_MAX_QUEUED_JOB_BYTES`      | `1073741824` | Input bytes that pending and running async jobs may hold together; more gets `429`. An empty queue accepts a job of any size. `0` removes the limit |
+
+For `xberg serve`, every setting above except the two tokens is also a key of the `[server]` table of a file passed with
+`--config`, named as the variable without the `XBERG_` prefix, in lower case: `request_timeout_secs`, `warm` (a list),
+`allow_unauthenticated`, `allow_caller_llm_env_credentials`, and `allow_local_uri_inputs` for
+`XBERG_API_ALLOW_LOCAL_URI_INPUTS`. The tokens come only from `XBERG_API_TOKEN` and `XBERG_ADMIN_TOKEN`. A variable that is set replaces the
+file's value. `xberg serve` logs the resulting configuration at start, with the tokens redacted. `xberg doctor` reads the
+same table. The MCP HTTP transport (`xberg mcp --transport http`) does not read `[server]`: set these limits and access
+settings for it in the environment.
+
+A connection must send the headers of a request within 30 seconds. The same limit closes an idle keep-alive connection, so a client or proxy that reuses connections must be ready to reconnect. On `SIGTERM` or `Ctrl-C` the server stops accepting connections, gives open ones 30 seconds to finish and then closes them. Neither value is configurable. The server speaks HTTP/1.1 and does not take protocol upgrades.
 
 ### Authentication and CORS
 
-Set `XBERG_API_TOKEN` and send it with every request as `Authorization: Bearer <token>` or `X-Api-Key: <token>`. `GET /health` and `GET /ready` stay unauthenticated for container and Kubernetes probes; all other routes, including `/info`, `/metrics`, `/openapi.json`, the cache routes and the OpenWebUI/Docling endpoints, require the token. Repeated or conflicting credential headers are rejected. Requests with a missing or wrong token get `401` with a `WWW-Authenticate: Bearer` header.
+Set `XBERG_API_TOKEN` and send it with every request as `Authorization: Bearer <token>` or `X-Api-Key: <token>`. `GET /health` and `GET /ready` stay unauthenticated for container and Kubernetes probes; all other native and OpenWebUI/Docling routes outside `/admin`, including `/v2/version` and `/v2/openapi.json`, require the token. Repeated or conflicting credential headers are rejected. Requests with a missing or wrong token get `401` with a `WWW-Authenticate: Bearer` header.
 
 ```bash title="Terminal"
 export XBERG_API_TOKEN="$(openssl rand -hex 32)"
 xberg serve --host 0.0.0.0
-curl -H "Authorization: Bearer $XBERG_API_TOKEN" -F "files=@document.pdf" http://localhost:8000/extract
+curl -H "Authorization: Bearer $XBERG_API_TOKEN" -F "files=@document.pdf" http://localhost:8000/v2/extract
 ```
 
 Without a token the API is open, so the server refuses to start on a non-loopback host (such as `0.0.0.0`, which the Docker images use) unless `XBERG_API_TOKEN` is set. If the API is already protected elsewhere, for example by a reverse proxy or a private network, set `XBERG_ALLOW_UNAUTHENTICATED=true` to start without a token. Loopback binds (`127.0.0.1`, the default) need neither.
+
+The cache and metrics routes under `/admin` take `XBERG_ADMIN_TOKEN` instead, sent the same way. Without a credential they answer `401`, with another one, including the API token, `403`, and while the server has no admin token they answer `403` to every request.
+
+```bash title="Terminal"
+export XBERG_ADMIN_TOKEN="$(openssl rand -hex 32)"
+xberg serve
+curl -H "Authorization: Bearer $XBERG_ADMIN_TOKEN" http://localhost:8000/admin/cache/stats
+```
 
 Cross-origin browser requests are denied unless `XBERG_CORS_ORIGINS` lists the allowed origins. Set it to `*` to allow every origin.
 
@@ -345,6 +391,39 @@ Since 1.5.0 the server refuses to start on a non-loopback host without `XBERG_AP
 :::
 
 See [Configuration Guide](/guides/configuration/) for all options.
+
+### Settings a request can change
+
+A REST or MCP request can send its own `config`. Every setting in it belongs to one of five classes:
+
+| Class                 | What a request can do                                                                                       |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Caller-allowed        | Set any valid value: output formats, chunk sizes, OCR thresholds, page, keyword, language and PDF options   |
+| Operator-owned        | Nothing: the request is refused. Set it in the server's config file                                         |
+| LLM-gated             | Add or change an LLM stage over HTTP only with `XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1`; stdio always can |
+| Tighten-only          | Make it stricter than the server's value; a looser value is replaced by the server's                        |
+| Fixed when configured | Set it while the server's config has no `redaction`; otherwise only restate the server's value              |
+
+Operator-owned settings:
+
+- In every `llm` and `vlm_config` object: `api_key`, `base_url`, `load_env`, `headers`, `providers`, `bedrock`, `credential_provider`, `cache`, `budget`, `rate_limit`, `tracing`, `cost_tracking`, `cooldown_secs`, `health_check_secs`
+- `cache_namespace` and `concurrency`
+- `acceleration`, `layout.acceleration`, and the `acceleration` of each embedding section
+- Model and directory choices: `cache_dir`, `model.model_id`, `model.dimensions`, `model.model_file` and `model.additional_files` of `chunking.embedding`, `chunking.sparse_embedding` and `chunking.late_interaction` (a request can still choose a preset by `model.name`); `chunking.sizing.model` and `chunking.sizing.cache_dir`; `ner.model` and `redaction.ner.model`; `transcription.model_cache_dir`; `tree_sitter.cache_dir`
+- OCR: `ocr.tessdata_path`, the PaddleOCR `cache_dir`, and the `backend_options` keys that name a directory, model, revision or security limit, or select hardware (`device` and `model.accelerator`). `tessdata_model` may only repeat the server's value
+- `html_output.css_file` and `redaction.findings_path`
+- `url.crawl`: `ssrf`, `ssrf_deny_private_explicit`, `max_redirects`, `danger_accept_invalid_certs`, `proxy`, `browser_profile`, `save_browser_profile`, `document_output_dir`, `warc_output`, and `browser.proxy`, `endpoint`, `chrome_path`, `chrome_args`, `private_pipe`, `eval_script` and `session_affinity`
+
+Tighten-only settings:
+
+- `security_limits`, `max_archive_depth`, `max_embedded_file_bytes`, `extraction_timeout_secs`, `max_concurrent_extractions` and each `embed_timeout_secs`
+- `images.svg.sanitize` (a request can turn it on)
+- `keywords.max_input_bytes`, `pdf_options.plan_regions.max_segments`, and the `max_image_size`, `max_input_size` and `max_depth` of `html_options`
+- `transcription`: `max_duration_ms`, `max_bytes`, `transcription_timeout_secs`, `allow_network`, `verify_hash`
+- `url`: `max_document_urls_per_result`, `max_total_urls`, `allow_local_file_inputs`, `allow_file_uris`
+- `url.crawl`: `max_depth`, `max_pages`, `max_links_per_page`, `max_concurrent`, `max_body_size`, `max_asset_size`, `map_limit`, `document_max_size`, `document_url_depth`, `request_timeout`, `retry_count`, the `browser` timeouts, `respect_robots_txt` (a request can turn it on) and `rate_limit_ms` (a request can lengthen the delay). Where the server's config leaves one of these unset and the crawler has a default for it, that default is the bound. An unset `max_body_size` is bounded by `document_max_size`, up to 100 MiB
+
+Fixed when configured: every `redaction` setting except `redaction.findings_path` and `redaction.ner.model`, which stay operator-owned. Once the server's config sets `redaction`, a request that changes it is refused, and `postprocessor` settings that would keep it from running are replaced with the server's. A per-input override follows the same rule for a `redaction` that the request itself sets.
 
 ---
 

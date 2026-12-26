@@ -965,7 +965,7 @@ Name: ___
                 bbox: None,
                 page: Some(99),
             }],
-            llm_usage: Some(vec![LlmUsage {
+            llm_usage: vec![LlmUsage {
                 model: "recovery-model".to_string(),
                 source: "vlm_ocr".to_string(),
                 input_tokens: Some(100),
@@ -973,7 +973,7 @@ Name: ___
                 total_tokens: Some(150),
                 estimated_cost: Some(0.001),
                 finish_reason: Some("stop".to_string()),
-            }]),
+            }],
             ..Default::default()
         }
     }
@@ -1049,7 +1049,7 @@ Name: ___
             0,
             1,
             &crate::core::config::OcrConfig::default(),
-            XObjectRecoveryContext::with_budget(&mut budget, None),
+            XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None),
         )
         .await
         .expect_err("structured recovery text above max_content_size must fail closed");

@@ -2,6 +2,11 @@ use crate::extractors::security::SecurityLimits;
 use comrak::nodes::{AstNode, NodeCode, NodeMath, NodeValue};
 use std::ops::Range;
 
+/// The reader's operations for each byte of `max_content_size`. It charges every byte of the
+/// Markdown a small fixed number of times, so `max_iterations`, which counts the steps of a
+/// parser, would refuse an ordinary document of a few megabytes.
+const OPERATIONS_PER_CONTENT_BYTE: usize = 4;
+
 #[derive(Clone)]
 struct Budget {
     bytes: usize,
@@ -76,16 +81,23 @@ impl VisibleMarkdown {
     /// Text that the Markdown writer did not produce. Its dollar math stays as written, since a
     /// backslash there is the author's own.
     pub fn parse(markdown: &str, limits: &SecurityLimits) -> Option<Self> {
-        Self::parse_with(markdown, limits, false, false)
+        Self::parse_with(markdown, limits, false, false).ok()
     }
 
     /// Markdown that the Markdown writer produced, whose dollar math is escaped as Markdown text.
+    #[cfg(test)]
     pub fn parse_written(markdown: &str, limits: &SecurityLimits) -> Option<Self> {
-        Self::parse_with(markdown, limits, true, false)
+        Self::read(markdown, limits, true).ok()
     }
 
     pub fn parse_binary(markdown: &str, limits: &SecurityLimits) -> Option<Self> {
-        Self::parse_with(markdown, limits, true, true)
+        Self::parse_with(markdown, limits, true, true).ok()
+    }
+
+    /// [`parse`](Self::parse) or Markdown that the writer produced, naming the security limit
+    /// the Markdown exceeds. `Err(None)` is Markdown whose reading cannot be proved.
+    pub fn read(markdown: &str, limits: &SecurityLimits, written_by_xberg: bool) -> Result<Self, Option<&'static str>> {
+        Self::parse_with(markdown, limits, written_by_xberg, false)
     }
 
     fn parse_with(
@@ -93,18 +105,19 @@ impl VisibleMarkdown {
         limits: &SecurityLimits,
         written_by_xberg: bool,
         normalize_math: bool,
-    ) -> Option<Self> {
+    ) -> Result<Self, Option<&'static str>> {
+        const SIZE: Option<&str> = Some("max_content_size");
         if markdown.len() > limits.max_content_size {
-            return None;
+            return Err(SIZE);
         }
         let mut budget = Budget {
             bytes: limits.max_content_size,
-            operations: limits.max_iterations,
+            operations: limits.max_content_size.saturating_mul(OPERATIONS_PER_CONTENT_BYTE),
             failed: false,
         };
-        let line_count = markdown.bytes().filter(|byte| *byte == b'\n').count().checked_add(1)?;
-        if !budget.spend(line_count.checked_mul(size_of::<usize>())?, markdown.len()) {
-            return None;
+        let line_count = markdown.bytes().filter(|byte| *byte == b'\n').count().saturating_add(1);
+        if !budget.spend(line_count.saturating_mul(size_of::<usize>()), markdown.len()) {
+            return Err(SIZE);
         }
         let arena = comrak::Arena::new();
         let root = comrak::parse_document(&arena, markdown, &super::markdown::comrak_options());
@@ -120,16 +133,23 @@ impl VisibleMarkdown {
             written_by_xberg,
         };
         for node in root.descendants() {
-            let depth = node.ancestors().take(limits.max_nesting_depth.checked_add(1)?).count();
-            if depth > limits.max_nesting_depth || !result.budget.spend(0, depth.checked_add(1)?) {
-                return None;
+            let depth = node
+                .ancestors()
+                .take(limits.max_nesting_depth.saturating_add(1))
+                .count();
+            if depth > limits.max_nesting_depth {
+                return Err(Some("max_nesting_depth"));
             }
-            result.append(node, markdown, &lines)?;
+            if !result.budget.spend(0, depth.saturating_add(1)) {
+                return Err(SIZE);
+            }
+            let appended = result.append(node, markdown, &lines);
             if result.budget.failed {
-                return None;
+                return Err(SIZE);
             }
+            appended.ok_or(None)?;
         }
-        Some(result)
+        Ok(result)
     }
 
     fn append(&mut self, node: &AstNode<'_>, markdown: &str, lines: &[usize]) -> Option<()> {
@@ -727,5 +747,28 @@ mod tests {
         assert!(display.text.contains(r"a \\ b"), "{:?}", display.text);
         let code = VisibleMarkdown::parse_written("Let $`a \\\\ b`$ hold.\n", &limits).unwrap();
         assert!(code.text.contains(r"a \\ b"), "{:?}", code.text);
+    }
+
+    #[test]
+    fn a_document_of_several_megabytes_is_read_with_the_default_limits() {
+        let paragraph = "lorem ipsum dolor sit amet\n\n";
+        let markdown = paragraph.repeat(6 * 1024 * 1024 / paragraph.len());
+
+        let read = VisibleMarkdown::read(&markdown, &SecurityLimits::default(), true)
+            .unwrap_or_else(|limit| panic!("{limit:?}"));
+
+        assert_eq!(read.text, markdown.trim_end());
+    }
+
+    #[test]
+    fn a_document_past_the_content_limit_is_refused_by_name() {
+        let limits = SecurityLimits {
+            max_content_size: 16,
+            ..Default::default()
+        };
+
+        let refused = VisibleMarkdown::read("seventeen bytes!!", &limits, true).err();
+
+        assert_eq!(refused, Some(Some("max_content_size")));
     }
 }

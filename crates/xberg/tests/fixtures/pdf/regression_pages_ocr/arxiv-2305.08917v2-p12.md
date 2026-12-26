@@ -92,7 +92,9 @@ QMC, L=8 8 6
 
 0.0 0.5 1.0 1.5 2.0 2.5 3.0 3.5 4.0
 
-4 *t* 2 0
+4
+
+*t* 2 0
 
 2.5
 
@@ -155,7 +157,7 @@ $$
 n_{y}-\frac{1}{2}
 $$
 
-¯$\psi\psi=\frac{1}{L_{{}^{t}x,y,t}}^{X}(-1)^{x}n_{x}$ (27) TABLE III: Results for the observables χ $,\chi_{CDW}$<sub>EEcorr</sub> χ =
+¯ $\psi\psi=\frac{1}{L_{{}^{t}x,y,t}}^{X}(-1)^{x}n_{x}$ (27) TABLE III: Results for the observables χ $,\chi_{CDW}$ <sub>EEcorr</sub> χ =
 
 $$
 \frac{1}{L_{{}^{t}x,y,t}}^{X}s_{x,x+1}^{3}\cdot s_{y,y+1}^{3}.

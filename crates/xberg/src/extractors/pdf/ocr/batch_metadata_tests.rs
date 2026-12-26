@@ -1,3 +1,4 @@
+use crate::plugins::set::PluginSet;
 use std::sync::{Arc, Mutex};
 
 use image::{DynamicImage, Rgb, RgbImage};
@@ -143,14 +144,6 @@ fn source_raster(width: u32, height: u32) -> DynamicImage {
     DynamicImage::ImageRgb8(raster)
 }
 
-struct BackendGuard;
-
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = crate::plugins::unregister_ocr_backend(BACKEND);
-    }
-}
-
 fn config() -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
@@ -185,9 +178,8 @@ async fn exercise(frames: &[(u32, u32)]) {
     let backend = Arc::new(RotatingBackend {
         frames: Mutex::new(Vec::new()),
     });
-    crate::plugins::register_ocr_backend(backend.clone()).unwrap();
-    let _guard = BackendGuard;
-    let result = run_batch(&bytes, &images).await;
+    let plugins = PluginSet::with_ocr_backends([backend.clone()]);
+    let result = run_batch(plugins, &bytes, &images).await;
     let mut observed = backend.frames.lock().unwrap().clone();
     observed.sort_unstable();
     let mut expected = frames.to_vec();
@@ -199,13 +191,13 @@ async fn exercise(frames: &[(u32, u32)]) {
     assert_metadata(&result, frames[0]);
 }
 
-async fn run_batch(bytes: &[u8], images: &[DynamicImage]) -> ExtractedDocument {
+async fn run_batch(plugins: Arc<PluginSet>, bytes: &[u8], images: &[DynamicImage]) -> ExtractedDocument {
     let run = Box::pin(extract_with_ocr_for_page(
         Some(&bytes::Bytes::copy_from_slice(bytes)),
         Some(images),
         #[cfg(feature = "layout-detection")]
         None,
-        &config(),
+        &config().with_plugin_set(plugins),
         None,
         0,
         true,
@@ -282,13 +274,11 @@ fn assert_metadata(result: &ExtractedDocument, first: (u32, u32)) {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn should_publish_normalized_first_page_batch_metadata_2356() {
     exercise(&[(300, 200), (420, 240)]).await;
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn should_keep_first_page_metadata_when_batch_page_sizes_are_reversed_2356() {
     exercise(&[(420, 240), (300, 200)]).await;
 }

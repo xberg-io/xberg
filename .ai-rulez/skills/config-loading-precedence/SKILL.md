@@ -16,7 +16,7 @@ x-ai-rulez:
 
 ## CLI Mode Precedence (highest to lowest)
 
-1. Individual CLI flags (`--ocr`, `--output-format`, `--chunk`)
+1. Individual CLI flags (`--ocr`, `--content-format`, `--chunk`)
 2. Inline JSON config (`--config-json` or `--config-json-base64`)
 3. Config file (`--config path.toml`)
 4. Auto-discovered config (`xberg.{toml,yaml,yml,json}` in cwd/parents, then the user config dir)

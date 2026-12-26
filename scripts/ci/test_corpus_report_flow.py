@@ -216,7 +216,7 @@ class Reporting:
         folder.mkdir()
         lists, words = data.get("_lists"), data.get("_words", {})
         (folder / "findings.json").write_text(json.dumps({k: v for k, v in data.items() if not k.startswith("_")}))
-        for name in ("words", "other") if lists else ():
+        for name in ("words", "other", "numbers") if lists else ():
             if (Path(lists) / name).is_dir():
                 shutil.copytree(Path(lists) / name, folder / name)
         for path, counts in words.items():

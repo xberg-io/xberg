@@ -3,7 +3,7 @@ use super::{
     extract_mixed_ocr_native_with_layout_pages,
 };
 use crate::cancellation::CancellationToken;
-use crate::core::config::{ConcurrencyConfig, OcrConfig, OcrPipelineConfig, OcrPipelineStage};
+use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage};
 use serial_test::serial;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -94,19 +94,11 @@ impl crate::plugins::OcrBackend for StopOnFailure {
     }
 }
 
-struct RegisteredOcrBackendGuard;
-
-impl Drop for RegisteredOcrBackendGuard {
-    fn drop(&mut self) {
-        let _ = crate::plugins::unregister_ocr_backend(BACKEND);
-    }
-}
-
 fn setup(
     page_numbers: Vec<u32>,
     fail_every_call: bool,
     trigger: StopTrigger,
-) -> (Arc<StopOnFailure>, ExtractionConfig, RegisteredOcrBackendGuard) {
+) -> (Arc<StopOnFailure>, ExtractionConfig) {
     let token = CancellationToken::new();
     let backend = Arc::new(StopOnFailure {
         token: token.clone(),
@@ -115,14 +107,14 @@ fn setup(
         trigger,
         fail_every_call,
     });
-    crate::plugins::register_ocr_backend(backend.clone()).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
     let config = ExtractionConfig {
-        cancel_token: Some(token),
-        extraction_timeout_secs: None,
-        concurrency: Some(ConcurrencyConfig {
+        extraction_timeout_secs: 0,
+        runtime: crate::core::config::ExtractionRuntime {
+            cancel_token: Some(token),
             max_threads: Some(if fail_every_call { page_numbers.len() } else { 1 }),
             ..Default::default()
-        }),
+        },
         ocr_mode: crate::OcrMode::ForcePages { pages: page_numbers },
         ocr: Some(OcrConfig {
             backend: BACKEND.to_string(),
@@ -130,8 +122,9 @@ fn setup(
             ..Default::default()
         }),
         ..Default::default()
-    };
-    (backend, config, RegisteredOcrBackendGuard)
+    }
+    .with_plugin_set(plugins);
+    (backend, config)
 }
 
 #[tokio::test]
@@ -160,13 +153,14 @@ async fn cancelled_token_wins_over_backend_error_at_the_deadline() {
 
 async fn assert_cancellation_wins(trigger: StopTrigger) {
     for pipeline in [false, true] {
-        let (backend, mut config, _registration) = setup(vec![1], false, trigger);
+        let (backend, mut config) = setup(vec![1], false, trigger);
         if pipeline {
             config.ocr.as_mut().unwrap().pipeline = Some(OcrPipelineConfig {
                 stages: vec![OcrPipelineStage {
                     backend: BACKEND.to_string(),
                     priority: 100,
                     language: None,
+                    preprocessing: None,
                     tesseract_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
@@ -197,7 +191,8 @@ async fn assert_cancellation_wins(trigger: StopTrigger) {
 }
 
 async fn assert_final_failed_page(trigger: StopTrigger) {
-    let (backend, config, _registration) = setup(vec![1, 2, 3], false, trigger);
+    use crate::extractors::pdf::page_model::MixedOcrPages;
+    let (backend, config) = setup(vec![1, 2, 3], false, trigger);
     let native_text = "Native text on the final page";
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
@@ -217,7 +212,11 @@ async fn assert_final_failed_page(trigger: StopTrigger) {
     .expect("the first two pages were read");
     assert_eq!(backend.calls.load(Ordering::Relaxed), 3);
 
-    let (_, _, _, _, _, _, _, _, warnings, failures) = run.output;
+    let MixedOcrPages {
+        warnings,
+        page_failures: failures,
+        ..
+    } = run.pages;
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].page, 3);
     assert!(failures[0].recovered, "{failures:?}");
@@ -250,7 +249,7 @@ async fn assert_final_failed_page(trigger: StopTrigger) {
 #[tokio::test]
 #[serial]
 async fn a_stop_that_skips_the_only_failed_pages_retry_returns_timeout() {
-    let (backend, config, _registration) = setup(vec![1], false, StopTrigger::Request);
+    let (backend, config) = setup(vec![1], false, StopTrigger::Request);
     let result = extract_mixed_ocr_native_with_layout_pages(
         "",
         &[],
@@ -273,8 +272,9 @@ async fn a_stop_that_skips_the_only_failed_pages_retry_returns_timeout() {
 #[tokio::test]
 #[serial]
 async fn a_stop_accounts_for_every_pending_failure_in_the_batch() {
+    use crate::extractors::pdf::page_model::MixedOcrPages;
     let _memory = PinnedAvailableMemory::set(1024 * 1024 * 1024);
-    let (backend, mut config, _registration) = setup(vec![1, 2], true, StopTrigger::Request);
+    let (backend, mut config) = setup(vec![1, 2], true, StopTrigger::Request);
     config.ocr_mode = crate::OcrMode::Auto;
     let run = extract_mixed_ocr_native_with_layout_pages(
         "",
@@ -289,7 +289,11 @@ async fn a_stop_accounts_for_every_pending_failure_in_the_batch() {
     .expect("this route preserves the result after OCR failures");
     assert_eq!(backend.calls.load(Ordering::Relaxed), 2);
 
-    let (_, _, _, _, _, _, _, _, warnings, mut failures) = run.output;
+    let MixedOcrPages {
+        warnings,
+        page_failures: mut failures,
+        ..
+    } = run.pages;
     failures.sort_unstable_by_key(|failure| failure.page);
     let pages: Vec<_> = failures.iter().map(|failure| failure.page).collect();
     assert_eq!(pages, [1, 2]);

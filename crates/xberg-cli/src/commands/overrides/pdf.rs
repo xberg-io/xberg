@@ -36,26 +36,29 @@ impl ExtractionOverrides {
 
     #[cfg(feature = "pdf-surface")]
     pub(super) fn apply_pdf(&self, config: &mut ExtractionConfig) {
-        let has_pdf_flag = self.pdf_extract_images.is_some()
-            || self.pdf_extract_tables.is_some()
-            || self.pdf_extract_metadata.is_some()
+        let extract_images = self.pdf_extract_images.value();
+        let extract_tables = self.pdf_extract_tables.value();
+        let extract_metadata = self.pdf_extract_metadata.value();
+        let has_pdf_flag = extract_images.is_some()
+            || extract_tables.is_some()
+            || extract_metadata.is_some()
             || !self.pdf_password.is_empty()
             || self.pdf_backend.is_some();
         #[cfg(feature = "ocr-surface")]
-        let has_pdf_flag = has_pdf_flag || self.pdf_ocr_inline_images.is_some();
+        let has_pdf_flag = has_pdf_flag || self.pdf_ocr_inline_images.value().is_some();
         if has_pdf_flag {
             let pdf_opts = config.pdf_options.get_or_insert_with(Default::default);
-            if let Some(extract_img) = self.pdf_extract_images {
+            if let Some(extract_img) = extract_images {
                 pdf_opts.extract_images = extract_img;
             }
-            if let Some(extract_tables) = self.pdf_extract_tables {
+            if let Some(extract_tables) = extract_tables {
                 pdf_opts.extract_tables = extract_tables;
             }
             #[cfg(feature = "ocr-surface")]
-            if let Some(ocr_img) = self.pdf_ocr_inline_images {
+            if let Some(ocr_img) = self.pdf_ocr_inline_images.value() {
                 pdf_opts.ocr_inline_images = ocr_img;
             }
-            if let Some(extract_meta) = self.pdf_extract_metadata {
+            if let Some(extract_meta) = extract_metadata {
                 pdf_opts.extract_metadata = extract_meta;
             }
             if !self.pdf_password.is_empty() {

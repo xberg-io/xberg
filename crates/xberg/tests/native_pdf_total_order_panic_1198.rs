@@ -36,11 +36,7 @@ use xberg::ExtractionConfig;
 /// submodule is not present so the test skips rather than fails.
 fn read_repro(name: &str) -> Option<Vec<u8>> {
     let path = get_test_file_path(&format!("pdf/{name}"));
-    if !path.exists() {
-        eprintln!(
-            "skipping: repro PDF not found at {} (test_documents submodule?)",
-            path.display()
-        );
+    if helpers::skip_if_missing(&format!("pdf/{name}")) {
         return None;
     }
     Some(std::fs::read(&path).expect("read repro PDF"))

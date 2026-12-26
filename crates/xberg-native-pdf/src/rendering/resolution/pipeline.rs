@@ -243,7 +243,7 @@ fn eval_separation_alt_cmyk(
     let func_type = func_dict.get("FunctionType").and_then(|o| o.as_integer())?;
     match func_type {
         2 => eval_type2_exponential(func_dict, tint),
-        4 => eval_type4_calculator(func_obj, tint),
+        4 => eval_type4_calculator(ctx.doc, func_obj, tint),
         _ => None,
     }
 }
@@ -276,12 +276,16 @@ fn eval_type2_exponential(
 }
 
 /// Type 4 PostScript calculator: invoke the shared evaluator. ~keep
-fn eval_type4_calculator(func_obj: &crate::object::Object, tint: f32) -> Option<[f32; 4]> {
+fn eval_type4_calculator(
+    doc: &crate::document::PdfDocument,
+    func_obj: &crate::object::Object,
+    tint: f32,
+) -> Option<[f32; 4]> {
     use crate::object::Object;
     let Object::Stream { dict, .. } = func_obj else {
         return None;
     };
-    let bytes = func_obj.decode_stream_data().ok()?;
+    let bytes = doc.decode_stream(func_obj).ok()?;
     let domain = interval_array(dict, "Domain");
     let range = interval_array(dict, "Range");
     let inputs = vec![tint as f64];

@@ -272,7 +272,7 @@ impl XmpExtractor {
         let xml_bytes = match &metadata_resolved {
             Object::Stream { .. } => match metadata_obj.as_reference() {
                 Some(metadata_ref) => doc.decode_stream_with_encryption(&metadata_resolved, metadata_ref)?,
-                None => metadata_resolved.decode_stream_data()?.to_vec(),
+                None => doc.decode_stream(&metadata_resolved)?,
             },
             _ => return Err(Error::InvalidPdf("Metadata is not a stream".to_string())),
         };
@@ -348,7 +348,7 @@ impl XmpExtractor {
                 }
                 Ok(Event::Eof) => break,
                 Err(_) => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "parse_xmp_metadata",
                         error_code = "malformed_xml",

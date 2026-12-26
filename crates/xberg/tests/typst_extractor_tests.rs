@@ -16,7 +16,7 @@
 #![cfg(feature = "office")]
 
 mod helpers;
-use helpers::extract_bytes_document;
+use helpers::{extract_bytes_document, skip_if_missing};
 
 use std::{fs, path::PathBuf};
 use xberg::ExtractedDocument;
@@ -75,24 +75,18 @@ fn headings(result: &ExtractedDocument) -> Vec<(u8, &str)> {
 async fn test_simple_typst_document_extraction() {
     let config = structure_config();
 
-    let doc_path = typst_fixture("simple.typ");
-    let content = match fs::read(doc_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Warning: Could not read simple.typ: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&content, "text/x-typst", &config).await;
-    if result.is_err() {
-        println!("Skipping test: Typst extractor may not be available");
+    if skip_if_missing("typst/simple.typ") {
         return;
     }
+    let content = fs::read(typst_fixture("simple.typ")).expect("read simple.typ");
 
+    let result = extract_bytes_document(&content, "text/x-typst", &config).await;
     let extraction = result.expect("Operation failed");
 
-    assert_eq!(extraction.mime_type, "text/x-typst", "MIME type should be preserved");
+    assert_eq!(
+        extraction.mime_type, "text/vnd.typst",
+        "an alias returns the canonical type"
+    );
 
     assert!(!extraction.content.is_empty(), "Extracted content should not be empty");
 
@@ -161,21 +155,12 @@ async fn test_simple_typst_document_extraction() {
 async fn test_minimal_typst_document_extraction() {
     let config = ExtractionConfig::default();
 
-    let doc_path = typst_fixture("minimal.typ");
-    let content = match fs::read(doc_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Warning: Could not read minimal.typ: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&content, "application/x-typst", &config).await;
-    if result.is_err() {
-        println!("Skipping test: Typst extractor may not be available");
+    if skip_if_missing("typst/minimal.typ") {
         return;
     }
+    let content = fs::read(typst_fixture("minimal.typ")).expect("read minimal.typ");
 
+    let result = extract_bytes_document(&content, "application/x-typst", &config).await;
     let extraction = result.expect("Operation failed");
 
     assert!(
@@ -205,21 +190,12 @@ async fn test_minimal_typst_document_extraction() {
 async fn test_heading_hierarchy_extraction() {
     let config = structure_config();
 
-    let doc_path = typst_fixture("headings.typ");
-    let content = match fs::read(doc_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Warning: Could not read headings.typ: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&content, "text/x-typst", &config).await;
-    if result.is_err() {
-        println!("Skipping test: Typst extractor may not be available");
+    if skip_if_missing("typst/headings.typ") {
         return;
     }
+    let content = fs::read(typst_fixture("headings.typ")).expect("read headings.typ");
 
+    let result = extract_bytes_document(&content, "text/x-typst", &config).await;
     let extraction = result.expect("Operation failed");
 
     assert!(!extraction.content.is_empty(), "Document should extract content");
@@ -263,21 +239,12 @@ async fn test_heading_hierarchy_extraction() {
 async fn test_metadata_extraction() {
     let config = ExtractionConfig::default();
 
-    let doc_path = typst_fixture("metadata.typ");
-    let content = match fs::read(doc_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Warning: Could not read metadata.typ: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&content, "application/x-typst", &config).await;
-    if result.is_err() {
-        println!("Skipping test: Typst extractor may not be available");
+    if skip_if_missing("typst/metadata.typ") {
         return;
     }
+    let content = fs::read(typst_fixture("metadata.typ")).expect("read metadata.typ");
 
+    let result = extract_bytes_document(&content, "application/x-typst", &config).await;
     let extraction = result.expect("Operation failed");
 
     if let Some(title) = extraction.metadata.additional.get("title") {
@@ -324,21 +291,12 @@ async fn test_metadata_extraction() {
 async fn test_advanced_typst_document_extraction() {
     let config = ExtractionConfig::default();
 
-    let doc_path = typst_fixture("advanced.typ");
-    let content = match fs::read(doc_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Warning: Could not read advanced.typ: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&content, "text/x-typst", &config).await;
-    if result.is_err() {
-        println!("Skipping test: Typst extractor may not be available");
+    if skip_if_missing("typst/advanced.typ") {
         return;
     }
+    let content = fs::read(typst_fixture("advanced.typ")).expect("read advanced.typ");
 
+    let result = extract_bytes_document(&content, "text/x-typst", &config).await;
     let extraction = result.expect("Operation failed");
 
     assert!(extraction.metadata.title.is_some(), "Title should be extracted");
@@ -402,21 +360,12 @@ async fn test_advanced_typst_document_extraction() {
 async fn test_typst_reader_extraction() {
     let config = ExtractionConfig::default();
 
-    let doc_path = typst_fixture("typst-reader.typ");
-    let content = match fs::read(doc_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Warning: Could not read typst-reader.typ: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&content, "application/x-typst", &config).await;
-    if result.is_err() {
-        println!("Skipping test: Typst extractor may not be available");
+    if skip_if_missing("typst/typst-reader.typ") {
         return;
     }
+    let content = fs::read(typst_fixture("typst-reader.typ")).expect("read typst-reader.typ");
 
+    let result = extract_bytes_document(&content, "application/x-typst", &config).await;
     let extraction = result.expect("Operation failed");
 
     assert!(
@@ -445,21 +394,12 @@ async fn test_typst_reader_extraction() {
 async fn test_undergradmath_extraction() {
     let config = ExtractionConfig::default();
 
-    let doc_path = typst_fixture("undergradmath.typ");
-    let content = match fs::read(doc_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Warning: Could not read undergradmath.typ: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&content, "text/x-typst", &config).await;
-    if result.is_err() {
-        println!("Skipping test: Typst extractor may not be available");
+    if skip_if_missing("typst/undergradmath.typ") {
         return;
     }
+    let content = fs::read(typst_fixture("undergradmath.typ")).expect("read undergradmath.typ");
 
+    let result = extract_bytes_document(&content, "text/x-typst", &config).await;
     let extraction = result.expect("Operation failed");
 
     assert!(
@@ -489,32 +429,27 @@ async fn test_undergradmath_extraction() {
 async fn test_typst_mime_type_variants() {
     let config = ExtractionConfig::default();
 
-    let doc_path = typst_fixture("simple.typ");
-    let content = match fs::read(doc_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Warning: Could not read simple.typ: {}. Skipping test.", e);
-            return;
-        }
-    };
+    if skip_if_missing("typst/simple.typ") {
+        return;
+    }
+    let content = fs::read(typst_fixture("simple.typ")).expect("read simple.typ");
 
     let mime_types = vec!["application/x-typst", "text/x-typst", "text/plain"];
 
     for mime_type in mime_types {
         let result = extract_bytes_document(&content, mime_type, &config).await;
 
-        if let Ok(extraction) = result {
-            assert!(
-                !extraction.content.is_empty(),
-                "Should extract content with MIME type: {}",
-                mime_type
-            );
-            println!(
-                "✓ MIME type '{}': Successfully extracted {} characters",
-                mime_type,
-                extraction.content.len()
-            );
-        }
+        let extraction = result.unwrap_or_else(|error| panic!("extraction as {mime_type}: {error}"));
+        assert!(
+            !extraction.content.is_empty(),
+            "Should extract content with MIME type: {}",
+            mime_type
+        );
+        println!(
+            "✓ MIME type '{}': Successfully extracted {} characters",
+            mime_type,
+            extraction.content.len()
+        );
     }
 }
 
@@ -525,21 +460,12 @@ async fn test_typst_mime_type_variants() {
 async fn test_formatting_preservation() {
     let config = ExtractionConfig::default();
 
-    let doc_path = typst_fixture("simple.typ");
-    let content = match fs::read(doc_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Warning: Could not read simple.typ: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&content, "text/x-typst", &config).await;
-    if result.is_err() {
-        println!("Skipping test: Typst extractor may not be available");
+    if skip_if_missing("typst/simple.typ") {
         return;
     }
+    let content = fs::read(typst_fixture("simple.typ")).expect("read simple.typ");
 
+    let result = extract_bytes_document(&content, "text/x-typst", &config).await;
     let extraction = result.expect("Operation failed");
 
     assert!(
@@ -567,21 +493,12 @@ async fn test_formatting_preservation() {
 async fn test_large_document_extraction() {
     let config = ExtractionConfig::default();
 
-    let doc_path = typst_fixture("undergradmath.typ");
-    let content = match fs::read(doc_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Warning: Could not read undergradmath.typ: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&content, "text/x-typst", &config).await;
-    if result.is_err() {
-        println!("Skipping test: Typst extractor may not be available");
+    if skip_if_missing("typst/undergradmath.typ") {
         return;
     }
+    let content = fs::read(typst_fixture("undergradmath.typ")).expect("read undergradmath.typ");
 
+    let result = extract_bytes_document(&content, "text/x-typst", &config).await;
     let extraction = result.expect("Operation failed");
 
     assert!(
@@ -638,17 +555,12 @@ async fn test_typst_extractor_priority() {
 /// Validates that extractor claims to support Typst MIME types
 #[tokio::test]
 async fn test_supported_mime_types() {
-    use xberg::extractors::TypstExtractor;
-    use xberg::plugins::DocumentExtractor;
+    xberg::extractors::ensure_initialized().expect("extractor registration should succeed");
+    let registry = xberg::plugins::registry::get_document_extractor_registry();
+    let registry = registry.read();
 
-    let extractor = TypstExtractor;
-    let mime_types = extractor.supported_mime_types();
-
-    assert!(
-        mime_types.contains(&"application/x-typst"),
-        "Should support application/x-typst"
-    );
-    assert!(mime_types.contains(&"text/x-typst"), "Should support text/x-typst");
-
-    println!("✓ Supported MIME types: {:?}", mime_types);
+    for mime_type in ["text/vnd.typst", "application/x-typst", "text/x-typst"] {
+        let extractor = registry.get(mime_type).expect("every Typst spelling must be routable");
+        assert_eq!(extractor.name(), "typst-extractor", "{mime_type}");
+    }
 }

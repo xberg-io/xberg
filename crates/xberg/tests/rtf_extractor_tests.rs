@@ -36,7 +36,7 @@ use std::path::PathBuf;
 use xberg::core::config::{ExtractionConfig, OutputFormat};
 
 mod helpers;
-use helpers::{extract_bytes_document, extract_uri_document};
+use helpers::{extract_bytes_document, extract_uri_document, skip_if_missing};
 
 #[tokio::test]
 async fn should_preserve_source_spacing_across_inline_rtf_groups() {
@@ -670,8 +670,7 @@ async fn test_rtf_word_sample_matches_docx_metadata_and_content() {
     let rtf_path = root.join("test_documents/rtf/word_sample.rtf");
     let docx_path = root.join("test_documents/docx/word_sample.docx");
 
-    if !rtf_path.exists() || !docx_path.exists() {
-        println!("Skipping word_sample parity test: fixtures missing");
+    if skip_if_missing("rtf/word_sample.rtf") || skip_if_missing("docx/word_sample.docx") {
         return;
     }
 
@@ -733,8 +732,7 @@ async fn test_rtf_lorem_ipsum_metadata_alignment() {
     let root = workspace_root();
     let rtf_path = root.join("test_documents/rtf/lorem_ipsum.rtf");
 
-    if !rtf_path.exists() {
-        println!("Skipping lorem_ipsum metadata test: fixture missing");
+    if skip_if_missing("rtf/lorem_ipsum.rtf") {
         return;
     }
 
@@ -773,16 +771,10 @@ async fn test_rtf_comprehensive_extraction_alignment() {
     let docx_path = root.join("test_documents/docx/extraction_test.docx");
     let odt_path = root.join("test_documents/odt/extraction_test.odt");
 
-    if !rtf_path.exists() {
-        println!("⚠️  Test document not found at {:?}, skipping", rtf_path);
-        return;
-    }
-    if !docx_path.exists() || !odt_path.exists() {
-        println!(
-            "⚠️  Companion DOCX/ODT documents missing (docx: {}, odt: {}), skipping",
-            docx_path.exists(),
-            odt_path.exists()
-        );
+    if skip_if_missing("rtf/extraction_test.rtf")
+        || skip_if_missing("docx/extraction_test.docx")
+        || skip_if_missing("odt/extraction_test.odt")
+    {
         return;
     }
 

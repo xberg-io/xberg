@@ -58,8 +58,8 @@ blake3 = "883a47bbefced500646a92c038565525a1e80fe3765cff4f2e3560cbe7f58d0e"
 
 [adrs."adrs/0011-carry-per-input-pdf-layout-options-in-an-additive-batch-input.md"]
 number = 11
-status = "accepted"
-blake3 = "cd5f2a0adc80f8c9df66b56d71c9b194f6431119f18628b1730c34b5b92f3890"
+status = "superseded"
+blake3 = "b597deadd0833ff819af552255b4a33874b3513d39cebdc895a8d16c14797b37"
 
 [adrs."adrs/0012-expose-source-proven-pdf-layout-text-through-an-opt-in-rust-result.md"]
 number = 12
@@ -78,18 +78,43 @@ blake3 = "594a0e191e5d87c4ac154cb6f77badb9b56574d352b3fb68ed387b54fcceb5c0"
 
 [adrs."adrs/0015-publish-the-encoder-enabled-elixir-nif-under-gpl-3-0-or-later.md"]
 number = 15
-status = "accepted"
-blake3 = "adbf417a76fe2e0775cf1b163b00220b70016ed9828384c98e9f9b32cb59cad5"
+status = "superseded"
+blake3 = "3c0f97031800e9e0174f57abe221b26fdf36b59b3b78251adf2215a47c6bf927"
 
 [adrs."adrs/0016-link-the-windows-libheif-decoders-dynamically-to-meet-lgpl-3-0.md"]
 number = 16
+status = "superseded"
+blake3 = "848dd083c50fab7d29b53eb83921c9d14e23986ed4eae74b6f077776631f25bb"
+
+[adrs."adrs/0017-load-onnx-runtime-on-first-model-use-in-the-cli-release-builds.md"]
+number = 17
 status = "accepted"
-blake3 = "cb1a4dc988aae0b82f8ec6a63254406c16ef6c35bc537789e2e2586fccef5c49"
+blake3 = "602c2ff32ee47c9c0e15a65524576b4b09b3c0132acc935dfb3dff8b3e193963"
 
 [adrs."adrs/0019-open-libheif-on-first-heif-decode-in-the-unix-cli-release-builds.md"]
 number = 19
 status = "superseded by ADR-0024"
 blake3 = "42cd1becec3a0efb1ca4ea753258ff7ea281de43af8ca824fa64bf1bd23e796e"
+
+[adrs."adrs/0020-lay-out-the-cli-release-binaries-with-a-training-run-linker-order-file.md"]
+number = 20
+status = "accepted"
+blake3 = "acfb07647bf0c561204161265d031da20e2bd4fb7cf53eec9d9976dbd21dcbae"
+
+[adrs."adrs/0021-map-large-blocks-directly-in-the-macos-cli.md"]
+number = 21
+status = "accepted"
+blake3 = "a161a001c8c32f351cfaa294806679d7ed94d04f8ddf0dce238414dfd99a5ef9"
+
+[adrs."adrs/0022-give-the-macos-cli-one-malloc-magazine-from-its-launchers.md"]
+number = 22
+status = "accepted"
+blake3 = "2069858651b1f5331a97f98c6d5a07f2ff1c94358e0c7f982bddab749e12ed37"
+
+[adrs."adrs/0023-make-the-tesseract-model-set-configurable-with-per-set-caches.md"]
+number = 23
+status = "accepted"
+blake3 = "afef7cec5608038f249fbd72f6f9a2c732545b58f28a429f06415ce98b541d5a"
 
 [adrs."adrs/0024-decode-heif-heic-and-avif-with-the-pure-rust-heifer-crate.md"]
 number = 24
@@ -106,17 +131,382 @@ number = 26
 status = "accepted"
 blake3 = "2e14e062ee4fd5e91047cd824558e6aacca9887c21c4bcdcc3b4a223a69c2a8b"
 
+[adrs."adrs/0027-scope-cad-support-to-handwritten-dxf-text-extraction.md"]
+number = 27
+status = "accepted"
+blake3 = "99f0ba84e0cc61b40f150e03439ea8f69ba9f73cf222a18700759094fd363c77"
+
+[adrs."adrs/0029-serve-models-from-a-read-only-store-and-persist-their-verification.md"]
+number = 29
+status = "accepted"
+blake3 = "1a578102ceea79ed3227de98f3f22e9038218a9ec27720a3303a7731c58fb77a"
+
 [adrs."adrs/0030-let-pushes-add-corpus-findings-and-nightly-reports-reconcile-them.md"]
 number = 30
 status = "accepted"
 blake3 = "51781db5ac38b96a681ce8ede20f37dfe7d4bd9666c45b66c5ac5ca3605a5658"
+
+[adrs."adrs/0031-support-a-named-list-of-rust-paths-outside-the-crate-root.md"]
+number = 31
+status = "accepted"
+blake3 = "c043dd4b96163a7298f2ae2f593069033038310caf158d0e1e805200ca4ce314"
 
 [adrs."adrs/0032-read-ifc-and-step-with-a-handwritten-part-21-lexer-and-gml-with-roxmltree.md"]
 number = 32
 status = "accepted"
 blake3 = "a6a8d2e76a78fd08e0bdf14322790c2bf19bc6e5c34db70551fe33373feb9fa6"
 
+[adrs."adrs/0033-expose-a-bounded-single-page-pdf-render-worker-entry-point.md"]
+number = 33
+status = "accepted"
+blake3 = "6967d974c4e158c8e694eaeb638f741f6ad2ae9c861c2a54e8e071782b3156cf"
+
+[adrs."adrs/0034-expose-a-bounded-open-once-pdf-raster-session.md"]
+number = 34
+status = "accepted"
+blake3 = "b602d2b379af45703fdefdcfc4955e68145b358e2405179e7ed43575960a3b2d"
+
 [adrs."adrs/0035-expose-typed-per-page-coordinate-frames.md"]
 number = 35
 status = "accepted"
 blake3 = "63ae312a4aaaa5f058479de373172358314210583503683d791819b4e56d718a"
+
+[adrs."adrs/0036-pin-the-swift-bundle-before-creating-the-release-tag.md"]
+number = 36
+status = "accepted"
+blake3 = "acbbe3d2f9664a6968e9cd044ce8c6d093ed020879e7b16132f4b9cc0d9520bd"
+
+[adrs."adrs/0037-require-a-green-dry-run-of-the-same-commit-before-publishing.md"]
+number = 37
+status = "accepted"
+blake3 = "cee881f8aa59452d60be7c07073b3799864f66a6974d1df1696f07d349bd26f9"
+
+[adrs."adrs/0038-declare-the-rust-version-the-toolchain-builds-with.md"]
+number = 38
+status = "accepted"
+blake3 = "98cc28134627e82ee4d62dcd65042f667680e130180ce46d524320fc313eb614"
+
+[adrs."adrs/0039-run-the-feature-matrix-as-a-local-gate-that-ci-reads-from-the-same-file.md"]
+number = 39
+status = "accepted"
+blake3 = "6a7a30fe711a7eaa7fded71718b0437b05a0b6ea71874ec9042542862c7d5e8e"
+
+[adrs."adrs/0040-keep-a-draft-release-on-re-run-and-never-replace-a-published-asset.md"]
+number = 40
+status = "accepted"
+blake3 = "80927feb048d3d9540763fb7a3be98492498c18f36eec522e8182ec3a76e9685"
+
+[adrs."adrs/0041-fail-the-helm-render-for-configurations-that-cannot-start-or-scale.md"]
+number = 41
+status = "accepted"
+blake3 = "fef439ade61f6ee58e98a5e4d0b88d52c42d579e71accf9a059d6b53d1d356b7"
+
+[adrs."adrs/0042-run-every-image-and-the-helm-chart-as-uid-and-gid-10001.md"]
+number = 42
+status = "accepted"
+blake3 = "f87a6cf348b7deb4591bd29276df9e1257f8731879706459d92d625770b7de82"
+
+[adrs."adrs/0045-treat-the-helper-crates-as-implementation-detail-of-xberg.md"]
+number = 45
+status = "accepted"
+blake3 = "6c356e3573bcf4585a7792eab25be6869673d265725ce37864cf0bbf64fca438"
+
+[adrs."adrs/0047-walk-native-pdf-content-streams-through-one-visitor.md"]
+number = 47
+status = "accepted"
+blake3 = "d46b3c29ccc3ac8784e4406edffc89353b76dfcf819fe64eb3127693183ed5b7"
+
+[adrs."adrs/0048-keep-native-pdf-resource-limits-in-one-per-document-type.md"]
+number = 48
+status = "accepted"
+blake3 = "41a2221ca3e2e6d29f2b091a331f209f549c831ae9281581ccf537077b778309"
+
+[adrs."adrs/0049-support-a-small-public-facade-in-xberg-native-pdf.md"]
+number = 49
+status = "accepted"
+blake3 = "27c61ec2a6e04682fc8e66999df8128cf6bf5002af9427c4772e443bdf38cd1b"
+
+[adrs."adrs/0050-carry-per-input-options-on-extractinput.md"]
+number = 50
+status = "accepted"
+blake3 = "99b98e11a3be175121dc0f14e4b7164e2b3774be3d93291be549d7a284861068"
+
+[adrs."adrs/0051-publish-the-caller-config-policy-at-core-config-policy.md"]
+number = 51
+status = "accepted"
+blake3 = "e56cf6cac7e6e542cfcfde6c3b7a99fa12f594198a726f63f2505c29a39a628a"
+
+[adrs."adrs/0052-keep-per-call-runtime-state-out-of-extractionconfig.md"]
+number = 52
+status = "accepted"
+blake3 = "380e614f47bb08f4b59bd5235f1868160f58e6c508bec5cc22759c09bac213f9"
+
+[adrs."adrs/0053-keep-only-the-1-x-read-keys-the-changelog-promises.md"]
+number = 53
+status = "accepted"
+blake3 = "7453ef9fa0a63fbe2c25c08acb3b29eb40e1bc896b8fcc39e3f2fa6223fc332e"
+
+[adrs."adrs/0054-give-each-engine-its-own-plugin-set.md"]
+number = 54
+status = "accepted"
+blake3 = "c3ab657ac42c8950bbf61bfd88e97b0f9863fec91d36704900381c064ae0d246"
+
+[adrs."adrs/0055-route-in-core-llm-calls-through-an-injectable-llmclient-transport.md"]
+number = 55
+status = "accepted"
+blake3 = "3bd9a1b11211a0e69d127b4727b45739f3424e7d210f24433f8d3f323832b9f9"
+
+[adrs."adrs/0056-pass-a-structured-cache-key-through-cachebackend.md"]
+number = 56
+status = "accepted"
+blake3 = "c3480993f2ba8dc844526b2a67631cc2e32537146f5eb1ee556a6dd6b0a1e67c"
+
+[adrs."adrs/0057-render-structured-extraction-pages-through-the-bounded-pdf-session.md"]
+number = 57
+status = "accepted"
+blake3 = "59a3bb8e1b2bb8bd2692218b4535530eb576689242bce7d0d4dbb10a371f3f09"
+
+[adrs."adrs/0058-build-onnx-runtime-sessions-with-one-recipe-and-never-replace-an-explicit.md"]
+number = 58
+status = "accepted"
+blake3 = "fd6eb4e881f28e288b6913d0ac267f640a4d78cf022581a5707b8564c3d795ca"
+
+[adrs."adrs/0059-keep-one-model-registry-one-hugging-face-resolver-and-one-offline-switch.md"]
+number = 59
+status = "accepted"
+blake3 = "1aeef392fe1fc4c8e807b3d8af10c2ef984e9de87f57ab6e8f6682975f7e7cba"
+
+[adrs."adrs/0060-the-disk-cache-is-a-cachebackend-adapter-and-result-caching-is-opt-in.md"]
+number = 60
+status = "accepted"
+blake3 = "39785e6823910f9c73b56acfd1965477f028cb6a5e1229155e9906849969983a"
+
+[adrs."adrs/0061-check-llm-replies-before-using-them-and-bound-what-is-sent.md"]
+number = 61
+status = "accepted"
+blake3 = "37e89e347872742edd2839619d581cdfcc112061584f7c0305ec210dd948ad16"
+
+[adrs."adrs/0062-the-embed-api-takes-the-role-of-its-input.md"]
+number = 62
+status = "accepted"
+blake3 = "1f718778a4a6b22a4bcd23a19c2ff5b59e14a98f4f7efad27bdcc38facceaaf1"
+
+[adrs."adrs/0063-retrieval-calls-have-a-time-limit-that-excludes-model-loading.md"]
+number = 63
+status = "accepted"
+blake3 = "2867b7d30af894042b403b3dba88118f2baaa26242903893c0b91781b34e8f7a"
+
+[adrs."adrs/0064-chunk-plan-analysis-and-the-preset-catalogue-are-not-part-of-xberg.md"]
+number = 64
+status = "accepted"
+blake3 = "d03b64e864d0f203fcde97409708604eac460376235d9d4a4b1932147e48b846"
+
+[adrs."adrs/0065-start-servers-from-one-serverconfig-with-one-router-and-one-serve-function.md"]
+number = 65
+status = "accepted"
+blake3 = "071ee483ed780e2626ce7546bb4de0eaf5847e8258318c55c16fa08e96ee31a7"
+
+[adrs."adrs/0066-put-the-api-under-v2-and-the-admin-routes-behind-their-own-token.md"]
+number = 66
+status = "accepted"
+blake3 = "f2ca98746f5731498c9e2c58e20d3c42e3ace59e8706852a422bda10dadba348"
+
+[adrs."adrs/0067-use-on-and-off-switches-and-documented-exit-codes-in-the-cli.md"]
+number = 67
+status = "accepted"
+blake3 = "ca2596ffe64d9fadeb6b95d2c43333abc85bc5bd95302bdd2e122c2d96795414"
+
+[adrs."adrs/0068-size-process-resources-once-through-configure-runtime.md"]
+number = 68
+status = "accepted"
+blake3 = "ceef7e52ed1eb8ce74c4d8e964c92359402b33311e56d47914252be5a843ca5d"
+
+[adrs."adrs/0069-reject-removed-options-in-published-skill-sources.md"]
+number = 69
+status = "accepted"
+blake3 = "a8640271ac84ae4e4f9e144a6913feb57d56516713ea39fa036b3f10d9435004"
+
+[adrs."adrs/0070-report-contained-panics-as-xbergerror-other.md"]
+number = 70
+status = "accepted"
+blake3 = "3d60b1b1e3afa8e96c16c4bd5a915b61ebb058d69864e905d5b0127f7733c804"
+
+[adrs."adrs/0071-keep-pdfium-as-an-opt-in-text-only-pdf-engine.md"]
+number = 71
+status = "accepted"
+blake3 = "2b9183b9b9d770af7723622a6532822a2189c63b7eb2b237b8fe2f7fc0151c2c"
+
+[adrs."adrs/0072-give-built-in-ocr-backends-typed-options-and-a-separate-call-context.md"]
+number = 72
+status = "accepted"
+blake3 = "1a5c1f3dde648f4ed98fecb33b3f597cfb96ab3910fa09b761dab5fd08d04331"
+
+[adrs."adrs/0073-read-one-ocr-language-table-for-every-backend.md"]
+number = 73
+status = "accepted"
+blake3 = "6c8dadf7b7915802fa9b11727cd4494b63bfb3c68dc2c828dae2ec0198d1fca3"
+
+[adrs."adrs/0074-return-render-diagnostics-with-the-render.md"]
+number = 74
+status = "accepted"
+blake3 = "5640a4e101e2479ae094c7c27240e89a409e061a5047c98f9da61074d05cbe17"
+
+[adrs."adrs/0075-keep-the-ocr-backend-registry-process-wide.md"]
+number = 75
+status = "superseded"
+blake3 = "bba34b90c8d053530696c21da93bb603ee44b77f6bbcf1673e44dca4e2657d85"
+
+[adrs."adrs/0076-run-every-extraction-through-engine.md"]
+number = 76
+status = "accepted"
+blake3 = "5b839fdbe2d364f20426b94d3a781d596a81ebba7458c5b409458411e8696b2c"
+
+[adrs."adrs/0077-offload-cpu-bound-extraction-in-the-registry-and-check-cancellation-in-the-security-budget.md"]
+number = 77
+status = "accepted"
+blake3 = "6995f447cb33496077d9ff280006c29480329e5af94ef5df4259981406d8f7fb"
+
+[adrs."adrs/0078-isolate-the-inputs-of-a-batch-and-cache-each-on-its-own.md"]
+number = 78
+status = "accepted"
+blake3 = "f1f575a78c51c422427139b014796fcc760771e543f7be798b435d15c09fdde8"
+
+[adrs."adrs/0079-cache-a-result-only-when-its-key-describes-every-input.md"]
+number = 79
+status = "accepted"
+blake3 = "ee7b38958378757f442e937b02ee2350b8d9bf523770dd4b52e92a5abcec9c63"
+
+[adrs."adrs/0080-keep-extracted-output-independent-of-cache-state.md"]
+number = 80
+status = "accepted"
+blake3 = "0570d2428bdd65c04342dcae2207e7a76b2ed727d1f65c0d59ea1d8d2d65092f"
+
+[adrs."adrs/0081-cache-path-inputs-through-the-engine-s-cachebackend.md"]
+number = 81
+status = "accepted"
+blake3 = "b82de9b653d8b5bfa63612017b4569c4f27238cec18c249e4496a2c63a8de553"
+
+[adrs."adrs/0082-give-each-document-limit-one-enforcement-point.md"]
+number = 82
+status = "accepted"
+blake3 = "45612c2c0700d2bf6d917b8fc89b363e71b1fa6366df593f90b0008707627d1c"
+
+[adrs."adrs/0083-define-how-structured-results-are-merged-and-cited.md"]
+number = 83
+status = "accepted"
+blake3 = "653528a8798d5001dbd2a18943394b60edd6952a57f62c3417168b3b01f2a244"
+
+[adrs."adrs/0084-return-the-document-from-a-failed-enrichment.md"]
+number = 84
+status = "accepted"
+blake3 = "2b55ad93c15432e6cd8a15739adfed52693d8d986b6f2774b57c72b5899d8c76"
+
+[adrs."adrs/0085-run-post-processors-on-plain-text.md"]
+number = 85
+status = "accepted"
+blake3 = "c8dc77aabaadb08958563fb46ecf770f23e033f09771e4f073c6df63827c9a0c"
+
+[adrs."adrs/0086-keep-one-html-renderer-and-make-styling-a-wrapper.md"]
+number = 86
+status = "accepted"
+blake3 = "83095820738098ace3ebf1d74ea26254a71e841cea32ed9de2b64990ddc7696b"
+
+[adrs."adrs/0087-resolve-output-formats-through-one-renderer-registry.md"]
+number = 87
+status = "accepted"
+blake3 = "bfb22eff71e7cb3a4fb73b4dd73da76d996c54b0bb7d23a157473e68b6c9ffca"
+
+[adrs."adrs/0088-escape-source-markup-in-html-output-unless-the-operator-allows-it.md"]
+number = 88
+status = "accepted"
+blake3 = "6c453d76bdb98f1c871c2bdbde84e64c02a35d6da8a73734fbf8997d552f0649"
+
+[adrs."adrs/0089-report-detected-languages-as-iso-639-3.md"]
+number = 89
+status = "accepted"
+blake3 = "5db891d0e239928ef32d9d915fa589dde034c037f8545a05521472254d9d712f"
+
+[adrs."adrs/0090-delimit-document-text-in-default-prompts.md"]
+number = 90
+status = "accepted"
+blake3 = "a247ccfb54b494668001666de385edfcc8babcc5f9fc51acc0a9ef98c7b94031"
+
+[adrs."adrs/0091-apply-redaction-to-the-returned-result-not-to-model-traffic.md"]
+number = 91
+status = "accepted"
+blake3 = "de7e396c848a00e07342dc99f02cc5eb57ee321fb5ca73bcbf86b13952c51f63"
+
+[adrs."adrs/0092-keep-original-values-out-of-redaction-reports.md"]
+number = 92
+status = "accepted"
+blake3 = "7c875914174b7fd0247a3b3ba0f5b2d11a0f791711373d26ce395ba4257882ac"
+
+[adrs."adrs/0093-do-not-let-a-request-change-a-configured-redaction.md"]
+number = 93
+status = "accepted"
+blake3 = "c03f1f5f1db8ac966947112ab0ab67bd5d207bcca2bfedd348b2a261d56c7a0a"
+
+[adrs."adrs/0094-give-every-field-a-remote-caller-can-send-one-class.md"]
+number = 94
+status = "accepted"
+blake3 = "6e0bc7c50020673fba407324f56872516a01bf8b0d6c61ad26aeb148f51f9483"
+
+[adrs."adrs/0095-read-server-settings-from-a-named-config-file-and-fail-startup-closed.md"]
+number = 95
+status = "accepted"
+blake3 = "448d6dbd58619596ea52fe248a023a43fb0fd35a555a003ba143974935f2c230"
+
+[adrs."adrs/0096-stop-config-discovery-at-a-project-home-or-ownership-boundary.md"]
+number = 96
+status = "accepted"
+blake3 = "312d453c1482beaab8a307cf3cbbf0d5574471397d2e78762cd700bfeb2fcab3"
+
+[adrs."adrs/0097-bound-server-requests-and-connections-by-default.md"]
+number = 97
+status = "accepted"
+blake3 = "fdee1c8f2b77a96606c2ca3e44490797c83f96f9c08079d709cf865b4aa96e9d"
+
+[adrs."adrs/0098-confine-local-inputs-of-mcp-tools-to-roots.md"]
+number = 98
+status = "accepted"
+blake3 = "55f4086536c98ab3e2d7f50340ac79a97ea0f71c3c300eaf03f6b63f5ffce1f4"
+
+[adrs."adrs/0099-bound-mcp-extraction-output-and-send-it-once.md"]
+number = 99
+status = "accepted"
+blake3 = "0c27343d7c156cc877733db8b3bec870658dee2ea3b51bdc715b6825a629adc1"
+
+[adrs."adrs/0100-keep-one-shared-ocr-preprocessing-block-with-a-stage-override.md"]
+number = 100
+status = "accepted"
+blake3 = "9932d502142df7268d28ae552e5b723e06a3ea38731d1628ecf7c96e7f787b26"
+
+[adrs."adrs/0101-make-the-render-sessions-the-canonical-pdf-render-surface.md"]
+number = 101
+status = "accepted"
+blake3 = "6d11279cf18b52bd0aa183439e2119333899335db6a90b3d28ec6698f9e4d62f"
+
+[adrs."adrs/0102-bound-the-optional-ocr-reads-of-each-page.md"]
+number = 102
+status = "accepted"
+blake3 = "e5706f0cdc6b3e7ba3ee527b8a66c0551a7c3ac4211c5d4900ea099ac9c35156"
+
+[adrs."adrs/0103-give-each-plugin-set-its-own-ocr-backends.md"]
+number = 103
+status = "accepted"
+blake3 = "79fac8c5c01b7574d1dbd3a5d474d1744e28021271966259649b96d8c0690e8f"
+
+[adrs."adrs/0104-keep-element-provenance-internal-in-2-0.md"]
+number = 104
+status = "accepted"
+blake3 = "9db9a01db0390b0efb1f2fab8b11905c970a23ff4e2f16b6308f6d359d536d66"
+
+[adrs."adrs/0105-let-each-native-pdf-reader-drive-a-shared-content-walk.md"]
+number = 105
+status = "accepted"
+blake3 = "682fa5f52a1914010929b8343cf7f5946ab81941b5de9c4afa48af9fcfa9b3da"
+
+[adrs."adrs/0106-type-the-format-summaries-and-name-every-other-metadata-key.md"]
+number = 106
+status = "accepted"
+blake3 = "ec6a7f407500bd50eb465c98d14fc286b1dbfe04c2707c673f2c97c1c25f0730"

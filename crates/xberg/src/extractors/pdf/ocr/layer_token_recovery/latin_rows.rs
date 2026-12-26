@@ -1,4 +1,5 @@
 use super::*;
+use crate::extractors::pdf::reconcile::span_edit::{self, SpanEdit};
 use std::collections::HashSet;
 
 #[path = "latin_rows/source_glyphs.rs"]
@@ -23,13 +24,15 @@ struct SourceRow {
     owner: Option<usize>,
 }
 
+/// The edits that put the accented spelling of the layer into the rows of an English read, or
+/// `None` when the read stays as it is.
 pub(in crate::extractors::pdf::ocr) fn recover_latin_rows(
     pdf: &PdfDocument,
     page: usize,
-    read: &mut ExtractedDocument,
+    read: &ExtractedDocument,
     decision_layer: Option<&str>,
     limits: &InkProofLimits<'_>,
-) -> Option<()> {
+) -> Option<Vec<SpanEdit>> {
     if !is_english_read(read) || !read.tables.is_empty() || read.document.is_some() || (limits.cancelled)() {
         return None;
     }
@@ -56,22 +59,22 @@ pub(in crate::extractors::pdf::ocr) fn recover_latin_rows(
     )
     .ok()??;
     let edits = row_edits(&source, &rows, &rasters, &frame, &read.content, limits.cancelled)?;
-    let content = rewrite_rows(&read.content, &edits)?;
+    let mut changes = text_edits(&read.content, &edits)?;
+    let content = span_edit::edited_text(&read.content, &changes);
     if !keeps_layer_decision(&read.content, &content, decision_layer, limits) {
         return None;
     }
     let public = rewrite_elements(elements, &edits, &frame)?;
     let structured = match read.ocr_internal_document.as_ref() {
-        Some(document) => Some(rewrite_internal(document, &edits, &frame)?),
-        None => None,
+        Some(document) => internal_edits(document, &edits, &frame)?,
+        None => Vec::new(),
     };
     if (limits.cancelled)() {
         return None;
     }
-    read.content = content;
-    read.ocr_elements = Some(public);
-    read.ocr_internal_document = structured;
-    Some(())
+    changes.push(SpanEdit::Words(public));
+    changes.extend(structured);
+    Some(changes)
 }
 
 fn normalize(text: &str) -> String {
@@ -436,7 +439,8 @@ fn edit_text(edit: &RowEdit<'_>) -> String {
         .join("\n")
 }
 
-fn rewrite_rows(surface: &str, edits: &[RowEdit<'_>]) -> Option<String> {
+/// One edit of `surface` for each row, last row first so that the earlier ranges stay valid.
+fn text_edits(surface: &str, edits: &[RowEdit<'_>]) -> Option<Vec<SpanEdit>> {
     let mut changes = edits
         .iter()
         .map(|edit| Some((row_span(surface, &edit.anchor.text)?, edit_text(edit))))
@@ -445,40 +449,51 @@ fn rewrite_rows(surface: &str, edits: &[RowEdit<'_>]) -> Option<String> {
     if changes.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
         return None;
     }
-    let mut output = surface.to_owned();
-    for (span, text) in changes.into_iter().rev() {
-        output.replace_range(span, &text);
-    }
-    Some(output)
+    Some(
+        changes
+            .into_iter()
+            .rev()
+            .map(|(range, replacement)| SpanEdit::Text { range, replacement })
+            .collect(),
+    )
 }
 
-fn rewrite_internal(
+fn internal_edits(
     document: &crate::types::internal::InternalDocument,
     edits: &[RowEdit<'_>],
     frame: &Frame,
-) -> Option<crate::types::internal::InternalDocument> {
+) -> Option<Vec<SpanEdit>> {
     if !document.tables.is_empty() || document.pre_rendered_content.is_some() || document.prebuilt_pages.is_some() {
         return None;
     }
-    let mut updated = document.clone();
+    // Each row is looked up in the text the rows before it leave behind.
+    let mut texts: Vec<String> = document.elements.iter().map(|element| element.text.clone()).collect();
+    let mut changes = Vec::new();
     for edit in edits {
-        let mut found = updated.elements.iter_mut().filter_map(|element| {
-            let span = row_span(&element.text, &edit.anchor.text)?;
-            Some((element, span))
-        });
-        let (element, span) = found.next()?;
+        let mut found = texts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, text)| Some((index, row_span(text, &edit.anchor.text)?)));
+        let (index, range) = found.next()?;
+        let element = &document.elements[index];
         if found.next().is_some()
             || !element.annotations.is_empty()
             || !matches!(element.kind, ElementKind::Paragraph | ElementKind::OcrText { .. })
         {
             return None;
         }
-        element.text.replace_range(span, &edit_text(edit));
+        let replacement = edit_text(edit);
+        texts[index].replace_range(range.clone(), &replacement);
+        changes.push(SpanEdit::ElementText {
+            element: index,
+            range,
+            replacement,
+        });
     }
     if let Some(elements) = &document.prebuilt_ocr_elements {
-        updated.prebuilt_ocr_elements = Some(rewrite_elements(elements, edits, frame)?);
+        changes.push(SpanEdit::DocumentWords(rewrite_elements(elements, edits, frame)?));
     }
-    Some(updated)
+    Some(changes)
 }
 
 fn rewrite_elements(elements: &[OcrElement], edits: &[RowEdit<'_>], frame: &Frame) -> Option<Vec<OcrElement>> {
@@ -624,9 +639,16 @@ mod tests {
             replacement: &replacement,
             preceding: Vec::new(),
         };
+        let surface = "Este ano la poblacion crecio\nControl visible ano";
+        let changes = text_edits(surface, &[edit]).unwrap();
+        assert!(matches!(
+            changes.as_slice(),
+            [SpanEdit::Text { range, replacement }]
+                if *range == (0..28) && replacement == "Este año la población creció"
+        ));
         assert_eq!(
-            rewrite_rows("Este ano la poblacion crecio\nControl visible ano", &[edit]).as_deref(),
-            Some("Este año la población creció\nControl visible ano")
+            span_edit::edited_text(surface, &changes),
+            "Este año la población creció\nControl visible ano"
         );
         assert!(
             row_span(
@@ -635,6 +657,54 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn row_recovery_edits_the_element_that_holds_the_row() {
+        let place = LineBox {
+            left: 0.0,
+            top: 0.0,
+            right: 100.0,
+            bottom: 12.0,
+        };
+        let anchor = RasterRow {
+            text: "Este ano la poblacion crecio".into(),
+            place,
+            area: PixelBox {
+                left: 0,
+                top: 0,
+                right: 100,
+                bottom: 12,
+            },
+            element: 0,
+        };
+        let replacement = SourceRow {
+            text: "Este año la población creció".into(),
+            place,
+            words: Vec::new(),
+            owner: Some(0),
+        };
+        let edit = RowEdit {
+            anchor: &anchor,
+            replacement: &replacement,
+            preceding: Vec::new(),
+        };
+        let mut document = crate::types::internal::InternalDocument::new("application/pdf");
+        for text in ["Title", "Intro Este ano la poblacion crecio"] {
+            document
+                .elements
+                .push(InternalElement::text(ElementKind::Paragraph, text.to_owned(), 0));
+        }
+        let frame = Frame {
+            raster: (100, 100),
+            media: Rect::new(0.0, 0.0, 100.0, 100.0),
+        };
+        let changes = internal_edits(&document, &[edit], &frame).unwrap();
+        assert!(matches!(
+            changes.as_slice(),
+            [SpanEdit::ElementText { element: 1, range, replacement }]
+                if *range == (6..34) && replacement == "Este año la población creció"
+        ));
     }
 
     #[test]

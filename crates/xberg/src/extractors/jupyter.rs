@@ -26,6 +26,8 @@ use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 #[cfg(feature = "notebook")]
 use crate::types::internal_builder::InternalDocumentBuilder;
 #[cfg(feature = "notebook")]
+use crate::types::metadata_keys;
+#[cfg(feature = "notebook")]
 use crate::types::{ExtractedImage, Metadata};
 #[cfg(feature = "notebook")]
 use ahash::AHashMap;
@@ -117,6 +119,9 @@ impl JupyterExtractor {
         let metadata = Self::take_text_notebook_metadata(&mut notebook_json);
         let mut document = Self::render_notebook_json(notebook_json, mime_type, config, budget)?;
         for (key, value) in &metadata {
+            if crate::types::metadata_keys::is_reserved_metadata_key(key) {
+                continue;
+            }
             document
                 .metadata
                 .additional
@@ -191,35 +196,35 @@ impl JupyterExtractor {
 
         if let Some(notebook_metadata) = notebook.get("metadata").and_then(|m| m.as_object()) {
             if let Some(kernelspec) = notebook_metadata.get("kernelspec") {
-                metadata.insert(Cow::Borrowed("kernelspec"), kernelspec.clone());
+                metadata.insert(Cow::Borrowed(metadata_keys::KERNELSPEC), kernelspec.clone());
             }
 
             if let Some(language_info) = notebook_metadata.get("language_info") {
-                metadata.insert(Cow::Borrowed("language_info"), language_info.clone());
+                metadata.insert(Cow::Borrowed(metadata_keys::LANGUAGE_INFO), language_info.clone());
 
                 if let Some(obj) = language_info.as_object() {
                     if let Some(name) = obj.get("name") {
-                        metadata.insert(Cow::Borrowed("language_name"), name.clone());
+                        metadata.insert(Cow::Borrowed(metadata_keys::LANGUAGE_NAME), name.clone());
                     }
                     if let Some(version) = obj.get("version") {
-                        metadata.insert(Cow::Borrowed("language_version"), version.clone());
+                        metadata.insert(Cow::Borrowed(metadata_keys::LANGUAGE_VERSION), version.clone());
                     }
                     if let Some(mimetype) = obj.get("mimetype") {
-                        metadata.insert(Cow::Borrowed("language_mimetype"), mimetype.clone());
+                        metadata.insert(Cow::Borrowed(metadata_keys::LANGUAGE_MIMETYPE), mimetype.clone());
                     }
                 }
             }
         }
 
         if let Some(nbformat) = notebook.get("nbformat") {
-            metadata.insert(Cow::Borrowed("nbformat"), nbformat.clone());
+            metadata.insert(Cow::Borrowed(metadata_keys::NBFORMAT), nbformat.clone());
         }
         if let Some(nbformat_minor) = notebook.get("nbformat_minor") {
-            metadata.insert(Cow::Borrowed("nbformat_minor"), nbformat_minor.clone());
+            metadata.insert(Cow::Borrowed(metadata_keys::NBFORMAT_MINOR), nbformat_minor.clone());
         }
 
         if let Some(cells) = notebook.get("cells").and_then(|c| c.as_array()) {
-            metadata.insert(Cow::Borrowed("cell_count"), json!(cells.len()));
+            metadata.insert(Cow::Borrowed(metadata_keys::CELL_COUNT), json!(cells.len()));
         }
 
         if let Some(cells) = notebook.get("cells").and_then(|c| c.as_array()) {
@@ -239,7 +244,7 @@ impl JupyterExtractor {
                 )?;
                 Self::extract_cell_attachments(cell, cell_idx, &mut attachment_images, &mut warnings, budget)?;
             }
-            metadata.insert(Cow::Borrowed("cells"), json!(cells_meta));
+            metadata.insert(Cow::Borrowed(metadata_keys::CELLS), json!(cells_meta));
         }
 
         Ok((
@@ -307,17 +312,6 @@ impl JupyterExtractor {
             };
 
             let format = mime_type.trim_start_matches("image/").replace("svg+xml", "svg");
-            let (image_kind, kind_confidence) =
-                crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-                    bytes: &decoded,
-                    format: &format,
-                    width: None,
-                    height: None,
-                    colorspace: None,
-                    bits_per_component: None,
-                    is_mask: false,
-                });
-
             images.push(ExtractedImage {
                 data: Bytes::from(decoded),
                 format: Cow::Owned(format),
@@ -332,11 +326,11 @@ impl JupyterExtractor {
                 ocr_result: None,
                 bounding_box: None,
                 source_path: None,
-                image_kind: Some(image_kind),
-                kind_confidence: Some(kind_confidence),
+                image_kind: None,
+                kind_confidence: None,
                 cluster_id: None,
                 caption: None,
-                qr_codes: None,
+                qr_codes: Vec::new(),
             });
         }
         Ok(())
@@ -711,18 +705,6 @@ impl JupyterExtractor {
                             _ => "unknown",
                         };
 
-                        let (image_kind, kind_confidence) = crate::extraction::image_kind::classify(
-                            crate::extraction::image_kind::ImageClassifyInput {
-                                bytes: &decoded,
-                                format,
-                                width: None,
-                                height: None,
-                                colorspace: None,
-                                bits_per_component: None,
-                                is_mask: false,
-                            },
-                        );
-
                         images.push(ExtractedImage {
                             data: Bytes::from(decoded),
                             format: Cow::Borrowed(format),
@@ -737,11 +719,11 @@ impl JupyterExtractor {
                             ocr_result: None,
                             bounding_box: None,
                             source_path: None,
-                            image_kind: Some(image_kind),
-                            kind_confidence: Some(kind_confidence),
+                            image_kind: None,
+                            kind_confidence: None,
                             cluster_id: None,
                             caption: None,
-                            qr_codes: None,
+                            qr_codes: Vec::new(),
                         });
                         content.push_str(&format!("[Image: {}]\n", mime_type));
                     }
@@ -753,17 +735,6 @@ impl JupyterExtractor {
                 if !svg_markup.is_empty() {
                     budget.account_text(svg_markup.len())?;
                     let svg_bytes = svg_markup.into_bytes();
-                    let (image_kind, kind_confidence) =
-                        crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-                            bytes: &svg_bytes,
-                            format: "svg",
-                            width: None,
-                            height: None,
-                            colorspace: None,
-                            bits_per_component: None,
-                            is_mask: false,
-                        });
-
                     images.push(ExtractedImage {
                         data: Bytes::from(svg_bytes),
                         format: Cow::Borrowed("svg"),
@@ -778,11 +749,11 @@ impl JupyterExtractor {
                         ocr_result: None,
                         bounding_box: None,
                         source_path: None,
-                        image_kind: Some(image_kind),
-                        kind_confidence: Some(kind_confidence),
+                        image_kind: None,
+                        kind_confidence: None,
                         cluster_id: None,
                         caption: None,
-                        qr_codes: None,
+                        qr_codes: Vec::new(),
                     });
                     content.push_str("[Image: image/svg+xml]\n");
                 }
@@ -1224,6 +1195,7 @@ impl JupyterExtractor {
         for (index, image) in document.images.iter_mut().enumerate() {
             image.image_index = index as u32;
         }
+        crate::extractors::markdown_utils::classify_images(&mut document.images, config);
         document.mime_type = mime_type.to_string();
         document.metadata = Metadata {
             language,
@@ -1382,8 +1354,11 @@ impl JupyterExtractor {
                     let events: Vec<pulldown_cmark::Event> =
                         pulldown_cmark::Parser::new_ext(trimmed, crate::extractors::markdown::markdown_options())
                             .collect();
-                    let mut cell_doc =
-                        crate::extractors::markdown::MarkdownExtractor::build_internal_document(&events, &None);
+                    let mut cell_doc = crate::extractors::markdown::MarkdownExtractor::build_internal_document_with_jsx(
+                        &events,
+                        &None,
+                        &[],
+                    );
                     let page_number = (cell_idx + 1) as u32;
                     Self::attach_cell_images(&mut cell_doc, attachment_images, page_number);
                     builder.append_document(cell_doc);
@@ -1482,14 +1457,6 @@ impl Plugin for JupyterExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts content from Jupyter notebooks (.ipynb files)"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg(feature = "notebook")]
@@ -1501,8 +1468,8 @@ impl InternalDocumentExtractor for JupyterExtractor {
         tracing::instrument(
             skip(self, content, config),
             fields(
-                extractor.name = self.name(),
-                content.size_bytes = content.len(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+                { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
             )
         )
     )]
@@ -1519,6 +1486,10 @@ impl InternalDocumentExtractor for JupyterExtractor {
         let notebook = serde_json::from_slice(content)
             .map_err(|error| crate::XbergError::parsing(format!("Failed to parse JSON: {error}")))?;
         Self::render_notebook_json(notebook, mime_type, config, &mut budget)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -2173,6 +2144,26 @@ mod tests {
     }
 
     #[test]
+    fn should_not_copy_a_reserved_key_from_a_text_notebook() {
+        let notebook = TextNotebook {
+            metadata: json!({"extraction_method": "ocr", "xberg:internal:x": true, "slug": "post"})
+                .as_object()
+                .expect("notebook metadata is an object")
+                .clone(),
+            cells: Vec::new(),
+        };
+        let config = ExtractionConfig::default();
+        let mut budget = SecurityBudget::from_config(&config);
+
+        let document = JupyterExtractor::render_text_notebook(notebook, "text/markdown", &config, &mut budget)
+            .expect("text notebook renders");
+
+        let mut keys: Vec<&str> = document.metadata.additional.keys().map(|key| key.as_ref()).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["cell_count", "cells", "nbformat", "nbformat_minor", "slug"]);
+    }
+
+    #[test]
     fn should_prefer_text_notebook_cell_language_over_kernel_language() {
         let notebook = TextNotebook {
             metadata: json!({"kernelspec": {"language": "python"}})
@@ -2420,5 +2411,49 @@ mod tests {
             JupyterExtractor::richest_output_representation(data.as_object().expect("data is an object"), true);
 
         assert!(matches!(representation, Some(OutputRepresentation::Text(text)) if text == "plain"));
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[tokio::test]
+    async fn should_classify_images_under_the_configured_limits() {
+        use crate::extractors::markdown_utils::classification_fixture;
+        use crate::types::ImageKind;
+
+        let content = json!({
+            "cells": [{
+                "cell_type": "code",
+                "execution_count": 1,
+                "metadata": {},
+                "source": ["show()"],
+                "outputs": [{
+                    "output_type": "display_data",
+                    "metadata": {},
+                    "data": {"image/png": classification_fixture::png_base64()}
+                }]
+            }],
+            "metadata": {},
+            "nbformat": 4,
+            "nbformat_minor": 5
+        })
+        .to_string();
+
+        for (config, expected) in [
+            (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+            (
+                classification_fixture::limits_refusing_the_image(),
+                (ImageKind::Unknown, 0.0),
+            ),
+        ] {
+            let document = JupyterExtractor::new()
+                .extract_content(content.as_bytes(), "application/x-ipynb+json", &config)
+                .await
+                .expect("extraction should succeed");
+
+            let image = &document.images[0];
+            assert_eq!(
+                (image.image_kind, image.kind_confidence),
+                (Some(expected.0), Some(expected.1))
+            );
+        }
     }
 }

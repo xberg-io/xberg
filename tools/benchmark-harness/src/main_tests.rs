@@ -497,6 +497,7 @@ fn sample_provenance() -> RunProvenance {
             xberg_env: None,
             worker_semantics: "test".to_string(),
             effective_warmup_iterations: 0,
+            effective_timeout_ms: None,
             eligible_documents: 1,
             batch_partitions: None,
             ocr_language_policy: Default::default(),

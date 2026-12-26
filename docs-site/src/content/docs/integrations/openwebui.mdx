@@ -10,10 +10,10 @@ Open WebUI supports pluggable content extraction backends. Xberg implements two 
 
 1. A user uploads a document (PDF, DOCX, image, etc.) in Open WebUI.
 2. Open WebUI sends the file to Xberg's API endpoint.
-3. Xberg extracts the content — running OCR where needed and returns Markdown.
+3. Xberg extracts the content, running OCR where needed, and returns Markdown unless the server or request config selects another `output_format`, such as `plain`.
 4. Open WebUI stores the Markdown in its vector database for retrieval-augmented generation.
 
-Xberg supports [116 file formats](/reference/formats/) and requires no GPU.
+Xberg supports [134 file formats](/reference/formats/) and requires no GPU.
 
 ## Prerequisites
 
@@ -36,11 +36,6 @@ services:
       XBERG_API_TOKEN: "${XBERG_API_TOKEN:?set XBERG_API_TOKEN to a secret}"
     volumes:
       - xberg-cache:/app/.xberg
-    healthcheck:
-      test: ["CMD", "xberg", "version"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
 
   open-webui:
     image: ghcr.io/open-webui/open-webui:main
@@ -102,7 +97,9 @@ Then configure Open WebUI using one of the two engine modes below.
 
 ## Choosing an engine mode
 
-Xberg exposes two Open WebUI–compatible APIs that return the same extracted content.
+Xberg exposes two Open WebUI–compatible APIs that return the same extracted content. The published images and CLI
+binaries serve both. A build of your own needs the `api-compat` Cargo feature, for example
+`cargo install xberg-cli --features api,api-compat`.
 
 |                    | **External** (recommended) | **Docling**                        |
 | ------------------ | -------------------------- | ---------------------------------- |
@@ -197,13 +194,13 @@ If the endpoint returns extracted text, the integration is working. Upload a doc
 
 ## Large or slow documents
 
-Both endpoints enforce `extraction_timeout_secs` (default 600 seconds / 10 minutes) and return `HTTP 500` if a document doesn't finish extracting in time. Documents that lean on slow paths — VLM-based OCR, large scanned PDFs — can exceed the default on constrained hardware. Raise the limit in `xberg.toml` next to the compose file (auto-discovered on `serve` startup):
+Both endpoints enforce `extraction_timeout_secs` (default 600 seconds / 10 minutes) and return `HTTP 504` if a document doesn't finish extracting in time. Documents that lean on slow paths — VLM-based OCR, large scanned PDFs — can exceed the default on constrained hardware. Raise the limit in `xberg.toml` next to the compose file (auto-discovered on `serve` startup):
 
 ```toml title="xberg.toml"
 extraction_timeout_secs = 1800
 ```
 
-TOML has no `null` literal, so a TOML config can only raise the limit, not disable it; use a YAML or JSON config with `extraction_timeout_secs: null` (YAML) or `"extraction_timeout_secs": null` (JSON) to turn enforcement off entirely. For the Docker Compose setup above, mount the file alongside the `xberg-cache` volume and pass `--config /app/xberg.toml` in `command` (or rely on auto-discovery if the file lives in the container's working directory).
+Set `extraction_timeout_secs = 0` to turn the limit off (TOML, YAML or JSON); the value must not exceed 604800. For the Docker Compose setup above, mount the file alongside the `xberg-cache` volume and pass `--config /app/xberg.toml` in `command` (or rely on auto-discovery if the file lives in the container's working directory).
 
 ## Next steps
 

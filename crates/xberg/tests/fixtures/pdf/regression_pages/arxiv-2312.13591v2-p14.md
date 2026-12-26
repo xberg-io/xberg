@@ -104,7 +104,7 @@
   
   **81**, 409 (2021), arXiv:2011.01079 [hep-ph].
 
-- [44] F.-Z. Peng, M.-J. Yan, M. Sanchez´ Sanchez,´ and M. P. Valderrama, The $P_{cs}$(4459) pentaquark from a combined effective field theory and phenomenological perspective, Eur. Phys. J. C
+- [44] F.-Z. Peng, M.-J. Yan, M. S´anchez S´anchez, and M. P. Valderrama, The $P_{cs}$(4459) pentaquark from a combined effective field theory and phenomenological perspective, Eur. Phys. J. C
   
   **81**, 666 (2021), arXiv:2011.01915 [hep-ph].
 
@@ -120,7 +120,7 @@
 
 **41**, 65 (2021), arXiv:2101.01021 [hep-ph].
 
-- [48] F.-L. Wang, X.-D. Yang, R. Chen, and X. Liu, Hidden-charm ¯ pentaquarks with triple strangeness due to the Ω${}&#95;{c}{}^{(&#42;)}D_{s}^{(&#42;)}$ interactions, Phys. Rev. D
+- [48] F.-L. Wang, X.-D. Yang, R. Chen, and X. Liu, Hidden-charm ¯ pentaquarks with triple strangeness due to the Ω${}&#95;{c}{}^{(&#42;)}D_{s}^{(&#42;)}$ interactions, Phys. Rev. D
   
   **103**, 054025 (2021), arXiv:2101.11200 [hep-ph].
 

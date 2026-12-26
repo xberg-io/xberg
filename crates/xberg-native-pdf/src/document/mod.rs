@@ -3,10 +3,10 @@
 use crate::encryption::EncryptionHandler;
 use crate::error::{Error, Result};
 use crate::layout::TextSpan;
+use crate::limits::ResourceLimits;
 use crate::object::{Object, ObjectRef};
 use crate::parser::parse_object;
-use crate::parser_config::ParserOptions;
-use crate::xref::{CrossRefTable, find_xref_offset, parse_xref};
+use crate::xref::{CrossRefTable, find_xref_offset, parse_xref_with_limits};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -824,7 +824,7 @@ pub struct PdfDocument {
     /// by absolute offset (see `bytes_at`), so the document carries no shared
     /// read cursor and a page read never depends on what another page read
     /// first. ~keep
-    pub source_bytes: bytes::Bytes,
+    pub(crate) source_bytes: bytes::Bytes,
     /// PDF version (major, minor)
     version: (u8, u8),
     /// Cross-reference table mapping object IDs to byte offsets
@@ -856,9 +856,8 @@ pub struct PdfDocument {
     /// to derive the encryption key, not ciphertext, and must never be
     /// passed through `decrypt_string`.
     encrypt_dict_ref: Mutex<Option<ObjectRef>>,
-    /// Parser configuration options for error handling and recovery
-    #[allow(dead_code)]
-    options: ParserOptions,
+    /// Bounds applied to every stream this document decodes.
+    limits: ResourceLimits,
     /// Byte offset where PDF header was found (may not be 0 for malformed PDFs)
     #[allow(dead_code)]
     header_offset: u64,
@@ -1007,6 +1006,9 @@ pub struct PdfDocument {
     /// Cached object offsets from full file scan (built on first xref miss).
     /// Maps object number to byte offset in file.
     scanned_object_offsets: Mutex<Option<HashMap<u32, u64>>>,
+    /// The last header offset per object number and generation, read from the file only when a
+    /// header disagrees with the generation a reference names.
+    scanned_generation_offsets: std::sync::OnceLock<HashMap<ObjectRef, u64>>,
     /// Whether the one-time object-stream recovery sweep has been attempted.
     /// See `recover_from_object_streams`. Separate from the scanned offsets
     /// cache because the sweep is only triggered on free-entry misses that
@@ -1099,14 +1101,6 @@ pub struct PdfDocument {
     dropped_white_text: Mutex<HashMap<usize, usize>>,
     /// Small-text density evidence for a single-page document.
     small_painted_text: std::sync::OnceLock<bool>,
-    /// Per-page lightweight search index (page text + span bounding boxes,
-    /// no fonts/glyph widths) built lazily by `search()`/`search_page()` and
-    /// reused across repeated calls on the same document. Unlike
-    /// `page_spans_cache` this is never size-bounded/evicted — search never
-    /// reads font/glyph data, so retaining every page's projection is far
-    /// cheaper than retaining every page's full `TextSpan`s would be.
-    /// Cleared alongside `page_spans_cache` wherever spans are invalidated.
-    search_index: Mutex<HashMap<usize, std::sync::Arc<crate::search::SearchPageIndex>>>,
     /// Per-page character cache for the unfiltered (`extract_chars`) result.
     /// `postprocess_spans` needs the same char sequence the public API returns,
     /// so without this every span extraction re-parses the content stream a
@@ -1177,6 +1171,11 @@ pub struct PdfDocument {
 pub(super) const LOG_TARGET: &str = module_path!();
 
 impl PdfDocument {
+    /// The bytes the document was opened from. Cloning shares the buffer.
+    pub fn source_bytes(&self) -> &bytes::Bytes {
+        &self.source_bytes
+    }
+
     /// The document's recovery counters, so extraction paths outside this module
     /// can install a [`RecoveryScope`](crate::extractors::recovery_tally) and let
     /// the free functions in `fonts::` charge their recoveries here. ~keep
@@ -1525,21 +1524,21 @@ pub(crate) enum ActualTextAction {
 
 fn trace_open_error(error: &Error) {
     if let Some(error_offset) = error.telemetry_offset() {
-        tracing::error!(error_code = error.telemetry_code(), error_offset, "PDF open failed");
+        crate::diagnostics::diag_error!(error_code = error.telemetry_code(), error_offset, "PDF open failed");
     } else {
-        tracing::error!(error_code = error.telemetry_code(), "PDF open failed");
+        crate::diagnostics::diag_error!(error_code = error.telemetry_code(), "PDF open failed");
     }
 }
 
 fn trace_xref_parse_failure(error: &Error) {
     if let Some(error_offset) = error.telemetry_offset() {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             error_code = error.telemetry_code(),
             error_offset,
             "regular xref parsing failed; attempting reconstruction"
         );
     } else {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             error_code = error.telemetry_code(),
             "regular xref parsing failed; attempting reconstruction"
         );
@@ -2007,7 +2006,7 @@ pub fn parse_header<R: Read + Seek>(reader: &mut R, lenient: bool) -> Result<(u8
             if lenient {
                 // Some PDFs lack a %PDF- header entirely (e.g., start with a binary
                 // comment like %\xe2\xe3\xcf\xd3). Default to version 1.4. ~keep
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     operation = "parse_pdf_header",
                     reason = "missing_header",
                     "PDF header recovery defaulted to version 1.4"
@@ -2040,7 +2039,7 @@ fn parse_version_from_header(header: &[u8; 8], lenient: bool) -> Result<(u8, u8)
     // Format: %PDF-M.m where M is major version (1 digit), m is minor version (1 digit) ~keep
     if header[6] != b'.' {
         if lenient {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 operation = "parse_pdf_version",
                 reason = "invalid_version_separator",
                 "Malformed PDF version; defaulting to 1.4"
@@ -2058,7 +2057,7 @@ fn parse_version_from_header(header: &[u8; 8], lenient: bool) -> Result<(u8, u8)
 
     if !major.is_ascii_digit() || !minor.is_ascii_digit() {
         if lenient {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 operation = "parse_pdf_version",
                 reason = "non_numeric_version",
                 "Malformed PDF version; defaulting to 1.4"
@@ -2076,7 +2075,7 @@ fn parse_version_from_header(header: &[u8; 8], lenient: bool) -> Result<(u8, u8)
 
     if major > 2 || (major == 0 && minor == 0) {
         if lenient {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 operation = "parse_pdf_version",
                 reason = "unsupported_version",
                 version_major = major,

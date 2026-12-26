@@ -7,44 +7,7 @@ use roxmltree::Node;
 use std::io::Read;
 use zip::ZipArchive;
 
-/// Application properties from docProps/app.xml for DOCX
-///
-/// Contains Word-specific document statistics and metadata.
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct DocxAppProperties {
-    /// Application name (e.g., "Microsoft Office Word")
-    pub application: Option<String>,
-    /// Application version
-    pub app_version: Option<String>,
-    /// Template filename
-    pub template: Option<String>,
-    /// Total editing time in minutes
-    pub total_time: Option<i32>,
-    /// Number of pages
-    pub pages: Option<i32>,
-    /// Number of words
-    pub words: Option<i32>,
-    /// Number of characters (excluding spaces)
-    pub characters: Option<i32>,
-    /// Number of characters (including spaces)
-    pub characters_with_spaces: Option<i32>,
-    /// Number of lines
-    pub lines: Option<i32>,
-    /// Number of paragraphs
-    pub paragraphs: Option<i32>,
-    /// Company name
-    pub company: Option<String>,
-    /// Document security level
-    pub doc_security: Option<i32>,
-    /// Scale crop flag
-    pub scale_crop: Option<bool>,
-    /// Links up to date flag
-    pub links_up_to_date: Option<bool>,
-    /// Shared document flag
-    pub shared_doc: Option<bool>,
-    /// Hyperlinks changed flag
-    pub hyperlinks_changed: Option<bool>,
-}
+pub use crate::types::office_properties::DocxAppProperties;
 
 /// Application properties from docProps/app.xml for XLSX
 ///
@@ -157,13 +120,16 @@ pub fn decode_doc_security_flags(raw: i32) -> [(&'static str, bool); 4] {
 /// Parses `docProps/app.xml` and extracts Word-specific metadata.
 #[cfg_attr(alef, alef(skip))]
 pub fn extract_docx_app_properties<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> Result<DocxAppProperties> {
-    let xml_content = match super::read_zip_entry_to_string(archive, "docProps/app.xml", "app.xml")? {
-        Some(content) => content,
-        None => return Ok(DocxAppProperties::default()),
-    };
+    match super::read_zip_entry_to_string(archive, "docProps/app.xml", "app.xml")? {
+        Some(xml) => parse_docx_app_properties(&xml),
+        None => Ok(DocxAppProperties::default()),
+    }
+}
 
-    let doc = roxmltree::Document::parse(&xml_content)
-        .map_err(|e| XbergError::parsing(format!("Failed to parse app.xml: {}", e)))?;
+/// Parse the text of a DOCX `docProps/app.xml`.
+pub(crate) fn parse_docx_app_properties(xml: &str) -> Result<DocxAppProperties> {
+    let doc =
+        roxmltree::Document::parse(xml).map_err(|e| XbergError::parsing(format!("Failed to parse app.xml: {}", e)))?;
 
     let root = doc.root_element();
 
@@ -192,13 +158,16 @@ pub fn extract_docx_app_properties<R: Read + std::io::Seek>(archive: &mut ZipArc
 /// Parses `docProps/app.xml` and extracts Excel-specific metadata including worksheet names.
 #[cfg_attr(alef, alef(skip))]
 pub fn extract_xlsx_app_properties<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> Result<XlsxAppProperties> {
-    let xml_content = match super::read_zip_entry_to_string(archive, "docProps/app.xml", "app.xml")? {
-        Some(content) => content,
-        None => return Ok(XlsxAppProperties::default()),
-    };
+    match super::read_zip_entry_to_string(archive, "docProps/app.xml", "app.xml")? {
+        Some(xml) => parse_xlsx_app_properties(&xml),
+        None => Ok(XlsxAppProperties::default()),
+    }
+}
 
-    let doc = roxmltree::Document::parse(&xml_content)
-        .map_err(|e| XbergError::parsing(format!("Failed to parse app.xml: {}", e)))?;
+/// Parse the text of a XLSX `docProps/app.xml`.
+pub(crate) fn parse_xlsx_app_properties(xml: &str) -> Result<XlsxAppProperties> {
+    let doc =
+        roxmltree::Document::parse(xml).map_err(|e| XbergError::parsing(format!("Failed to parse app.xml: {}", e)))?;
 
     let root = doc.root_element();
 
@@ -222,13 +191,16 @@ pub fn extract_xlsx_app_properties<R: Read + std::io::Seek>(archive: &mut ZipArc
 /// Parses `docProps/app.xml` and extracts PowerPoint-specific metadata including slide information.
 #[cfg_attr(alef, alef(skip))]
 pub fn extract_pptx_app_properties<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> Result<PptxAppProperties> {
-    let xml_content = match super::read_zip_entry_to_string(archive, "docProps/app.xml", "app.xml")? {
-        Some(content) => content,
-        None => return Ok(PptxAppProperties::default()),
-    };
+    match super::read_zip_entry_to_string(archive, "docProps/app.xml", "app.xml")? {
+        Some(xml) => parse_pptx_app_properties(&xml),
+        None => Ok(PptxAppProperties::default()),
+    }
+}
 
-    let doc = roxmltree::Document::parse(&xml_content)
-        .map_err(|e| XbergError::parsing(format!("Failed to parse app.xml: {}", e)))?;
+/// Parse the text of a PPTX `docProps/app.xml`.
+pub(crate) fn parse_pptx_app_properties(xml: &str) -> Result<PptxAppProperties> {
+    let doc =
+        roxmltree::Document::parse(xml).map_err(|e| XbergError::parsing(format!("Failed to parse app.xml: {}", e)))?;
 
     let root = doc.root_element();
 

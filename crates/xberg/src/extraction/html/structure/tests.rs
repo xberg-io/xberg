@@ -812,6 +812,102 @@ fn test_nested_blockquotes() {
 }
 
 #[test]
+fn a_self_closing_blockquote_quotes_nothing() {
+    let doc = build_document_structure("<h1>T</h1><blockquote/><p>after</p>");
+
+    let contents: Vec<_> = doc.nodes.iter().map(|node| node.content.clone()).collect();
+    assert_eq!(
+        contents,
+        [
+            NodeContent::Group {
+                label: None,
+                heading_level: Some(1),
+                heading_text: Some("T".to_string()),
+            },
+            NodeContent::Heading {
+                level: 1,
+                text: "T".to_string(),
+            },
+            NodeContent::Paragraph {
+                text: "after".to_string(),
+            },
+        ]
+    );
+    assert_eq!(doc.nodes[0].children, [NodeIndex(1), NodeIndex(2)]);
+}
+
+/// Each node's content and parent, in document order.
+fn contents_and_parents(doc: &DocumentStructure) -> Vec<(NodeContent, Option<NodeIndex>)> {
+    doc.nodes
+        .iter()
+        .map(|node| (node.content.clone(), node.parent))
+        .collect()
+}
+
+fn unordered_list() -> NodeContent {
+    NodeContent::List { ordered: false }
+}
+
+fn list_item(text: &str) -> NodeContent {
+    NodeContent::ListItem { text: text.to_string() }
+}
+
+fn paragraph(text: &str) -> NodeContent {
+    NodeContent::Paragraph { text: text.to_string() }
+}
+
+#[test]
+fn a_quote_inside_a_list_item_holds_its_paragraph() {
+    let doc = build_document_structure("<ul><li><blockquote><p>q</p></blockquote></li></ul>");
+
+    assert_eq!(
+        contents_and_parents(&doc),
+        [
+            (unordered_list(), None),
+            (NodeContent::Quote, Some(NodeIndex(0))),
+            (paragraph("q"), Some(NodeIndex(1))),
+        ]
+    );
+    assert_eq!(doc.nodes[0].children, [NodeIndex(1)]);
+    assert_eq!(doc.nodes[1].children, [NodeIndex(2)]);
+}
+
+#[test]
+fn a_list_in_a_quote_inside_a_list_item_belongs_to_the_quote() {
+    let doc = build_document_structure("<ul><li><blockquote><ul><li>x</li></ul></blockquote></li></ul>");
+
+    assert_eq!(
+        contents_and_parents(&doc),
+        [
+            (unordered_list(), None),
+            (NodeContent::Quote, Some(NodeIndex(0))),
+            (unordered_list(), Some(NodeIndex(1))),
+            (list_item("x"), Some(NodeIndex(2))),
+        ]
+    );
+    assert_eq!(doc.nodes[0].children, [NodeIndex(1)]);
+    assert_eq!(doc.nodes[1].children, [NodeIndex(2)]);
+}
+
+#[test]
+fn a_list_item_resumes_after_its_quote() {
+    let doc = build_document_structure("<ul><li>a<blockquote>q</blockquote>tail</li><li>b</li></ul>");
+
+    assert_eq!(
+        contents_and_parents(&doc),
+        [
+            (unordered_list(), None),
+            (list_item("a"), Some(NodeIndex(0))),
+            (NodeContent::Quote, Some(NodeIndex(1))),
+            (paragraph("q"), Some(NodeIndex(2))),
+            (list_item("tail"), Some(NodeIndex(0))),
+            (list_item("b"), Some(NodeIndex(0))),
+        ]
+    );
+    assert_eq!(doc.nodes[0].children, [NodeIndex(1), NodeIndex(4), NodeIndex(5)]);
+}
+
+#[test]
 fn test_numeric_entity_decoding() {
     let html = "<p>&#169; and &#x2014;</p>";
     let doc = build_document_structure(html);
@@ -995,4 +1091,204 @@ fn should_ignore_head_boundaries_inside_raw_blocks_and_comments() {
     assert_eq!(texts, vec!["KEPT_BODY"]);
     assert_eq!(tag_handlers::HEAD_END_SEARCHES.with(|count| count.get()), 1);
     assert!(tag_handlers::CLOSING_TAG_SEARCHES.with(|count| count.get()) <= 40_001);
+}
+
+#[test]
+fn should_drop_the_spans_of_a_table_wider_than_the_cell_limit_and_keep_its_text() {
+    let rows = "<tr><td>a</td></tr>".repeat(200);
+    let html = format!(r#"<table><tr><td colspan="1000">wide</td></tr>{rows}</table>"#);
+
+    let doc = build_document_structure(&html);
+
+    let grid = doc
+        .nodes
+        .iter()
+        .find_map(|node| match &node.content {
+            NodeContent::Table { grid } => Some(grid),
+            _ => None,
+        })
+        .expect("the table must be kept");
+    assert_eq!((grid.rows, grid.cols), (201, 1));
+    assert_eq!(grid.cells.len(), 201);
+    assert_eq!(grid.cells[0].content, "wide");
+}
+
+#[test]
+fn should_apply_the_given_cell_limit_to_spanned_tables() {
+    let html = r#"<table><tr><td colspan="4">wide</td></tr><tr><td>a</td></tr></table>"#;
+    let columns = |max_table_cells| {
+        let limits = crate::extractors::security::SecurityLimits {
+            max_table_cells,
+            ..Default::default()
+        };
+        build_document_structure_within(html, &limits, None)
+            .nodes
+            .iter()
+            .find_map(|node| match &node.content {
+                NodeContent::Table { grid } => Some(grid.cols),
+                _ => None,
+            })
+    };
+
+    assert_eq!(columns(8), Some(4));
+    assert_eq!(columns(7), Some(1));
+}
+
+#[test]
+fn should_mark_a_header_row_only_when_the_first_row_has_header_cells() {
+    let header_flags = |html: &str| -> Vec<bool> {
+        build_document_structure(html)
+            .nodes
+            .iter()
+            .filter_map(|node| match &node.content {
+                NodeContent::Table { grid } => Some(grid.cells.iter().any(|cell| cell.is_header)),
+                _ => None,
+            })
+            .collect()
+    };
+
+    assert_eq!(
+        header_flags("<table><tr><th>a</th></tr><tr><td>1</td></tr></table>"),
+        [true]
+    );
+    assert_eq!(
+        header_flags("<table><tr><td>a</td></tr><tr><td>1</td></tr></table>"),
+        [false]
+    );
+    assert_eq!(
+        header_flags("<table><thead><tr><td>a</td></tr></thead><tbody><tr><td>1</td></tr></tbody></table>"),
+        [true]
+    );
+    // A nested table's `</thead>` does not end the enclosing one.
+    assert_eq!(
+        header_flags("<table><thead><tr><td><table><thead></thead></table></td></tr></thead></table>"),
+        [true]
+    );
+    assert_eq!(
+        header_flags("<table><thead></thead><tbody><tr><td>a</td></tr></tbody></table>"),
+        [false]
+    );
+}
+
+#[test]
+#[cfg(feature = "office")]
+fn equations_follow_the_configured_limits_and_the_cancel_token() {
+    use crate::extractors::security::SecurityLimits;
+    let html = r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mn>1</mn><mn>2</mn></mfrac></math>"#;
+    let formulas = |limits: &SecurityLimits, cancel: Option<&crate::cancellation::CancellationToken>| {
+        build_document_structure_within(html, limits, cancel)
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.content, NodeContent::Formula { .. }))
+            .count()
+    };
+    let token = crate::cancellation::CancellationToken::default();
+    let defaults = SecurityLimits::default();
+    let tight = SecurityLimits {
+        max_content_size: 1,
+        ..Default::default()
+    };
+    assert_eq!(formulas(&defaults, Some(&token)), 1);
+    assert_eq!(formulas(&tight, Some(&token)), 0);
+
+    token.cancel();
+
+    assert_eq!(formulas(&defaults, Some(&token)), 0);
+}
+
+#[test]
+fn annotations_stay_on_their_words_when_whitespace_is_normalised() {
+    let html = "<ul><li>  \n see   <b>this</b> <i> </i></li></ul><p>\n  and   <em> that </em></p>";
+
+    let doc = build_document_structure(html);
+
+    let marked: Vec<&str> = doc
+        .nodes
+        .iter()
+        .flat_map(|node| {
+            let text = match &node.content {
+                NodeContent::ListItem { text } | NodeContent::Paragraph { text } => text.as_str(),
+                _ => "",
+            };
+            node.annotations
+                .iter()
+                .map(move |annotation| &text[annotation.start as usize..annotation.end as usize])
+        })
+        .collect();
+    assert_eq!(marked, ["this", "that"]);
+}
+
+#[test]
+fn should_place_annotations_on_the_collapsed_text_of_paragraphs_and_list_items() {
+    let doc = build_document_structure(
+        "<div>\n    Caf\u{e9}   noir, <em>\n  tr\u{e8}s   fort </em>.\n</div>\
+         <ul><li>\n    Th\u{e9}  <b>vert</b></li></ul>",
+    );
+    let spans: Vec<(&str, &str)> = doc
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.content {
+            NodeContent::Paragraph { text } | NodeContent::ListItem { text } => Some((text, &node.annotations)),
+            _ => None,
+        })
+        .flat_map(|(text, annotations)| {
+            annotations
+                .iter()
+                .map(move |a| (text.as_str(), &text[a.start as usize..a.end as usize]))
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            ("Caf\u{e9} noir, tr\u{e8}s fort .", "tr\u{e8}s fort"),
+            ("Th\u{e9} vert", "vert"),
+        ]
+    );
+}
+
+#[test]
+fn should_carry_the_inline_formatting_and_word_breaks_of_table_cells() {
+    let html = concat!(
+        "<table><tr>",
+        r#"<td> <b>Bold</b> and <a href="https://example.org/">link</a> </td>"#,
+        "<td><p>one</p><p><em>two</em><br>three</p></td>",
+        "</tr></table>"
+    );
+
+    let (doc, marks) = build_document_structure_with_cells(html, &SecurityLimits::default(), None);
+
+    let NodeContent::Table { grid } = &doc.nodes[0].content else {
+        panic!("expected a table, got {:?}", doc.nodes[0].content);
+    };
+    let texts: Vec<&str> = grid.cells.iter().map(|cell| cell.content.as_str()).collect();
+    assert_eq!(texts, ["Bold and link", "one two three"]);
+    assert_eq!(
+        marks[&0],
+        [
+            vec![builder::bold(0, 4), builder::link(9, 13, "https://example.org/", None),],
+            vec![builder::italic(4, 7)],
+        ]
+    );
+}
+
+#[test]
+fn should_keep_apart_the_words_of_sectioning_elements_in_a_table_cell() {
+    let doc = build_document_structure(
+        "<table><tr><td><header>one</header><aside>two</aside><hr/>three<footer>four</footer></td></tr></table>",
+    );
+
+    let NodeContent::Table { grid } = &doc.nodes[0].content else {
+        panic!("expected a table, got {:?}", doc.nodes[0].content);
+    };
+    assert_eq!(grid.cells[0].content, "one two three four");
+}
+
+#[test]
+fn should_keep_the_indentation_of_preformatted_code_in_a_table_cell() {
+    let doc = build_document_structure("<table><tr><td><pre>if a:\n    b\n\tc</pre></td></tr></table>");
+
+    let NodeContent::Table { grid } = &doc.nodes[0].content else {
+        panic!("expected a table, got {:?}", doc.nodes[0].content);
+    };
+    assert_eq!(grid.cells[0].content, "if a:\n    b\n\tc");
 }

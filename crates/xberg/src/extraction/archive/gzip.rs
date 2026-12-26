@@ -7,11 +7,46 @@
 //! this module automatically detects the TAR format and delegates
 //! to the TAR extraction functions.
 
-use super::{ArchiveEntry, ArchiveMetadata, DecompressedBudget};
+use super::{ArchiveEntry, ArchiveMetadata, DecompressedBudget, MemberContents};
 use crate::error::{Result, XbergError};
 use crate::extractors::security::SecurityLimits;
 use ahash::AHashMap;
-use flate2::read::GzDecoder;
+use flate2::bufread::GzDecoder;
+use std::io::{self, Read};
+
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+/// The member name of a stream that stores none, or one that is not UTF-8.
+const UNNAMED_MEMBER: &str = "compressed_content";
+
+/// Every member of a gzip stream as one byte stream.
+///
+/// Unlike `flate2`'s `MultiGzDecoder`, input after a member that does not start another one (zero
+/// padding from block writers, appended signatures) ends the stream instead of failing it.
+struct GzipMembers<'a> {
+    member: GzDecoder<&'a [u8]>,
+}
+
+impl Read for GzipMembers<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let read = self.member.read(buf)?;
+            if read > 0 || buf.is_empty() {
+                return Ok(read);
+            }
+            let rest: &[u8] = self.member.get_ref();
+            if !rest.starts_with(&GZIP_MAGIC) {
+                if rest.iter().any(|&byte| byte != 0) {
+                    tracing::warn!(
+                        ignored_bytes = rest.len(),
+                        "data after the gzip stream is not extracted"
+                    );
+                }
+                return Ok(0);
+            }
+            self.member = GzDecoder::new(rest);
+        }
+    }
+}
 
 /// Check if data looks like a TAR archive (has "ustar" magic at offset 257).
 ///
@@ -21,14 +56,34 @@ fn is_tar_archive(data: &[u8]) -> bool {
     data.len() > 262 && &data[257..262] == b"ustar"
 }
 
+/// Whether bytes that are not UTF-8, and have no name to say what they are, are text in another
+/// encoding: they hold no control byte that text does not use, and content detection finds no
+/// binary format in them.
+fn looks_like_legacy_text(data: &[u8], limits: &SecurityLimits) -> bool {
+    let has_binary_byte = data
+        .iter()
+        .any(|&byte| byte < 0x20 && !matches!(byte, b'\t' | b'\n' | b'\r' | 0x0C | 0x1B));
+    !has_binary_byte
+        && crate::core::mime::detect_mime_type_from_bytes_with_limits(data, limits).map_or(true, |mime| {
+            mime.starts_with("text/")
+                || matches!(
+                    mime.as_str(),
+                    "application/octet-stream" | "application/json" | "application/xml"
+                )
+        })
+}
+
 /// Decompress gzip bytes with a size limit to prevent decompression bombs.
 fn decompress_gzip_limited(bytes: &[u8], budget: &mut DecompressedBudget<'_>) -> Result<(Vec<u8>, String)> {
-    let mut decoder = GzDecoder::new(bytes);
+    let mut decoder = GzipMembers {
+        member: GzDecoder::new(bytes),
+    };
     let filename = decoder
+        .member
         .header()
         .and_then(|header| header.filename())
         .and_then(|name| std::str::from_utf8(name).ok())
-        .unwrap_or("compressed_content")
+        .unwrap_or(UNNAMED_MEMBER)
         .to_owned();
     let mut decompressed = Vec::new();
     budget
@@ -188,16 +243,24 @@ pub(crate) fn extract_gzip_with_bytes(
         total_size: size,
     };
 
-    let mut contents = AHashMap::new();
-    let mut file_bytes = AHashMap::new();
-    match String::from_utf8(decompressed) {
-        Ok(text) => {
-            contents.insert(filename, text);
-        }
-        Err(error) => {
-            file_bytes.insert(filename, error.into_bytes());
+    let text_limit = limits.max_content_size as u64;
+    let mut members = MemberContents::new(Some(text_limit));
+    if members.text_limit(&filename).is_some() {
+        members.insert(filename, decompressed, "GZIP")?;
+    } else {
+        // The stored file name is optional, so UTF-8 data is text whatever it is called. ~keep
+        match String::from_utf8(decompressed) {
+            Ok(text) => members.insert_text(filename, text, text_limit, "GZIP")?,
+            Err(error) => {
+                let data = error.into_bytes();
+                if filename == UNNAMED_MEMBER && looks_like_legacy_text(&data, limits) {
+                    let text = super::decode_archive_text(&data, &filename);
+                    members.insert_text(filename.clone(), text, text_limit, "GZIP")?;
+                }
+                members.bytes.insert(filename, data);
+            }
         }
     }
 
-    Ok((metadata, contents, file_bytes))
+    Ok((metadata, members.text, members.bytes))
 }

@@ -1,16 +1,16 @@
-//! Prometheus `/metrics` endpoint support (#1391).
+//! Prometheus `/admin/metrics` endpoint support (#1391).
 //!
 //! xberg never installs a [`opentelemetry::global::MeterProvider`] on its own in
 //! production code: [`super::metrics::get_metrics`] binds its instruments to whatever
 //! provider is global the *first* time anything calls it, via a process-global
 //! [`std::sync::OnceLock`], and then never looks again. Left alone, that resolves to the
-//! OTel no-op meter, and a `/metrics` endpoint scraping it would return an empty body
+//! OTel no-op meter, and a `/admin/metrics` endpoint scraping it would return an empty body
 //! forever.
 //!
 //! [`init_prometheus`] installs a real [`opentelemetry_sdk::metrics::SdkMeterProvider`],
 //! backed by an [`opentelemetry_prometheus`] exporter, as the global meter provider and
 //! hands back the [`prometheus::Registry`] to scrape. It must run before the first call to
-//! `get_metrics()` anywhere in the process — see `create_router_with_limits_and_server_config`
+//! `get_metrics()` anywhere in the process — see `router_with_readiness`
 //! in `api::router`, which calls it before building the extraction service.
 
 use std::sync::OnceLock;
@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use prometheus::Registry;
 
-/// The process-global Prometheus registry backing every `/metrics` scrape.
+/// The process-global Prometheus registry backing every `/admin/metrics` scrape.
 static PROMETHEUS_REGISTRY: OnceLock<Registry> = OnceLock::new();
 
 /// Install a Prometheus-backed `SdkMeterProvider` as the global OTel meter provider, and
@@ -35,7 +35,7 @@ static PROMETHEUS_REGISTRY: OnceLock<Registry> = OnceLock::new();
 /// Before anything in the process can reach [`super::metrics::get_metrics`]. In practice
 /// that means at process start (embedders should call this explicitly) or, as a fallback
 /// for callers who only ever use the built-in API server, at the top of
-/// `api::create_router_with_limits_and_server_config` — before the extraction service
+/// `api::router_with_readiness` — before the extraction service
 /// (and therefore the metrics instruments) is built.
 pub fn init_prometheus() -> Registry {
     PROMETHEUS_REGISTRY
@@ -44,7 +44,7 @@ pub fn init_prometheus() -> Registry {
             // Building the exporter against a fresh, empty registry cannot fail with a
             // duplicate-metric-name collision, so a panic here indicates a bug in this
             // function rather than a runtime/environment condition — preferable to
-            // silently installing nothing and serving an empty `/metrics` forever.
+            // silently installing nothing and serving an empty `/admin/metrics` forever.
             let exporter = opentelemetry_prometheus::exporter()
                 .with_registry(registry.clone())
                 .build()

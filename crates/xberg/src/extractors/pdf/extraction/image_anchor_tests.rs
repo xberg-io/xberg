@@ -222,7 +222,7 @@ async fn source_markdown_image_links_and_code_survive_the_pdf_policy() {
     let baseline_rendering = crate::rendering::render_markdown(&doc);
     let result = run_pipeline(doc, &config).await.unwrap();
     assert_eq!(result.content, baseline_rendering);
-    assert_eq!(result.uris.as_ref(), Some(&expected_uris));
+    assert_eq!(result.uris, expected_uris);
     for preserved in [
         "https://example.com/image.png",
         "![inline](image_0.svg)",

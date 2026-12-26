@@ -1,10 +1,12 @@
 ```java title="Java"
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 public class McpClient implements AutoCloseable {
@@ -12,34 +14,55 @@ public class McpClient implements AutoCloseable {
     private final BufferedWriter stdin;
     private final BufferedReader stdout;
     private final ObjectMapper mapper = new ObjectMapper();
+    private int lastId;
 
     public McpClient() throws IOException {
-        ProcessBuilder pb = new ProcessBuilder("xberg", "mcp");
+        ProcessBuilder pb = new ProcessBuilder("xberg", "mcp")
+            .redirectError(ProcessBuilder.Redirect.INHERIT);
         mcpProcess = pb.start();
-        stdin = new BufferedWriter(new OutputStreamWriter(mcpProcess.getOutputStream()));
-        stdout = new BufferedReader(new InputStreamReader(mcpProcess.getInputStream()));
+        stdin = new BufferedWriter(
+            new OutputStreamWriter(mcpProcess.getOutputStream(), StandardCharsets.UTF_8));
+        stdout = new BufferedReader(
+            new InputStreamReader(mcpProcess.getInputStream(), StandardCharsets.UTF_8));
+
+        request("initialize", Map.of(
+            "protocolVersion", "2025-06-18",
+            "capabilities", Map.of(),
+            "clientInfo", Map.of("name", "xberg-example", "version", "1.0.0")
+        ));
+        send(Map.of("jsonrpc", "2.0", "method", "notifications/initialized"));
     }
 
     // Note: This is a custom RPC client method, not Xberg.extract() API
     public String extract(String path) throws IOException {
-        Map<String, Object> request = Map.of(
-            "method", "tools/call",
-            "params", Map.of(
-                "name", "extract",
-                "arguments", Map.of("path", path, "async", true)
-            )
-        );
+        JsonNode result = request("tools/call", Map.of(
+            "name", "extract",
+            "arguments", Map.of("input", Map.of("kind", "uri", "uri", path))
+        ));
+        // The text block holds the extraction result as JSON.
+        return result.get("content").get(0).get("text").asText();
+    }
 
-        stdin.write(mapper.writeValueAsString(request));
+    private void send(Map<String, Object> message) throws IOException {
+        stdin.write(mapper.writeValueAsString(message));
         stdin.newLine();
         stdin.flush();
+    }
 
-        String response = stdout.readLine();
-        @SuppressWarnings("unchecked")
-        Map<String, Object> result = mapper.readValue(response, Map.class);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> resultData = (Map<String, Object>) result.get("result");
-        return (String) resultData.get("content");
+    private JsonNode request(String method, Map<String, Object> params) throws IOException {
+        int id = ++lastId;
+        send(Map.of("jsonrpc", "2.0", "id", id, "method", method, "params", params));
+        String line;
+        while ((line = stdout.readLine()) != null) {
+            JsonNode message = mapper.readTree(line);
+            if (message.path("id").asInt() == id) {
+                if (message.has("error")) {
+                    throw new IOException(message.get("error").toString());
+                }
+                return message.get("result");
+            }
+        }
+        throw new IOException("the server closed the connection");
     }
 
     public void close() throws IOException {

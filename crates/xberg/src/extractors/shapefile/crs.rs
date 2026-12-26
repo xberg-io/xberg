@@ -3,6 +3,7 @@
 
 use super::{clip, parse_error};
 use crate::Result;
+use crate::types::metadata::ShapefileCrs;
 
 /// A CRS definition is a few kilobytes at most.
 const MAX_PRJ_BYTES: usize = 64 * 1024;
@@ -22,12 +23,12 @@ impl Crs {
         }
     }
 
-    pub(super) fn metadata(&self) -> serde_json::Value {
-        let mut value = serde_json::json!({ "type": self.kind, "name": self.name });
-        if let Some(code) = self.epsg {
-            value["epsg"] = code.into();
+    pub(super) fn metadata(&self) -> ShapefileCrs {
+        ShapefileCrs {
+            kind: self.kind.to_string(),
+            name: self.name.clone(),
+            epsg: self.epsg,
         }
-        value
     }
 }
 

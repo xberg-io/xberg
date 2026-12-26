@@ -17,7 +17,7 @@ fn default_overrides() -> ExtractionOverrides {
 #[cfg(any(feature = "ocr-surface", feature = "core-cli", feature = "analysis"))]
 fn config_from_json(json: &str) -> ExtractionConfig {
     let mut config = ExtractionConfig::default();
-    crate::input::apply_json_overrides(&mut config, Some(json.to_string()), None)
+    crate::input::apply_json_overrides(&mut config, &mut Default::default(), Some(json.to_string()), None)
         .expect("--config-json should merge into the base config");
     config
 }

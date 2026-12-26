@@ -152,20 +152,20 @@ fn coherent_frame(words: &[HocrWord], groups: &[usize], dimensions: (u32, u32), 
 
 fn projected_line(words: &[HocrWord], dimensions: (u32, u32), angle: u16) -> Option<(u32, u32, u32)> {
     let first = project_word(words.first()?, dimensions, angle)?;
-    let (mut top, mut bottom) = (first.top, first.top + first.height);
+    let (mut top, mut bottom) = (first.top, first.bottom());
     let mut previous = first.clone();
     for word in words.iter().skip(1) {
         let word = project_word(word, dimensions, angle)?;
-        let previous_right = previous.left + previous.width;
+        let previous_right = previous.right();
         if word.left < previous_right
             || word.left - previous_right > previous.height.max(word.height)
-            || word.top >= previous.top + previous.height
-            || previous.top >= word.top + word.height
+            || word.top >= previous.bottom()
+            || previous.top >= word.bottom()
         {
             return None;
         }
         top = top.min(word.top);
-        bottom = bottom.max(word.top + word.height);
+        bottom = bottom.max(word.bottom());
         previous = word;
     }
     Some((first.left, top, bottom))

@@ -66,7 +66,7 @@ Third paragraph.";
             .await
             .expect("CRLF email extraction should succeed");
 
-        let elements = result.elements.expect("elements output should be populated");
+        let elements = result.elements;
 
         assert_eq!(
             narrative_texts(&elements),
@@ -94,7 +94,7 @@ Alpha line one.\rAlpha line two.\r\rBeta paragraph.\r\rGamma paragraph.";
             .await
             .expect("lone-CR email extraction should succeed");
 
-        let elements = result.elements.expect("elements output should be populated");
+        let elements = result.elements;
 
         assert_eq!(
             narrative_texts(&elements),
@@ -120,7 +120,7 @@ One.\nStill one.\n\nTwo.\n\nThree.";
             .await
             .expect("LF email extraction should succeed");
 
-        let elements = result.elements.expect("elements output should be populated");
+        let elements = result.elements;
 
         assert_eq!(
             narrative_texts(&elements),
@@ -292,7 +292,6 @@ mod pdf_ocr_page_text {
 
         result
             .elements
-            .expect("elements output should be populated")
             .iter()
             .filter(|element| element.element_type == xberg::types::ElementType::NarrativeText)
             .map(|element| element.text.clone())

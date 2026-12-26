@@ -6,6 +6,7 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::Metadata;
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
@@ -49,14 +50,6 @@ impl Plugin for WordPerfectExtractor {
 
     fn shutdown(&self) -> Result<()> {
         Ok(())
-    }
-
-    fn description(&self) -> &str {
-        "WordPerfect (.wpd) text extraction"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
     }
 }
 
@@ -229,12 +222,18 @@ impl TableBuilder {
         self.cell_col_span = col_span.clamp(1, MAX_TABLE_COL_SPAN);
     }
 
-    fn end_cell(&mut self) {
+    /// Close the open cell. The copies that fill its column span are charged to
+    /// `copied_text` before they are made.
+    fn end_cell(&mut self, copied_text: &mut SecurityBudget) -> std::result::Result<(), SecurityError> {
         let (text, annotations) = self.cell_ctx.take();
         // Bake inline formatting into the cell text as markdown (mirrors the
         // DOCX extractor, which renders cell runs to markdown) rather than
         // dropping it: `push_table_from_cells` takes flat strings.
         let mut rendered = annotations_to_markdown(&text, &annotations);
+        let duplicated = rendered
+            .len()
+            .saturating_mul(self.cell_col_span.saturating_sub(1) as usize);
+        copied_text.account_text(duplicated)?;
         for i in 0..self.cell_col_span {
             if i + 1 == self.cell_col_span {
                 self.current_row.push(std::mem::take(&mut rendered));
@@ -243,17 +242,17 @@ impl TableBuilder {
             }
         }
         self.in_cell = false;
+        Ok(())
     }
 
-    fn covered_cell(&mut self) {
+    /// Fill a merged-away grid slot, charging the copied text to `copied_text` first.
+    fn covered_cell(&mut self, copied_text: &mut SecurityBudget) -> std::result::Result<(), SecurityError> {
         let col_idx = self.current_row.len();
-        let filler = self
-            .rows
-            .last()
-            .and_then(|r| r.get(col_idx))
-            .cloned()
-            .unwrap_or_default();
+        let filler = self.rows.last().and_then(|r| r.get(col_idx));
+        copied_text.account_text(filler.map_or(0, String::len))?;
+        let filler = filler.cloned().unwrap_or_default();
         self.current_row.push(filler);
+        Ok(())
     }
 
     fn end_row(&mut self) {
@@ -290,6 +289,8 @@ struct WpdWalker<'a> {
     note_counter: u32,
     /// Header and footer paragraphs, pushed after the body so their text follows it.
     furniture: Vec<FurnitureItem>,
+    /// Charged for cell text repeated by row and column spans.
+    copied_text: SecurityBudget,
 }
 
 /// A paragraph or table of a header or footer, kept in document order.
@@ -299,7 +300,7 @@ enum FurnitureItem {
 }
 
 impl<'a> WpdWalker<'a> {
-    fn new(builder: &'a mut InternalDocumentBuilder) -> Self {
+    fn new(builder: &'a mut InternalDocumentBuilder, copied_text: SecurityBudget) -> Self {
         Self {
             builder,
             main: Ctx::default(),
@@ -311,6 +312,7 @@ impl<'a> WpdWalker<'a> {
             diversions: Vec::new(),
             note_counter: 0,
             furniture: Vec::new(),
+            copied_text,
         }
     }
 
@@ -372,6 +374,7 @@ impl<'a> WpdWalker<'a> {
             self.pending_heading_level = None;
             return;
         }
+        self.close_finished_lists();
         if let Some(level) = self.pending_heading_level.take() {
             let idx = self.builder.push_heading(level, &text, None, None);
             if !annotations.is_empty() {
@@ -385,6 +388,11 @@ impl<'a> WpdWalker<'a> {
     }
 
     fn enter_list_item(&mut self, ordered: bool, level: u8) {
+        // A cell or diverted body is pushed as one text unit, so a list in it
+        // adds no containers to the document.
+        if self.in_cell() || !self.diversions.is_empty() {
+            return;
+        }
         let level = level.max(1) as usize;
         while self.list_stack.len() > level {
             self.builder.end_list();
@@ -404,7 +412,25 @@ impl<'a> WpdWalker<'a> {
         self.current_list_item_ordered = Some(ordered);
     }
 
+    fn close_lists(&mut self) {
+        while self.list_stack.pop().is_some() {
+            self.builder.end_list();
+        }
+    }
+
+    /// The event stream does not mark where a list ends, so body content that
+    /// arrives outside a list item is what ends it.
+    fn close_finished_lists(&mut self) {
+        if self.current_list_item_ordered.is_none() {
+            self.close_lists();
+        }
+    }
+
     fn exit_list_item(&mut self) {
+        if self.in_cell() || !self.diversions.is_empty() {
+            self.active_ctx().append("\n");
+            return;
+        }
         // Always drain `main` (flush_paragraph's own empty-text guard suppresses
         // an empty push): a whitespace-only item that still carries a recorded
         // annotation must not leak its stale text/annotation into the next
@@ -444,6 +470,8 @@ impl<'a> WpdWalker<'a> {
         for kind in open_kinds {
             self.main.open_span(kind);
         }
+        // The flush above closes nothing when the note opens its paragraph.
+        self.close_finished_lists();
         let prefix = if endnote { "en" } else { "fn" };
         let key = format!("{prefix}{}", self.note_counter);
         let marker = self.note_counter.to_string();
@@ -481,6 +509,7 @@ impl<'a> WpdWalker<'a> {
             }
             DiversionKind::Aside { kind } => {
                 if !text.trim().is_empty() {
+                    self.close_finished_lists();
                     let idx = self.builder.push_paragraph(&text, annotations, None, None);
                     let mut attrs = AHashMap::new();
                     attrs.insert("aside_kind".to_string(), kind);
@@ -504,9 +533,9 @@ impl<'a> WpdWalker<'a> {
         }
     }
 
-    fn walk(&mut self, events: &[WpdEvent]) {
+    fn walk(&mut self, events: &[WpdEvent]) -> Result<()> {
         for event in events {
-            if self.handle_table_event(event) {
+            if self.handle_table_event(event)? {
                 continue;
             }
             match event {
@@ -554,9 +583,7 @@ impl<'a> WpdWalker<'a> {
         }
 
         self.flush_paragraph();
-        while self.list_stack.pop().is_some() {
-            self.builder.end_list();
-        }
+        self.close_lists();
         let mut seen: std::collections::HashSet<(bool, String)> = std::collections::HashSet::new();
         for item in std::mem::take(&mut self.furniture) {
             match item {
@@ -570,11 +597,12 @@ impl<'a> WpdWalker<'a> {
                 FurnitureItem::Table(table, layer) => self.push_table(&table, Some(layer)),
             }
         }
+        Ok(())
     }
 
     /// Handles the table-structure events (`TableStart`..`TableEnd`), returning `true` if
     /// `event` was one of them. Split out of [`Self::walk`] purely to shorten that method.
-    fn handle_table_event(&mut self, event: &WpdEvent) -> bool {
+    fn handle_table_event(&mut self, event: &WpdEvent) -> Result<bool> {
         match event {
             WpdEvent::TableStart => {
                 if self.table.is_some() {
@@ -598,13 +626,13 @@ impl<'a> WpdWalker<'a> {
                 }
             }
             WpdEvent::CoveredCell { .. } => {
-                if let Some(t) = self.active_table() {
-                    t.covered_cell();
+                if let Some(t) = self.table.as_mut().filter(|_| self.table_depth == 0) {
+                    t.covered_cell(&mut self.copied_text)?;
                 }
             }
             WpdEvent::CellEnd => {
-                if let Some(t) = self.active_table() {
-                    t.end_cell();
+                if let Some(t) = self.table.as_mut().filter(|_| self.table_depth == 0) {
+                    t.end_cell(&mut self.copied_text)?;
                 }
             }
             WpdEvent::RowEnd => {
@@ -619,9 +647,9 @@ impl<'a> WpdWalker<'a> {
                     self.end_table();
                 }
             }
-            _ => return false,
+            _ => return Ok(false),
         }
-        true
+        Ok(true)
     }
 
     fn end_table(&mut self) {
@@ -638,7 +666,10 @@ impl<'a> WpdWalker<'a> {
         });
         match furniture_layer {
             Some(layer) => self.furniture.push(FurnitureItem::Table(t, layer)),
-            None => self.push_table(&t, None),
+            None => {
+                self.close_finished_lists();
+                self.push_table(&t, None);
+            }
         }
     }
 
@@ -741,30 +772,27 @@ fn annotations_to_markdown(text: &str, annotations: &[TextAnnotation]) -> String
     if annotations.is_empty() {
         return text.to_string();
     }
-    let mut result = String::with_capacity(text.len() + annotations.len() * 4);
-    let emit_boundary = |result: &mut String, pos: u32| {
-        for a in annotations {
-            if a.end == pos
-                && let Some((_, close)) = markdown_markers(&a.kind)
-            {
-                result.push_str(&close);
-            }
+    // `(position, opens, marker)`, sorted so that the text is walked once. The sort is
+    // stable and closings order before openings at the same position.
+    let mut boundaries: Vec<(usize, bool, String)> = Vec::with_capacity(annotations.len() * 2);
+    for annotation in annotations {
+        if let Some((open, close)) = markdown_markers(&annotation.kind) {
+            boundaries.push((annotation.start as usize, true, open));
+            boundaries.push((annotation.end as usize, false, close));
         }
-        for a in annotations {
-            if a.start == pos
-                && let Some((open, _)) = markdown_markers(&a.kind)
-            {
-                result.push_str(&open);
-            }
-        }
-    };
-    let mut end_pos = 0u32;
-    for (byte, ch) in text.char_indices() {
-        emit_boundary(&mut result, byte as u32);
-        result.push(ch);
-        end_pos = byte as u32 + ch.len_utf8() as u32;
     }
-    emit_boundary(&mut result, end_pos);
+    boundaries.sort_by_key(|&(position, opens, _)| (position, opens));
+
+    let mut result = String::with_capacity(text.len() + annotations.len() * 4);
+    let mut written = 0;
+    for (position, _, marker) in boundaries {
+        if let Some(run) = text.get(written..position) {
+            result.push_str(run);
+            result.push_str(&marker);
+            written = position;
+        }
+    }
+    result.push_str(&text[written..]);
     result
 }
 
@@ -778,11 +806,11 @@ fn apply_metadata(builder: &mut InternalDocumentBuilder, meta: &WpdMetadata) {
     });
 }
 
-fn build_wordperfect_internal_document(doc: &WpdDocument) -> InternalDocument {
+fn build_wordperfect_internal_document(doc: &WpdDocument, copied_text: SecurityBudget) -> Result<InternalDocument> {
     let mut builder = InternalDocumentBuilder::new("wordperfect");
     apply_metadata(&mut builder, &doc.metadata);
-    WpdWalker::new(&mut builder).walk(&doc.events);
-    builder.build()
+    WpdWalker::new(&mut builder, copied_text).walk(&doc.events)?;
+    Ok(builder.build())
 }
 
 /// Build the document and apply the content filter. A document that yields nothing at all is
@@ -793,7 +821,7 @@ fn finish_wordperfect_document(
     mime_type: &str,
     config: &ExtractionConfig,
 ) -> Result<InternalDocument> {
-    let mut internal_doc = build_wordperfect_internal_document(doc);
+    let mut internal_doc = build_wordperfect_internal_document(doc, SecurityBudget::from_config(config))?;
     if internal_doc.elements.is_empty() {
         return Err(crate::XbergError::parsing(
             "WordPerfect document produced no extractable content".to_string(),
@@ -815,18 +843,34 @@ fn check_wordperfect_input(len: usize, config: &ExtractionConfig) -> Result<()> 
             len, limits.max_content_size
         )));
     }
-    if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+    if config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .map(|t| t.is_cancelled())
+        .unwrap_or(false)
+    {
         return Err(crate::XbergError::Cancelled);
     }
     Ok(())
+}
+
+/// Run libwpd within the caller's limits: one iteration per event it records, and no more
+/// event text than the content limit.
+fn read_wordperfect(content: &[u8], limits: &SecurityLimits) -> Result<WpdDocument> {
+    xberg_libwpd::extract_document_with_limits(content, limits.max_iterations, limits.max_content_size).map_err(
+        |error| match error {
+            xberg_libwpd::WpdError::LimitExceeded => crate::XbergError::validation(error.to_string()),
+            other => crate::XbergError::parsing(format!("Failed to read WordPerfect document: {other}")),
+        },
+    )
 }
 
 /// Parse and build a document on the calling thread, for a file read off a path.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn extract_wordperfect_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
     check_wordperfect_input(content.len(), config)?;
-    let doc = xberg_libwpd::extract_document(content)
-        .map_err(|e| crate::XbergError::parsing(format!("Failed to read WordPerfect document: {e}")))?;
+    let doc = read_wordperfect(content, &config.security_limits.clone().unwrap_or_default())?;
     finish_wordperfect_document(&doc, mime_type, config)
 }
 
@@ -846,6 +890,7 @@ impl WordPerfectExtractor {
         // blocking thread so the async runtime's `extraction_timeout_secs`
         // timeout and worker-pool concurrency are not defeated by a slow or
         // pathological document (mirrors `doc.rs`/`docx.rs`).
+        let limits = config.security_limits.clone().unwrap_or_default();
         let doc = {
             #[cfg(feature = "tokio-runtime")]
             {
@@ -853,17 +898,16 @@ impl WordPerfectExtractor {
                 let span = tracing::Span::current();
                 tokio::task::spawn_blocking(move || {
                     let _guard = span.entered();
-                    xberg_libwpd::extract_document(&content_owned)
+                    read_wordperfect(&content_owned, &limits)
                 })
                 .await
-                .map_err(|e| crate::XbergError::parsing(format!("WordPerfect extraction task failed: {e}")))?
+                .map_err(crate::core::runtime::join_error)??
             }
             #[cfg(not(feature = "tokio-runtime"))]
             {
-                xberg_libwpd::extract_document(content)
+                read_wordperfect(content, &limits)?
             }
-        }
-        .map_err(|e| crate::XbergError::parsing(format!("Failed to read WordPerfect document: {e}")))?;
+        };
 
         finish_wordperfect_document(&doc, mime_type, config)
     }
@@ -902,7 +946,7 @@ impl InternalDocumentExtractor for WordPerfectExtractor {
     }
 
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/vnd.wordperfect", "application/wordperfect"]
+        &["application/vnd.wordperfect"]
     }
 
     fn priority(&self) -> i32 {
@@ -910,5 +954,7 @@ impl InternalDocumentExtractor for WordPerfectExtractor {
     }
 }
 
+#[cfg(test)]
+mod list_tests;
 #[cfg(test)]
 mod tests;

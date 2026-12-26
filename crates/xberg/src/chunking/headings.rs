@@ -54,6 +54,34 @@ pub(crate) fn build_foreign_heading_map(markdown: &str) -> HeadingMap {
     HeadingMap::new(map.entries)
 }
 
+/// Build a heading map from the `(start, end, level)` byte ranges of the headings in `text`.
+pub(crate) fn build_span_heading_map(text: &str, spans: impl Iterator<Item = (usize, usize, u8)>) -> HeadingMap {
+    let mut entries = Vec::new();
+    let mut ends = Vec::new();
+    for (start, end, level) in spans {
+        if let Some(heading) = text.get(start..end) {
+            entries.push((start, level, without_note_markers(heading).to_string()));
+            ends.push(end);
+        }
+    }
+    HeadingMap {
+        ends,
+        ..HeadingMap::new(entries)
+    }
+}
+
+/// `heading` without the `[^1]` note markers the plain rendering appends to it. A heading read
+/// from Markdown has none in its text.
+fn without_note_markers(mut heading: &str) -> &str {
+    while let Some((before, number)) = heading.strip_suffix(']').and_then(|rest| rest.rsplit_once("[^")) {
+        if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            break;
+        }
+        heading = before;
+    }
+    heading
+}
+
 /// Longest stretch of a chunk's first line searched for in the heading source.
 const ALIGN_LEAD_BYTES: usize = 48;
 
@@ -274,6 +302,16 @@ mod tests {
         resolve_heading_context(byte_start, map, index.as_ref())
     }
 
+    #[test]
+    fn a_recorded_heading_drops_the_note_markers_of_the_rendering() {
+        let text = "Stock [^a][^1][^2]";
+        let map = build_span_heading_map(text, std::iter::once((0, text.len(), 1)));
+
+        let context = resolve(0, &map, None).expect("heading context");
+
+        assert_eq!(context.headings[0].text, "Stock [^a]");
+    }
+
     /// The pre-index lookup: linear scans over every boundary.
     fn page_start_for_offset(byte_start: usize, page_boundaries: &[PageBoundary]) -> Option<usize> {
         page_boundaries
@@ -383,6 +421,7 @@ mod tests {
         };
 
         let result = chunk_text_with_heading_source(
+            crate::plugins::set::default_plugin_set(),
             text,
             &config,
             Some(&pages),
@@ -449,6 +488,7 @@ mod tests {
             ..Default::default()
         };
         let result = chunk_text_with_heading_source(
+            crate::plugins::set::default_plugin_set(),
             PLAIN,
             &config,
             plain_pages,
@@ -611,6 +651,7 @@ mod tests {
             ..Default::default()
         };
         let result = chunk_text_with_heading_source(
+            crate::plugins::set::default_plugin_set(),
             plain,
             &config,
             Some(&plain_pages),

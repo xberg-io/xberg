@@ -31,17 +31,16 @@ fn env_override_loading_child() {
         return;
     };
     assert_eq!(variable.to_str(), Some("XBERG_OCR_LANGUAGE"));
-    let mut config = ExtractionConfig::default();
+    let mut config: ExtractionConfig = serde_json::from_str(r#"{"ocr":{}}"#).expect("an empty ocr section");
 
-    if let Some(ref ocr) = config.ocr {
-        assert_ne!(ocr.language, vec!["fra".to_string()]);
-    }
+    assert_ne!(
+        config.ocr.as_ref().expect("ocr section").language,
+        vec!["fra".to_string()]
+    );
 
     config.apply_env_overrides().expect("Failed to apply overrides");
 
-    let ocr = config
-        .ocr
-        .expect("OCR config should be Some when XBERG_OCR_LANGUAGE is set");
+    let ocr = config.ocr.expect("the ocr section stays");
     assert_eq!(ocr.language, vec!["fra".to_string()]);
 }
 
@@ -61,16 +60,15 @@ fn vlm_embedding_env_override_child() {
         return;
     };
     assert_eq!(variable.to_str(), Some("XBERG_VLM_EMBEDDING_MODEL"));
-    let mut config = ExtractionConfig::default();
+    let mut config: ExtractionConfig =
+        serde_json::from_str(r#"{"chunking":{"embedding":{}}}"#).expect("an embedding section");
 
     config
         .apply_env_overrides()
         .expect("Failed to apply environment overrides");
 
-    let chunking = config
-        .chunking
-        .expect("Chunking should be enabled when VLM embedding is set");
-    let embedding = chunking.embedding.expect("Embedding should be configured");
+    let chunking = config.chunking.expect("the chunking section stays");
+    let embedding = chunking.embedding.expect("the embedding section stays");
 
     match embedding.model {
         EmbeddingModelType::Llm { llm } => {

@@ -1,4 +1,6 @@
 [adr]
+# Branches that ran in parallel reserved numbers that no record used. ~keep
+allow_gaps = true
 dir = "adrs"
 start = 0
 

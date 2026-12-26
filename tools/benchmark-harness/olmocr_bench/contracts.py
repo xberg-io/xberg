@@ -76,9 +76,9 @@ def validate_config(config: dict) -> None:
         raise ValueError("explicit latex_ocr formula model required")
     if layout.get("strategy") != "always" or layout.get("acceleration", {}).get("provider") != "cpu":
         raise ValueError("explicit always strategy and CPU acceleration required")
-    ocr = config.get("ocr", {}).get("tesseract_config", {})
-    if ocr.get("use_cache") is not False or not ocr.get("language"):
-        raise ValueError("explicit nested OCR cache disable and language required")
+    ocr = config.get("ocr", {})
+    if ocr.get("backend_options", {}).get("use_cache") is not False or not ocr.get("language"):
+        raise ValueError("explicit OCR cache disable and language required")
     if config.get("disable_ocr") is not False:
         raise ValueError("OCR must be enabled for scanned-page qualification")
     threads = config.get("concurrency", {}).get("max_threads")

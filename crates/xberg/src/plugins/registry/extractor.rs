@@ -1,6 +1,8 @@
 //! Document extractor registry implementation.
 
+use super::named::{self, NamedRegistry};
 use crate::core::config::{ExtractInput, ExtractionConfig};
+use crate::plugins::extractor::BuiltinExtractor;
 use crate::plugins::{DocumentExtractor, InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::{Result, XbergError};
@@ -18,7 +20,7 @@ pub(crate) struct RegisteredDocumentExtractor {
 }
 
 impl RegisteredDocumentExtractor {
-    fn public(extractor: Arc<dyn DocumentExtractor>) -> Self {
+    pub(crate) fn public(extractor: Arc<dyn DocumentExtractor>) -> Self {
         Self {
             extractor,
             internal: None,
@@ -62,6 +64,22 @@ impl RegisteredDocumentExtractor {
         self.internal.is_some()
     }
 
+    /// The checks every built-in result passes. A cancelled extraction reports as cancelled, even
+    /// when the parser swallowed or rewrapped the error its budget raised, and a finished document
+    /// is held to the table cell limit.
+    fn settle(&self, config: &ExtractionConfig, result: Result<InternalDocument>) -> Result<InternalDocument> {
+        if !self.is_builtin() {
+            return result;
+        }
+        crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())?;
+        let document = result?;
+        if self.enforces_table_cell_limit() {
+            let limits = config.security_limits.clone().unwrap_or_default();
+            crate::extractors::security::enforce_table_cell_limit(&document, &limits)?;
+        }
+        Ok(document)
+    }
+
     async fn extract_shared_inner(
         &self,
         content: bytes::Bytes,
@@ -73,6 +91,10 @@ impl RegisteredDocumentExtractor {
             return self.extract_content_inner(&content, mime_type, config).await;
         }
         if let Some(internal) = &self.internal {
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            if let Some(runtime) = offload_runtime(internal.as_ref(), content.len()) {
+                return extract_shared_on_blocking_pool(runtime, internal, content, mime_type, config).await;
+            }
             return internal.extract_shared(content, mime_type, config).await;
         }
         let result = self
@@ -97,6 +119,11 @@ impl RegisteredDocumentExtractor {
                 .await;
         }
         if let Some(internal) = &self.internal {
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            if let Some(runtime) = offload_runtime(internal.as_ref(), content.len()) {
+                let content = crate::core::io::owned_or_copy(None, content);
+                return extract_shared_on_blocking_pool(runtime, internal, content, mime_type, config).await;
+            }
             return internal.extract_content(content, mime_type, config).await;
         }
 
@@ -117,6 +144,13 @@ impl RegisteredDocumentExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         if let Some(internal) = &self.internal {
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            if let Some(runtime) = offload_runtime(internal.as_ref(), file_len(path)) {
+                let (internal, path) = (Arc::clone(internal), path.to_path_buf());
+                let (mime_type, owned) = (mime_type.to_owned(), config.clone());
+                let extraction = async move { internal.extract_path(&path, &mime_type, &owned).await };
+                return on_blocking_pool(runtime, config, extraction).await;
+            }
             return internal.extract_path(path, mime_type, config).await;
         }
 
@@ -125,6 +159,59 @@ impl RegisteredDocumentExtractor {
         let result = self.extractor.extract(input, config).await?;
         Ok(result.into())
     }
+}
+
+/// The runtime to offload to, for a CPU-bound extractor with an input worth a thread hop.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn offload_runtime(internal: &dyn InternalDocumentExtractor, input_len: usize) -> Option<tokio::runtime::Handle> {
+    if !internal.is_cpu_bound() || input_len < crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES {
+        return None;
+    }
+    crate::core::runtime::current_global_runtime()
+}
+
+/// An unreadable path counts as empty, so the extractor itself reports the error.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn file_len(path: &Path) -> usize {
+    std::fs::metadata(path).map_or(0, |metadata| usize::try_from(metadata.len()).unwrap_or(usize::MAX))
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn extract_shared_on_blocking_pool(
+    runtime: tokio::runtime::Handle,
+    internal: &Arc<dyn InternalDocumentExtractor>,
+    content: bytes::Bytes,
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    let internal = Arc::clone(internal);
+    let (mime_type, owned) = (mime_type.to_owned(), config.clone());
+    let extraction = async move { internal.extract_shared(content, &mime_type, &owned).await };
+    on_blocking_pool(runtime, config, extraction).await
+}
+
+/// Drive `extraction` on the blocking pool under the caller's task-local state.
+///
+/// A blocking thread inherits none of it. Without the document slot, an embedded document that
+/// the extractor extracts would wait for a second permit while its parent holds the first.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn on_blocking_pool<F>(
+    runtime: tokio::runtime::Handle,
+    config: &ExtractionConfig,
+    extraction: F,
+) -> Result<InternalDocument>
+where
+    F: std::future::Future<Output = Result<InternalDocument>> + Send + 'static,
+{
+    let extraction = crate::core::extractor::cacheability::inherit(extraction);
+    let extraction = crate::core::extractor::inherit_slot(extraction);
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let extraction = crate::engine::seams::inherit_progress(extraction);
+    let handle = runtime.clone();
+    crate::core::runtime::run_blocking(&runtime, config.runtime.cancel_token.as_ref(), move |_| {
+        handle.block_on(extraction)
+    })
+    .await
 }
 
 impl Plugin for RegisteredDocumentExtractor {
@@ -143,14 +230,6 @@ impl Plugin for RegisteredDocumentExtractor {
     fn shutdown(&self) -> Result<()> {
         self.plugin().shutdown()
     }
-
-    fn description(&self) -> &str {
-        self.plugin().description()
-    }
-
-    fn author(&self) -> &str {
-        self.plugin().author()
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
@@ -162,7 +241,8 @@ impl InternalDocumentExtractor for RegisteredDocumentExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        self.extract_content_inner(content, mime_type, config).await
+        let result = self.extract_content_inner(content, mime_type, config).await;
+        self.settle(config, result)
     }
 
     async fn extract_shared(
@@ -171,11 +251,13 @@ impl InternalDocumentExtractor for RegisteredDocumentExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        self.extract_shared_inner(content, mime_type, config).await
+        let result = self.extract_shared_inner(content, mime_type, config).await;
+        self.settle(config, result)
     }
 
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
-        self.extract_path_inner(path, mime_type, config).await
+        let result = self.extract_path_inner(path, mime_type, config).await;
+        self.settle(config, result)
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -189,6 +271,22 @@ impl InternalDocumentExtractor for RegisteredDocumentExtractor {
     fn can_handle(&self, path: &Path, mime_type: &str) -> bool {
         self.plugin().can_handle(path, mime_type)
     }
+
+    fn is_cpu_bound(&self) -> bool {
+        self.internal.as_ref().is_some_and(|internal| internal.is_cpu_bound())
+    }
+
+    fn enforces_table_cell_limit(&self) -> bool {
+        self.internal
+            .as_ref()
+            .is_some_and(|internal| internal.enforces_table_cell_limit())
+    }
+
+    fn builtin_kind(&self) -> BuiltinExtractor {
+        self.internal
+            .as_ref()
+            .map_or(BuiltinExtractor::Other, |internal| internal.builtin_kind())
+    }
 }
 
 #[cfg_attr(alef, alef(skip))]
@@ -200,8 +298,34 @@ impl InternalDocumentExtractor for RegisteredDocumentExtractor {
 ///
 /// The registry is thread-safe and can be accessed concurrently from multiple threads.
 pub struct DocumentExtractorRegistry {
-    extractors: HashMap<String, BTreeMap<i32, RegisteredDocumentExtractor>>,
+    extractors: HashMap<String, BTreeMap<i32, Vec<RegisteredDocumentExtractor>>>,
     name_index: HashMap<String, Vec<(String, i32)>>,
+    /// Counts the changes a caller made: a public extractor added, or any extractor removed.
+    generation: u64,
+}
+
+/// The key a MIME type is registered and looked up under: the canonical type of a known type or
+/// alias, and any other string (a custom type, a `type/*` wildcard) as given.
+fn registry_key(mime_type: &str) -> &str {
+    crate::core::mime::canonical_mime_type(mime_type).unwrap_or(mime_type)
+}
+
+/// The distinct registry keys of the declared MIME types, in declaration order.
+fn registry_keys(declared: &[&str]) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for key in declared.iter().map(|mime_type| registry_key(mime_type)) {
+        if !keys.iter().any(|known| known == key) {
+            keys.push(key.to_string());
+        }
+    }
+    keys
+}
+
+/// The extractor answering for each priority, lowest priority first.
+fn holders(
+    slots: &BTreeMap<i32, Vec<RegisteredDocumentExtractor>>,
+) -> impl DoubleEndedIterator<Item = &RegisteredDocumentExtractor> {
+    slots.values().filter_map(|slot| slot.last())
 }
 
 impl DocumentExtractorRegistry {
@@ -210,7 +334,20 @@ impl DocumentExtractorRegistry {
         Self {
             extractors: HashMap::new(),
             name_index: HashMap::new(),
+            generation: 0,
         }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether an extractor registered through the public API can be selected.
+    pub(crate) fn has_custom(&self) -> bool {
+        self.extractors
+            .values()
+            .flat_map(holders)
+            .any(|entry| !entry.is_builtin())
     }
 
     /// Register a document extractor.
@@ -224,44 +361,75 @@ impl DocumentExtractorRegistry {
     /// # Returns
     ///
     /// - `Ok(())` if registration succeeded
-    /// - `Err(...)` if initialization failed
+    /// - `Err(...)` if an extractor with the same name is already registered, or if the name is
+    ///   invalid or initialization failed. [`replace`](Self::replace) swaps a registered
+    ///   extractor.
     pub fn register(&mut self, extractor: Arc<dyn DocumentExtractor>) -> Result<()> {
-        self.register_entry(RegisteredDocumentExtractor::public(extractor))
+        named::register(self, RegisteredDocumentExtractor::public(extractor))
+    }
+
+    /// Register `extractor`, then shut down any extractor it displaces under its name.
+    ///
+    /// Returns `true` when an extractor was replaced and `false` when the name was free.
+    ///
+    /// # Errors
+    ///
+    /// If the name is invalid or `initialize()` fails, the registry is unchanged. An error from
+    /// the displaced extractor's `shutdown()` is returned with the new one already registered.
+    pub fn replace(&mut self, extractor: Arc<dyn DocumentExtractor>) -> Result<bool> {
+        named::replace(self, RegisteredDocumentExtractor::public(extractor))
     }
 
     /// Register a native extractor with access to the internal pipeline representation.
+    #[cfg(test)]
     pub(crate) fn register_internal<T>(&mut self, extractor: Arc<T>) -> Result<()>
     where
         T: InternalDocumentExtractor + 'static,
     {
-        self.register_entry(RegisteredDocumentExtractor::internal(extractor))
+        named::register(self, RegisteredDocumentExtractor::internal(extractor))
     }
 
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    /// Seed a built-in extractor without displacing one the caller registered.
+    pub(crate) fn register_internal_if_absent<T>(&mut self, extractor: Arc<T>) -> Result<()>
+    where
+        T: InternalDocumentExtractor + 'static,
+    {
+        self.register_builtin_entry(RegisteredDocumentExtractor::internal(extractor))
+    }
+
+    #[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
     pub(crate) fn register_internal_with_layout_pages<T>(&mut self, extractor: Arc<T>) -> Result<()>
     where
         T: InternalDocumentExtractor + crate::core::layout_pages::LayoutPagesExtractor + 'static,
     {
         let mut entry = RegisteredDocumentExtractor::internal(Arc::clone(&extractor));
         entry.layout_pages_capability = Some(extractor);
-        self.register_entry(entry)
+        named::register(self, entry)
     }
 
-    fn register_entry(&mut self, entry: RegisteredDocumentExtractor) -> Result<()> {
+    /// [`register_internal_if_absent`](Self::register_internal_if_absent) for an extractor
+    /// that supports explicit layout-page selection.
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    pub(crate) fn register_internal_with_layout_pages_if_absent<T>(&mut self, extractor: Arc<T>) -> Result<()>
+    where
+        T: InternalDocumentExtractor + crate::core::layout_pages::LayoutPagesExtractor + 'static,
+    {
+        let mut entry = RegisteredDocumentExtractor::internal(Arc::clone(&extractor));
+        entry.layout_pages_capability = Some(extractor);
+        self.register_builtin_entry(entry)
+    }
+
+    /// Seed `entry` unless its name is taken. A (MIME type, priority) slot held by a public
+    /// extractor stays with it, and `entry` waits underneath.
+    fn register_builtin_entry(&mut self, entry: RegisteredDocumentExtractor) -> Result<()> {
         let extractor = entry.extractor();
         let name = extractor.name().to_string();
-        let priority = extractor.priority();
-        let mime_types: Vec<String> = extractor.supported_mime_types().iter().map(|s| s.to_string()).collect();
-
-        if let Err(e) = super::validate_plugin_name(&name) {
-            tracing::warn!(
-                "Failed to validate document extractor name '{}': {}. \
-                 Registration aborted. Plugin names must be non-empty and contain only alphanumeric characters, hyphens, and underscores.",
-                name,
-                e
-            );
-            return Err(e);
+        if self.name_index.contains_key(&name) {
+            return Ok(());
         }
+        let mime_types = registry_keys(extractor.supported_mime_types());
+
+        super::validate_plugin_name(&name)?;
 
         if let Err(e) = extractor.initialize() {
             tracing::error!(
@@ -274,35 +442,45 @@ impl DocumentExtractorRegistry {
             return Err(e);
         }
 
-        if self.name_index.contains_key(&name) {
-            tracing::debug!(
-                "Document extractor '{}' is already registered. Removing old instance and registering new one.",
-                name
-            );
-            self.remove(&name)?;
-        }
+        self.insert_slots(entry, mime_types);
+        Ok(())
+    }
 
+    /// Add `entry` to the (MIME type, priority) slot of each of `mime_types`.
+    ///
+    /// The last entry of a slot answers for it; the ones underneath return when it is removed.
+    fn insert_slots(&mut self, entry: RegisteredDocumentExtractor, mime_types: Vec<String>) {
+        let extractor = entry.extractor();
+        let name = extractor.name().to_string();
+        let priority = extractor.priority();
         let mut index_entries = Vec::new();
 
         for mime_type in &mime_types {
-            let priority_map = self.extractors.entry(mime_type.clone()).or_default();
-            if let Some(displaced) = priority_map.insert(priority, entry.clone()) {
-                let displaced_name = displaced.plugin().name().to_string();
-                if displaced_name != name {
+            let slot = self
+                .extractors
+                .entry(mime_type.clone())
+                .or_default()
+                .entry(priority)
+                .or_default();
+            let holder = slot.last();
+            if entry.is_builtin() && holder.is_some_and(|holder| !holder.is_builtin()) {
+                slot.insert(0, entry.clone());
+            } else {
+                if let Some(holder) = holder {
                     tracing::warn!(
                         "Document extractor '{}' claims MIME type '{}' at priority {}, the same \
                          (MIME type, priority) slot already held by extractor '{}'. Only one extractor \
-                         can occupy a given slot; '{}' now shadows '{}' for this MIME type. Register at \
-                         a distinct priority to keep both reachable.",
+                         answers a slot; '{}' shadows '{}' for this MIME type until it is removed. \
+                         Register at a distinct priority to keep both reachable.",
                         name,
                         mime_type,
                         priority,
-                        displaced_name,
+                        holder.plugin().name(),
                         name,
-                        displaced_name
+                        holder.plugin().name()
                     );
-                    self.remove_shadowed_slot(&displaced_name, mime_type, priority);
                 }
+                slot.push(entry.clone());
             }
             index_entries.push((mime_type.clone(), priority));
         }
@@ -314,19 +492,6 @@ impl DocumentExtractorRegistry {
             priority,
             mime_types
         );
-
-        Ok(())
-    }
-
-    fn remove_shadowed_slot(&mut self, name: &str, mime_type: &str, priority: i32) {
-        // ~keep A displaced slot must leave the name index so later removal only visits slots still owned (#216).
-        let Some(entries) = self.name_index.get_mut(name) else {
-            return;
-        };
-        entries.retain(|(mime, value)| !(mime == mime_type && *value == priority));
-        if entries.is_empty() {
-            self.name_index.remove(name);
-        }
     }
 
     /// Get the highest priority extractor for a MIME type.
@@ -341,8 +506,8 @@ impl DocumentExtractorRegistry {
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self),
         fields(
-            registry.mime_type = %mime_type,
-            registry.found = tracing::field::Empty,
+            { crate::telemetry::conventions::DOCUMENT_MIME_TYPE } = %mime_type,
+            { crate::telemetry::conventions::REGISTRY_FOUND } = tracing::field::Empty,
         )
     ))]
     pub fn get(&self, mime_type: &str) -> Result<Arc<dyn DocumentExtractor>> {
@@ -350,11 +515,12 @@ impl DocumentExtractorRegistry {
     }
 
     pub(crate) fn get_registered(&self, mime_type: &str) -> Result<RegisteredDocumentExtractor> {
-        if let Some(priority_map) = self.extractors.get(mime_type)
-            && let Some((_priority, entry)) = priority_map.iter().next_back()
+        let key = registry_key(mime_type);
+        if let Some(priority_map) = self.extractors.get(key)
+            && let Some(entry) = holders(priority_map).next_back()
         {
             #[cfg(feature = "otel")]
-            tracing::Span::current().record("registry.found", true);
+            tracing::Span::current().record(crate::telemetry::conventions::REGISTRY_FOUND, true);
             return Ok(entry.clone());
         }
 
@@ -365,10 +531,10 @@ impl DocumentExtractorRegistry {
                 continue;
             }
             let prefix = &registered_mime[..registered_mime.len() - 1];
-            if !mime_type.starts_with(prefix) {
+            if !key.starts_with(prefix) {
                 continue;
             }
-            let Some((_priority, entry)) = priority_map.iter().next_back() else {
+            let Some(entry) = holders(priority_map).next_back() else {
                 continue;
             };
             let priority = entry.extractor.priority();
@@ -382,12 +548,12 @@ impl DocumentExtractorRegistry {
 
         if let Some((_priority, entry)) = best_match {
             #[cfg(feature = "otel")]
-            tracing::Span::current().record("registry.found", true);
+            tracing::Span::current().record(crate::telemetry::conventions::REGISTRY_FOUND, true);
             return Ok(entry);
         }
 
         #[cfg(feature = "otel")]
-        tracing::Span::current().record("registry.found", false);
+        tracing::Span::current().record(crate::telemetry::conventions::REGISTRY_FOUND, false);
         Err(XbergError::UnsupportedFormat(mime_type.to_string()))
     }
 
@@ -401,10 +567,26 @@ impl DocumentExtractorRegistry {
     /// declares a MIME type but declines this specific file is excluded from
     /// the candidate list entirely, rather than being selected and left to fail.
     pub(crate) fn get_candidates(&self, path: &Path, mime_type: &str) -> Vec<RegisteredDocumentExtractor> {
+        let mime_type = registry_key(mime_type);
+        self.candidates_matching(mime_type, |entry| entry.plugin().can_handle(path, mime_type))
+    }
+
+    /// [`Self::get_candidates`] for an input with no path, which `can_handle` cannot be asked about.
+    pub(crate) fn get_candidates_for_mime(&self, mime_type: &str) -> Vec<RegisteredDocumentExtractor> {
+        self.candidates_matching(registry_key(mime_type), |_| true)
+    }
+
+    /// The accepted entries for a registry key, highest priority first. Wildcard entries are
+    /// consulted only when no exact entry is accepted.
+    fn candidates_matching(
+        &self,
+        key: &str,
+        accepts: impl Fn(&RegisteredDocumentExtractor) -> bool,
+    ) -> Vec<RegisteredDocumentExtractor> {
         let mut exact: Vec<RegisteredDocumentExtractor> = Vec::new();
-        if let Some(priority_map) = self.extractors.get(mime_type) {
-            for entry in priority_map.values().rev() {
-                if entry.plugin().can_handle(path, mime_type) {
+        if let Some(priority_map) = self.extractors.get(key) {
+            for entry in holders(priority_map).rev() {
+                if accepts(entry) {
                     exact.push(entry.clone());
                 }
             }
@@ -419,17 +601,25 @@ impl DocumentExtractorRegistry {
                 continue;
             }
             let prefix = &registered_mime[..registered_mime.len() - 1];
-            if !mime_type.starts_with(prefix) {
+            if !key.starts_with(prefix) {
                 continue;
             }
-            for entry in priority_map.values().rev() {
-                if entry.plugin().can_handle(path, mime_type) {
+            for entry in holders(priority_map).rev() {
+                if accepts(entry) {
                     wildcard.push((entry.plugin().priority(), entry.clone()));
                 }
             }
         }
         wildcard.sort_by_key(|(priority, _)| std::cmp::Reverse(*priority));
         wildcard.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn entries(&self) -> Vec<RegisteredDocumentExtractor> {
+        self.list()
+            .iter()
+            .filter_map(|name| NamedRegistry::entry(self, name).cloned())
+            .collect()
     }
 
     /// List all registered extractors.
@@ -439,71 +629,84 @@ impl DocumentExtractorRegistry {
 
     /// Remove an extractor from the registry.
     pub fn remove(&mut self, name: &str) -> Result<()> {
-        let index_entries = match self.name_index.remove(name) {
-            Some(entries) => entries,
-            None => {
-                tracing::debug!(
-                    "Document extractor '{}' not found in registry (already removed or never registered)",
-                    name
-                );
-                return Ok(());
-            }
-        };
-
-        let mut extractor_to_shutdown: Option<Arc<dyn DocumentExtractor>> = None;
-
-        for (mime_type, priority) in index_entries {
-            if let Some(priority_map) = self.extractors.get_mut(&mime_type) {
-                if let Some(entry) = priority_map.remove(&priority)
-                    && extractor_to_shutdown.is_none()
-                {
-                    extractor_to_shutdown = Some(entry.extractor());
-                }
-
-                if priority_map.is_empty() {
-                    self.extractors.remove(&mime_type);
-                }
-            }
-        }
-
-        if let Some(extractor) = extractor_to_shutdown {
-            if let Err(e) = extractor.shutdown() {
-                tracing::warn!(
-                    "Failed to shutdown document extractor '{}': {}. \
-                     Resources may not have been properly released.",
-                    name,
-                    e
-                );
-                return Err(e);
-            }
-            tracing::debug!("Successfully removed and shut down document extractor '{}'", name);
-        }
-
-        Ok(())
+        named::remove(self, name)
     }
 
-    /// Shutdown all extractors and clear the registry.
+    /// Remove every extractor and shut each one down, returning the first error.
     pub fn shutdown_all(&mut self) -> Result<()> {
-        let names = self.list();
-        let count = names.len();
-
-        if count > 0 {
-            tracing::debug!("Shutting down {} document extractors", count);
-        }
-
-        for name in names {
-            self.remove(&name)?;
-        }
-
-        if count > 0 {
-            tracing::debug!("Successfully shut down all {} document extractors", count);
-        }
-        Ok(())
+        named::shutdown_all(self)
     }
 
     /// Drain the registry. Alias for `shutdown_all` used by alef trait-bridge codegen.
     pub fn clear(&mut self) -> Result<()> {
         self.shutdown_all()
+    }
+}
+
+impl NamedRegistry for DocumentExtractorRegistry {
+    type Entry = RegisteredDocumentExtractor;
+
+    const KIND: &'static str = "Document extractor";
+
+    fn entry_name(entry: &Self::Entry) -> String {
+        entry.plugin().name().to_string()
+    }
+
+    fn initialize_entry(entry: &Self::Entry) -> Result<()> {
+        entry.plugin().initialize()
+    }
+
+    fn shutdown_entry(entry: &Self::Entry) -> Result<()> {
+        entry.plugin().shutdown()
+    }
+
+    fn same_instance(left: &Self::Entry, right: &Self::Entry) -> bool {
+        std::ptr::addr_eq(Arc::as_ptr(&left.extractor), Arc::as_ptr(&right.extractor))
+    }
+
+    fn entry(&self, name: &str) -> Option<&Self::Entry> {
+        let (mime_type, priority) = self.name_index.get(name)?.first()?;
+        let slot = self.extractors.get(mime_type)?.get(priority)?;
+        slot.iter().find(|entry| entry.plugin().name() == name)
+    }
+
+    fn contains_name(&self, name: &str) -> bool {
+        self.name_index.contains_key(name)
+    }
+
+    fn insert_entry(&mut self, entry: Self::Entry) {
+        // Built-ins are seeded during an extraction, so they do not count. ~keep
+        if !entry.is_builtin() {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        let mime_types = registry_keys(entry.extractor.supported_mime_types());
+        self.insert_slots(entry, mime_types);
+    }
+
+    fn take_entry(&mut self, name: &str) -> Option<Self::Entry> {
+        let mut taken = None;
+        for (mime_type, priority) in self.name_index.remove(name)? {
+            if let Some(priority_map) = self.extractors.get_mut(&mime_type) {
+                if let Some(slot) = priority_map.get_mut(&priority) {
+                    if let Some(position) = slot.iter().position(|entry| entry.plugin().name() == name) {
+                        let removed = slot.remove(position);
+                        taken = taken.or(Some(removed));
+                    }
+                    if slot.is_empty() {
+                        priority_map.remove(&priority);
+                    }
+                }
+                if priority_map.is_empty() {
+                    self.extractors.remove(&mime_type);
+                }
+            }
+        }
+        self.generation = self.generation.wrapping_add(1);
+        taken
+    }
+
+    fn entry_names(&self) -> Vec<String> {
+        self.list()
     }
 }
 

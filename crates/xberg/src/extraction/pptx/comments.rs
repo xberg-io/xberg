@@ -1,108 +1,250 @@
 //! PPTX slide comment extraction.
 //!
-//! Parses `ppt/comments/comment{N}.xml` and `ppt/commentAuthors.xml` to
-//! produce `DocumentRevision { kind: Comment }` entries for each `<p:cm>`
-//! element found in the presentation.
+//! A slide links its comment parts through its own relationships; part names say nothing
+//! about the slide they belong to. Both comment formats produce
+//! `DocumentRevision { kind: Comment }` entries: `p:cm` parts, with authors in
+//! `ppt/commentAuthors.xml`, and threaded (`p188:cm`) parts, with authors in
+//! `ppt/authors.xml`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 
 use crate::core::diagnostics::push_warning;
-use crate::extraction::ooxml_constants::PRESENTATIONML_NAMESPACE;
+use crate::error::{Result, XbergError};
+use crate::extraction::ooxml_constants::{DRAWINGML_NAMESPACE, PRESENTATIONML_NAMESPACE, normalize_strict_namespaces};
+use crate::extraction::package::optional;
+use crate::extractors::security::resolve_container_entry;
 use crate::types::ProcessingWarning;
 use crate::types::revisions::{DiffLine, DocumentRevision, RevisionAnchor, RevisionDelta, RevisionKind};
 
 use super::container::PptxContainer;
+use super::parser::{CommentRelationship, parse_slide_rels};
 
-/// Extract all slide comments as `DocumentRevision` entries.
+/// Namespace of threaded comment parts and of `ppt/authors.xml`.
+const THREADED_COMMENT_NAMESPACE: &str = "http://schemas.microsoft.com/office/powerpoint/2018/8/main";
+
+/// Extract all slide comments as `DocumentRevision` entries, anchored to the slide's
+/// position in `slide_paths`.
 ///
-/// Loads `ppt/commentAuthors.xml` for the `authorId → name` map, then
-/// iterates `ppt/comments/comment{N}.xml` (one file per slide, 1-indexed)
-/// in slide order.
-///
-/// Returns `None` when no comment XML parts exist in the archive, and
-/// `Some(vec![])` when files are present but contain no `<p:cm>` elements.
-/// A comment file or the author list that exists but fails to parse is
-/// surfaced as a `ProcessingWarning` naming the part, rather than only
-/// logging and silently discarding those comments (#238).
+/// Returns `None` when no slide links a comment part, and `Some(vec![])` when linked parts
+/// hold no comments or cannot be read. A linked part or an author list that cannot be read
+/// or parsed is surfaced as a `ProcessingWarning` (#238).
 pub(super) fn extract_comments<R: Read + Seek>(
     container: &mut PptxContainer<R>,
     slide_paths: &[String],
     warnings: &mut Vec<ProcessingWarning>,
-) -> Option<Vec<DocumentRevision>> {
-    let author_map = load_author_map(container, warnings);
+) -> Result<Option<Vec<DocumentRevision>>> {
+    let authors = load_authors(container, "ppt/commentAuthors.xml", parse_comment_authors_xml, warnings)?;
+    let threaded_authors = load_authors(container, "ppt/authors.xml", parse_threaded_authors_xml, warnings)?;
     let mut all_comments: Vec<DocumentRevision> = Vec::new();
-    let mut any_comment_file_found = false;
+    let mut any_part_linked = false;
+    // A part linked more than once is read once, so the work stays bounded by the archive.
+    let mut read_parts = HashSet::new();
 
-    for (slide_idx, _) in slide_paths.iter().enumerate() {
-        let comment_path = format!("ppt/comments/comment{}.xml", slide_idx + 1);
-        let xml_bytes = match container.read_file(&comment_path) {
-            Ok(b) => {
-                any_comment_file_found = true;
-                b
-            }
-            Err(_) => continue,
-        };
-
-        let slide_index = slide_idx;
-
-        match parse_comment_xml(&xml_bytes, slide_index, &author_map) {
-            Ok(revisions) => all_comments.extend(revisions),
+    for (slide_index, slide_path) in slide_paths.iter().enumerate() {
+        let links = match comment_links(container, slide_path) {
+            Ok(links) => links,
+            Err(error @ XbergError::Security { .. }) => return Err(error),
             Err(e) => {
-                tracing::warn!(
-                    path = %comment_path,
-                    error = %e,
-                    "failed to parse PPTX comment file; skipping slide comments"
-                );
                 push_warning(
                     warnings,
                     "pptx",
                     format!(
-                        "Could not parse comments for slide {} ('{}'): {}; comments were not extracted",
-                        slide_idx + 1,
-                        comment_path,
+                        "Could not read the relationships of slide {}: {}; comments were not extracted",
+                        slide_index + 1,
                         e
                     ),
                 );
+                continue;
+            }
+        };
+        let base = slide_path.rsplit_once('/').map_or("", |(directory, _)| directory);
+        let mut unreadable = Vec::new();
+
+        for link in links {
+            any_part_linked = true;
+            let part = match resolve_container_entry(base, &link.target) {
+                Ok(part) => part,
+                Err(e) => {
+                    unreadable.push(format!("'{}': {}", link.target, e));
+                    continue;
+                }
+            };
+            if !read_parts.insert(part.clone()) {
+                continue;
+            }
+            let xml_bytes = match container.read_file(&part) {
+                Ok(bytes) => bytes,
+                Err(error @ XbergError::Security { .. }) => return Err(error),
+                Err(e) => {
+                    unreadable.push(format!("'{part}': {e}"));
+                    continue;
+                }
+            };
+            let parsed = if link.modern {
+                parse_threaded_comment_xml(&xml_bytes, slide_index, &threaded_authors)
+            } else {
+                parse_comment_xml(&xml_bytes, slide_index, &authors)
+            };
+            match parsed {
+                Ok(revisions) => all_comments.extend(revisions),
+                Err(e) => push_warning(
+                    warnings,
+                    "pptx",
+                    format!(
+                        "Could not parse comments for slide {} ('{}'): {}; comments were not extracted",
+                        slide_index + 1,
+                        part,
+                        e
+                    ),
+                ),
             }
         }
-    }
 
-    if any_comment_file_found {
-        Some(all_comments)
-    } else {
-        None
-    }
-}
-
-/// Load `ppt/commentAuthors.xml` and return an `authorId → name` map.
-///
-/// Returns an empty map when the file is absent. A file that exists but
-/// fails to parse is surfaced as a `ProcessingWarning`, since comments will
-/// then be missing author attribution (#238).
-fn load_author_map<R: Read + Seek>(
-    container: &mut PptxContainer<R>,
-    warnings: &mut Vec<ProcessingWarning>,
-) -> HashMap<u32, String> {
-    let xml_bytes = match container.read_file("ppt/commentAuthors.xml") {
-        Ok(b) => b,
-        Err(_) => return HashMap::new(),
-    };
-    match parse_comment_authors_xml(&xml_bytes) {
-        Ok(map) => map,
-        Err(e) => {
-            tracing::warn!(error = %e, "failed to parse ppt/commentAuthors.xml");
+        // One warning per slide: a slide may link any number of missing parts.
+        if let Some(first) = unreadable.first() {
             push_warning(
                 warnings,
                 "pptx",
                 format!(
-                    "Could not parse ppt/commentAuthors.xml: {}; comment authors were not resolved",
-                    e
+                    "Could not read {} comment parts of slide {} (first {}); comments were not extracted",
+                    unreadable.len(),
+                    slide_index + 1,
+                    first
                 ),
             );
-            HashMap::new()
         }
     }
+
+    Ok(any_part_linked.then_some(all_comments))
+}
+
+fn comment_links<R: Read + Seek>(
+    container: &mut PptxContainer<R>,
+    slide_path: &str,
+) -> Result<Vec<CommentRelationship>> {
+    let rels_path = container.get_slide_rels_path(slide_path);
+    if !container.package.contains(&rels_path) {
+        return Ok(Vec::new());
+    }
+    let rels_data = container.read_file(&rels_path)?;
+    Ok(parse_slide_rels(&rels_data)?.comment_parts)
+}
+
+/// Load an author list as an `authorId → name` map.
+///
+/// Returns an empty map when the part is absent. A part that exists but
+/// fails to parse is surfaced as a `ProcessingWarning`, since comments will
+/// then be missing author attribution (#238).
+fn load_authors<R: Read + Seek, K>(
+    container: &mut PptxContainer<R>,
+    path: &str,
+    parse: fn(&[u8]) -> Result<HashMap<K, String>>,
+    warnings: &mut Vec<ProcessingWarning>,
+) -> Result<HashMap<K, String>> {
+    let Some(xml_bytes) = optional(container.read_file(path))? else {
+        return Ok(HashMap::new());
+    };
+    Ok(parse(&xml_bytes).unwrap_or_else(|e| {
+        push_warning(
+            warnings,
+            "pptx",
+            format!("Could not parse {path}: {e}; comment authors were not resolved"),
+        );
+        HashMap::new()
+    }))
+}
+
+/// Parse `ppt/authors.xml` and return `authorId → name`.
+fn parse_threaded_authors_xml(xml_bytes: &[u8]) -> Result<HashMap<String, String>> {
+    let xml_str = crate::text::utf8_validation::from_utf8(xml_bytes)
+        .map_err(|e| XbergError::parsing(format!("invalid UTF-8 in authors.xml: {e}")))?;
+    let xml_str = normalize_strict_namespaces(xml_str);
+    let doc = roxmltree::Document::parse(&xml_str)
+        .map_err(|e| XbergError::parsing(format!("failed to parse authors.xml: {e}")))?;
+
+    Ok(doc
+        .descendants()
+        .filter(|node| node.has_tag_name((THREADED_COMMENT_NAMESPACE, "author")))
+        .filter_map(|node| {
+            let name = node.attribute("name").filter(|name| !name.is_empty())?;
+            Some((node.attribute("id")?.to_string(), name.to_string()))
+        })
+        .collect())
+}
+
+/// Parse one threaded comment part. Each comment and each reply to it is its own revision,
+/// replies following the comment they answer.
+fn parse_threaded_comment_xml(
+    xml_bytes: &[u8],
+    slide_index: usize,
+    authors: &HashMap<String, String>,
+) -> Result<Vec<DocumentRevision>> {
+    let xml_str = crate::text::utf8_validation::from_utf8(xml_bytes)
+        .map_err(|e| XbergError::parsing(format!("invalid UTF-8 in comment XML: {e}")))?;
+    let xml_str = normalize_strict_namespaces(xml_str);
+    let doc = roxmltree::Document::parse(&xml_str)
+        .map_err(|e| XbergError::parsing(format!("failed to parse comment XML: {e}")))?;
+
+    let mut revisions = Vec::new();
+    for cm in doc
+        .descendants()
+        .filter(|node| node.has_tag_name((THREADED_COMMENT_NAMESPACE, "cm")))
+    {
+        let replies = cm
+            .children()
+            .filter(|node| node.has_tag_name((THREADED_COMMENT_NAMESPACE, "replyLst")))
+            .flat_map(|list| list.children())
+            .filter(|node| node.has_tag_name((THREADED_COMMENT_NAMESPACE, "reply")));
+
+        for comment in std::iter::once(cm).chain(replies) {
+            let revision_id = comment
+                .attribute("id")
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("pptx-comment-slide-{}-{}", slide_index + 1, revisions.len()));
+            revisions.push(DocumentRevision {
+                revision_id,
+                author: comment.attribute("authorId").and_then(|id| authors.get(id)).cloned(),
+                timestamp: comment
+                    .attribute("created")
+                    .filter(|created| !created.is_empty())
+                    .map(str::to_string),
+                kind: RevisionKind::Comment,
+                anchor: Some(RevisionAnchor::Slide { index: slide_index }),
+                delta: RevisionDelta {
+                    content: threaded_comment_lines(comment),
+                    ..Default::default()
+                },
+            });
+        }
+    }
+    Ok(revisions)
+}
+
+/// The non-empty paragraphs of a comment's own `p188:txBody`.
+fn threaded_comment_lines(comment: roxmltree::Node) -> Vec<DiffLine> {
+    comment
+        .children()
+        .filter(|node| node.has_tag_name((THREADED_COMMENT_NAMESPACE, "txBody")))
+        .flat_map(|body| body.children())
+        .filter(|node| node.has_tag_name((DRAWINGML_NAMESPACE, "p")))
+        .filter_map(|paragraph| {
+            let text: String = paragraph
+                .descendants()
+                .filter_map(|node| {
+                    if node.has_tag_name((DRAWINGML_NAMESPACE, "t")) {
+                        node.text()
+                    } else if node.has_tag_name((DRAWINGML_NAMESPACE, "br")) {
+                        Some(" ")
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            (!text.is_empty()).then_some(DiffLine::Context(text))
+        })
+        .collect()
 }
 
 /// Parse `ppt/commentAuthors.xml` and return `authorId → name`.

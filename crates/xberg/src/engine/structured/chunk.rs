@@ -27,7 +27,7 @@ pub struct ChunkerConfig {
     pub max_input_tokens: u32,
     /// Estimated tokens contributed by each image.
     pub avg_tokens_per_image: u32,
-    /// Characters-per-token divisor used to estimate text/image byte token counts.
+    /// Characters-per-token divisor used to estimate text token counts only.
     pub chars_per_token: usize,
 }
 
@@ -53,6 +53,9 @@ pub struct Batch {
 
 /// Greedily pack pages into batches up to a max token budget.
 ///
+/// Every page counts as [`ChunkerConfig::avg_tokens_per_image`] tokens, whatever the
+/// size of its PNG.
+///
 /// The first batch includes `user_text`; subsequent batches omit it.
 /// Text tokens are counted only for the first batch.
 ///
@@ -73,14 +76,14 @@ pub fn batch_pages(pages: Vec<PageImage>, user_text: Option<String>, config: &Ch
         .map(|t| (t.len() / chars_per_token).max(1) as u32)
         .unwrap_or(0);
 
+    let page_tokens = config.avg_tokens_per_image.max(1);
     let mut batches = Vec::new();
     let mut current_batch = Vec::new();
     let mut current_text_tokens = user_text_tokens;
     let mut is_first_batch = true;
 
     for page in pages {
-        let page_tokens = (page.png_bytes.len() / chars_per_token).max(1) as u32 + config.avg_tokens_per_image;
-        let new_total = current_text_tokens + page_tokens;
+        let new_total = current_text_tokens.saturating_add(page_tokens);
 
         if !current_batch.is_empty() && new_total > config.max_input_tokens {
             let batch = Batch {
@@ -95,7 +98,6 @@ pub fn batch_pages(pages: Vec<PageImage>, user_text: Option<String>, config: &Ch
 
         if current_batch.is_empty() && page_tokens > config.max_input_tokens {
             tracing::warn!(
-                page_bytes = page.png_bytes.len(),
                 page_number = page.page_number,
                 max_tokens = config.max_input_tokens,
                 "Page exceeds max token budget; emitting as single-page batch anyway"
@@ -109,7 +111,7 @@ pub fn batch_pages(pages: Vec<PageImage>, user_text: Option<String>, config: &Ch
             is_first_batch = false;
         } else {
             current_batch.push(page);
-            current_text_tokens += page_tokens;
+            current_text_tokens = current_text_tokens.saturating_add(page_tokens);
         }
     }
 
@@ -176,6 +178,29 @@ mod tests {
         if batches.len() > 1 {
             assert!(batches[1].user_text.is_none());
         }
+    }
+
+    #[test]
+    fn page_cost_is_the_per_image_estimate_whatever_the_png_length() {
+        let batch_sizes = |max_input_tokens| {
+            let config = ChunkerConfig {
+                max_input_tokens,
+                avg_tokens_per_image: 1500,
+                chars_per_token: 4,
+            };
+            let pages = vec![
+                stub_page(1, 1_000_000),
+                stub_page(2, 1_000_000),
+                stub_page(3, 1_000_000),
+            ];
+            batch_pages(pages, None, &config)
+                .iter()
+                .map(|batch| batch.pages.len())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(batch_sizes(3100), [2, 1]);
+        assert_eq!(batch_sizes(800_000), [3]);
     }
 
     #[test]
@@ -268,7 +293,7 @@ mod tests {
     #[test]
     fn post_flush_total_does_not_carry_flushed_batch_tokens() {
         let config = ChunkerConfig {
-            max_input_tokens: 4000,
+            max_input_tokens: 3999,
             avg_tokens_per_image: 1500,
             chars_per_token: 4,
         };

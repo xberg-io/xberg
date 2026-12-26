@@ -6,17 +6,15 @@
 //! - Table extraction as structured data
 //! - Heading structure preservation
 //! - Code block and link extraction
-//! - Djot content rendering and conversion APIs
+//! - Conversion of an extracted document to djot markup
 //!
 //! Djot is a modern markup language with simpler parsing rules than CommonMark.
 //! See <https://djot.net> for the specification.
 //!
 //! Requires the `djot` feature.
 
-pub mod attributes;
 pub mod conversion;
 pub mod extractor;
-pub mod rendering;
 
-pub use conversion::{djot_content_to_djot, extraction_result_to_djot};
+pub use conversion::extraction_result_to_djot;
 pub use extractor::DjotExtractor;

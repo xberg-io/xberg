@@ -1,7 +1,7 @@
 use crate::error::{Result, XbergError};
 use crate::types::{ImageDpiConfig as ExtractionConfig, ImagePreprocessingMetadata};
 
-use super::dpi::calculate_smart_dpi;
+use super::dpi::{bounded_dpi, calculate_smart_dpi};
 use super::resize::resize_rgb;
 
 const PDF_POINTS_PER_INCH: f64 = 72.0;
@@ -94,7 +94,8 @@ pub(crate) fn normalize_image_dpi_owned(
         return Err((error, rgb_data));
     }
 
-    let current_dpi = current_dpi.unwrap_or_else(|| unknown_raster_dpi(&rgb_data, width, height, config.target_dpi));
+    let current_dpi =
+        current_dpi.unwrap_or_else(|| unknown_raster_dpi(&rgb_data, width, height, requested_dpi(config)));
     let plan = DpiPlan::new(width as u32, height as u32, config, current_dpi);
     if !plan.requires_resize(width as u32, height as u32, config) {
         return Ok(create_skip_result(rgb_data, width, height, config, &plan));
@@ -259,6 +260,11 @@ impl DpiPlan {
     }
 }
 
+/// The configured `target_dpi`, held within `min_dpi` and `max_dpi`.
+fn requested_dpi(config: &ExtractionConfig) -> i32 {
+    bounded_dpi(config.target_dpi, config.min_dpi, config.max_dpi)
+}
+
 /// Calculate target DPI based on configuration
 fn calculate_target_dpi(
     width: u32,
@@ -267,6 +273,7 @@ fn calculate_target_dpi(
     config: &ExtractionConfig,
     max_memory_mb: f64,
 ) -> (i32, bool, Option<i32>) {
+    let requested = requested_dpi(config);
     if config.auto_adjust_dpi {
         let approx_width_points = f64::from(width) * PDF_POINTS_PER_INCH / current_dpi;
         let approx_height_points = f64::from(height) * PDF_POINTS_PER_INCH / current_dpi;
@@ -274,14 +281,16 @@ fn calculate_target_dpi(
         let optimal_dpi = calculate_smart_dpi(
             approx_width_points,
             approx_height_points,
-            config.target_dpi,
+            requested,
             config.max_image_dimension,
             max_memory_mb,
-        );
+        )
+        // `calculate_smart_dpi` has a floor of 72, which can exceed a lower `max_dpi`.
+        .min(config.max_dpi);
 
         (optimal_dpi, optimal_dpi != config.target_dpi, Some(optimal_dpi))
     } else {
-        (config.target_dpi, false, None)
+        (requested, false, None)
     }
 }
 
@@ -573,6 +582,27 @@ mod tests {
         let normalized = normalize_unknown(26, &config);
 
         assert!((normalized.metadata.original_dpi.horizontal - 72.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn should_hold_the_target_dpi_within_the_configured_bounds() {
+        for auto_adjust_dpi in [false, true] {
+            for (target_dpi, expected_dpi, expected_side) in [(10_000, 600, 833), (50, 96, 133)] {
+                let config = ExtractionConfig {
+                    target_dpi,
+                    auto_adjust_dpi,
+                    min_dpi: 96,
+                    ..ExtractionConfig::default()
+                };
+
+                let normalized =
+                    normalize_image_dpi(&create_test_rgb_data(100, 100), 100, 100, &config, Some(72.0)).unwrap();
+
+                assert_eq!(normalized.metadata.target_dpi, target_dpi);
+                assert_eq!(normalized.metadata.final_dpi, expected_dpi);
+                assert_eq!(normalized.dimensions, (expected_side, expected_side));
+            }
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod env;
 mod file_config;
 mod loaders;
 mod ocr_switches;
+mod runtime;
 mod types;
 mod wire;
 
@@ -24,12 +25,13 @@ pub use self::core::ExtractionConfig;
 pub use self::file_config::FileExtractionConfig;
 pub(crate) use self::file_config::LegacyOcrSwitches;
 pub use self::ocr_switches::OcrSwitches;
+pub use self::runtime::ExtractionRuntime;
 #[cfg(feature = "svg")]
 pub use self::types::SvgOptions;
 pub use self::types::{
-    ExtractInput, ExtractInputKind, ExtractInputWithOptions, ExtractionErrorItem, ExtractionResult, ExtractionSummary,
-    ImageExtractionConfig, ImageOutputFormat, LanguageDetectionConfig, MimeDetectionPolicy, SpreadsheetConfig,
-    TextLayerImagePolicy, TokenReductionOptions, UrlExtractionConfig, UrlExtractionMode,
+    ExtractInput, ExtractInputKind, ExtractionErrorItem, ExtractionErrorType, ExtractionResult, ExtractionSummary,
+    ImageExtractionConfig, ImageOutputFormat, LanguageDetectionConfig, MimeDetectionPolicy, ReductionLevel,
+    SpreadsheetConfig, TextLayerImagePolicy, TokenReductionOptions, UrlExtractionConfig, UrlExtractionMode,
 };
 
 #[cfg(test)]
@@ -40,7 +42,9 @@ mod tests {
     #[test]
     fn test_default_config() {
         let config = ExtractionConfig::default();
-        assert!(config.use_cache);
+        assert!(!config.use_cache);
+        let parsed: ExtractionConfig = serde_json::from_str("{}").unwrap();
+        assert!(!parsed.use_cache);
         assert!(config.enable_quality_processing);
         assert!(config.ocr.is_none());
     }

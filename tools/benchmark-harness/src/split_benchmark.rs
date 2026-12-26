@@ -297,7 +297,7 @@ async fn benchmark_split_fixture(fixture: &SplitFixture) -> Result<Option<SplitD
     };
 
     let t = Instant::now();
-    let segments = split_and_extract(&bytes, &split_cfg)
+    let segments = split_and_extract(&bytes, &split_cfg, &Default::default())
         .await
         .map_err(|e| Error::Benchmark(format!("split_and_extract failed on {}: {e}", fixture.name)))?;
     let split_ms = t.elapsed().as_secs_f64() * 1000.0;

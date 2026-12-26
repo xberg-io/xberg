@@ -67,7 +67,7 @@ fn null_reference_unions(spec: &Value) -> Vec<String> {
 fn should_emit_a_direct_reference_when_the_serde_contract_omits_none() {
     let spec = spec();
     for (schema, field, target) in [
-        ("ExtractedDocument", "djot_content", "DjotContent"),
+        ("ExtractedDocument", "summary", "DocumentSummary"),
         ("ExtractedDocument", "document", "DocumentStructure"),
         ("Table", "bounding_box", "BoundingBox"),
         ("PageContent", "hierarchy", "PageHierarchy"),
@@ -93,6 +93,7 @@ fn should_emit_a_direct_reference_when_the_serde_contract_omits_none() {
 
 /// Asserts the omission-only shape on a type's own schema, for config types the document does not
 /// register but downstream specs that embed them do (GH#2041).
+#[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
 fn assert_omission_only_reference<T>(field: &str, target: &str)
 where
     T: utoipa::ToSchema + serde::Serialize + Default,
@@ -128,9 +129,9 @@ where
     );
 }
 
+#[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
 #[test]
 fn should_emit_a_direct_reference_for_omission_only_config_fields() {
-    assert_omission_only_reference::<xberg::types::TesseractConfig>("preprocessing", "ImagePreprocessingConfig");
     #[cfg(feature = "keywords-yake")]
     assert_omission_only_reference::<xberg::KeywordConfig>("yake_params", "YakeParams");
     #[cfg(feature = "keywords-rake")]
@@ -140,14 +141,14 @@ fn should_emit_a_direct_reference_for_omission_only_config_fields() {
 #[test]
 fn should_carry_the_description_on_the_property_rather_than_a_union_branch() {
     let spec = spec();
-    let property = property(&spec, "ExtractedDocument", "djot_content");
+    let property = property(&spec, "ExtractedDocument", "document");
     let description = property
         .get("description")
         .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("djot_content must describe itself on the property, got {property}"));
+        .unwrap_or_else(|| panic!("document must describe itself on the property, got {property}"));
     assert!(
-        description.contains("Djot"),
-        "djot_content's description must survive the flattening, got {description:?}"
+        description.contains("Structured document tree"),
+        "document's description must survive the flattening, got {description:?}"
     );
 }
 
@@ -215,7 +216,7 @@ fn should_keep_inner_primitive_nullability_while_flattening_the_outer_reference(
 #[test]
 fn should_omit_an_absent_optional_reference_from_the_wire() {
     let json = serde_json::to_value(xberg::ExtractedDocument::default()).expect("a default document must serialise");
-    for field in ["djot_content", "document", "extraction_method", "summary"] {
+    for field in ["document", "extraction_method", "summary", "translation"] {
         assert!(
             json.get(field).is_none(),
             "{field} must be absent, not null, when unset"

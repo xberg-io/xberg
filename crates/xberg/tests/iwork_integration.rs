@@ -9,7 +9,7 @@ mod helpers;
 
 #[cfg(feature = "iwork")]
 mod iwork_tests {
-    use crate::helpers::{extract_bytes_document, extract_uri_document};
+    use crate::helpers::{extract_bytes_document, extract_uri_document, skip_if_missing};
     use std::path::PathBuf;
     use xberg::core::config::{ExtractionConfig, OutputFormat};
 
@@ -64,8 +64,7 @@ mod iwork_tests {
     #[test]
     fn test_mime_detection_numbers_file() {
         let path = test_doc_path("test.numbers");
-        if !path.exists() {
-            eprintln!("Skipping: test.numbers not found at {:?}", path);
+        if skip_if_missing("iwork/test.numbers") {
             return;
         }
 
@@ -79,8 +78,7 @@ mod iwork_tests {
     #[test]
     fn test_mime_detection_pages_file() {
         let path = test_doc_path("test.pages");
-        if !path.exists() {
-            eprintln!("Skipping: test.pages not found at {:?}", path);
+        if skip_if_missing("iwork/test.pages") {
             return;
         }
 
@@ -95,8 +93,7 @@ mod iwork_tests {
     #[cfg(feature = "tokio-runtime")]
     async fn test_extract_numbers_document() {
         let path = test_doc_path("test.numbers");
-        if !path.exists() {
-            eprintln!("Skipping: test.numbers not found at {:?}", path);
+        if skip_if_missing("iwork/test.numbers") {
             return;
         }
 
@@ -171,8 +168,7 @@ mod iwork_tests {
     #[cfg(feature = "tokio-runtime")]
     async fn test_extract_pages_document() {
         let path = test_doc_path("test.pages");
-        if !path.exists() {
-            eprintln!("Skipping: test.pages not found at {:?}", path);
+        if skip_if_missing("iwork/test.pages") {
             return;
         }
 
