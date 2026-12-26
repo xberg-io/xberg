@@ -772,13 +772,21 @@ mod tests {
         }
     }
 
+    /// The acceptance counts a word inside the outline of a table, or a little over its edge, as covered.
+    /// Neither word has a cell (#5162).
     #[test]
-    fn a_page_whose_two_reads_accept_the_turned_read_prints_the_turned_read_alone() {
+    fn a_missed_word_prints_after_its_table_when_both_reads_accept_the_turned_read() {
         let (candidate, _) = two_table_candidate();
-        let primary = both_reads(vec![sideways_word("107", ON_CELL), sideways_word("482", GAP)], vec![]);
-        let selected = select(candidate.clone(), primary);
-        assert!(adopted(&selected));
-        assert_eq!(selected.content, candidate.content);
+        // The upper table ends at 180, and the second word at 182.
+        for place in [GAP, [172, 80]] {
+            let primary = both_reads(vec![sideways_word("107", ON_CELL), sideways_word("482", place)], vec![]);
+            let selected = select(candidate.clone(), primary);
+            assert!(adopted(&selected));
+            assert_eq!(selected.content, format!("{UPPER}\n\n482\n\n{UPPER}"), "{place:?}");
+            for (table, turned) in selected.tables.iter().zip(&candidate.tables) {
+                assert_eq!(table.cells, turned.cells, "no cell changes");
+            }
+        }
     }
 
     #[test]
@@ -1186,7 +1194,8 @@ mod tests {
                 .unwrap()
         };
         let accepted = select(&Default::default());
-        assert_eq!(accepted.content, candidate.content);
+        // The turned read has no word at the place of the upright "49", so that word is kept.
+        assert_eq!(accepted.content, format!("{}\n\n49", candidate.content));
         assert_eq!(accepted.tables.len(), 2);
         let tight = crate::core::config::OcrConfig {
             security_limits: Some(SecurityLimits {

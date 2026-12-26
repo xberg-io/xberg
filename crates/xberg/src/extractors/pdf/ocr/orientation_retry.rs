@@ -327,10 +327,7 @@ impl OrientationRetry {
     ) -> crate::Result<ExtractedDocument> {
         match retry {
             Ok(mut candidate) if self.accepts_implicit(&candidate, &original, config, confidence, row_threshold) => {
-                // A turned read that the page with both of its reads accepts prints alone. ~keep
-                if !self.accepts_two_tables(&candidate, &original, config, confidence, row_threshold) {
-                    two_tables::keep_unread_words(&mut candidate, &original, &self.thresholds);
-                }
+                two_tables::keep_unread_words(&mut candidate, &original, &self.thresholds);
                 let evidence = candidate.ocr_elements.take().unwrap_or_default();
                 candidate.ocr_elements = config
                     .element_config

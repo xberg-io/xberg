@@ -347,6 +347,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** on a scan that lies on its side, a word that stands upright inside or at the edge of a table is kept: it prints directly after the table (#5162).
 - **doc:** a paragraph whose `sprmPIlfo` holds a negated list index (0xF802-0xFFFF) is read as a member of that list, numbered in its sequence, as MS-DOC 2.6.2 defines it. It was read as not in a list; LibreOffice still reads it that way, so a `.doc` with such a value now differs from its LibreOffice conversion (#4894).
 - **pdf:** the `pdfium` backend no longer returns U+FFFE where a line ends in a hyphen. Line-end hyphens follow the same policy as the native backend: a word split over two lines is joined (`exam-` / `ple` reads `example`), a known compound or one the document writes mid-line keeps its hyphen, and in other cases the hyphen and line break stay. This also covers pages read under a top or bottom margin, where the hyphen was dropped. A compound that is not recognised and breaks at its hyphen between two lowercase parts is joined, as in the native backend (#4902).
 - **pdf:** a soft hyphen the page shows as a hyphen, such as in a part number or a date, is no longer deleted.
