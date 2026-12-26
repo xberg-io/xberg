@@ -83,18 +83,9 @@ pub struct SplitSegment {
 ///   page-addressable format supported today).
 /// - [`XbergError::Validation`] for an empty document, invalid page ranges, or
 ///   `Auto` requested without the `heuristics` feature.
+/// - [`XbergError::Cancelled`] when `options.cancel` is cancelled.
 /// - Any error propagated from the underlying single-document extraction.
-pub async fn split_and_extract(bytes: &[u8], config: &SplitConfig) -> Result<Vec<SplitSegment>> {
-    split_and_extract_with_options(bytes, config, &ExtractOptions::default()).await
-}
-
-/// [`split_and_extract`] with per-call [`ExtractOptions`].
-///
-/// # Errors
-///
-/// The errors of [`split_and_extract`], plus [`XbergError::Cancelled`] when `options.cancel` is cancelled.
-#[cfg_attr(alef, alef(skip))]
-pub async fn split_and_extract_with_options(
+pub async fn split_and_extract(
     bytes: &[u8],
     config: &SplitConfig,
     options: &ExtractOptions,
@@ -362,7 +353,11 @@ fn sub_document_for_range(
         processing_warnings,
         output_format_downgraded: source.output_format_downgraded,
         // Whole-document countable/resource lists: first segment only, see doc comment.
-        extracted_keywords: is_first.then(|| source.extracted_keywords.clone()).flatten(),
+        extracted_keywords: if is_first {
+            source.extracted_keywords.clone()
+        } else {
+            Vec::new()
+        },
         entities: is_first.then(|| source.entities.clone()).flatten(),
         llm_usage: is_first.then(|| source.llm_usage.clone()).flatten(),
         redaction_report: is_first.then(|| source.redaction_report.clone()).flatten(),
@@ -370,16 +365,12 @@ fn sub_document_for_range(
         // Page-attributed collections: filtered to `range`.
         images,
         pages: source.pages.is_some().then_some(pages),
-        pdf_page_coordinate_frames: source
-            .pdf_page_coordinate_frames
-            .as_ref()
-            .map(|frames| filter_by_page(frames, start, end, |frame| frame.page_number))
-            .filter(|frames| !frames.is_empty()),
-        ocr_page_coordinate_frames: source
-            .ocr_page_coordinate_frames
-            .as_ref()
-            .map(|frames| filter_by_page(frames, start, end, |frame| frame.page_number))
-            .filter(|frames| !frames.is_empty()),
+        pdf_page_coordinate_frames: filter_by_page(&source.pdf_page_coordinate_frames, start, end, |frame| {
+            frame.page_number
+        }),
+        ocr_page_coordinate_frames: filter_by_page(&source.ocr_page_coordinate_frames, start, end, |frame| {
+            frame.page_number
+        }),
         elements: source
             .elements
             .as_ref()
@@ -396,10 +387,7 @@ fn sub_document_for_range(
             .uris
             .as_ref()
             .map(|items| filter_by_optional_page(items, start, end, |item| item.page)),
-        page_classifications: source
-            .page_classifications
-            .as_ref()
-            .map(|items| filter_by_page(items, start, end, |item| item.page_number)),
+        page_classifications: filter_by_page(&source.page_classifications, start, end, |item| item.page_number),
         formulas: filter_by_optional_page(&source.formulas, start, end, |formula| formula.page),
         form_fields: filter_by_optional_page(&source.form_fields, start, end, |field| field.page),
         ocr_page_failures: source
@@ -797,7 +785,7 @@ mod tests {
                 },
             };
 
-            let error = split_and_extract(&docx_only_package_inspection_recognises(), &config)
+            let error = split_and_extract(&docx_only_package_inspection_recognises(), &config, &Default::default())
                 .await
                 .unwrap_err();
 
@@ -828,14 +816,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 
@@ -1301,14 +1289,14 @@ mod enrichment_preservation_tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 
@@ -1493,19 +1481,19 @@ mod enrichment_preservation_tests {
                 relationships: Vec::new(),
                 node_types: vec!["paragraph".to_string()],
             }),
-            extracted_keywords: Some(vec![crate::types::keywords::Keyword {
+            extracted_keywords: vec![crate::types::keywords::Keyword {
                 text: "invoice".to_string(),
                 score: 0.5,
                 algorithm: crate::types::keywords::KeywordAlgorithm::default(),
                 positions: Some(vec![3]),
-            }]),
-            detected_language_confidences: Some(vec![crate::types::LanguageConfidence {
+            }],
+            detected_language_confidences: vec![crate::types::LanguageConfidence {
                 language: "en".to_string(),
                 confidence: 0.9,
                 proportion: 1.0,
                 script: "Latin".to_string(),
                 reliable: true,
-            }]),
+            }],
             quality_score: Some(0.75),
             processing_warnings: vec![
                 warning("chunking", "tokenizer fallback"),
@@ -1566,7 +1554,7 @@ mod enrichment_preservation_tests {
                 content: "ganzes dokument".to_string(),
                 formatted_content: None,
             }),
-            page_classifications: Some(vec![classification(2, "invoice"), classification(4, "letter")]),
+            page_classifications: vec![classification(2, "invoice"), classification(4, "letter")],
             redaction_report: Some(RedactionReport {
                 findings: vec![RedactionFinding {
                     start: 0,
@@ -1761,10 +1749,7 @@ mod enrichment_preservation_tests {
         assert_eq!(revisions[0].kind, RevisionKind::Insertion);
 
         {
-            let keywords = first
-                .extracted_keywords
-                .as_ref()
-                .expect("extracted keywords on first segment");
+            let keywords = &first.extracted_keywords;
             assert_eq!(keywords.len(), 1);
             assert_eq!(keywords[0].text, "invoice");
             assert_eq!(keywords[0].score, 0.5);
@@ -1780,8 +1765,8 @@ mod enrichment_preservation_tests {
             );
             assert!(out.llm_usage.is_none(), "segment {index} must not duplicate llm usage");
             assert!(out.revisions.is_none(), "segment {index} must not duplicate revisions");
-            assert_eq!(
-                out.extracted_keywords, None,
+            assert!(
+                out.extracted_keywords.is_empty(),
                 "segment {index} must not duplicate keywords"
             );
         }
@@ -1833,10 +1818,7 @@ mod enrichment_preservation_tests {
             vec!["e=mc^2"]
         );
         assert_eq!(first.ocr_elements.as_ref().expect("ocr elements").len(), 0);
-        assert_eq!(
-            first.page_classifications.as_ref().expect("classifications"),
-            &vec![classification(2, "invoice")]
-        );
+        assert_eq!(first.page_classifications, vec![classification(2, "invoice")]);
         assert_eq!(element_texts(first), vec!["e1", "e3"]);
 
         let second = &segments[1].document;
@@ -1882,10 +1864,7 @@ mod enrichment_preservation_tests {
                 .collect::<Vec<_>>(),
             vec!["o3"]
         );
-        assert_eq!(
-            second.page_classifications.as_ref().expect("classifications"),
-            &vec![classification(4, "letter")]
-        );
+        assert_eq!(second.page_classifications, vec![classification(4, "letter")]);
         assert_eq!(element_texts(second), vec!["e2", "e3"]);
 
         let third = &segments[2].document;
@@ -1919,7 +1898,7 @@ mod enrichment_preservation_tests {
                 .collect::<Vec<_>>(),
             vec!["o6"]
         );
-        assert_eq!(third.page_classifications.as_ref().expect("classifications").len(), 0);
+        assert_eq!(third.page_classifications.len(), 0);
         assert_eq!(element_texts(third), vec!["e3"]);
     }
 
@@ -2079,7 +2058,7 @@ mod enrichment_preservation_tests {
         assert_eq!(out.annotations.as_ref().expect("annotations").len(), 2);
         assert_eq!(out.formulas.len(), 2);
         assert_eq!(out.ocr_elements.as_ref().expect("ocr elements").len(), 2);
-        assert_eq!(out.page_classifications.as_ref().expect("classifications").len(), 2);
+        assert_eq!(out.page_classifications.len(), 2);
         assert_eq!(
             uri_urls(out),
             vec!["https://one.example", "https://six.example", "https://pageless.example"]
@@ -2113,7 +2092,7 @@ mod enrichment_preservation_tests {
         assert_eq!(out.children.as_ref().expect("children").len(), 1);
         assert_eq!(out.processing_warnings.len(), 2);
         assert_eq!(out.ocr_page_failures.as_ref().expect("ocr page failures").len(), 2);
-        assert_eq!(out.extracted_keywords.as_ref().expect("keywords").len(), 1);
+        assert_eq!(out.extracted_keywords.len(), 1);
     }
 
     #[test]
@@ -2138,7 +2117,7 @@ mod enrichment_preservation_tests {
         assert_eq!(out.annotations.as_ref().expect("annotations").len(), 0);
         assert_eq!(out.formulas.len(), 0);
         assert_eq!(out.ocr_elements.as_ref().expect("ocr elements").len(), 0);
-        assert_eq!(out.page_classifications.as_ref().expect("classifications").len(), 0);
+        assert_eq!(out.page_classifications.len(), 0);
 
         // Page-less enrichment still rides along.
         assert_eq!(uri_urls(out), vec!["https://pageless.example"]);

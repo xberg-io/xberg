@@ -841,14 +841,14 @@ fn finish_cached_layout_document(
         image_indices: vec![],
         hierarchy: None,
         is_blank: None,
-        layout_regions: Some(layout_regions_from_detections(detections, image_width, image_height)),
+        layout_regions: layout_regions_from_detections(detections, image_width, image_height),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
         image_preprocessing: whole_image_doc.metadata.image_preprocessing.clone(),
     }]);
     ImageExtractor::mark_ocr_extraction(&mut assembled);
@@ -1334,7 +1334,7 @@ fn try_retain_canonical_whole_image_ocr(
 
     // A successful single-frame whole-image OCR is the lossless terminal fallback;
     // repeating OCR per region is expensive and can discard canonical tokens. ~keep
-    pages[0].layout_regions = Some(layout_regions_from_detections(detections, image_width, image_height));
+    pages[0].layout_regions = layout_regions_from_detections(detections, image_width, image_height);
     tracing::debug!(
         ?coverage,
         "Retained canonical whole-image OCR after cached layout assembly was unavailable"
@@ -4808,14 +4808,14 @@ impl ImageExtractor {
                         image_preprocessing: None,
                         hierarchy: None,
                         is_blank: None,
-                        layout_regions: None,
+                        layout_regions: Vec::new(),
                         speaker_notes: None,
                         section_name: None,
                         sheet_name: None,
                         ocr_confidence: whole_image_ocr_confidence,
                         native_content: None,
                         geometry: None,
-                        viewports: None,
+                        viewports: Vec::new(),
                     }]);
                 }
             }
@@ -4852,14 +4852,14 @@ impl ImageExtractor {
                     image_preprocessing: None,
                     hierarchy: None,
                     is_blank: None,
-                    layout_regions: None,
+                    layout_regions: Vec::new(),
                     speaker_notes: None,
                     section_name: None,
                     sheet_name: None,
                     ocr_confidence: None,
                     native_content: None,
                     geometry: None,
-                    viewports: None,
+                    viewports: Vec::new(),
                 }]);
             }
             Ok(doc)
@@ -4987,7 +4987,7 @@ impl ImageExtractor {
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank: None,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
@@ -4996,7 +4996,7 @@ impl ImageExtractor {
                 ocr_confidence: pipeline_ocr_confidence.remove(&1),
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             }]);
         }
 
@@ -5917,7 +5917,7 @@ impl InternalDocumentExtractor for ImageExtractor {
             kind_confidence: Some(kind_confidence),
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         };
 
         #[cfg(feature = "ocr")]
@@ -8989,14 +8989,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }]);
         doc.metadata.additional.insert(
             std::borrow::Cow::Borrowed(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY),
@@ -9185,13 +9185,7 @@ mod tests {
             serde_json::to_value(&original.prebuilt_ocr_elements).unwrap()
         );
         assert_eq!(retained.prebuilt_pages.as_ref().unwrap()[0].content, "Inside, outside!");
-        assert_eq!(
-            retained.prebuilt_pages.as_ref().unwrap()[0]
-                .layout_regions
-                .as_ref()
-                .map(Vec::len),
-            Some(1)
-        );
+        assert_eq!(retained.prebuilt_pages.as_ref().unwrap()[0].layout_regions.len(), 1);
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
@@ -9217,13 +9211,7 @@ mod tests {
 
         assert_eq!(retained.elements, whole.elements);
         assert_eq!(retained.prebuilt_pages.as_ref().unwrap()[0].content, "inside");
-        assert_eq!(
-            retained.prebuilt_pages.as_ref().unwrap()[0]
-                .layout_regions
-                .as_ref()
-                .map(Vec::len),
-            Some(1)
-        );
+        assert_eq!(retained.prebuilt_pages.as_ref().unwrap()[0].layout_regions.len(), 1);
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
@@ -9312,13 +9300,7 @@ mod tests {
         );
         assert!(markdown.contains("# Annual Report"));
         assert!(markdown.contains("## Summary"));
-        assert_eq!(
-            assembled.prebuilt_pages.as_ref().unwrap()[0]
-                .layout_regions
-                .as_ref()
-                .map(Vec::len),
-            Some(2)
-        );
+        assert_eq!(assembled.prebuilt_pages.as_ref().unwrap()[0].layout_regions.len(), 2);
         assert_eq!(alphanumeric_token_retention(&markdown, "Annual Report Summary"), 1.0);
     }
 
@@ -9675,13 +9657,7 @@ mod tests {
         assert!(markdown.contains("John Doe"));
         assert!(markdown.contains("Invoice 123"));
         assert!(markdown.contains("Date 2025"));
-        assert_eq!(
-            assembled.prebuilt_pages.as_ref().unwrap()[0]
-                .layout_regions
-                .as_ref()
-                .map(Vec::len),
-            Some(2)
-        );
+        assert_eq!(assembled.prebuilt_pages.as_ref().unwrap()[0].layout_regions.len(), 2);
         assert_eq!(alphanumeric_token_retention(&markdown, canonical), 1.0);
     }
 
@@ -12070,8 +12046,8 @@ mod tests {
             /// provider or says there is no CPU retry, even when the provider is set to an explicit one.
             async fn region_ocr_error_warning(backend: &str, region_class: LayoutClass) -> Vec<String> {
                 let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(OcrFails)]);
-                let mut config = config(Some(ExecutionProviderType::Cuda), ExecutionProviderType::Cuda);
-                let config = config.with_plugin_set(plugins.clone());
+                let config = config(Some(ExecutionProviderType::Cuda), ExecutionProviderType::Cuda);
+                let mut config = config.with_plugin_set(plugins.clone());
                 config.ocr = Some(OcrConfig {
                     backend: backend.to_string(),
                     ..Default::default()

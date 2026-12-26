@@ -888,6 +888,12 @@ fn execute_chunking_with_memo(
             .as_ref()
             .filter(|map| !chunks_formatted && map.matches(&result.content));
         let source_map_is_current = source_map.is_some();
+        let formatted_ranges_are_current = chunks_formatted
+            && result
+                .plain_source_map
+                .as_ref()
+                .zip(result.formatted_content.as_deref())
+                .is_some_and(|(map, formatted)| map.formatted_element_spans(formatted).is_some());
         // A semantic chunk that opens with overlap takes the heading of its own text, which only
         // the chunker knows; the recorded ranges are read by where a chunk starts. ~keep
         let reads_recorded_headings = match chunking_config.chunker_type {
@@ -1038,8 +1044,23 @@ fn execute_chunking_with_memo(
                 if let Some(ref structure) = result.document
                     && let Some(ref mut chunks) = result.chunks
                 {
-                    let source_map = result.plain_source_map.as_ref().filter(|_| source_map_is_current);
-                    crate::chunking::page_spans::populate_page_span_bboxes_from_map(chunks, structure, source_map);
+                    use crate::chunking::page_spans::RecordedRanges;
+
+                    let map = result.plain_source_map.as_ref();
+                    let ranges = if formatted_ranges_are_current {
+                        map.zip(result.formatted_content.as_deref())
+                            .and_then(|(map, formatted)| map.formatted_element_spans(formatted))
+                            .map(|spans| RecordedRanges {
+                                spans,
+                                end: spans.last().map_or(0, |span| span.end),
+                            })
+                    } else {
+                        map.filter(|_| source_map_is_current).map(|map| RecordedRanges {
+                            spans: &map.spans,
+                            end: map.body_end,
+                        })
+                    };
+                    crate::chunking::page_spans::populate_page_span_bboxes_from_map(chunks, structure, ranges);
                 }
 
                 attach_chunk_vectors(result, chunking_config, config, memo);
@@ -1280,7 +1301,7 @@ pub(super) fn execute_language_detection(result: &mut ExtractedDocument, config:
                 result.detected_languages = details
                     .as_ref()
                     .map(|details| details.iter().map(|detail| detail.language.clone()).collect());
-                result.detected_language_confidences = details;
+                result.detected_language_confidences = details.unwrap_or_default();
             }
             Err(e) => {
                 result.processing_warnings.push(ProcessingWarning {
@@ -1522,14 +1543,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             section_name: None,
             speaker_notes: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 

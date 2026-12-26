@@ -46,6 +46,7 @@ where
 /// `Plain` returns the raw extracted text.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum OutputFormat {
     /// Plain text content only
     #[serde(alias = "text")]

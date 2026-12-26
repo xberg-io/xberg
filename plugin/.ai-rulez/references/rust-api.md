@@ -23,18 +23,18 @@ tokio = { version = "1", features = ["full"] }
 The `tokio-runtime` feature is on by default. Capabilities are gated behind features:
 
 | Feature              | What it enables                                            |
-| -------------------- | --------------------------------------------------------- |
-| `tokio-runtime`      | Async runtime support (default).                          |
-| `formats`            | All document formats (no OCR/ML/api/mcp/chunking).        |
+| -------------------- | ---------------------------------------------------------- |
+| `tokio-runtime`      | Async runtime support (default).                           |
+| `formats`            | All document formats (no OCR/ML/api/mcp/chunking).         |
 | `full`               | `formats` + ocr + layout + embeddings + tree-sitter + LLM. |
-| `pdf`                | PDF extraction.                                           |
-| `ocr`                | Tesseract-based OCR.                                      |
-| `chunking`           | Text chunking for RAG pipelines.                          |
-| `embeddings`         | ONNX embedding generation.                                |
-| `language-detection` | Detect document language(s).                              |
-| `keywords`           | YAKE + RAKE keyword extraction.                          |
-| `api`                | HTTP API server (Axum).                                  |
-| `mcp`                | Model Context Protocol server.                            |
+| `pdf`                | PDF extraction.                                            |
+| `ocr`                | Tesseract-based OCR.                                       |
+| `chunking`           | Text chunking for RAG pipelines.                           |
+| `embeddings`         | ONNX embedding generation.                                 |
+| `language-detection` | Detect document language(s).                               |
+| `keywords`           | YAKE + RAKE keyword extraction.                            |
+| `api`                | HTTP API server (Axum).                                    |
+| `mcp`                | Model Context Protocol server.                             |
 
 ---
 

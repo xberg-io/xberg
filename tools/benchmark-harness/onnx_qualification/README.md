@@ -88,22 +88,22 @@ A denominator of zero never becomes a zero.
 `onnx-qualification controls OUT` mutates a valid fixture once per control and requires the real
 validator or scorer to reject it with a specific message:
 
-| control | required rejection |
-| --- | --- |
-| empty corpus | `corpus must not be empty` |
-| no held-out documents | `corpus has no held-out documents` |
-| corpus digest tamper | `corpus digest mismatch` |
-| family spanning splits | `family spans two splits` |
-| wrong expected count | `does not equal its factors` |
-| skipped inference | `inference must complete` |
-| missing prediction | `inference row count mismatch` |
-| unexpected document | `unexpected document or repeat` |
-| unknown backend | `unknown variant` |
-| corrupt artifact | `model identity mismatch` |
-| missing companion artifact | `missing or ambiguous companion artifact pin` |
-| empty caption generation set | `no held-out generation` |
-| skipped caption inference | `caption inference must complete` |
-| plan/corpus disagreement | `absent from the committed corpus` |
+| control                      | required rejection                            |
+| ---------------------------- | --------------------------------------------- |
+| empty corpus                 | `corpus must not be empty`                    |
+| no held-out documents        | `corpus has no held-out documents`            |
+| corpus digest tamper         | `corpus digest mismatch`                      |
+| family spanning splits       | `family spans two splits`                     |
+| wrong expected count         | `does not equal its factors`                  |
+| skipped inference            | `inference must complete`                     |
+| missing prediction           | `inference row count mismatch`                |
+| unexpected document          | `unexpected document or repeat`               |
+| unknown backend              | `unknown variant`                             |
+| corrupt artifact             | `model identity mismatch`                     |
+| missing companion artifact   | `missing or ambiguous companion artifact pin` |
+| empty caption generation set | `no held-out generation`                      |
+| skipped caption inference    | `caption inference must complete`             |
+| plan/corpus disagreement     | `absent from the committed corpus`            |
 
 A control passes only when the expected failure is observed; a control that is accepted is
 reported as `FAILED` and the command exits non-zero.

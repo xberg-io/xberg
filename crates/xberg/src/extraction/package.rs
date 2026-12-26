@@ -48,6 +48,19 @@ impl<R: Read + Seek> Package<R> {
         }
     }
 
+    /// Wrap an already checked archive whose members are held to `member_cap` alone, for a
+    /// reader with a per-member limit of its own and no limit on the total.
+    #[cfg(feature = "office")]
+    pub(crate) fn capped(archive: ZipArchive<R>, member_cap: u64) -> Self {
+        Self {
+            archive,
+            member_cap,
+            total_cap: u64::MAX,
+            read: 0,
+            charged: AHashSet::new(),
+        }
+    }
+
     #[cfg(any(test, all(feature = "office", any(feature = "excel", feature = "excel-wasm"))))]
     pub(crate) fn into_archive(self) -> ZipArchive<R> {
         self.archive
@@ -243,6 +256,26 @@ mod tests {
             "Content too large: 9 bytes (max: 8 bytes)"
         );
         assert_eq!(package.read_member_within("a", 9).unwrap(), Some(vec![b'x'; 9]));
+    }
+
+    #[cfg(feature = "office")]
+    #[test]
+    fn a_capped_package_holds_each_member_to_its_cap_and_keeps_no_total() {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, len) in [("a", 8), ("b", 8), ("over", 9)] {
+            zip.start_file(name, options).expect("start member");
+            zip.write_all(&vec![b'x'; len]).expect("write member");
+        }
+        let data = zip.finish().expect("finish archive").into_inner();
+        let mut package = Package::capped(ZipArchive::new(Cursor::new(data)).expect("open archive"), 8);
+
+        assert_eq!(package.read_member("a").unwrap(), Some(vec![b'x'; 8]));
+        assert_eq!(package.read_member("b").unwrap(), Some(vec![b'x'; 8]));
+        assert_eq!(
+            security_message(package.read_member("over")),
+            "Content too large: 9 bytes (max: 8 bytes)"
+        );
     }
 
     #[test]

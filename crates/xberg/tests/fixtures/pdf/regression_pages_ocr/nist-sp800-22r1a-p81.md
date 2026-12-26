@@ -25,9 +25,7 @@ Approximate entropy characteristics [1] are based on repeating patterns in the s
 
 1 Φ<sup>( *m*</sup> <sup>)</sup> =
 
-∑<sup>logC</sup><sub>*i*</sub> <sup>*m*</sup>
-
-, *n* + 1− *m*
+∑<sup>logC</sup><sub>*i*</sub> <sup>*m*</sup> , *n* + 1− *m*
 
 *i* +1
 

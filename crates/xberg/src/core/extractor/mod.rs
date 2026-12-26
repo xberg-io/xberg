@@ -87,7 +87,7 @@ mod shared_route_tests;
 mod tests {
     use super::mime_resolution::{MimeSource, resolve_mime};
     use super::*;
-    use crate::core::config::ExtractionConfig;
+    use crate::core::config::{ExtractionConfig, MimeDetectionPolicy};
     use serial_test::serial;
     use std::fs::File;
     use std::io::Write;
@@ -121,6 +121,12 @@ mod tests {
         const TEXT: &[u8] = b"hello world";
         const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
         let default = ExtractionConfig::default();
+        let with_policy = |mime_detection_policy| ExtractionConfig {
+            mime_detection_policy,
+            ..Default::default()
+        };
+        let trust_extension = with_policy(MimeDetectionPolicy::TrustExtension);
+        let content_only = with_policy(MimeDetectionPolicy::ContentOnly);
         #[cfg_attr(not(feature = "tree-sitter"), allow(unused_mut))]
         let mut rows = vec![
             (
@@ -129,7 +135,7 @@ mod tests {
                 Some("text/plain"),
                 TEXT,
                 &default,
-                Some(Expected::Mime("text/plain")),
+                Expected::Mime("text/plain"),
                 Expected::Mime("text/plain"),
             ),
             (
@@ -138,7 +144,7 @@ mod tests {
                 Some("application/unknown"),
                 TEXT,
                 &default,
-                Some(Expected::Unsupported("application/unknown")),
+                Expected::Unsupported("application/unknown"),
                 Expected::Unsupported("application/unknown"),
             ),
             (
@@ -147,7 +153,7 @@ mod tests {
                 Some(" Text/Plain; charset=utf-8 "),
                 TEXT,
                 &default,
-                Some(Expected::Mime("text/plain")),
+                Expected::Mime("text/plain"),
                 Expected::Mime("text/plain"),
             ),
             (
@@ -156,7 +162,7 @@ mod tests {
                 GENERIC,
                 TEXT,
                 &default,
-                Some(Expected::Mime("text/plain")),
+                Expected::Mime("text/plain"),
                 Expected::Mime("text/plain"),
             ),
             (
@@ -165,7 +171,7 @@ mod tests {
                 GENERIC,
                 TEXT,
                 &default,
-                Some(Expected::Mime("text/plain")),
+                Expected::Mime("text/plain"),
                 Expected::Mime("text/markdown"),
             ),
             (
@@ -174,7 +180,7 @@ mod tests {
                 GENERIC,
                 PNG,
                 &default,
-                Some(Expected::Mime("image/png")),
+                Expected::Mime("image/png"),
                 Expected::Mime("image/png"),
             ),
             (
@@ -183,8 +189,44 @@ mod tests {
                 None,
                 TEXT,
                 &default,
-                None,
                 Expected::Mime("text/plain"),
+                Expected::Mime("text/plain"),
+            ),
+            (
+                "preferred content, PNG signature in a text file",
+                "a.txt",
+                GENERIC,
+                PNG,
+                &default,
+                Expected::Mime("image/png"),
+                Expected::Mime("image/png"),
+            ),
+            (
+                "trusted extension, PNG signature in a text file",
+                "a.txt",
+                GENERIC,
+                PNG,
+                &trust_extension,
+                Expected::Mime("image/png"),
+                Expected::Mime("text/plain"),
+            ),
+            (
+                "content only, markdown file",
+                "a.md",
+                None,
+                TEXT,
+                &content_only,
+                Expected::Mime("text/plain"),
+                Expected::Mime("text/plain"),
+            ),
+            (
+                "content only, explicit type",
+                "a.bin",
+                Some("text/markdown"),
+                PNG,
+                &content_only,
+                Expected::Mime("text/markdown"),
+                Expected::Mime("text/markdown"),
             ),
         ];
         #[cfg(feature = "tree-sitter")]
@@ -199,16 +241,14 @@ mod tests {
             GENERIC,
             b"#!/usr/bin/env python3\nprint(1)\n",
             &tree_sitter,
-            Some(Expected::Mime("text/x-source-code")),
+            Expected::Mime("text/x-source-code"),
             Expected::Mime("text/x-source-code"),
         ));
 
         let directory = tempdir().unwrap();
         for (row, file_name, hint, content, config, from_bytes, from_path) in rows {
-            if let (Some(hint), Some(expected)) = (hint, from_bytes) {
-                let actual = resolve_mime(MimeSource::Bytes(content), Some(hint), config).await;
-                assert_resolution(actual, &expected, row);
-            }
+            let actual = resolve_mime(MimeSource::Bytes(content), hint, config).await;
+            assert_resolution(actual, &from_bytes, row);
             let path = directory.path().join(file_name);
             std::fs::write(&path, content).unwrap();
             let actual = resolve_mime(MimeSource::Path(&path), hint, config).await;

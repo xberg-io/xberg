@@ -24,7 +24,7 @@ static DEFAULT_ENGINE: LazyLock<crate::engine::Engine> = LazyLock::new(crate::en
 
 /// Extract content from a single bytes or URI input.
 pub async fn extract(input: ExtractInput, config: &ExtractionConfig) -> Result<ExtractionResult> {
-    DEFAULT_ENGINE.extract(input, config).await
+    DEFAULT_ENGINE.extract(input, config, &ExtractOptions::default()).await
 }
 
 /// Extract content from a single bytes or URI input with per-call [`ExtractOptions`].
@@ -34,7 +34,7 @@ pub async fn extract_with_options(
     config: &ExtractionConfig,
     options: &ExtractOptions,
 ) -> Result<ExtractionResult> {
-    DEFAULT_ENGINE.extract_with_options(input, config, options).await
+    DEFAULT_ENGINE.extract(input, config, options).await
 }
 
 /// Extract one PDF bytes input with layout inference restricted to explicit 1-based pages. ~keep
@@ -49,7 +49,9 @@ pub async fn extract_with_layout_pages(
     config: &ExtractionConfig,
     pages: Vec<u32>,
 ) -> Result<ExtractionResult> {
-    DEFAULT_ENGINE.extract_with_layout_pages(input, config, pages).await
+    DEFAULT_ENGINE
+        .extract_with_layout_pages(input, config, pages, &ExtractOptions::default())
+        .await
 }
 
 /// [`extract_with_layout_pages`] with per-call [`ExtractOptions`].
@@ -62,7 +64,7 @@ pub async fn extract_with_layout_pages_with_options(
     options: &ExtractOptions,
 ) -> Result<ExtractionResult> {
     DEFAULT_ENGINE
-        .extract_with_layout_pages_with_options(input, config, pages, options)
+        .extract_with_layout_pages(input, config, pages, options)
         .await
 }
 
@@ -113,13 +115,15 @@ pub async fn extract_with_external_redaction_with_options(
     })?;
     let findings = crate::text::redaction::parse_external_findings_bounded(findings_json, effective_limit)?;
     DEFAULT_ENGINE
-        .extract_with_external_redaction_with_options(input, config, findings, offset_encoding, max_findings, options)
+        .extract_with_external_redaction(input, config, findings, offset_encoding, max_findings, options)
         .await
 }
 
 /// Extract content from multiple bytes or URI inputs.
 pub async fn extract_batch(inputs: Vec<ExtractInput>, config: &ExtractionConfig) -> Result<ExtractionResult> {
-    DEFAULT_ENGINE.extract_batch(inputs, config).await
+    DEFAULT_ENGINE
+        .extract_batch(inputs, config, &ExtractOptions::default())
+        .await
 }
 
 /// Extract content from multiple bytes or URI inputs with per-call [`ExtractOptions`].
@@ -131,7 +135,7 @@ pub async fn extract_batch_with_options(
     config: &ExtractionConfig,
     options: &ExtractOptions,
 ) -> Result<ExtractionResult> {
-    DEFAULT_ENGINE.extract_batch_with_options(inputs, config, options).await
+    DEFAULT_ENGINE.extract_batch(inputs, config, options).await
 }
 
 /// Extract a batch, handing each input's output to `on_item` as it completes instead of

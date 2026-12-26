@@ -3973,7 +3973,7 @@ mod tests {
             kind_confidence: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         });
         let out = render(&doc);
         assert!(out.contains("image_0.png"), "image link must appear; got: {}", out);
@@ -4012,7 +4012,7 @@ mod tests {
             kind_confidence: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         });
         let out = render(&doc);
         assert!(

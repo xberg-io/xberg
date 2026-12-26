@@ -87,10 +87,10 @@ print(doc["metadata"]["title"])  # source, mime_type, title, authors, languages,
 
 ## Choosing a method
 
-|             | `to_documents` / `ato_documents` | `__call__` / `acall`             |
-| ----------- | -------------------------------- | -------------------------------- |
-| Returns     | `(id, data, tags)` tuples        | `{content, metadata}` dicts      |
-| Granularity | One per chunk (or per file)      | One per file                     |
-| Best for    | Indexing into `Embeddings`       | Reading extracted text directly  |
+|             | `to_documents` / `ato_documents` | `__call__` / `acall`            |
+| ----------- | -------------------------------- | ------------------------------- |
+| Returns     | `(id, data, tags)` tuples        | `{content, metadata}` dicts     |
+| Granularity | One per chunk (or per file)      | One per file                    |
+| Best for    | Indexing into `Embeddings`       | Reading extracted text directly |
 
 Per-input failures in a batch raise `ExtractionFailedError`, whose `errors` attribute holds Xberg's `ExtractionErrorItem` objects. For the complete extraction API and configuration options, see the [Xberg documentation](https://docs.xberg.io). For general txtai usage, see the [txtai docs](https://neuml.github.io/txtai/).

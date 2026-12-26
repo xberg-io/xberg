@@ -445,7 +445,6 @@ fn should_reseed_builtin_renderers_after_global_registry_cleared() {
     if !runs_in_child("should_reseed_builtin_renderers_after_global_registry_cleared") {
         return;
     }
-    let _guard = crate::plugins::registry::test_support::RendererRegistryGuard::acquire();
     crate::plugins::clear_renderers().unwrap();
     assert!(
         crate::plugins::list_renderers().unwrap().is_empty(),
@@ -481,7 +480,7 @@ fn runs_in_child(test: &str) -> bool {
     if std::env::var(CHILD_VARIABLE).as_deref() == Ok(test_name.as_str()) {
         return true;
     }
-    // ~keep Other parallel tests initialize renderers without acquiring RendererRegistryGuard.
+    // ~keep Other parallel tests initialize the global renderers, which would undo the clear.
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
         .args(["--exact", test_name.as_str(), "--nocapture"])
         .env(CHILD_VARIABLE, &test_name)
@@ -840,14 +839,14 @@ fn page_content_prebuilt_pages_no_page_elements_unchanged() {
         image_preprocessing: None,
         hierarchy: None,
         is_blank: None,
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
     }]);
 
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
@@ -912,14 +911,14 @@ fn page_content_page_without_matching_elements_unchanged() {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         },
         crate::types::page::PageContent {
             page_number: 2,
@@ -929,14 +928,14 @@ fn page_content_page_without_matching_elements_unchanged() {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         },
     ]);
 

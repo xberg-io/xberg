@@ -8,7 +8,7 @@
 //! routes through one implementation that sizes the grid from the *widest* row.
 //!
 //! Run with:
-//!   cargo test -p xberg --test issue_221_table_row_wider_than_header
+//!   cargo test -p xberg --lib builder_output_tests::issue_221_table_row_wider_than_header
 //! (no `--features` needed: the builder and the renderer are both ungated)
 
 use xberg::types::internal_builder::InternalDocumentBuilder;

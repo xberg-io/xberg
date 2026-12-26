@@ -54,7 +54,7 @@ all-PDF-layout batches, 2 for mixed layout):
 xberg batch scans/*.pdf --ocr --max-concurrent 4
 ```
 
-`--max-threads` additionally caps *total* internal threads (Rayon, ONNX
+`--max-threads` additionally caps _total_ internal threads (Rayon, ONNX
 intra-op, the batch semaphore) for tightly constrained environments:
 
 ```bash

@@ -681,6 +681,7 @@ fn should_not_reuse_single_input_cache_when_findings_file_changes() {
             .extract(
                 ExtractInput::from_bytes(b"Zarnak Quorlim".to_vec(), "text/plain", None),
                 &config,
+                &Default::default(),
             )
             .await
             .expect("first extraction");
@@ -691,6 +692,7 @@ fn should_not_reuse_single_input_cache_when_findings_file_changes() {
             .extract(
                 ExtractInput::from_bytes(b"Zarnak Quorlim".to_vec(), "text/plain", None),
                 &config,
+                &Default::default(),
             )
             .await
             .expect("second extraction");
@@ -709,11 +711,17 @@ fn should_not_reuse_batch_cache_when_findings_file_changes() {
         let inputs = || vec![ExtractInput::from_bytes(b"Zarnak Quorlim".to_vec(), "text/plain", None)];
 
         std::fs::write(&path, r#"[{"label":"PERSON","text":"Zarnak"}]"#).expect("first findings");
-        let first = engine.extract_batch(inputs(), &config).await.expect("first batch");
+        let first = engine
+            .extract_batch(inputs(), &config, &Default::default())
+            .await
+            .expect("first batch");
         assert_eq!(first.results[0].content, format!("{MASK} Quorlim"));
 
         std::fs::write(&path, r#"[{"label":"PERSON","text":"Quorlim"}]"#).expect("second findings");
-        let second = engine.extract_batch(inputs(), &config).await.expect("second batch");
+        let second = engine
+            .extract_batch(inputs(), &config, &Default::default())
+            .await
+            .expect("second batch");
         assert_eq!(second.results[0].content, format!("Zarnak {MASK}"));
     });
 }
@@ -738,6 +746,7 @@ fn should_bypass_engine_and_extraction_caches_for_scoped_findings() {
                 vec![text_finding("PERSON", "Zarnak Quorlim")],
                 RedactionOffsetEncoding::UnicodeCodePoints,
                 Some(10),
+                &Default::default(),
             )
             .await
             .expect("extraction must succeed");
@@ -756,6 +765,7 @@ fn should_bypass_engine_and_extraction_caches_for_scoped_findings() {
                 vec![text_finding("PERSON", "Quorlim")],
                 RedactionOffsetEncoding::UnicodeCodePoints,
                 Some(10),
+                &Default::default(),
             )
             .await
             .expect("second extraction must succeed");

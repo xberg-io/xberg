@@ -1039,8 +1039,7 @@ mod tests {
     #[cfg(feature = "chunking-tokenizers")]
     #[test]
     fn test_token_count_populated_for_single_chunk_section() {
-        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
-        use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+        use crate::plugins::{Plugin, TokenizerBackend};
         use std::sync::Arc;
 
         struct WordCountTokenizer;
@@ -1064,8 +1063,10 @@ mod tests {
             }
         }
 
-        let _guard = TokenizerRegistryGuard::acquire();
-        register_tokenizer_backend(Arc::new(WordCountTokenizer)).unwrap();
+        let plugins = crate::plugins::set::PluginSet::isolated();
+        plugins
+            .register_tokenizer_backend(Arc::new(WordCountTokenizer))
+            .unwrap();
 
         let yaml = "a: one two three";
         let config = ChunkingConfig {
@@ -1075,7 +1076,7 @@ mod tests {
             },
             ..make_config()
         };
-        let result = chunk_yaml_by_sections(yaml, &config, None).unwrap();
+        let result = super::chunk_yaml_by_sections(&plugins, yaml, &config, None).unwrap();
 
         assert_eq!(result.chunk_count, 1);
         assert!(
@@ -1090,8 +1091,7 @@ mod tests {
     #[cfg(feature = "chunking-tokenizers")]
     #[test]
     fn test_token_count_carried_over_for_oversized_sub_chunks() {
-        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
-        use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+        use crate::plugins::{Plugin, TokenizerBackend};
         use std::sync::Arc;
 
         struct WordCountTokenizer;
@@ -1115,8 +1115,10 @@ mod tests {
             }
         }
 
-        let _guard = TokenizerRegistryGuard::acquire();
-        register_tokenizer_backend(Arc::new(WordCountTokenizer)).unwrap();
+        let plugins = crate::plugins::set::PluginSet::isolated();
+        plugins
+            .register_tokenizer_backend(Arc::new(WordCountTokenizer))
+            .unwrap();
 
         let long_text = "word ".repeat(500);
         let yaml = format!("description: |\n  {}\nother: ok", long_text.trim());
@@ -1128,7 +1130,7 @@ mod tests {
             },
             ..make_config()
         };
-        let result = chunk_yaml_by_sections(&yaml, &config, None).unwrap();
+        let result = super::chunk_yaml_by_sections(&plugins, &yaml, &config, None).unwrap();
 
         assert!(result.chunk_count > 2, "expected the oversized section to split");
         let description_chunks: Vec<_> = result

@@ -27,21 +27,21 @@ Registered in `api/router.rs`, all on one `Router`. The native routes are under 
 `/health`, `/ready` and the OpenWebUI and Docling routes are at the root. The OpenWebUI and Docling routes need the
 `api-compat` feature:
 
-| Route | Handler |
-| --- | --- |
-| `POST /v2/extract` | `extract_handler` — multipart files, URL fields, or JSON; builds `ExtractInput` |
-| `POST /v2/extract-async` | `extract_async_handler` — queues a job |
-| `GET`/`DELETE /v2/jobs/{job_id}` | `job_status_handler` / `cancel_job_handler` |
-| `POST /v2/detect` | `detect_handler` |
-| `GET /v2/formats` | `formats_handler` |
-| `GET /health` | `health_handler` |
-| `GET /v2/version` | `version_handler` |
-| `GET /admin/cache/stats` | `cache_stats_handler` |
-| `DELETE /admin/cache/clear` | `cache_clear_handler` |
-| `GET /admin/cache/manifest`, `POST /admin/cache/warm` | `cache_manifest_handler`, `cache_warm_handler` |
+| Route                                                                                                                               | Handler                                                                                                                                                                                             |
+| ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /v2/extract`                                                                                                                  | `extract_handler` — multipart files, URL fields, or JSON; builds `ExtractInput`                                                                                                                     |
+| `POST /v2/extract-async`                                                                                                            | `extract_async_handler` — queues a job                                                                                                                                                              |
+| `GET`/`DELETE /v2/jobs/{job_id}`                                                                                                    | `job_status_handler` / `cancel_job_handler`                                                                                                                                                         |
+| `POST /v2/detect`                                                                                                                   | `detect_handler`                                                                                                                                                                                    |
+| `GET /v2/formats`                                                                                                                   | `formats_handler`                                                                                                                                                                                   |
+| `GET /health`                                                                                                                       | `health_handler`                                                                                                                                                                                    |
+| `GET /v2/version`                                                                                                                   | `version_handler`                                                                                                                                                                                   |
+| `GET /admin/cache/stats`                                                                                                            | `cache_stats_handler`                                                                                                                                                                               |
+| `DELETE /admin/cache/clear`                                                                                                         | `cache_clear_handler`                                                                                                                                                                               |
+| `GET /admin/cache/manifest`, `POST /admin/cache/warm`                                                                               | `cache_manifest_handler`, `cache_warm_handler`                                                                                                                                                      |
 | `PUT /process`, `POST /v1/convert/file`, `POST /v1/convert/file/async`, `GET /v1/status/poll/{task_id}`, `GET /v1/result/{task_id}` | `openweb_external_handler`, `openweb_docling_handler`, `openweb_docling_async_handler`, `openweb_docling_status_handler`, `openweb_docling_result_handler` (`api/openweb.rs`, feature `api-compat`) |
-| `GET /v2/openapi.json` | `openapi_schema_handler` (feature `api`) |
-| `GET /admin/metrics` | `metrics_handler` (feature `prometheus`) |
+| `GET /v2/openapi.json`                                                                                                              | `openapi_schema_handler` (feature `api`)                                                                                                                                                            |
+| `GET /admin/metrics`                                                                                                                | `metrics_handler` (feature `prometheus`)                                                                                                                                                            |
 
 There is **no** `POST /extract-url` (URL ingestion is a field on `ExtractInput` passed to
 `/v2/extract`) and **no** `POST /batch` (batch is `/v2/extract-async` + `/v2/jobs/{job_id}`).

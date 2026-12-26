@@ -18,10 +18,9 @@
 //! # Rust callers
 //!
 //! Rust callers pass one clone through [`ExtractOptions::with_cancel`] to an
-//! entry point that takes [`ExtractOptions`] (`extract_with_options`,
-//! `extract_batch_with_options`, the other `*_with_options` variants and
-//! `extract_batch_streaming`), and
-//! retain another clone in the application layer. Calling [`CancellationToken::cancel`]
+//! entry point that takes [`ExtractOptions`] (the `*_with_options` functions at the crate
+//! root, the extraction methods of [`Engine`](crate::engine::Engine), `split_and_extract`
+//! and `extract_batch_streaming`), and retain another clone in the application layer. Calling [`CancellationToken::cancel`]
 //! requests that extraction stop when the active pipeline reaches its next
 //! cancellation checkpoint. One token passed to a batch call cancels every input
 //! of that batch. Cancellation is cooperative rather than immediate,

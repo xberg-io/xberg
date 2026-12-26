@@ -104,14 +104,14 @@ page count, and detected language.
 
 Each file format has a tailored extraction strategy:
 
-| Format                             | What happens                                                                                                                                                                                           |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Format                             | What happens                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **PDF**                            | Text is extracted directly from the PDF text layer using xberg's native PDF engine (pure Rust). If the PDF contains embedded images (scanned pages, diagrams), those images are collected and passed to the OCR stage. A page whose glyph mapping resolves to the wrong-but-real letters (so the text reads as no genuine language) is also routed to OCR automatically. |
-| **Excel / Spreadsheets**           | Each sheet is parsed individually using calamine. Cell values are assembled into structured Markdown tables, preserving column alignment.                                                              |
-| **Images** (JPEG, PNG, TIFF, etc.) | The image bytes are loaded into memory and forwarded directly to the OCR backend. There is no text layer to extract from an image.                                                                     |
-| **XML / Plain text**               | A streaming parser processes the file incrementally. This keeps memory usage constant even for multi-gigabyte files because the entire file is never loaded at once.                                   |
-| **Email** (`.eml`, `.msg`)         | The MIME structure is parsed. The email body (plain text or HTML) is extracted as the main content. Attachments are extracted recursively using the same pipeline.                                     |
-| **Office** (DOCX, PPTX)            | The file is a ZIP archive containing XML. Xberg opens the archive, locates the content XML parts, and parses the document structure into text.                                                     |
+| **Excel / Spreadsheets**           | Each sheet is parsed individually using calamine. Cell values are assembled into structured Markdown tables, preserving column alignment.                                                                                                                                                                                                                                |
+| **Images** (JPEG, PNG, TIFF, etc.) | The image bytes are loaded into memory and forwarded directly to the OCR backend. There is no text layer to extract from an image.                                                                                                                                                                                                                                       |
+| **XML / Plain text**               | A streaming parser processes the file incrementally. This keeps memory usage constant even for multi-gigabyte files because the entire file is never loaded at once.                                                                                                                                                                                                     |
+| **Email** (`.eml`, `.msg`)         | The MIME structure is parsed. The email body (plain text or HTML) is extracted as the main content. Attachments are extracted recursively using the same pipeline.                                                                                                                                                                                                       |
+| **Office** (DOCX, PPTX)            | The file is a ZIP archive containing XML. Xberg opens the archive, locates the content XML parts, and parses the document structure into text.                                                                                                                                                                                                                           |
 
 The extracted document at this point contains raw extracted text. It hasn't been validated, scored, or chunked yet.
 
@@ -148,12 +148,12 @@ flowchart LR
 
 Xberg ships multiple OCR backends:
 
-| Backend       | Engine               | When to use it                                                                                                               |
-| ------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| **Tesseract** | Native Rust bindings | Default. Fast, solid accuracy for Latin scripts. Good general-purpose choice.                                                |
-| **PaddleOCR** | ONNX Runtime         | Best accuracy for Chinese, Japanese, Korean (CJK) scripts. Runs natively without Python.                                     |
-| **Sceptre**   | ORT or tract         | EasyOCR Gen2 CRAFT and CRNN pipeline with structured line geometry and confidence.                                          |
-| **VLM OCR**   | liter-llm providers  | Best for handwriting, poor scans, and complex layouts. Requires a vision-capable model.                                      |
+| Backend       | Engine               | When to use it                                                                           |
+| ------------- | -------------------- | ---------------------------------------------------------------------------------------- |
+| **Tesseract** | Native Rust bindings | Default. Fast, solid accuracy for Latin scripts. Good general-purpose choice.            |
+| **PaddleOCR** | ONNX Runtime         | Best accuracy for Chinese, Japanese, Korean (CJK) scripts. Runs natively without Python. |
+| **Sceptre**   | ORT or tract         | EasyOCR Gen2 CRAFT and CRNN pipeline with structured line geometry and confidence.       |
+| **VLM OCR**   | liter-llm providers  | Best for handwriting, poor scans, and complex layouts. Requires a vision-capable model.  |
 
 When OCR completes, the OCR output is merged with any text the format extractor already
 produced. The merged result moves to post-processing.
@@ -167,11 +167,11 @@ Post-processors are the first step after extraction and OCR. They receive the `E
 Post-processors run in three ordered stages so you can control what happens first. Language detection runs between the
 Early and Middle stages:
 
-| Stage      | Purpose               | Examples                                                            |
-| ---------- | --------------------- | ------------------------------------------------------------------- |
-| **Early**  | First look at the text | Built-in quality score (the text is unchanged); custom cleanup processors |
-| **Middle** | Content analysis      | NER, summarisation, translation, page classification, image captioning, QR-code detection |
-| **Late**   | Final transformations | Output formatting, [redaction & anonymisation](/guides/redaction/) |
+| Stage      | Purpose                | Examples                                                                                  |
+| ---------- | ---------------------- | ----------------------------------------------------------------------------------------- |
+| **Early**  | First look at the text | Built-in quality score (the text is unchanged); custom cleanup processors                 |
+| **Middle** | Content analysis       | NER, summarisation, translation, page classification, image captioning, QR-code detection |
+| **Late**   | Final transformations  | Output formatting, [redaction & anonymisation](/guides/redaction/)                        |
 
 The seven OSS v5 enrichment processors all register through the shared `register_builtin()` umbrella (`crates/xberg/src/plugins/processor/builtin/mod.rs`) behind their feature gates: `ner`, `redaction`, `summarization`, `translation`, `classification`, `captioning`, `qr-codes`. Each is feature-gated and registered only when its Cargo feature is active.
 
@@ -270,14 +270,14 @@ Each final `ExtractedDocument` returned in `ExtractionResult.results` contains:
 The pipeline follows a deliberate error strategy: fail early for things the developer can
 fix, be resilient for things that are beyond their control.
 
-| Stage             | Error type                                                | What happens                                                                         |
-| ----------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| MIME detection    | `UnsupportedFormat`                                       | Pipeline stops. The file type isn't supported.                                       |
-| Format extraction | `ParsingError`                                            | Pipeline stops. The file is corrupt or the format couldn't be parsed.                |
-| Post-processors   | Error under `FailurePolicy::Warn` (default)               | Recorded in `processing_warnings`. Pipeline continues.                               |
-| Post-processors   | Error under `FailurePolicy::Fatal` (built-in redaction)   | Pipeline stops. The extraction fails with that error.                                |
-| Validators        | `ValidationError`                                         | Pipeline stops. The result didn't meet your defined requirements.                    |
-| System            | I/O failure, out-of-memory, or other system-level failure | Always propagated. These indicate infrastructure problems.                           |
+| Stage             | Error type                                                | What happens                                                          |
+| ----------------- | --------------------------------------------------------- | --------------------------------------------------------------------- |
+| MIME detection    | `UnsupportedFormat`                                       | Pipeline stops. The file type isn't supported.                        |
+| Format extraction | `ParsingError`                                            | Pipeline stops. The file is corrupt or the format couldn't be parsed. |
+| Post-processors   | Error under `FailurePolicy::Warn` (default)               | Recorded in `processing_warnings`. Pipeline continues.                |
+| Post-processors   | Error under `FailurePolicy::Fatal` (built-in redaction)   | Pipeline stops. The extraction fails with that error.                 |
+| Validators        | `ValidationError`                                         | Pipeline stops. The result didn't meet your defined requirements.     |
+| System            | I/O failure, out-of-memory, or other system-level failure | Always propagated. These indicate infrastructure problems.            |
 
 For the complete error taxonomy, see [Error Handling](/reference/errors/).
 

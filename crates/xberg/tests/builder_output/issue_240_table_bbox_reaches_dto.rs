@@ -7,7 +7,7 @@
 //! to consumers without its geometry even when the caller knew it.
 //!
 //! Run with:
-//!   cargo test -p xberg --test issue_240_table_bbox_reaches_dto
+//!   cargo test -p xberg --lib builder_output_tests::issue_240_table_bbox_reaches_dto
 //! (no `--features` needed: the builder is ungated)
 
 use xberg::types::extraction::BoundingBox;

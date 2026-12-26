@@ -25,6 +25,7 @@
 #[cfg(onnx_retrieval)]
 use crate::core::config::DownloadProgress;
 use crate::ort_options::OrtSessionOptions;
+use crate::ort_options::intra_thread_count;
 #[cfg(onnx_retrieval)]
 use crate::ort_options::ort_session_options;
 #[cfg(any(test, onnx_retrieval))]
@@ -824,17 +825,6 @@ pub(crate) fn select_output_name<'a>(names: &[&'a str], precedence: &[&str]) -> 
         .find_map(|wanted| names.iter().find(|name| *name == wanted))
         .or_else(|| names.first())
         .copied()
-}
-
-/// Intra-op thread count for `options`: the explicit cap, else the default budget.
-///
-/// A value below 1 — including a negative one a binding handed over as-is — is raised to
-/// 1 rather than rejected or let through as a cast-wrapped `usize`.
-fn intra_thread_count(options: &OrtSessionOptions) -> usize {
-    match options.max_threads {
-        Some(n) => usize::try_from(n.max(1)).unwrap_or(1),
-        None => crate::core::config::concurrency::resolve_thread_budget(None),
-    }
 }
 
 /// Re-exported for the engines that hold a [`SessionPool`].

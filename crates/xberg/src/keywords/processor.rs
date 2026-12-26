@@ -110,7 +110,7 @@ impl PostProcessor for KeywordExtractor {
             );
         }
 
-        result.extracted_keywords = Some(keywords);
+        result.extracted_keywords = keywords;
 
         Ok(())
     }
@@ -153,7 +153,7 @@ machine learning that uses neural networks with multiple layers.
 
         processor.process(&mut result, &config).await.unwrap();
 
-        let keywords = result.extracted_keywords.as_ref().expect("keywords should be set");
+        let keywords = &result.extracted_keywords;
         assert!(!keywords.is_empty());
     }
 
@@ -174,7 +174,7 @@ machine learning that uses neural networks with multiple layers.
 
         processor.process(&mut result, &config).await.unwrap();
 
-        let keywords = result.extracted_keywords.as_ref().expect("keywords should be set");
+        let keywords = &result.extracted_keywords;
         assert!(!keywords.is_empty());
     }
 
@@ -191,7 +191,7 @@ machine learning that uses neural networks with multiple layers.
 
         processor.process(&mut result, &config).await.unwrap();
 
-        assert!(result.extracted_keywords.is_none());
+        assert!(result.extracted_keywords.is_empty());
     }
 
     #[tokio::test]
@@ -211,7 +211,7 @@ machine learning that uses neural networks with multiple layers.
 
         processor.process(&mut result, &config).await.unwrap();
 
-        assert!(result.extracted_keywords.is_none());
+        assert!(result.extracted_keywords.is_empty());
         assert_eq!(result.processing_warnings.len(), 1);
         assert_eq!(result.processing_warnings[0].source, "keyword_extraction");
         assert_eq!(
@@ -327,7 +327,7 @@ machine learning that uses neural networks with multiple layers.
         crate::core::runtime::block_on_shared_runtime(KeywordExtractor.process(&mut result, &config))
             .unwrap()
             .unwrap();
-        let got: Vec<_> = result.extracted_keywords.unwrap().into_iter().map(|k| k.text).collect();
+        let got: Vec<_> = result.extracted_keywords.into_iter().map(|k| k.text).collect();
         assert_eq!(got, expected.into_iter().map(|k| k.text).collect::<Vec<_>>());
     }
 }

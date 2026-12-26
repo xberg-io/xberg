@@ -4,22 +4,22 @@ First-party integrations that connect xberg document extraction to popular AI an
 data frameworks. Each is published to its language's registry and versioned in
 lockstep with the core `xberg` release (including `-rc.N` pre-releases).
 
-| Integration | Path | Package | Registry |
-|-------------|------|---------|----------|
-| LangChain | `python/langchain` | `langchain-xberg` | PyPI |
-| LlamaIndex (readers) | `python/llama-index/readers/llama-index-readers-xberg` | `llama-index-readers-xberg` | PyPI |
-| LlamaIndex (node parser) | `python/llama-index/node_parsers/llama-index-node-parser-xberg` | `llama-index-node-parser-xberg` | PyPI |
-| CrewAI | `python/crewai` | `crewai-xberg` | PyPI |
-| txtai | `python/txtai` | `txtai-xberg` | PyPI |
-| SurrealDB | `python/surrealdb` | `surrealdb-xberg` | PyPI |
-| Spring AI | `java/spring-ai` | `io.xberg:spring-ai-xberg` | Maven Central |
-| n8n | `node/n8n-nodes-xberg` | `@xberg-io/n8n-nodes-xberg` | npm |
+| Integration              | Path                                                            | Package                         | Registry      |
+| ------------------------ | --------------------------------------------------------------- | ------------------------------- | ------------- |
+| LangChain                | `python/langchain`                                              | `langchain-xberg`               | PyPI          |
+| LlamaIndex (readers)     | `python/llama-index/readers/llama-index-readers-xberg`          | `llama-index-readers-xberg`     | PyPI          |
+| LlamaIndex (node parser) | `python/llama-index/node_parsers/llama-index-node-parser-xberg` | `llama-index-node-parser-xberg` | PyPI          |
+| CrewAI                   | `python/crewai`                                                 | `crewai-xberg`                  | PyPI          |
+| txtai                    | `python/txtai`                                                  | `txtai-xberg`                   | PyPI          |
+| SurrealDB                | `python/surrealdb`                                              | `surrealdb-xberg`               | PyPI          |
+| Spring AI                | `java/spring-ai`                                                | `io.xberg:spring-ai-xberg`      | Maven Central |
+| n8n                      | `node/n8n-nodes-xberg`                                          | `@xberg-io/n8n-nodes-xberg`     | npm           |
 
 ## Layout
 
 - **Python** packages are standalone [uv](https://docs.astral.sh/uv/) projects — each
   owns its own `uv.lock` and is built/tested independently (they are intentionally
-  *not* uv-workspace members, to avoid cross-framework resolver conflicts). Work on
+  _not_ uv-workspace members, to avoid cross-framework resolver conflicts). Work on
   one with `cd integrations/python/<name> && uv sync --all-extras --prerelease=allow`.
 - **Java** (`java/spring-ai`) is a Maven project: `mvn -f integrations/java/spring-ai/pom.xml test`.
 - **Node** (`node/n8n-nodes-xberg`) is a TypeScript package: `npm ci && npm run build`.

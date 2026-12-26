@@ -35,7 +35,7 @@ from earlier runs. The failure is invisible: the sweep completes and reports cle
 **`--ocr-no-cache` is a no-op unless `ocr.tesseract_config` is set in the config**
 (`overrides.rs`). Every sweep config must carry an explicit `[ocr.tesseract_config]` block with its
 own nested `language`, or configs score each other's cached output. The nested `language` is also
-required in its own right: the outer `OcrConfig.language` is read *only* when `tesseract_config` is
+required in its own right: the outer `OcrConfig.language` is read _only_ when `tesseract_config` is
 `None`, so supplying the table without a language silently falls back to English.
 
 **Cross-binary cache leakage is already prevented** — the cache key folds in `XBERG_BUILD_ID`, a
@@ -54,5 +54,6 @@ box; report elapsed time as contended, or measure it when the box is quiet. Peak
 and is safe to compare.
 
 <!-- ai-rulez-lint-ignore: AR301 ~keep the plugin bundle omits the document-corpora module this skill comes from -->
+
 **Fetching, citing or committing corpus material** (partner or public-record documents, sha256 sharing, opaque ids,
 exact-bytes commit gates): the `document-corpus-handling` skill.

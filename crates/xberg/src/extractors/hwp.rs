@@ -177,7 +177,7 @@ fn push_hwp_images(builder: &mut InternalDocumentBuilder, images: &[HwpImage]) {
             kind_confidence: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         };
         builder.push_image(None, extracted, None, None);
     }

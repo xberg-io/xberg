@@ -1818,6 +1818,6 @@ Actual content"#;
             ["bold_name and see https://x.org/a now."]
         );
         let unfinished = "*a ".to_string() + &"b_c ".repeat(20_000) + "_d";
-        assert_eq!(typst_paragraphs(&unfinished), [unfinished.clone()]);
+        assert_eq!(typst_paragraphs(&unfinished), [unfinished]);
     }
 }

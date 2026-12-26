@@ -193,6 +193,8 @@ fn first_empty_slot(slots: &[Option<ExtractedDocument>]) -> usize {
     slots.iter().position(Option::is_none).unwrap_or(slots.len())
 }
 
+// `ExtractedDocument` is non-exhaustive, so an integration test cannot write it as a literal. ~keep
+#[allow(clippy::field_reassign_with_default)]
 fn error_extraction_result(error: &ExtractionErrorItem, elapsed_ms: Option<u64>) -> ExtractedDocument {
     let mut metadata = Metadata {
         extraction_duration_ms: elapsed_ms,

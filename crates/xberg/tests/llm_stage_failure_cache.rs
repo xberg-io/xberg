@@ -378,12 +378,13 @@ async fn a_failed_item_of_a_bytes_batch_is_not_stored_in_the_engine_cache() {
     let config = batch_config(&stub);
     let cache = Arc::new(MemoryCache::default());
     let engine = Engine::builder().with_cache_backend(cache.clone()).build();
+    let options = Default::default();
     let run = || {
         let inputs = BATCH_TEXTS
             .iter()
             .map(|text| ExtractInput::from_bytes(text.as_bytes().to_vec(), "text/plain", None))
             .collect();
-        engine.extract_batch(inputs, &config)
+        engine.extract_batch(inputs, &config, &options)
     };
     let entries = || cache.0.lock().unwrap().len();
 

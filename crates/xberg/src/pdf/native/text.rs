@@ -3,7 +3,7 @@
 use super::NativeDocument;
 use super::span_geometry::{
     has_same_rotation, is_beside_cjk, is_horizontal_ltr, is_ltr_writing_mode, is_script_of, is_unrotated,
-    script_pair_horizontally_near, upright_advance_extent, upright_cross_extent,
+    script_pair_horizontally_near, upright_advance_extent, upright_cross_extent, upright_origin,
 };
 use crate::core::config::{ExtractionConfig, PageConfig};
 use crate::pdf::error::{PdfError, Result};
@@ -72,6 +72,9 @@ const MIN_LONG_TOKEN_SHARE_DIVISOR: usize = 4;
 /// The furthest below the highest piece of its line that a piece can stand, in font sizes. Printed lines
 /// stand at least one size apart.
 const MAX_PIECE_DRIFT_IN_EM: f32 = 0.5;
+
+/// The widest gap or overlap, in font sizes, between two pieces of one word.
+const MAX_WORD_SEAM_IN_EM: f32 = 0.15;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PageMarginFractions {
@@ -527,14 +530,14 @@ fn extract_text_with_tracking(
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             });
         }
     }
@@ -654,10 +657,9 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
     false
 }
 
-/// Whether more of the page's characters are turned than level. The rebuild orders strings by their
-/// page x and y, which is not the reading order of a turned string, so on such a page it mixes the
-/// labels into each other (#5117). The disorder count reads level strings only and says nothing
-/// about the turned ones. ~keep
+/// Whether more of the page's characters are turned than level. The disorder count reads level
+/// strings only and says nothing about the turned ones, so such a page keeps the order it was
+/// extracted in (#5117). ~keep
 fn is_mostly_turned(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
     let (mut level, mut turned) = (0, 0);
     for span in spans {
@@ -690,15 +692,18 @@ fn strings_are_words(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
 /// Puts the pieces of words of one printed line on one baseline, on a page that the plain pass rebuilds
 /// from positions. A producer that places each piece on its own can leave them a few points apart, and
 /// the structured path reads such a step as a new line. A page whose strings are words is left alone:
-/// there the step tells two strings that touch apart. A run of another size, such as a script, keeps its
-/// place, so the line takes the baseline that holds most of its characters: a raised run of the same size
-/// comes down to it and does not lift the line away from its scripts.
+/// there the step tells two strings that touch apart. So is a line without a word whose own pieces step: two
+/// rows of a formula or of two columns can stand a few points apart too. The line takes the baseline that holds most of its
+/// characters: a raised run of the same size comes down to it and does not lift the line away from its
+/// scripts. A script moves with its base, because its height above the base makes it a power or an index.
 pub(super) fn level_uneven_pieces(spans: &mut [xberg_native_pdf::layout::TextSpan]) {
     if !is_fragmented_span_list(spans) || strings_are_words(spans) {
         return;
     }
+    let bases = script_bases(spans);
+    let heights: Vec<f32> = spans.iter().map(|span| span.bbox.y).collect();
     let mut order: Vec<usize> = (0..spans.len())
-        .filter(|&index| spans[index].wmode == 0 && is_unrotated(&spans[index]))
+        .filter(|&index| spans[index].wmode == 0 && is_unrotated(&spans[index]) && bases[index].is_none())
         .collect();
     order.sort_by(|&a, &b| {
         let by_size = spans[a].font_size.total_cmp(&spans[b].font_size);
@@ -715,12 +720,66 @@ pub(super) fn level_uneven_pieces(spans: &mut [xberg_native_pdf::layout::TextSpa
             .count()
             .max(1);
         let line = &order[start..start + length];
+        start += length;
+        if !has_a_stepped_word(spans, line) {
+            continue;
+        }
         let baseline = commonest_baseline(spans, line);
         for &index in line {
             spans[index].bbox.y = baseline;
         }
-        start += length;
     }
+    // Largest first, so that the script of a script follows a base that has already moved. ~keep
+    let mut scripts: Vec<(usize, usize)> = (0..spans.len())
+        .filter_map(|index| Some((index, bases[index]?)))
+        .collect();
+    scripts.sort_by(|a, b| spans[b.0].font_size.total_cmp(&spans[a.0].font_size));
+    for (index, base) in scripts {
+        spans[index].bbox.y += spans[base].bbox.y - heights[base];
+    }
+}
+
+/// Whether two pieces of `line` that touch inside a word stand at different heights.
+fn has_a_stepped_word(spans: &[xberg_native_pdf::layout::TextSpan], line: &[usize]) -> bool {
+    let mut along: Vec<&TextSpan> = line.iter().map(|&index| &spans[index]).collect();
+    along.sort_by(|a, b| a.bbox.x.total_cmp(&b.bbox.x));
+    along.windows(2).any(|pair| {
+        let gap = pair[1].bbox.x - pair[0].bbox.right();
+        pair[0].bbox.y != pair[1].bbox.y
+            && gap.abs() <= pair[1].font_size * MAX_WORD_SEAM_IN_EM
+            && pair[0].text.ends_with(char::is_alphabetic)
+            && pair[1].text.starts_with(char::is_alphabetic)
+    })
+}
+
+/// For each level string that is set as a script beside a larger one on its line, that larger string: the
+/// one nearest to it along the line.
+fn script_bases(spans: &[xberg_native_pdf::layout::TextSpan]) -> Vec<Option<usize>> {
+    let mut by_height: Vec<usize> = (0..spans.len())
+        .filter(|&index| spans[index].wmode == 0 && is_unrotated(&spans[index]))
+        .collect();
+    by_height.sort_by(|&a, &b| spans[a].bbox.y.total_cmp(&spans[b].bbox.y));
+    let mut nearest: Vec<Option<(f32, usize)>> = vec![None; spans.len()];
+    for &position in &by_height {
+        let base = &spans[position];
+        let first = by_height.partition_point(|&index| spans[index].bbox.y <= base.bbox.y - base.font_size);
+        for &index in by_height[first..]
+            .iter()
+            .take_while(|&&index| spans[index].bbox.y < base.bbox.y + base.font_size)
+        {
+            let script = &spans[index];
+            if !is_script_of(base, script) || !script_pair_horizontally_near(base, script) {
+                continue;
+            }
+            let after = (script.bbox.x - base.bbox.right()).abs();
+            let before = (base.bbox.x - script.bbox.right()).abs();
+            let distance = after.min(before);
+            if nearest[index].is_none_or(|(least, _)| distance < least) {
+                nearest[index] = Some((distance, position));
+            }
+        }
+    }
+    nearest.into_iter().map(|base| base.map(|(_, base)| base)).collect()
 }
 
 /// The baseline that holds most characters of `line`, whose runs are ordered from the highest down; the
@@ -762,14 +821,15 @@ fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpa
 }
 
 /// The rebuild with the kind of the page given: `between_words` puts a space at each seam that no
-/// exception holds; without it every seam is judged by its gap.
+/// exception holds; without it every seam is judged by its gap. Page x and y are not the reading
+/// order of a turned string, so those follow the level lines: see `append_turned_lines`.
 fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bool) -> String {
     if spans.is_empty() {
         return String::new();
     }
 
     let notes = numeric_notes(spans);
-    let mut sorted: Vec<&xberg_native_pdf::layout::TextSpan> = spans.iter().collect();
+    let (mut sorted, turned): (Vec<&TextSpan>, Vec<&TextSpan>) = spans.iter().partition(|span| is_unrotated(span));
     xberg_native_pdf::layout::column_tail::sort_by_exact_y_reading_order(
         &mut sorted,
         |span| span.reading_order_y(),
@@ -824,7 +884,44 @@ fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bo
             previous = Some(*span);
         }
     }
+    append_turned_lines(&mut result, turned, between_words);
     result
+}
+
+/// Writes the turned strings of a rebuilt page. Strings share a line only when they have one
+/// rotation and one baseline in their own frame, and stand within one font size of each other
+/// along it, so two labels that are apart never run together.
+fn append_turned_lines(result: &mut String, mut turned: Vec<&TextSpan>, between_words: bool) {
+    turned.sort_by(|a, b| {
+        let by_rotation = a.rotation_degrees.total_cmp(&b.rotation_degrees);
+        by_rotation.then_with(|| upright_origin(b).1.total_cmp(&upright_origin(a).1))
+    });
+    let same_baseline = |a: &&TextSpan, b: &&TextSpan| {
+        has_same_rotation(a, b) && (upright_origin(a).1 - upright_origin(b).1).abs() <= COALESCE_THRESHOLD
+    };
+    for line in turned.chunk_by_mut(same_baseline) {
+        line.sort_by(|a, b| upright_origin(a).0.total_cmp(&upright_origin(b).0));
+        let mut previous: Option<&TextSpan> = None;
+        for &span in line.iter() {
+            let font_size = previous.map_or(span.font_size, |prev| prev.font_size.max(span.font_size));
+            let neighbour = previous
+                .map(|prev| (prev, upright_advance_extent(span).0 - upright_advance_extent(prev).1))
+                .filter(|(_, gap)| gap.abs() <= font_size);
+            if let Some((prev, gap)) = neighbour {
+                let seam = Seam {
+                    gap,
+                    line_space_threshold: font_size * 0.5,
+                    script_boundary: false,
+                    between_words,
+                };
+                push_rebuild_seam(result, prev, span, &seam);
+            } else if !result.is_empty() {
+                result.push('\n');
+            }
+            result.push_str(&span.text);
+            previous = Some(span);
+        }
+    }
 }
 
 /// What one seam of the fragmented rebuild needs beside its two spans.
@@ -5437,6 +5534,48 @@ mod tests {
     }
 
     #[test]
+    fn fragmented_rebuild_keeps_turned_labels_out_of_the_level_lines() {
+        let turned = |text: &str, x: f32, y: f32| {
+            let mut span = span_with_width(text, x, y, 10.0, 10.0, 10.0);
+            span.rotation_degrees = 90.0;
+            span
+        };
+        let spans = vec![
+            turned("6", 300.0, 500.0),
+            span_with_width("Main", 100.0, 500.0, 40.0, 10.0, 10.0),
+            turned("U25", 300.0, 600.0),
+            span_with_width("text", 345.0, 500.0, 40.0, 10.0, 10.0),
+            turned("U4", 300.0, 490.0),
+            turned("C28", 320.0, 500.0),
+        ];
+        assert_eq!(rebuild_text_from_fragmented_spans(&spans), "Main text\nU46\nU25\nC28");
+    }
+
+    #[test]
+    fn only_a_line_with_a_stepped_word_is_levelled_and_scripts_follow_their_base() {
+        let piece = |text: &str, x: f32, y: f32, size: f32| span_with_width(text, x, y, size * 0.6, size, size);
+        let levelled = |last: &str| {
+            let mut spans: Vec<_> = (0..40)
+                .map(|index| piece("ab", 900.0 - index as f32 * 12.0, 600.0, 10.0))
+                .collect();
+            let first = spans.len();
+            spans.extend([
+                piece("z", 40.0, 500.0, 10.0),
+                piece("2", 46.0, 503.6, 7.0),
+                piece("c", 200.0, 497.5, 10.0),
+                piece(last, 206.0, 498.5, 10.0),
+                piece("a", 220.0, 497.5, 10.0),
+                piece("2", 226.0, 501.1, 7.0),
+            ]);
+            assert!(is_fragmented_span_list(&spans));
+            level_uneven_pieces(&mut spans);
+            spans[first..].iter().map(|span| span.bbox.y).collect::<Vec<f32>>()
+        };
+        assert_eq!(levelled("+"), [500.0, 503.6, 497.5, 498.5, 497.5, 501.1]);
+        assert_eq!(levelled("d"), [497.5, 501.1, 497.5, 497.5, 497.5, 501.1]);
+    }
+
+    #[test]
     fn uneven_pieces_of_one_line_take_one_baseline() {
         let piece = |text: &str, x: f32, y: f32| span_with_width(text, x, y, 10.0, 9.0, 9.0);
         let mut spans = vec![
@@ -5445,12 +5584,12 @@ mod tests {
             piece("Cl", 0.0, 500.0),
             piece("os", 10.0, 499.4),
             span_with_width("2", 90.0, 498.0, 4.0, 6.0, 6.0),
-            piece("se", 40.0, 485.0),
+            piece("se", 10.0, 485.0),
             piece("to", 0.0, 484.0),
         ];
         level_uneven_pieces(&mut spans);
-        let baselines: Vec<f32> = spans.iter().map(|span| span.bbox.y).collect();
-        assert_eq!(baselines, [501.8, 501.8, 501.8, 501.8, 498.0, 485.0, 485.0]);
+        let baselines: Vec<f32> = spans.iter().map(|span| (span.bbox.y * 10.0).round() / 10.0).collect();
+        assert_eq!(baselines, [501.8, 501.8, 501.8, 501.8, 498.8, 485.0, 485.0]);
     }
 
     #[test]
@@ -5462,7 +5601,7 @@ mod tests {
             piece("Cl", 0.0, 500.0),
             piece("po", 40.0, 500.0),
             piece("os", 10.0, 500.0),
-            piece("n", 90.0, 504.0),
+            piece("n", 50.0, 504.0),
             span_with_width("2", 100.0, 498.0, 4.0, 6.0, 6.0),
             piece("se", 40.0, 485.0),
             piece("to", 0.0, 485.0),

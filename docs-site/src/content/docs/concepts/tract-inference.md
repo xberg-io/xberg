@@ -18,14 +18,14 @@ Xberg does not use ORT, and it trades CPU latency for portability — see [Laten
 is active; models tract cannot run stay ONNX Runtime-only and are compiled out of the pure-Rust
 feature sets (`layout-tract`, `auto-rotate-tract`).
 
-| Model | Role | `tract` |
-|---|---|---|
-| RT-DETR | Layout detection | Runs |
-| PP-LCNet | Table classifier, document-orientation, text-line orientation | Runs |
-| DBNet / CRNN / AngleNet | PaddleOCR detection / recognition / angle | Runs — see [PaddleOCR](#paddleocr) |
-| TATR | Table-structure recognition | ONNX Runtime only |
-| PP-DocLayout-V3 | Layout detection | ONNX Runtime only |
-| SLANeXt | Table-structure recognition | ONNX Runtime only |
+| Model                   | Role                                                          | `tract`                            |
+| ----------------------- | ------------------------------------------------------------- | ---------------------------------- |
+| RT-DETR                 | Layout detection                                              | Runs                               |
+| PP-LCNet                | Table classifier, document-orientation, text-line orientation | Runs                               |
+| DBNet / CRNN / AngleNet | PaddleOCR detection / recognition / angle                     | Runs — see [PaddleOCR](#paddleocr) |
+| TATR                    | Table-structure recognition                                   | ONNX Runtime only                  |
+| PP-DocLayout-V3         | Layout detection                                              | ONNX Runtime only                  |
+| SLANeXt                 | Table-structure recognition                                   | ONNX Runtime only                  |
 
 The three ONNX Runtime-only models are blocked by concrete gaps in tract 0.23.4:
 
@@ -45,15 +45,15 @@ Revisit each only if a non-quantized export or an upstream tract fix lands.
 Measured on Apple Silicon (aarch64), release build, best-of-8 warm inferences. Each engine runs
 **as Xberg ships it**: ONNX Runtime with its default intra-op thread pool (up to `min(8, cores)`
 threads), tract single-threaded (the seam configures no tract thread pool). The ratio below is
-therefore an *as-shipped, wall-clock* comparison — the real cost you pay on a no-ORT build versus
+therefore an _as-shipped, wall-clock_ comparison — the real cost you pay on a no-ORT build versus
 native ORT — and an **upper bound** on the pure per-core kernel gap, since part of ORT's lead is
 thread parallelism rather than kernel efficiency.
 
-| Model | tract load | ORT load | tract run | ORT run | tract / ORT run |
-|---|---|---|---|---|---|
-| RT-DETR layout detector | 465 ms | 221 ms | 2637 ms | 137 ms | 19.3× |
-| PP-LCNet table classifier | 22 ms | 9 ms | 31.9 ms | 2.2 ms | 14.4× |
-| PP-LCNet document-orientation | 22 ms | 8 ms | 31.9 ms | 2.8 ms | 11.5× |
+| Model                         | tract load | ORT load | tract run | ORT run | tract / ORT run |
+| ----------------------------- | ---------- | -------- | --------- | ------- | --------------- |
+| RT-DETR layout detector       | 465 ms     | 221 ms   | 2637 ms   | 137 ms  | 19.3×           |
+| PP-LCNet table classifier     | 22 ms      | 9 ms     | 31.9 ms   | 2.2 ms  | 14.4×           |
+| PP-LCNet document-orientation | 22 ms      | 8 ms     | 31.9 ms   | 2.8 ms  | 11.5×           |
 
 As each engine ships (ORT multi-threaded, tract single-threaded), tract's pure-Rust CPU path runs
 roughly 11–19× slower than ONNX Runtime in wall-clock. This is the accepted
@@ -72,11 +72,11 @@ cargo test --release -p xberg --no-default-features --features "layout-detection
 
 ## Platform availability
 
-| Target | Engine | Models |
-|---|---|---|
-| Desktop and server, including Windows | ONNX Runtime | Full set |
-| Android and iOS (`android-target`) | tract | RT-DETR layout, table classifier, document-orientation, PaddleOCR |
-| WASM (`wasm-target`) | tract | RT-DETR layout, document-orientation (streamed weights via `detectLayout` / `detectOrientation`) |
+| Target                                | Engine       | Models                                                                                           |
+| ------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------ |
+| Desktop and server, including Windows | ONNX Runtime | Full set                                                                                         |
+| Android and iOS (`android-target`)    | tract        | RT-DETR layout, table classifier, document-orientation, PaddleOCR                                |
+| WASM (`wasm-target`)                  | tract        | RT-DETR layout, document-orientation (streamed weights via `detectLayout` / `detectOrientation`) |
 
 ## PaddleOCR
 

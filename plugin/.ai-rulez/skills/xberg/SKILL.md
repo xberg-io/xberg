@@ -297,18 +297,18 @@ config = ExtractionConfig(ocr_mode="force")  # OCR even if text is extractable
 
 `extract` / `extract_batch` return an `ExtractionResult` envelope: `results` (list of documents), `errors` (per-input failures), and `summary` (counts). Per-document fields live on each document in `results` — bind `doc = result.results[0]` (Python/Node) or `&output.results[0]` (Rust) first.
 
-| Field        | Python (`doc.`)        | Node.js (`doc.`)      | Rust (`document.`)      | Description                                   |
-| ------------ | ---------------------- | --------------------- | ----------------------- | --------------------------------------------- |
-| Text content | `content`              | `content`             | `content`               | Extracted text (str/String)                   |
-| MIME type    | `mime_type`            | `mimeType`            | `mime_type`             | Input document MIME type                      |
-| Metadata     | `metadata`             | `metadata`            | `metadata`              | Document metadata (flat mapping)              |
-| Tables       | `tables`               | `tables`              | `tables`                | Extracted tables with cells (render with `table_to_markdown`)        |
-| Languages    | `detected_languages`   | `detectedLanguages`   | `detected_languages`    | Detected languages (if enabled)               |
-| Chunks       | `chunks`               | `chunks`              | `chunks`                | Text chunks (if chunking enabled)             |
-| Images       | `images`               | `images`             | `images`                | Extracted images (if enabled)                 |
-| Elements     | `elements`             | `elements`            | `elements`              | Semantic elements (if element_based format)   |
-| Pages        | `pages`                | `pages`               | `pages`                 | Per-page content (if page extraction enabled) |
-| Keywords     | `extracted_keywords`   | `extractedKeywords`   | `extracted_keywords`    | Extracted keywords (if enabled)               |
+| Field        | Python (`doc.`)      | Node.js (`doc.`)    | Rust (`document.`)   | Description                                                   |
+| ------------ | -------------------- | ------------------- | -------------------- | ------------------------------------------------------------- |
+| Text content | `content`            | `content`           | `content`            | Extracted text (str/String)                                   |
+| MIME type    | `mime_type`          | `mimeType`          | `mime_type`          | Input document MIME type                                      |
+| Metadata     | `metadata`           | `metadata`          | `metadata`           | Document metadata (flat mapping)                              |
+| Tables       | `tables`             | `tables`            | `tables`             | Extracted tables with cells (render with `table_to_markdown`) |
+| Languages    | `detected_languages` | `detectedLanguages` | `detected_languages` | Detected languages (if enabled)                               |
+| Chunks       | `chunks`             | `chunks`            | `chunks`             | Text chunks (if chunking enabled)                             |
+| Images       | `images`             | `images`            | `images`             | Extracted images (if enabled)                                 |
+| Elements     | `elements`           | `elements`          | `elements`           | Semantic elements (if element_based format)                   |
+| Pages        | `pages`              | `pages`             | `pages`              | Per-page content (if page extraction enabled)                 |
+| Keywords     | `extracted_keywords` | `extractedKeywords` | `extracted_keywords` | Extracted keywords (if enabled)                               |
 
 ## Error Handling
 
@@ -374,22 +374,22 @@ match extract(ExtractInput::from_uri("file.pdf"), &config).await {
 
 ## Supported Formats (Summary)
 
-| Category          | Extensions                                                                                                                                                  |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **PDF**           | `.pdf`                                                                                                                                                      |
-| **Word**          | `.docx`, `.docm`, `.doc`, `.dotx`, `.dotm`, `.dot`, `.odt`, `.fodt`, `.ott`, `.pages`, `.wpd`, `.wp`, `.wp5`, `.wp6`, `.hwp`, `.hwpx`                                       |
-| **Spreadsheets**  | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.xla`, `.xlam`, `.xltm`, `.xltx`, `.xlt`, `.ods`, `.fods`, `.numbers`                                                            |
-| **Presentations** | `.pptx`, `.pptm`, `.ppt`, `.pps`, `.ppsx`, `.potx`, `.potm`, `.pot`, `.odp`, `.key`                                                                         |
-| **Drawings** | `.odg`, `.fodg` |
-| **eBooks**        | `.epub`, `.fb2`                                                                                                                                             |
+| Category          | Extensions                                                                                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **PDF**           | `.pdf`                                                                                                                                                                                                                               |
+| **Word**          | `.docx`, `.docm`, `.doc`, `.dotx`, `.dotm`, `.dot`, `.odt`, `.fodt`, `.ott`, `.pages`, `.wpd`, `.wp`, `.wp5`, `.wp6`, `.hwp`, `.hwpx`                                                                                                |
+| **Spreadsheets**  | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.xla`, `.xlam`, `.xltm`, `.xltx`, `.xlt`, `.ods`, `.fods`, `.numbers`                                                                                                                            |
+| **Presentations** | `.pptx`, `.pptm`, `.ppt`, `.pps`, `.ppsx`, `.potx`, `.potm`, `.pot`, `.odp`, `.key`                                                                                                                                                  |
+| **Drawings**      | `.odg`, `.fodg`                                                                                                                                                                                                                      |
+| **eBooks**        | `.epub`, `.fb2`                                                                                                                                                                                                                      |
 | **Images**        | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.tiff`, `.tif`, `.jp2`, `.jpg2`, `.j2c`, `.j2k`, `.jpc`, `.jbig2`, `.jb2`, `.pnm`, `.pbm`, `.pgm`, `.ppm`, `.heic`, `.heics`, `.heif`, `.heifs`, `.hif`, `.avif`, `.avcs`, `.svg` |
-| **Markup**        | `.html`, `.htm`, `.xhtml`, `.xht`, `.xml`, `.kml`                                                                                                           |
-| **Data**          | `.json`, `.geojson`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`, `.dbf`, `.sqlite`, `.sqlite3`, `.db`, `.gpkg`, `.gpkx`                  |
-| **Text**          | `.txt`, `.adoc`, `.asciidoc`, `.vtt`, `.md`, `.markdown`, `.commonmark`, `.qmd`, `.rmd`, `.mdx`, `.djot`, `.dj`, `.doctags`, `.rst`, `.org`, `.rtf`       |
-| **Email**         | `.eml`, `.msg`, `.pst`                                                                                                                                      |
-| **Archives**      | `.zip`, `.tar`, `.tgz`, `.tbz2`, `.txz`, `.tzst`, `.gz`, `.7z`                                                                                                                        |
-| **Audio/Video**   | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm`, `.mp4`, `.mpg4`, `.mp4v`, `.m4v`, `.mpeg`, `.mpg`, `.mpe`                           |
-| **Academic**      | `.bib`, `.ris`, `.nbib`, `.enw`, `.tex`, `.latex`, `.typ`, `.typst`, `.jats`, `.nxml`, `.ipynb`, `.docbook`, `.dbk`, `.docbook4`, `.docbook5`, `.opml`      |
+| **Markup**        | `.html`, `.htm`, `.xhtml`, `.xht`, `.xml`, `.kml`                                                                                                                                                                                    |
+| **Data**          | `.json`, `.geojson`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`, `.dbf`, `.sqlite`, `.sqlite3`, `.db`, `.gpkg`, `.gpkx`                                                                                           |
+| **Text**          | `.txt`, `.adoc`, `.asciidoc`, `.vtt`, `.md`, `.markdown`, `.commonmark`, `.qmd`, `.rmd`, `.mdx`, `.djot`, `.dj`, `.doctags`, `.rst`, `.org`, `.rtf`                                                                                  |
+| **Email**         | `.eml`, `.msg`, `.pst`                                                                                                                                                                                                               |
+| **Archives**      | `.zip`, `.tar`, `.tgz`, `.tbz2`, `.txz`, `.tzst`, `.gz`, `.7z`                                                                                                                                                                       |
+| **Audio/Video**   | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm`, `.mp4`, `.mpg4`, `.mp4v`, `.m4v`, `.mpeg`, `.mpg`, `.mpe`                                                                                                         |
+| **Academic**      | `.bib`, `.ris`, `.nbib`, `.enw`, `.tex`, `.latex`, `.typ`, `.typst`, `.jats`, `.nxml`, `.ipynb`, `.docbook`, `.dbk`, `.docbook4`, `.docbook5`, `.opml`                                                                               |
 
 CSL JSON is supported through an explicit MIME type but does not have a registered file extension.
 

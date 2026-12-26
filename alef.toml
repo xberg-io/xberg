@@ -8,7 +8,7 @@
 # 1.0.0 maps bytes::Bytes across bindings (alef#1178) and emits Python to_json for eligible classes.
 # 1.0.1 emits Python to_json for ExtractedDocument/ExtractionResult with serde-skipped,
 # binding-excluded private fields (alef#1219, xberg#4358). ~keep
-alef_version = "1.0.1"
+alef_version = "1.1.0"
 # Alef 0.115.5 emits a redundant PathBuf conversion closure in the Dart bridge. ~keep
 # Alef 1.0.0 emits `b"...\0".as_ptr() as *const c_char` in napi carried-state
 # descriptors and `Clone::clone` for a copied bool in the Dart bridge, which current
@@ -1864,13 +1864,7 @@ custom_rust_modules = ["bridge", "engine"]
 # Keep Sceptre out of the default browser artifact; consumers opt into the
 # byte-fed engine when their deployment can host the models. ~keep
 extra_features = ["sceptre-wasm"]
-exclude_types = [
-  "OcrFallbackDecision",
-  "OcrProcessor",
-  "OcrCacheStats",
-  "TessdataManager",
-  "PageLayoutResult",
-]
+exclude_types = ["OcrFallbackDecision", "OcrProcessor", "OcrCacheStats", "TessdataManager", "PageLayoutResult"]
 exclude_functions = [
   # Request-scoped extraction uses Tokio task-local state; browser callers can
   # apply owned findings with `redact_external` instead. ~keep
@@ -2712,6 +2706,12 @@ exclude_functions = [
   "extract_file",
   "embed_sparse",
   "embed_sparse_async",
+  # Their features are off by default here and absent on mobile, and swift-bridge ignores a `cfg` on an
+  # extern block, so a declared function without its feature does not compile. ~keep
+  "embed_multi_vector",
+  "embed_multi_vector_async",
+  "rerank",
+  "rerank_async",
 ]
 
 [[crates.swift.target_dep_overrides]]
@@ -2992,16 +2992,8 @@ types = [
   "xberg::engine::structured::finalize::FinalizedOutput",
   "xberg::engine::structured::finalize::FinalizationRecovery",
   "xberg::engine::structured::finalize::CitationInputs",
-
 ]
-methods = [
-  "LayoutDetection.class",
-  "LayoutRegion.class",
-
-  "MultipartApi.from_request",
-
-  "TokenCounter.next_token",
-]
+methods = ["LayoutDetection.class", "LayoutRegion.class", "MultipartApi.from_request", "TokenCounter.next_token"]
 
 functions = [
   # Gated by #[cfg(feature = "prometheus")] on the `mod`/`pub use` in

@@ -80,7 +80,7 @@ fn bench_extraction_formats(criterion: &mut Criterion) {
     };
     let extract = |input: ExtractInput| -> ExtractionResult {
         runtime
-            .block_on(engine.extract(input, &config))
+            .block_on(engine.extract(input, &config, &Default::default()))
             .expect("benchmark extraction")
     };
     let mut group = criterion.benchmark_group("extraction_formats");

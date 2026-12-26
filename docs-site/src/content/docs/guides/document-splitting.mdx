@@ -68,7 +68,7 @@ The `document` is a normal `ExtractedDocument` scoped to its pages:
 ```rust
 use std::ops::RangeInclusive;
 
-use xberg::{split_and_extract, SplitConfig, SplitStrategy, ExtractionConfig};
+use xberg::{split_and_extract, ExtractOptions, SplitConfig, SplitStrategy, ExtractionConfig};
 
 # async fn run(bytes: &[u8]) -> xberg::Result<()> {
 // Deterministic: three known sub-documents in a 5-page batch.
@@ -77,7 +77,7 @@ let config = SplitConfig {
     extraction: ExtractionConfig::default(),
 };
 
-let segments = split_and_extract(bytes, &config).await?;
+let segments = split_and_extract(bytes, &config, &ExtractOptions::default()).await?;
 
 for segment in &segments {
     let range: &RangeInclusive<u32> = &segment.page_range;
@@ -99,9 +99,9 @@ for segment in &segments {
 For heuristic splitting, take the default strategy (requires the `heuristics` feature):
 
 ```rust
-# use xberg::{split_and_extract, SplitConfig};
+# use xberg::{split_and_extract, ExtractOptions, SplitConfig};
 # async fn run(bytes: &[u8]) -> xberg::Result<()> {
-let segments = split_and_extract(bytes, &SplitConfig::default()).await?;
+let segments = split_and_extract(bytes, &SplitConfig::default(), &ExtractOptions::default()).await?;
 # let _ = segments;
 # Ok(())
 # }

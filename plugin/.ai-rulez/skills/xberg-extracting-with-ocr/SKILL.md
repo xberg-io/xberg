@@ -35,12 +35,12 @@ and runs OCR on every page.
 Tesseract is the default and ships with the CLI — no extra install. Other
 backends are opt-in:
 
-| Backend       | Flag                                  | Install                                          | Notes                                                          |
-| ------------- | ------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------- |
-| Tesseract     | `--ocr-backend tesseract` (default)   | bundled                                          | Best general-purpose, 100+ languages via tessdata.             |
-| PaddleOCR     | `--ocr-backend paddle-ocr`            | bundled (ONNX Runtime)                           | Strong on Asian scripts. Not available in WASM builds or the Ruby Windows gem.     |
-| Candle VLM    | `--ocr-backend candle-trocr` (and other `candle-*`) | bundled (Candle)                  | Local vision OCR models (`candle-trocr`, `candle-paddleocr-vl`, `candle-glm-ocr`, `candle-deepseek-ocr`). |
-| VLM (hosted)  | `--ocr-backend vlm` + `--vlm-model`   | liter-llm provider (`--api-key-file`)            | Multimodal LLM via liter-llm. Use when OCR fails on dense or handwritten layouts. |
+| Backend      | Flag                                                | Install                               | Notes                                                                                                     |
+| ------------ | --------------------------------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Tesseract    | `--ocr-backend tesseract` (default)                 | bundled                               | Best general-purpose, 100+ languages via tessdata.                                                        |
+| PaddleOCR    | `--ocr-backend paddle-ocr`                          | bundled (ONNX Runtime)                | Strong on Asian scripts. Not available in WASM builds or the Ruby Windows gem.                            |
+| Candle VLM   | `--ocr-backend candle-trocr` (and other `candle-*`) | bundled (Candle)                      | Local vision OCR models (`candle-trocr`, `candle-paddleocr-vl`, `candle-glm-ocr`, `candle-deepseek-ocr`). |
+| VLM (hosted) | `--ocr-backend vlm` + `--vlm-model`                 | liter-llm provider (`--api-key-file`) | Multimodal LLM via liter-llm. Use when OCR fails on dense or handwritten layouts.                         |
 
 Pick Tesseract first. Switch only when accuracy is unacceptable.
 

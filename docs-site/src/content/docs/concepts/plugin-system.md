@@ -119,12 +119,12 @@ See [`OcrBackend`](/reference/types/) for the trait signature.
 
 Multiple backends ship out of the box:
 
-| Backend       | Engine               | Strengths                                                                                         |
-| ------------- | -------------------- | ------------------------------------------------------------------------------------------------- |
-| **Tesseract** | Native Rust bindings | Fast, general-purpose, default backend. Good accuracy for Latin scripts.                          |
-| **PaddleOCR** | ONNX Runtime         | Best accuracy for CJK (Chinese, Japanese, Korean) scripts. No Python dependency.                  |
-| **Sceptre**   | ORT or tract         | EasyOCR Gen2 CRAFT and CRNN pipeline with line geometry and confidence.                           |
-| **VLM OCR**   | liter-llm providers  | Vision-model OCR for handwriting, poor scans, and complex layouts.                                |
+| Backend       | Engine               | Strengths                                                                        |
+| ------------- | -------------------- | -------------------------------------------------------------------------------- |
+| **Tesseract** | Native Rust bindings | Fast, general-purpose, default backend. Good accuracy for Latin scripts.         |
+| **PaddleOCR** | ONNX Runtime         | Best accuracy for CJK (Chinese, Japanese, Korean) scripts. No Python dependency. |
+| **Sceptre**   | ORT or tract         | EasyOCR Gen2 CRAFT and CRNN pipeline with line geometry and confidence.          |
+| **VLM OCR**   | liter-llm providers  | Vision-model OCR for handwriting, poor scans, and complex layouts.               |
 
 You can register your own OCR backend (for example, a cloud-based API, a custom model) using the same trait.
 
@@ -139,12 +139,12 @@ See [`RerankerBackend`](/reference/types/) for the trait signature.
 
 Four friendly presets ship out of the box, aliasing an underlying catalog of ONNX cross-encoder models:
 
-| Preset | Resolves to | Strengths |
-|---------|--------|-----------|
-| **fast** | jina-reranker-v1-turbo-en | ~37M params, 8192 max-len, low-latency English reranking. |
-| **balanced** | ettin-reranker-150m | 150M params, ModernBERT long-context, English, high quality at cross-encoder latency. |
-| **quality** | bge-reranker-v2-m3 | 568M params, 100+ languages, 8192 max-len. |
-| **multilingual** | bge-reranker-v2-m3 | Same model as `quality` — 568M params, 100+ languages, 8192 max-len. |
+| Preset           | Resolves to               | Strengths                                                                             |
+| ---------------- | ------------------------- | ------------------------------------------------------------------------------------- |
+| **fast**         | jina-reranker-v1-turbo-en | ~37M params, 8192 max-len, low-latency English reranking.                             |
+| **balanced**     | ettin-reranker-150m       | 150M params, ModernBERT long-context, English, high quality at cross-encoder latency. |
+| **quality**      | bge-reranker-v2-m3        | 568M params, 100+ languages, 8192 max-len.                                            |
+| **multilingual** | bge-reranker-v2-m3        | Same model as `quality` — 568M params, 100+ languages, 8192 max-len.                  |
 
 The catalog also exposes `bge-reranker-base` (278M params, English/Chinese) and
 `qwen3-reranker-0.6b` (generative reranker, multilingual) directly by name.

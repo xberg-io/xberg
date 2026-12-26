@@ -203,19 +203,19 @@ documents = await sdr.aload_data()
 
 Each `Document` produced by `XbergReader` includes these metadata fields (when available from the source document):
 
-| Field | Type | Description |
-|---|---|---|
-| `file_name` | `str` | Source file name or `"bytes"` for raw bytes input |
-| `file_path` | `str` | Absolute path to the source file |
-| `file_type` | `str` | MIME type of the source document |
-| `total_pages` | `int` | Total page count of the source document |
-| `page_number` | `int` | Page number (present only with per-page splitting) |
-| `quality_score` | `float` | Extraction quality score (0.0 -- 1.0) |
-| `detected_languages` | `list[str]` | ISO language codes detected in the text |
-| `output_format` | `str` | Format of the extracted content (`"text"`, `"markdown"`, etc.) |
-| `extracted_keywords` | `list[dict]` | Keywords with text, score, and algorithm |
-| `annotations` | `list[dict]` | Document annotations (comments, highlights) |
-| `processing_warnings` | `list[dict]` | Warnings encountered during extraction |
-| `_xberg_chunks` | `list[dict]` | Native semantic chunks with heading path and page span (with `chunking=...`) |
-| `_xberg_elements` | `list` | Structural elements (with `result_format="element_based"`) |
-| `images` | `list[dict]` | Base64-encoded images with position and format metadata |
+| Field                 | Type         | Description                                                                  |
+| --------------------- | ------------ | ---------------------------------------------------------------------------- |
+| `file_name`           | `str`        | Source file name or `"bytes"` for raw bytes input                            |
+| `file_path`           | `str`        | Absolute path to the source file                                             |
+| `file_type`           | `str`        | MIME type of the source document                                             |
+| `total_pages`         | `int`        | Total page count of the source document                                      |
+| `page_number`         | `int`        | Page number (present only with per-page splitting)                           |
+| `quality_score`       | `float`      | Extraction quality score (0.0 -- 1.0)                                        |
+| `detected_languages`  | `list[str]`  | ISO language codes detected in the text                                      |
+| `output_format`       | `str`        | Format of the extracted content (`"text"`, `"markdown"`, etc.)               |
+| `extracted_keywords`  | `list[dict]` | Keywords with text, score, and algorithm                                     |
+| `annotations`         | `list[dict]` | Document annotations (comments, highlights)                                  |
+| `processing_warnings` | `list[dict]` | Warnings encountered during extraction                                       |
+| `_xberg_chunks`       | `list[dict]` | Native semantic chunks with heading path and page span (with `chunking=...`) |
+| `_xberg_elements`     | `list`       | Structural elements (with `result_format="element_based"`)                   |
+| `images`              | `list[dict]` | Base64-encoded images with position and format metadata                      |

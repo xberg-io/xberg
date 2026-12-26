@@ -14,6 +14,10 @@ use super::config::{PaddleOCRVLConfig, PaddleOCRVLPreprocessorConfig};
 use super::model::PaddleOCRVLModel;
 use super::processor::PaddleOCRVLProcessor;
 
+/// Most tokens one answer may add, whatever the size of the prompt: a large page's image tokens
+/// must not shrink the room left for its text.
+const MAX_NEW_TOKENS: usize = 4096;
+
 /// PaddleOCR-VL task selection.
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -213,12 +217,10 @@ impl PaddleOcrVlEngine {
 
         let input_ids = self.build_input_tokens(num_image_tokens, task)?;
 
-        let max_length = 4096;
-
         tracing::debug!("PaddleOCR-VL: clearing cache and starting generation");
         self.model.clear_kv_cache();
 
-        let generated_tokens = self.generate(&input_ids, &pixel_values, &grid_thw, max_length, should_stop)?;
+        let generated_tokens = self.generate(&input_ids, &pixel_values, &grid_thw, should_stop)?;
 
         let output_text = self
             .tokenizer
@@ -323,13 +325,10 @@ impl PaddleOcrVlEngine {
         input_ids: &Tensor,
         pixel_values: &Tensor,
         grid_thw: &Tensor,
-        max_length: usize,
         should_stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<Vec<u32>> {
-        let (prompt_tokens, logits) = self.prefill(input_ids, pixel_values, grid_thw, max_length, should_stop)?;
-        let prompt_len = prompt_tokens.len();
-        let max_new_tokens = max_length.saturating_sub(prompt_len);
-        self.decode_loop(logits, prompt_len, max_new_tokens, should_stop)
+        let (prompt_tokens, logits) = self.prefill(input_ids, pixel_values, grid_thw, should_stop)?;
+        self.decode_loop(logits, prompt_tokens.len(), MAX_NEW_TOKENS, should_stop)
     }
 
     /// Build the image-token mask and cache positions, then run the prefill forward pass over
@@ -340,7 +339,6 @@ impl PaddleOcrVlEngine {
         input_ids: &Tensor,
         pixel_values: &Tensor,
         grid_thw: &Tensor,
-        max_length: usize,
         should_stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<(Vec<u32>, Tensor)> {
         let prompt_tokens = input_ids
@@ -353,7 +351,7 @@ impl PaddleOcrVlEngine {
 
         tracing::debug!(
             initial_tokens = prompt_len,
-            max_length = max_length,
+            max_new_tokens = MAX_NEW_TOKENS,
             eos_token = self.eos_token_id,
             "PaddleOCR-VL: starting greedy decoding"
         );

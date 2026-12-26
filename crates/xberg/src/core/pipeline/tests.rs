@@ -1088,10 +1088,7 @@ Natural language processing enables computers to understand human language.
 
     let processed = run_pipeline_with_isolated_registry(doc, &config, state).await.unwrap();
 
-    let keywords = processed
-        .extracted_keywords
-        .as_ref()
-        .expect("Should have extracted keywords");
+    let keywords = &processed.extracted_keywords;
     assert!(!keywords.is_empty(), "Should have extracted keywords");
 
     let first_keyword = &keywords[0];
@@ -2379,14 +2376,14 @@ async fn nfc_normalization_applies_to_the_kept_text_layer() {
         image_preprocessing: None,
         hierarchy: None,
         is_blank: None,
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: Some("cafe\u{0301}".to_string()),
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
     }]);
     let config = ExtractionConfig {
         postprocessor: Some(crate::core::config::PostProcessorConfig {
@@ -2910,7 +2907,7 @@ fn test_append_ocr_text_for_pptx_images() {
         kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     });
 
     let inline_images = super::images_without_an_element(&doc);
@@ -3755,14 +3752,14 @@ mod document_counts {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 
@@ -3960,14 +3957,14 @@ mod embedded_image_ocr_text_fold_tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 

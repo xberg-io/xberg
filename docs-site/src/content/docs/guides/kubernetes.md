@@ -156,13 +156,13 @@ Set server limits under `xberg.limits`. Each key that is set renders one environ
 ```yaml title="values.yaml"
 xberg:
   limits:
-    requestTimeoutSecs: 120      # XBERG_REQUEST_TIMEOUT_SECS
-    maxInputsPerRequest: 16      # XBERG_MAX_INPUTS_PER_REQUEST
-    maxConcurrentRequests: 8     # XBERG_MAX_CONCURRENT_REQUESTS
+    requestTimeoutSecs: 120 # XBERG_REQUEST_TIMEOUT_SECS
+    maxInputsPerRequest: 16 # XBERG_MAX_INPUTS_PER_REQUEST
+    maxConcurrentRequests: 8 # XBERG_MAX_CONCURRENT_REQUESTS
     maxQueuedJobBytes: 536870912 # XBERG_MAX_QUEUED_JOB_BYTES
-    maxRequestBodyBytes: 209715200    # XBERG_MAX_REQUEST_BODY_BYTES
+    maxRequestBodyBytes: 209715200 # XBERG_MAX_REQUEST_BODY_BYTES
     maxMultipartFieldBytes: 209715200 # XBERG_MAX_MULTIPART_FIELD_BYTES
-    jobTimeoutSecs: 900          # XBERG_JOB_TIMEOUT_SECS
+    jobTimeoutSecs: 900 # XBERG_JOB_TIMEOUT_SECS
 ```
 
 `terminationGracePeriodSeconds` (default `45`) is the time Kubernetes gives the pod after SIGTERM. Keep it above the server's 30 second shutdown drain.
@@ -218,17 +218,17 @@ The server runs as UID and GID `10001`. A cache volume written by an earlier rel
 
 ## What's included
 
-| Resource | Description | Conditional |
-|----------|-------------|-------------|
-| Deployment | API server with health probes and a hardened, non-root, read-only-root security context | Always |
-| Service | ClusterIP on port 80 → container 8000 | Always |
-| ServiceAccount | Dedicated service account | `serviceAccount.create` |
-| PersistentVolumeClaim | Cache for models and downloaded assets | `cache.enabled` |
-| ConfigMap | Config file for `xberg serve` | `xberg.config` |
-| Ingress | HTTP(S) ingress with optional TLS | `ingress.enabled` |
-| NetworkPolicy | Restricts traffic to the server pods | `networkPolicy.enabled` |
-| HorizontalPodAutoscaler | CPU/memory-based autoscaling | `autoscaling.enabled` |
-| PodDisruptionBudget | Availability during voluntary disruptions | `podDisruptionBudget.enabled` |
+| Resource                | Description                                                                             | Conditional                   |
+| ----------------------- | --------------------------------------------------------------------------------------- | ----------------------------- |
+| Deployment              | API server with health probes and a hardened, non-root, read-only-root security context | Always                        |
+| Service                 | ClusterIP on port 80 → container 8000                                                   | Always                        |
+| ServiceAccount          | Dedicated service account                                                               | `serviceAccount.create`       |
+| PersistentVolumeClaim   | Cache for models and downloaded assets                                                  | `cache.enabled`               |
+| ConfigMap               | Config file for `xberg serve`                                                           | `xberg.config`                |
+| Ingress                 | HTTP(S) ingress with optional TLS                                                       | `ingress.enabled`             |
+| NetworkPolicy           | Restricts traffic to the server pods                                                    | `networkPolicy.enabled`       |
+| HorizontalPodAutoscaler | CPU/memory-based autoscaling                                                            | `autoscaling.enabled`         |
+| PodDisruptionBudget     | Availability during voluntary disruptions                                               | `podDisruptionBudget.enabled` |
 
 All values are documented in the chart's [`values.yaml`](https://github.com/xberg-io/xberg/blob/main/charts/xberg/values.yaml) and validated on install against the bundled [`values.schema.json`](https://github.com/xberg-io/xberg/blob/main/charts/xberg/values.schema.json), so a malformed override or a misspelt key fails fast with a clear error.
 

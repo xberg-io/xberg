@@ -40,58 +40,58 @@ you use.
 
 ## Changes that raise no error
 
-| Change | Who is affected | What happens |
-| --- | --- | --- |
-| [Default output format](#output-format) | Callers that do not set `output_format` | `content` is Markdown, not plain text |
-| [Caching](#caching-is-off-by-default) | Callers that do not set `use_cache` | Results are not cached |
-| [Removed OCR keys](#removed-ocr-keys-are-ignored-in-some-bindings) | WebAssembly properties set from JavaScript, Ruby hashes, Elixir maps, and JSON read by the PHP, Java, Kotlin, C# or Go types | The key is ignored and OCR runs in automatic mode |
-| [PaddleOCR settings key](#paddleocr-settings) | Node.js plain objects and the bindings that ignore removed OCR keys, with `paddle_ocr_config` or `paddleOcrConfig` | The key is ignored and the default PaddleOCR settings are used |
-| [Constructor argument order](#constructor-argument-order-php-and-webassembly) | PHP and WebAssembly code that passes constructor arguments by position | A value can land in a different argument |
-| [Image DPI fields](#image-dpi-fields-are-optional) | Configurations with an `images` block | A block without a DPI field no longer sets the OCR density; one with a DPI field still does, even at its default value |
-| [`pages` is returned on request](#pages-are-returned-only-on-request) | Code that reads `pages` without asking for them | `pages` is unset |
-| [Environment variables](#environment-variables) | Deployments that set `XBERG_*` variables for a section the config file lacks, or use a renamed variable | The variable is ignored; a warning is logged for a missing section |
-| [Element ids and source keys](#results-and-metadata) | Code that stores `element_id` or reads `metadata.additional["source_index"]` | Ids differ; the key is absent |
-| [Language codes](#language-and-token-reduction) | Code that compares `detected_languages` of OCR results with codes such as `en` | Codes are ISO 639-3 |
-| [Chunk boundaries](#chunking) | Stored YAML or semantic chunk collections | Boundaries and counts can differ |
-| [HTML class hooks](#output-and-rendering) | Stylesheets for styled HTML | Some selectors stop matching |
-| [ODT and ODP images](#odt-and-odp-image-bytes) | Code that reads image bytes from ODT or ODP files | `data` is empty unless image data was requested |
-| [Structured formats](#structured-formats-no-longer-repeat-the-document) | Code that reads `flattened_fields` or per-path keys | The metadata keys are gone |
-| [Keyword limits](#keyword-extraction-limits) | Keyword extraction from more than 4 MiB of text | Keywords are scored from a sample |
-| [Image bytes in JSON](#image-bytes-in-json) | JSON clients that read `images[].data` as an integer array or use `data_base64` | `data` is a Base64 string; `data_base64` and `include_data_base64` are removed |
-| [Table header rows](#tables) | Tables without a header row | Markdown has an empty header row |
-| [Configuration overrides](#configuration-overrides-merge) | `--config-json`, REST, MCP and per-input overrides given as JSON | Keys of a section that the override does not name are kept |
-| [Object merge](#structured-extraction-and-split) | Structured extraction with `MergeMode::ObjectMerge` | A field keeps its first non-null value, not the last |
-| [Config discovery](#config-files-and-discovery) | Setups that rely on a config file in a parent directory | The file can be skipped, and the defaults are used |
-| [MIME types](#results-and-metadata) | Code that compares `mime_type` with an alias such as `text/xml` | The canonical type is returned |
-| [RTF hidden text](#results-and-metadata) | RTF files | Hidden text is extracted |
-| [PPTX page numbers](#results-and-metadata) | Decks with reordered slides | Pages follow the slide list |
-| [Table boxes](#coordinate-frames-and-table-boxes) | Code that reads `Table.bounding_box` | The box is in the page's coordinate frame |
-| [Post-processor errors](#errors-and-security-limits) | Custom post-processors that stop an extraction with an error | The error can become a processing warning |
-| [MCP results](#mcp-clients) | MCP clients that read content from `structured_content` | It holds no document content, and the text block is cut at 100,000 characters |
-| [PaddleOCR numbers](#paddleocr-settings) | Configurations with a PaddleOCR number out of range | The value is clamped |
-| [Element file name](#results-and-metadata) | Code that reads the title from `ElementMetadata.filename` | The title is not there |
-| [Raw blocks in HTML](#output-and-rendering) | HTML output of documents that carry raw blocks | The blocks are escaped |
-| [Embedding time limit](#embeddings-and-reranking) | Extraction that embeds chunks with a local or hosted model | If a batch takes more than 60 seconds, the chunks get no vectors and a warning is added |
-| [`batch` output](#cli-flags) | Scripts that read the output of `xberg batch` without `--format` | The output is text, not JSON |
+| Change                                                                        | Who is affected                                                                                                              | What happens                                                                                                           |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| [Default output format](#output-format)                                       | Callers that do not set `output_format`                                                                                      | `content` is Markdown, not plain text                                                                                  |
+| [Caching](#caching-is-off-by-default)                                         | Callers that do not set `use_cache`                                                                                          | Results are not cached                                                                                                 |
+| [Removed OCR keys](#removed-ocr-keys-are-ignored-in-some-bindings)            | WebAssembly properties set from JavaScript, Ruby hashes, Elixir maps, and JSON read by the PHP, Java, Kotlin, C# or Go types | The key is ignored and OCR runs in automatic mode                                                                      |
+| [PaddleOCR settings key](#paddleocr-settings)                                 | Node.js plain objects and the bindings that ignore removed OCR keys, with `paddle_ocr_config` or `paddleOcrConfig`           | The key is ignored and the default PaddleOCR settings are used                                                         |
+| [Constructor argument order](#constructor-argument-order-php-and-webassembly) | PHP and WebAssembly code that passes constructor arguments by position                                                       | A value can land in a different argument                                                                               |
+| [Image DPI fields](#image-dpi-fields-are-optional)                            | Configurations with an `images` block                                                                                        | A block without a DPI field no longer sets the OCR density; one with a DPI field still does, even at its default value |
+| [`pages` is returned on request](#pages-are-returned-only-on-request)         | Code that reads `pages` without asking for them                                                                              | `pages` is unset                                                                                                       |
+| [Environment variables](#environment-variables)                               | Deployments that set `XBERG_*` variables for a section the config file lacks, or use a renamed variable                      | The variable is ignored; a warning is logged for a missing section                                                     |
+| [Element ids and source keys](#results-and-metadata)                          | Code that stores `element_id` or reads `metadata.additional["source_index"]`                                                 | Ids differ; the key is absent                                                                                          |
+| [Language codes](#language-and-token-reduction)                               | Code that compares `detected_languages` of OCR results with codes such as `en`                                               | Codes are ISO 639-3                                                                                                    |
+| [Chunk boundaries](#chunking)                                                 | Stored YAML or semantic chunk collections                                                                                    | Boundaries and counts can differ                                                                                       |
+| [HTML class hooks](#output-and-rendering)                                     | Stylesheets for styled HTML                                                                                                  | Some selectors stop matching                                                                                           |
+| [ODT and ODP images](#odt-and-odp-image-bytes)                                | Code that reads image bytes from ODT or ODP files                                                                            | `data` is empty unless image data was requested                                                                        |
+| [Structured formats](#structured-formats-no-longer-repeat-the-document)       | Code that reads `flattened_fields` or per-path keys                                                                          | The metadata keys are gone                                                                                             |
+| [Keyword limits](#keyword-extraction-limits)                                  | Keyword extraction from more than 4 MiB of text                                                                              | Keywords are scored from a sample                                                                                      |
+| [Image bytes in JSON](#image-bytes-in-json)                                   | JSON clients that read `images[].data` as an integer array or use `data_base64`                                              | `data` is a Base64 string; `data_base64` and `include_data_base64` are removed                                         |
+| [Table header rows](#tables)                                                  | Tables without a header row                                                                                                  | Markdown has an empty header row                                                                                       |
+| [Configuration overrides](#configuration-overrides-merge)                     | `--config-json`, REST, MCP and per-input overrides given as JSON                                                             | Keys of a section that the override does not name are kept                                                             |
+| [Object merge](#structured-extraction-and-split)                              | Structured extraction with `MergeMode::ObjectMerge`                                                                          | A field keeps its first non-null value, not the last                                                                   |
+| [Config discovery](#config-files-and-discovery)                               | Setups that rely on a config file in a parent directory                                                                      | The file can be skipped, and the defaults are used                                                                     |
+| [MIME types](#results-and-metadata)                                           | Code that compares `mime_type` with an alias such as `text/xml`                                                              | The canonical type is returned                                                                                         |
+| [RTF hidden text](#results-and-metadata)                                      | RTF files                                                                                                                    | Hidden text is extracted                                                                                               |
+| [PPTX page numbers](#results-and-metadata)                                    | Decks with reordered slides                                                                                                  | Pages follow the slide list                                                                                            |
+| [Table boxes](#coordinate-frames-and-table-boxes)                             | Code that reads `Table.bounding_box`                                                                                         | The box is in the page's coordinate frame                                                                              |
+| [Post-processor errors](#errors-and-security-limits)                          | Custom post-processors that stop an extraction with an error                                                                 | The error can become a processing warning                                                                              |
+| [MCP results](#mcp-clients)                                                   | MCP clients that read content from `structured_content`                                                                      | It holds no document content, and the text block is cut at 100,000 characters                                          |
+| [PaddleOCR numbers](#paddleocr-settings)                                      | Configurations with a PaddleOCR number out of range                                                                          | The value is clamped                                                                                                   |
+| [Element file name](#results-and-metadata)                                    | Code that reads the title from `ElementMetadata.filename`                                                                    | The title is not there                                                                                                 |
+| [Raw blocks in HTML](#output-and-rendering)                                   | HTML output of documents that carry raw blocks                                                                               | The blocks are escaped                                                                                                 |
+| [Embedding time limit](#embeddings-and-reranking)                             | Extraction that embeds chunks with a local or hosted model                                                                   | If a batch takes more than 60 seconds, the chunks get no vectors and a warning is added                                |
+| [`batch` output](#cli-flags)                                                  | Scripts that read the output of `xberg batch` without `--format`                                                             | The output is text, not JSON                                                                                           |
 
 ### Removed OCR keys are ignored in some bindings
 
 `force_ocr`, `force_ocr_pages`, `disable_ocr` and `ocr_strategy` are replaced by `ocr_mode`. Whether a leftover 1.x key
 still works depends on what reads it:
 
-| Input | Leftover 1.x key |
-| --- | --- |
-| JSON, TOML and YAML configuration files | Still read |
-| Rust: `serde` on `ExtractionConfig` and `FileExtractionConfig` | Still read |
-| Python: `ExtractionConfig.from_json` | Still read |
-| C, Zig, Swift and Dart: configuration from a JSON string | Still read |
-| Python: keyword argument on the `ExtractionConfig` dataclass | `TypeError` |
-| Fields and setters in compiled languages | Compile error |
-| Node.js: plain object | `Validation` error (code 1003) that names the key and `ocrMode` |
-| WebAssembly: `config.forceOcr = true` on an instance | **Ignored** in JavaScript, reported by TypeScript |
-| Ruby: hash, or keyword arguments of `ExtractionConfig.new` | **Ignored** |
-| Elixir: map | **Ignored** |
-| PHP `ExtractionConfig::from_json`, Java and Kotlin JSON mapping, C# `ExtractionConfig.FromJson`, Go `json.Unmarshal` | **Ignored** |
+| Input                                                                                                                | Leftover 1.x key                                                |
+| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| JSON, TOML and YAML configuration files                                                                              | Still read                                                      |
+| Rust: `serde` on `ExtractionConfig` and `FileExtractionConfig`                                                       | Still read                                                      |
+| Python: `ExtractionConfig.from_json`                                                                                 | Still read                                                      |
+| C, Zig, Swift and Dart: configuration from a JSON string                                                             | Still read                                                      |
+| Python: keyword argument on the `ExtractionConfig` dataclass                                                         | `TypeError`                                                     |
+| Fields and setters in compiled languages                                                                             | Compile error                                                   |
+| Node.js: plain object                                                                                                | `Validation` error (code 1003) that names the key and `ocrMode` |
+| WebAssembly: `config.forceOcr = true` on an instance                                                                 | **Ignored** in JavaScript, reported by TypeScript               |
+| Ruby: hash, or keyword arguments of `ExtractionConfig.new`                                                           | **Ignored**                                                     |
+| Elixir: map                                                                                                          | **Ignored**                                                     |
+| PHP `ExtractionConfig::from_json`, Java and Kotlin JSON mapping, C# `ExtractionConfig.FromJson`, Go `json.Unmarshal` | **Ignored**                                                     |
 
 An ignored `disable_ocr: true` means that OCR can run again. TypeScript reports an unknown key only for an object
 literal that is assigned to the type directly, not behind `as ExtractionConfig` and not in JavaScript. Search your code
@@ -108,27 +108,27 @@ Then replace each of them as shown in [OCR mode](#ocr-mode).
 PHP and WebAssembly constructors take their arguments by position, required ones first. Fields that were added, removed
 or made optional moved the arguments after them:
 
-| Constructor | Change |
-| --- | --- |
-| `ExtractionConfig` | `forceOcr`, `ocrStrategy`, `disableOcr` (positions 4 to 6) became one `ocrMode` (position 4), and the later `forceOcrPages` and `concurrency` are gone. `extractionTimeoutSecs` is now a required argument, at position 5. `allowRawHtml` was added after `maxArchiveDepth` |
-| `FileExtractionConfig` (WebAssembly only) | The four OCR arguments became one `ocrMode` (position 4), so the arguments after them move three positions earlier. `timeoutSecs` is now `extractionTimeoutSecs` |
-| `ExtractionConfig` (PHP, WebAssembly, Java, Kotlin, Python) | A new image classification argument was inserted before the QR code one. Named arguments and the Java builder are not affected |
-| `ImageExtractionConfig` | `includeDataBase64` is removed and `injectPlaceholders` is now argument 2. The order is `extractImages`, `injectPlaceholders`, `classify`, `includePageRasters`, `runOcrOnImages`, `ocrTextOnly`, `appendOcrText`, `outputFormat`, `svg` (WebAssembly only), `textLayerImagePolicy` (new), `targetDpi`, `maxImageDimension`, `autoAdjustDpi`, `minDpi`, `maxDpi`, `maxImagesPerPage`, `textLayerMaxImageDimension` (new) |
-| `PdfConfig` | `annotationsInContent` was added after `keepWhiteText`, so `passwords` and everything after it move by one |
-| `Table` | `markdown` is removed, so `pageNumber` and `cellStyles` move one position earlier. `hasHeader` and `cellAnnotations` were added after `cellStyles`, so `boundingBox`, `tableId` and `columns` move one position later |
-| `KeywordConfig` | `maxInputBytes` was added as argument 3 |
-| `LayoutDetectionConfig` | `rectifyPages` was added before `model` |
-| `RedactionConfig` | `countries` was added before `ner` |
-| `SecurityLimits` | `maxHtmlElements` was added before `maxPages`, so a `maxPages` value passed by position now sets `maxHtmlElements` |
-| `OcrConfig` | `paddleOcrConfig` is gone, so `paddleOcrSettings` through `autoRotate` move one position earlier. `vlmEscalationMaxPages` was added before `vlmConfig`. In WebAssembly `tessdataBytes` is also gone, so `tessdataPath` and `tessdataModel` move one position earlier |
-| `OcrPipelineStage` | `paddleOcrConfig` is gone, so the arguments after it move one position earlier |
-| `ExtractedDocument` | `outputFormatDowngraded` was added before `extractionMethod`, `pdfPageCoordinateFrames` and `ocrPageCoordinateFrames` were added before `elements`, and `djotContent` is removed |
-| `StructuredDataResult` | `textFields` and `flattened` are removed, and `textFieldCount` was added before `value` |
-| `EmbeddingConfig`, `SparseEmbeddingConfig`, `LateInteractionConfig`, `RerankerConfig` | `maxEmbedDurationSecs` or `maxRerankDurationSecs` became the required `embedTimeoutSecs` or `rerankTimeoutSecs`, directly after `showDownloadProgress`, so the arguments after that position moved |
-| `TranscriptionConfig` | `timeoutMs` is removed, and the required `transcriptionTimeoutSecs` is argument 4, before `allowNetwork` |
-| `TranslationConfig` | `maxSegmentChars` was added as argument 3, before `llm` |
-| `Metadata` | `jsonSchema` and `error` are removed, so the arguments after them move earlier |
-| `TableDiff` | `toIndex` is removed, so `cellChanges` is argument 2 |
+| Constructor                                                                           | Change                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ExtractionConfig`                                                                    | `forceOcr`, `ocrStrategy`, `disableOcr` (positions 4 to 6) became one `ocrMode` (position 4), and the later `forceOcrPages` and `concurrency` are gone. `extractionTimeoutSecs` is now a required argument, at position 5. `allowRawHtml` was added after `maxArchiveDepth`                                                                                                                                              |
+| `FileExtractionConfig` (WebAssembly only)                                             | The four OCR arguments became one `ocrMode` (position 4), so the arguments after them move three positions earlier. `timeoutSecs` is now `extractionTimeoutSecs`                                                                                                                                                                                                                                                         |
+| `ExtractionConfig` (PHP, WebAssembly, Java, Kotlin, Python)                           | A new image classification argument was inserted before the QR code one. Named arguments and the Java builder are not affected                                                                                                                                                                                                                                                                                           |
+| `ImageExtractionConfig`                                                               | `includeDataBase64` is removed and `injectPlaceholders` is now argument 2. The order is `extractImages`, `injectPlaceholders`, `classify`, `includePageRasters`, `runOcrOnImages`, `ocrTextOnly`, `appendOcrText`, `outputFormat`, `svg` (WebAssembly only), `textLayerImagePolicy` (new), `targetDpi`, `maxImageDimension`, `autoAdjustDpi`, `minDpi`, `maxDpi`, `maxImagesPerPage`, `textLayerMaxImageDimension` (new) |
+| `PdfConfig`                                                                           | `annotationsInContent` was added after `keepWhiteText`, so `passwords` and everything after it move by one                                                                                                                                                                                                                                                                                                               |
+| `Table`                                                                               | `markdown` is removed, so `pageNumber` and `cellStyles` move one position earlier. `hasHeader` and `cellAnnotations` were added after `cellStyles`, so `boundingBox`, `tableId` and `columns` move one position later                                                                                                                                                                                                    |
+| `KeywordConfig`                                                                       | `maxInputBytes` was added as argument 3                                                                                                                                                                                                                                                                                                                                                                                  |
+| `LayoutDetectionConfig`                                                               | `rectifyPages` was added before `model`                                                                                                                                                                                                                                                                                                                                                                                  |
+| `RedactionConfig`                                                                     | `countries` was added before `ner`                                                                                                                                                                                                                                                                                                                                                                                       |
+| `SecurityLimits`                                                                      | `maxHtmlElements` was added before `maxPages`, so a `maxPages` value passed by position now sets `maxHtmlElements`                                                                                                                                                                                                                                                                                                       |
+| `OcrConfig`                                                                           | `paddleOcrConfig` is gone, so `paddleOcrSettings` through `autoRotate` move one position earlier. `vlmEscalationMaxPages` was added before `vlmConfig`. In WebAssembly `tessdataBytes` is also gone, so `tessdataPath` and `tessdataModel` move one position earlier                                                                                                                                                     |
+| `OcrPipelineStage`                                                                    | `paddleOcrConfig` is gone, so the arguments after it move one position earlier                                                                                                                                                                                                                                                                                                                                           |
+| `ExtractedDocument`                                                                   | `outputFormatDowngraded` was added before `extractionMethod`, `pdfPageCoordinateFrames` and `ocrPageCoordinateFrames` were added before `elements`, and `djotContent` is removed                                                                                                                                                                                                                                         |
+| `StructuredDataResult`                                                                | `textFields` and `flattened` are removed, and `textFieldCount` was added before `value`                                                                                                                                                                                                                                                                                                                                  |
+| `EmbeddingConfig`, `SparseEmbeddingConfig`, `LateInteractionConfig`, `RerankerConfig` | `maxEmbedDurationSecs` or `maxRerankDurationSecs` became the required `embedTimeoutSecs` or `rerankTimeoutSecs`, directly after `showDownloadProgress`, so the arguments after that position moved                                                                                                                                                                                                                       |
+| `TranscriptionConfig`                                                                 | `timeoutMs` is removed, and the required `transcriptionTimeoutSecs` is argument 4, before `allowNetwork`                                                                                                                                                                                                                                                                                                                 |
+| `TranslationConfig`                                                                   | `maxSegmentChars` was added as argument 3, before `llm`                                                                                                                                                                                                                                                                                                                                                                  |
+| `Metadata`                                                                            | `jsonSchema` and `error` are removed, so the arguments after them move earlier                                                                                                                                                                                                                                                                                                                                           |
+| `TableDiff`                                                                           | `toIndex` is removed, so `cellChanges` is argument 2                                                                                                                                                                                                                                                                                                                                                                     |
 
 In WebAssembly, start from the defaults and set properties instead. That does not depend on the order:
 
@@ -187,13 +187,13 @@ use xberg::{ExtractionConfig, OutputFormat};
 let config = ExtractionConfig { output_format: OutputFormat::Plain, ..Default::default() };
 ```
 
-| Where | Plain text |
-| --- | --- |
-| Python | `ExtractionConfig(output_format="plain")` |
-| TypeScript | `{ outputFormat: "plain" }` |
-| JSON and config files | `"output_format": "plain"` |
-| CLI | `--content-format plain` |
-| Environment | `XBERG_OUTPUT_FORMAT=plain` |
+| Where                 | Plain text                                |
+| --------------------- | ----------------------------------------- |
+| Python                | `ExtractionConfig(output_format="plain")` |
+| TypeScript            | `{ outputFormat: "plain" }`               |
+| JSON and config files | `"output_format": "plain"`                |
+| CLI                   | `--content-format plain`                  |
+| Environment           | `XBERG_OUTPUT_FORMAT=plain`               |
 
 `text` and `md` are still aliases of `plain` and `markdown`. A `layout` section with plain output is now a validation
 error: remove `layout`, or choose another output format such as Markdown, Djot or HTML.
@@ -293,12 +293,12 @@ Send `null` for every inherited key or section you want to drop. `null` restores
 
 ## Environment variables
 
-| 1.x | 2.0 |
-| --- | --- |
-| `XBERG_CHUNKING_MAX_CHARS` | `XBERG_CHUNKING_MAX_SIZE` |
-| `XBERG_CHUNKING_MAX_OVERLAP` | `XBERG_CHUNKING_OVERLAP` |
-| `XBERG_LAYOUT_PRESET` | Removed: add a `[layout]` section or pass `--layout` |
-| `XBERG_PDF_OXIDE_MAX_DECOMPRESS_MB`, `PDF_OXIDE_MAX_DECOMPRESS_MB` | `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB` |
+| 1.x                                                                | 2.0                                                  |
+| ------------------------------------------------------------------ | ---------------------------------------------------- |
+| `XBERG_CHUNKING_MAX_CHARS`                                         | `XBERG_CHUNKING_MAX_SIZE`                            |
+| `XBERG_CHUNKING_MAX_OVERLAP`                                       | `XBERG_CHUNKING_OVERLAP`                             |
+| `XBERG_LAYOUT_PRESET`                                              | Removed: add a `[layout]` section or pass `--layout` |
+| `XBERG_PDF_OXIDE_MAX_DECOMPRESS_MB`, `PDF_OXIDE_MAX_DECOMPRESS_MB` | `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB`                 |
 
 The two old PDF decompression variables are ignored by every part of Xberg, including the CLI, the server and the
 bindings. If you set one, set the new name instead.
@@ -306,14 +306,14 @@ bindings. If you set one, set the new name instead.
 A variable no longer creates the configuration section it belongs to. When the section is absent, the variable is
 ignored with a warning. Add the section to the config file:
 
-| Variables | Section needed |
-| --- | --- |
-| `XBERG_OCR_LANGUAGE`, `XBERG_OCR_BACKEND`, `XBERG_OCR_MODEL_VERSION`, `XBERG_OCR_MODEL_TIER`, `XBERG_VLM_OCR_MODEL` | `ocr` |
-| `XBERG_CHUNKING_*` | `chunking` |
-| `XBERG_VLM_EMBEDDING_MODEL`, `XBERG_EMBEDDING_PLUGIN_NAME` | `chunking.embedding` |
-| `XBERG_TOKEN_REDUCTION_MODE` | `token_reduction` |
-| `XBERG_LLM_MODEL` | `structured_extraction` |
-| `XBERG_CSV_*` | `csv` |
+| Variables                                                                                                           | Section needed          |
+| ------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `XBERG_OCR_LANGUAGE`, `XBERG_OCR_BACKEND`, `XBERG_OCR_MODEL_VERSION`, `XBERG_OCR_MODEL_TIER`, `XBERG_VLM_OCR_MODEL` | `ocr`                   |
+| `XBERG_CHUNKING_*`                                                                                                  | `chunking`              |
+| `XBERG_VLM_EMBEDDING_MODEL`, `XBERG_EMBEDDING_PLUGIN_NAME`                                                          | `chunking.embedding`    |
+| `XBERG_TOKEN_REDUCTION_MODE`                                                                                        | `token_reduction`       |
+| `XBERG_LLM_MODEL`                                                                                                   | `structured_extraction` |
+| `XBERG_CSV_*`                                                                                                       | `csv`                   |
 
 Without an `[ocr]` table, images embedded in documents are not OCRed, the PDF OCR fallback runs only for a PDF with no
 native text, and layout detection does not guide OCR of image files. To restore this:
@@ -335,13 +335,13 @@ error.
 Every time limit is in whole seconds, `0` means no limit, `null` means the default, and a value above 604800 (seven
 days) is rejected. In 1.x, `extraction_timeout_secs: 0` expired at once. Several fields are renamed without aliases:
 
-| 1.x | 2.0 |
-| --- | --- |
-| per-input `timeout_secs` | `extraction_timeout_secs` |
-| `max_embed_duration_secs` | `embed_timeout_secs` |
-| `max_rerank_duration_secs` | `rerank_timeout_secs` |
-| `transcription.timeout_ms = 600000` | `transcription.transcription_timeout_secs = 600` |
-| `"extraction_timeout_secs": null` (no limit) | `"extraction_timeout_secs": 0` |
+| 1.x                                          | 2.0                                              |
+| -------------------------------------------- | ------------------------------------------------ |
+| per-input `timeout_secs`                     | `extraction_timeout_secs`                        |
+| `max_embed_duration_secs`                    | `embed_timeout_secs`                             |
+| `max_rerank_duration_secs`                   | `rerank_timeout_secs`                            |
+| `transcription.timeout_ms = 600000`          | `transcription.transcription_timeout_secs = 600` |
+| `"extraction_timeout_secs": null` (no limit) | `"extraction_timeout_secs": 0`                   |
 
 In Rust these fields are `u64` instead of `Option<u64>`:
 
@@ -414,12 +414,12 @@ the other `from_*_file` loaders and `discover` reject that section.
 
 One `ocr_mode` on `ExtractionConfig` and `FileExtractionConfig` replaces four switches:
 
-| 1.x | 2.0 (JSON) |
-| --- | --- |
-| nothing set | `"ocr_mode": {"mode": "auto"}` (default) |
-| `"force_ocr": true` | `"ocr_mode": {"mode": "force"}` |
-| `"force_ocr_pages": [1, 3]` | `"ocr_mode": {"mode": "force_pages", "pages": [1, 3]}` |
-| `"disable_ocr": true` | `"ocr_mode": {"mode": "disabled"}` |
+| 1.x                                   | 2.0 (JSON)                                                     |
+| ------------------------------------- | -------------------------------------------------------------- |
+| nothing set                           | `"ocr_mode": {"mode": "auto"}` (default)                       |
+| `"force_ocr": true`                   | `"ocr_mode": {"mode": "force"}`                                |
+| `"force_ocr_pages": [1, 3]`           | `"ocr_mode": {"mode": "force_pages", "pages": [1, 3]}`         |
+| `"disable_ocr": true`                 | `"ocr_mode": {"mode": "disabled"}`                             |
 | `"ocr_strategy"` set to scanned pages | `"ocr_mode": {"mode": "scanned_pages", "min_confidence": 0.7}` |
 
 **Rust:**
@@ -466,16 +466,16 @@ const scans: ExtractionConfig = { ocrMode: { mode: "scanned_pages", minConfidenc
 
 **Other languages** (forced OCR):
 
-| Language | 2.0 |
-| --- | --- |
-| Go | `OcrModeForce{}`, `OcrModeForcePages{Pages: ...}`, `OcrModeScannedPages{MinConfidence: 0.7}` or `OcrModeDisabled{}` in the `OcrMode` field (an interface; `nil` means unset) |
-| Java | `.withOcrMode(new OcrMode.Force())` on the builder |
-| Kotlin | `OcrMode.Force`, `OcrMode.ForcePages(listOf(1, 3))` |
-| C# | `OcrMode = new OcrMode.Force()` |
-| Ruby | `{ 'ocr_mode' => { 'mode' => 'force' } }` |
-| Elixir | `%{"ocr_mode" => %{"mode" => "force"}}` |
-| WebAssembly | `config.ocrMode = { mode: "force" }` |
-| C, Zig, Swift, Dart | `{"ocr_mode": {"mode": "force"}}` in the configuration JSON |
+| Language            | 2.0                                                                                                                                                                          |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Go                  | `OcrModeForce{}`, `OcrModeForcePages{Pages: ...}`, `OcrModeScannedPages{MinConfidence: 0.7}` or `OcrModeDisabled{}` in the `OcrMode` field (an interface; `nil` means unset) |
+| Java                | `.withOcrMode(new OcrMode.Force())` on the builder                                                                                                                           |
+| Kotlin              | `OcrMode.Force`, `OcrMode.ForcePages(listOf(1, 3))`                                                                                                                          |
+| C#                  | `OcrMode = new OcrMode.Force()`                                                                                                                                              |
+| Ruby                | `{ 'ocr_mode' => { 'mode' => 'force' } }`                                                                                                                                    |
+| Elixir              | `%{"ocr_mode" => %{"mode" => "force"}}`                                                                                                                                      |
+| WebAssembly         | `config.ocrMode = { mode: "force" }`                                                                                                                                         |
+| C, Zig, Swift, Dart | `{"ocr_mode": {"mode": "force"}}` in the configuration JSON                                                                                                                  |
 
 Three rules differ from 1.x:
 
@@ -542,11 +542,11 @@ Rust, set `OcrConfig::preprocessing`.
 
 Three settings are removed, and a configuration that sets one is a validation error:
 
-| Removed | Use instead |
-| --- | --- |
-| `tesseract_config.language` | `ocr.language` |
-| `tesseract_config.use_cache` | `use_cache` |
-| `preprocessing.auto_rotate` | `ocr.auto_rotate` (still read inside the old `tesseract_config.preprocessing` block) |
+| Removed                      | Use instead                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| `tesseract_config.language`  | `ocr.language`                                                                       |
+| `tesseract_config.use_cache` | `use_cache`                                                                          |
+| `preprocessing.auto_rotate`  | `ocr.auto_rotate` (still read inside the old `tesseract_config.preprocessing` block) |
 
 Two inputs that 1.x tolerated are now errors:
 
@@ -598,6 +598,9 @@ Other changes to results:
 - In a diff, `metadata_changed` is a list of `MetadataChange { field, before, after }` (an added field has no `before`,
   a removed one no `after`), `TableDiff.to_index` is removed (use `from_index`) and `max_content_chars` counts
   characters.
+- `detected_language_confidences`, `pdf_page_coordinate_frames`, `ocr_page_coordinate_frames`, `extracted_keywords`,
+  `page_classifications`, `layout_regions`, `viewports` and `qr_codes` are plain lists: replace `Option` handling with an
+  empty check. JSON omits an empty list, `tables` included, and `null` for one of these fields no longer deserializes.
 - Two 1.x JSON keys are no longer read: `cleaned_text` of email results (use `content`) and `class` of layout regions
   (use `class_name`).
 
@@ -606,22 +609,22 @@ Other changes to results:
 `table_to_markdown` renders a table as Markdown from its cells, so the result is the same before and after a JSON round
 trip. It replaces the stored `Table.markdown`, which is removed.
 
-| Language | Before | After |
-| --- | --- | --- |
-| Rust | `table.markdown` | `xberg::table_to_markdown(&table)` |
-| Python | `table.markdown` | `table_to_markdown(table)` |
-| TypeScript, WebAssembly | `table.markdown` | `tableToMarkdown(table)` |
-| Go | `table.Markdown` | `xberg.TableToMarkdown(table)`, which also returns an error |
-| Java | `table.markdown()` | `Xberg.tableToMarkdown(table)` |
-| PHP | `$table->markdown` | `\Xberg\XbergApi::tableToMarkdown($table)` |
-| Elixir | `table.markdown` | `Xberg.table_to_markdown(table)` |
-| C# | `table.Markdown` | `XbergConverter.TableToMarkdown(table)` |
-| Kotlin | `table.markdown` | `Xberg.tableToMarkdown(table)` |
-| Ruby | `table.markdown` | `Xberg.table_to_markdown(table)` |
-| Dart | `table.markdown` | `await XbergBridge.tableToMarkdown(table)` |
-| Swift | `table.markdown` | `try tableToMarkdown(table: table)` |
-| C | `xberg_table_markdown(table)` | `xberg_table_to_markdown(table)`; free the string with `xberg_free_string` |
-| Zig | the `markdown` key of the table JSON | `xberg.table_to_markdown(table_json)` |
+| Language                | Before                               | After                                                                      |
+| ----------------------- | ------------------------------------ | -------------------------------------------------------------------------- |
+| Rust                    | `table.markdown`                     | `xberg::table_to_markdown(&table)`                                         |
+| Python                  | `table.markdown`                     | `table_to_markdown(table)`                                                 |
+| TypeScript, WebAssembly | `table.markdown`                     | `tableToMarkdown(table)`                                                   |
+| Go                      | `table.Markdown`                     | `xberg.TableToMarkdown(table)`, which also returns an error                |
+| Java                    | `table.markdown()`                   | `Xberg.tableToMarkdown(table)`                                             |
+| PHP                     | `$table->markdown`                   | `\Xberg\XbergApi::tableToMarkdown($table)`                                 |
+| Elixir                  | `table.markdown`                     | `Xberg.table_to_markdown(table)`                                           |
+| C#                      | `table.Markdown`                     | `XbergConverter.TableToMarkdown(table)`                                    |
+| Kotlin                  | `table.markdown`                     | `Xberg.tableToMarkdown(table)`                                             |
+| Ruby                    | `table.markdown`                     | `Xberg.table_to_markdown(table)`                                           |
+| Dart                    | `table.markdown`                     | `await XbergBridge.tableToMarkdown(table)`                                 |
+| Swift                   | `table.markdown`                     | `try tableToMarkdown(table: table)`                                        |
+| C                       | `xberg_table_markdown(table)`        | `xberg_table_to_markdown(table)`; free the string with `xberg_free_string` |
+| Zig                     | the `markdown` key of the table JSON | `xberg.table_to_markdown(table_json)`                                      |
 
 `Table` has two new fields:
 
@@ -651,9 +654,9 @@ In Rust, `ExtractedDocument.tables` is `Vec<Arc<Table>>`, so tables are shared i
 Per-page coordinate frames are typed on the result, in addition to the keys in `metadata.additional` that 1.x
 callers already read:
 
-| Field | Type | Contents |
-| --- | --- | --- |
-| `ExtractedDocument.ocr_page_coordinate_frames` | `OcrPageCoordinateFrame[]` | One processed-raster frame per OCR page with public elements: `page_number`, `width`, `height`, `unit: "pixel"`, `origin: "top_left"` |
+| Field                                          | Type                       | Contents                                                                                                                                                                                                           |
+| ---------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ExtractedDocument.ocr_page_coordinate_frames` | `OcrPageCoordinateFrame[]` | One processed-raster frame per OCR page with public elements: `page_number`, `width`, `height`, `unit: "pixel"`, `origin: "top_left"`                                                                              |
 | `ExtractedDocument.pdf_page_coordinate_frames` | `PdfPageCoordinateFrame[]` | One raw MediaBox frame per PDF page with a usable MediaBox and valid or absent `/Rotate`: `page_number`, `origin_x`, `origin_y`, `width`, `height`, `unit: "point"`, `origin: "bottom_left"`, `clockwise_rotation` |
 
 `metadata.additional.ocr_page_coordinate_frames` and `metadata.additional.pdf_page_coordinate_frames` keep the
@@ -674,8 +677,16 @@ omitted), not only pages that have hierarchy blocks.
 ```json
 {
   "pdf_page_coordinate_frames": [
-    { "page_number": 1, "origin_x": 10.0, "origin_y": -100.0, "width": 612.0, "height": 792.0,
-      "unit": "point", "origin": "bottom_left", "clockwise_rotation": 0 }
+    {
+      "page_number": 1,
+      "origin_x": 10.0,
+      "origin_y": -100.0,
+      "width": 612.0,
+      "height": 792.0,
+      "unit": "point",
+      "origin": "bottom_left",
+      "clockwise_rotation": 0
+    }
   ]
 }
 ```
@@ -764,11 +775,11 @@ Update stylesheets and scripts for styled output:
 A custom renderer now declares what its output keeps. In 1.x the pipeline rendered a probe document through it to find
 out.
 
-| Field of `RendererCapabilities` | Default | Meaning |
-| --- | --- | --- |
-| `paragraph_text` | `true` | The output holds the text of paragraphs |
-| `picture_text` | `true` | The output holds the OCR text of pictures |
-| `page_content` | `false` | The output is written from the content of the pages |
+| Field of `RendererCapabilities` | Default | Meaning                                             |
+| ------------------------------- | ------- | --------------------------------------------------- |
+| `paragraph_text`                | `true`  | The output holds the text of paragraphs             |
+| `picture_text`                  | `true`  | The output holds the OCR text of pictures           |
+| `page_content`                  | `false` | The output is written from the content of the pages |
 
 A renderer that keeps paragraph and picture text needs no declaration in Rust, Python, Node.js, Ruby, Elixir,
 WebAssembly, PHP and C. One that leaves either out must say so, or the pages it receives now carry picture words:
@@ -992,14 +1003,14 @@ An AsciiDoc document whose expanded text exceeds `security_limits.max_content_si
 The error codes 1000 to 1017 keep their numbers. New are `registry_busy` 1018, `encrypted` 1019, `runtime` 1020,
 `inference` 1021, `ocr_all_pages_failed` 1022 and `network` 1023. Some failures changed their kind:
 
-| Failure | 1.x | 2.0 |
-| --- | --- | --- |
-| URL fetch | `Validation` (REST 400) | `Network` (502) or `Timeout` (504); a URL refused by the SSRF policy is `Security` (422) |
-| Password-protected or encrypted office file | Parsing, unsupported format or detection error | `Encrypted` (1019, REST 422) |
-| Model engine or async runtime | `Plugin` or `Other` | `Inference` (1021) or `Runtime` (1020) |
-| Embedding or reranker plugin deadline | `Plugin` | `Timeout` (1014) |
-| OCR failed on every page | `plugin` (1008) | `ocr_all_pages_failed` (1022) |
-| Invalid PaddleOCR model tier or script family | | `Validation` |
+| Failure                                       | 1.x                                            | 2.0                                                                                      |
+| --------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| URL fetch                                     | `Validation` (REST 400)                        | `Network` (502) or `Timeout` (504); a URL refused by the SSRF policy is `Security` (422) |
+| Password-protected or encrypted office file   | Parsing, unsupported format or detection error | `Encrypted` (1019, REST 422)                                                             |
+| Model engine or async runtime                 | `Plugin` or `Other`                            | `Inference` (1021) or `Runtime` (1020)                                                   |
+| Embedding or reranker plugin deadline         | `Plugin`                                       | `Timeout` (1014)                                                                         |
+| OCR failed on every page                      | `plugin` (1008)                                | `ocr_all_pages_failed` (1022)                                                            |
+| Invalid PaddleOCR model tier or script family |                                                | `Validation`                                                                             |
 
 In `crawl` mode a start page that fails to load is still listed in `errors` with `error_type` `crawl` and code 1099. The
 timeout message starts with `Timed out after`.
@@ -1077,39 +1088,41 @@ max_table_cells = 500000
 - `SecurityLimits` has a new field, `max_html_elements`. A struct literal without `..Default::default()` must name it.
 - `SecurityError` is `#[non_exhaustive]` and has a `Cancelled` variant.
 - The `extraction::docx::MAX_*` constants are removed. Use the fields of `SecurityLimits`.
+- `?` no longer converts `serde_json`, `rmp_serde` or `calamine` errors into `XbergError`. Map them, for example with
+  `.map_err(|e| XbergError::serialization_with_source(e.to_string(), e))`.
 
 ## CLI flags
 
 On/off flags take no value. A `true` or `false` left after one is read as a document and rejected. When both
 flags of a pair are given, the last one wins.
 
-| 1.x | 2.0 |
-| --- | --- |
-| `--ocr true`, `--ocr false` | `--ocr`, `--no-ocr` |
-| `--force-ocr true`, `--force-ocr false` | `--force-ocr`, `--no-force-ocr` |
-| `--disable-ocr true`, `--disable-ocr false` | `--disable-ocr`, `--no-disable-ocr` |
-| `--no-cache true`, `--no-cache false` | `--no-cache`, `--cache` |
-| `--ocr-auto-rotate true`, `--ocr-auto-rotate false` | `--ocr-auto-rotate`, `--no-ocr-auto-rotate` |
-| `--ocr-no-cache true`, `--ocr-no-cache false` | `--ocr-no-cache`, `--ocr-cache` |
-| `--chunk true`, `--chunk false` | `--chunk`, `--no-chunk` |
-| `--include-structure true`, `--include-structure false` | `--include-structure`, `--no-include-structure` |
-| `--strict-parse true`, `--strict-parse false` | `--strict-parse`, `--no-strict-parse` |
-| `--quality true`, `--quality false` | `--quality`, `--no-quality` |
-| `--detect-language true`, `--detect-language false` | `--detect-language`, `--no-detect-language` |
-| `--layout true`, `--layout false` | `--layout`, `--no-layout` |
-| `--extract-pages true`, `--extract-pages false` | `--extract-pages`, `--no-extract-pages` |
-| `--page-markers true`, `--page-markers false` | `--page-markers`, `--no-page-markers` |
-| `--extract-images true`, `--extract-images false` | `--extract-images`, `--no-extract-images` |
-| `--pdf-extract-images true`, `--pdf-extract-images false` | `--pdf-extract-images`, `--no-pdf-extract-images` |
-| `--pdf-extract-tables true`, `--pdf-extract-tables false` | `--pdf-extract-tables`, `--no-pdf-extract-tables` |
-| `--pdf-ocr-inline-images true`, `--pdf-ocr-inline-images false` | `--pdf-ocr-inline-images`, `--no-pdf-ocr-inline-images` |
-| `--pdf-extract-metadata true`, `--pdf-extract-metadata false` | `--pdf-extract-metadata`, `--no-pdf-extract-metadata` |
-| `--output-format <FORMAT>` | `--content-format <FORMAT>` |
-| `--api-key <KEY>`, `--vlm-api-key <KEY>` | `--api-key-file <PATH>` or `XBERG_LLM_API_KEY` |
-| `embed --api-key <KEY>` | `embed --api-key-file <PATH>` or `XBERG_LLM_API_KEY` |
-| `embed --provider plugin --plugin <NAME>` | Removed: use `--provider local` or `llm` |
-| `extract --output-dir <DIR>`, `batch --output-dir <DIR>` (extracted images) | `--image-dir <DIR>` |
-| `batch -o <DIR>`, `batch --output <DIR>` | `batch --output-dir <DIR>` |
+| 1.x                                                                         | 2.0                                                     |
+| --------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `--ocr true`, `--ocr false`                                                 | `--ocr`, `--no-ocr`                                     |
+| `--force-ocr true`, `--force-ocr false`                                     | `--force-ocr`, `--no-force-ocr`                         |
+| `--disable-ocr true`, `--disable-ocr false`                                 | `--disable-ocr`, `--no-disable-ocr`                     |
+| `--no-cache true`, `--no-cache false`                                       | `--no-cache`, `--cache`                                 |
+| `--ocr-auto-rotate true`, `--ocr-auto-rotate false`                         | `--ocr-auto-rotate`, `--no-ocr-auto-rotate`             |
+| `--ocr-no-cache true`, `--ocr-no-cache false`                               | `--ocr-no-cache`, `--ocr-cache`                         |
+| `--chunk true`, `--chunk false`                                             | `--chunk`, `--no-chunk`                                 |
+| `--include-structure true`, `--include-structure false`                     | `--include-structure`, `--no-include-structure`         |
+| `--strict-parse true`, `--strict-parse false`                               | `--strict-parse`, `--no-strict-parse`                   |
+| `--quality true`, `--quality false`                                         | `--quality`, `--no-quality`                             |
+| `--detect-language true`, `--detect-language false`                         | `--detect-language`, `--no-detect-language`             |
+| `--layout true`, `--layout false`                                           | `--layout`, `--no-layout`                               |
+| `--extract-pages true`, `--extract-pages false`                             | `--extract-pages`, `--no-extract-pages`                 |
+| `--page-markers true`, `--page-markers false`                               | `--page-markers`, `--no-page-markers`                   |
+| `--extract-images true`, `--extract-images false`                           | `--extract-images`, `--no-extract-images`               |
+| `--pdf-extract-images true`, `--pdf-extract-images false`                   | `--pdf-extract-images`, `--no-pdf-extract-images`       |
+| `--pdf-extract-tables true`, `--pdf-extract-tables false`                   | `--pdf-extract-tables`, `--no-pdf-extract-tables`       |
+| `--pdf-ocr-inline-images true`, `--pdf-ocr-inline-images false`             | `--pdf-ocr-inline-images`, `--no-pdf-ocr-inline-images` |
+| `--pdf-extract-metadata true`, `--pdf-extract-metadata false`               | `--pdf-extract-metadata`, `--no-pdf-extract-metadata`   |
+| `--output-format <FORMAT>`                                                  | `--content-format <FORMAT>`                             |
+| `--api-key <KEY>`, `--vlm-api-key <KEY>`                                    | `--api-key-file <PATH>` or `XBERG_LLM_API_KEY`          |
+| `embed --api-key <KEY>`                                                     | `embed --api-key-file <PATH>` or `XBERG_LLM_API_KEY`    |
+| `embed --provider plugin --plugin <NAME>`                                   | Removed: use `--provider local` or `llm`                |
+| `extract --output-dir <DIR>`, `batch --output-dir <DIR>` (extracted images) | `--image-dir <DIR>`                                     |
+| `batch -o <DIR>`, `batch --output <DIR>`                                    | `batch --output-dir <DIR>`                              |
 
 `batch` names each document's images `doc<N>_image_<i>.<ext>`, so documents no longer share file names.
 
@@ -1117,14 +1130,14 @@ flags of a pair are given, the last one wins.
 
 **Exit codes.** 1.x exited 1 for every failure other than a command-line parse error. 2.0 uses:
 
-| Code | Meaning |
-| --- | --- |
-| 0 | Success |
-| 1 | Extraction or another failure |
-| 2 | Usage error |
-| 3 | Batch with some inputs failed and at least one result |
-| 4 | Missing dependency or model |
-| 5 | Invalid configuration |
+| Code | Meaning                                               |
+| ---- | ----------------------------------------------------- |
+| 0    | Success                                               |
+| 1    | Extraction or another failure                         |
+| 2    | Usage error                                           |
+| 3    | Batch with some inputs failed and at least one result |
+| 4    | Missing dependency or model                           |
+| 5    | Invalid configuration                                 |
 
 A script that tests for exit code 1 must handle the others; a test for a non-zero code still works. `doctor` exits 5 for
 a failed configuration or `server.auth` check and 4 for any other failed check. It now also fails when a configured LLM
@@ -1143,12 +1156,12 @@ A build without OCR support rejects a request that forces OCR with a validation 
 
 ### Routes
 
-| 1.x | 2.0 |
-| --- | --- |
-| `/extract`, `/extract-async`, `/jobs/{job_id}`, `/detect`, `/formats`, `/version`, `/openapi.json` | The same path under `/v2` |
-| `/info` | `/v2/version` (the type `api::InfoResponse` is removed) |
-| `/cache/clear`, `/cache/warm`, `/cache/stats`, `/cache/manifest` | Under `/admin/cache/` |
-| `/metrics` | `/admin/metrics` |
+| 1.x                                                                                                | 2.0                                                     |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `/extract`, `/extract-async`, `/jobs/{job_id}`, `/detect`, `/formats`, `/version`, `/openapi.json` | The same path under `/v2`                               |
+| `/info`                                                                                            | `/v2/version` (the type `api::InfoResponse` is removed) |
+| `/cache/clear`, `/cache/warm`, `/cache/stats`, `/cache/manifest`                                   | Under `/admin/cache/`                                   |
+| `/metrics`                                                                                         | `/admin/metrics`                                        |
 
 The old paths answer `404`. `/health`, `/ready`, `/process` and `/v1/*` keep their paths.
 
@@ -1194,12 +1207,12 @@ Over MCP, a document that cannot be parsed returns `-32001` instead of `-32700`,
 
 The server now bounds requests by default:
 
-| Limit | Default | Setting |
-| --- | --- | --- |
-| Time per request (`504`) | 300 seconds | `request_timeout_secs`, `XBERG_REQUEST_TIMEOUT_SECS`; `0` removes it |
-| Inputs per request or MCP batch | 64 | `max_inputs_per_request`, `XBERG_MAX_INPUTS_PER_REQUEST`; `0` removes it |
-| One multipart field (`413`) | 100 MiB | `max_multipart_field_bytes`, `XBERG_MAX_MULTIPART_FIELD_BYTES` |
-| One async job | 600 seconds | `job_timeout_secs`, `XBERG_JOB_TIMEOUT_SECS` |
+| Limit                           | Default     | Setting                                                                  |
+| ------------------------------- | ----------- | ------------------------------------------------------------------------ |
+| Time per request (`504`)        | 300 seconds | `request_timeout_secs`, `XBERG_REQUEST_TIMEOUT_SECS`; `0` removes it     |
+| Inputs per request or MCP batch | 64          | `max_inputs_per_request`, `XBERG_MAX_INPUTS_PER_REQUEST`; `0` removes it |
+| One multipart field (`413`)     | 100 MiB     | `max_multipart_field_bytes`, `XBERG_MAX_MULTIPART_FIELD_BYTES`           |
+| One async job                   | 600 seconds | `job_timeout_secs`, `XBERG_JOB_TIMEOUT_SECS`                             |
 
 The multipart field limit does not follow `XBERG_MAX_REQUEST_BODY_BYTES`: if you raised that one for larger uploads,
 raise both. Multipart text fields must be valid UTF-8. Request headers must arrive within 30 seconds, which also closes
@@ -1351,7 +1364,7 @@ let result = xberg::extract_with_options(input, &ExtractionConfig::default(), &o
 
 ## OCR backends
 
-`OcrBackend::capabilities` replaces five methods. Override only what differs from the default:
+Rust backends declare what they can do in `OcrBackend::capabilities`. Override only what differs from the default:
 
 ```rust
 // Before
@@ -1365,16 +1378,16 @@ fn capabilities(&self) -> OcrCapabilities {
 }
 ```
 
-| Deprecated method | Field of `OcrCapabilities` |
-| --- | --- |
-| `supports_table_detection` | `table_detection` |
-| `supports_document_processing` | `document_processing` |
-| `emits_structured_markdown` | `emits_structured_markdown` |
-| `confidence_semantics` | `confidence_semantics` |
-| `page_orientation_handling` | `page_orientation_handling` |
+| Host-language hook             | Field of `OcrCapabilities`  |
+| ------------------------------ | --------------------------- |
+| `supports_table_detection`     | `table_detection`           |
+| `supports_document_processing` | `document_processing`       |
+| `emits_structured_markdown`    | `emits_structured_markdown` |
+| `confidence_semantics`         | `confidence_semantics`      |
+| `page_orientation_handling`    | `page_orientation_handling` |
 
-The five methods are deprecated, still compile and feed the default `capabilities()`. Backends written in another
-language keep working with the old method names.
+The five methods still compile and feed the default `capabilities()`. They are how a backend written in another
+language declares its capabilities. On a built-in backend they return the defaults, so read `capabilities()`.
 
 `process_image_owned` takes `bytes::Bytes`; add the `bytes` crate to your dependencies:
 
@@ -1440,6 +1453,9 @@ batch. Pass `NoopCache` to keep an engine from caching.
   removes the limit.
 - The tower `ExtractionService`, its builder, layers and request types and `ApiState.extraction_service` are removed,
   and the `xberg.service` span is no longer emitted. Call `Engine::extract` or `extract_with_options`.
+- `Engine::extract`, `extract_batch`, `extract_with_layout_pages`, `extract_with_external_redaction` and
+  `split_and_extract` take `&ExtractOptions` as their last argument; pass `&ExtractOptions::default()` for none. The
+  crate-root `extract*` functions keep both forms.
 - `enrich` returns `EnrichError`, which carries the partly enriched document. `?` into `xberg::Result` still compiles;
   to match `XbergError` variants, match `error.source`.
 - `run_pipeline_sync`, present in builds without `tokio-runtime` such as WebAssembly, is removed. Await `run_pipeline`.
@@ -1448,59 +1464,66 @@ batch. Pass `NoopCache` to keep an engine from caching.
 
 ## Removed items
 
-| Removed | Use instead |
-| --- | --- |
-| Feature `full-no-heic` | `full`, or `full-no-candle` to leave out the Candle OCR backends |
-| `glyph_drop_capture_layer`, `install_pdf_render_diagnostics`, `take_xberg_native_pdf_render_warnings` | Nothing to install: read the warnings from the result, or from `PdfRenderSession::render_page_to_png_with_warnings` or `BoundedPdfRenderSession::render_page_to_png_with_warnings` (`render_pdf_page_to_png_with_limits` reports none) |
-| `PdfDocument::page_count_u32` | `PdfDocument::page_count` |
-| `PdfDocument::open_from_bytes` | `PdfDocument::from_bytes` |
-| `edit_header`, `edit_footer` | `erase_header`, `erase_footer` |
-| `decompress_ccitt_group4` | `decompress_ccitt` with `CcittParams { k: -1, .. }` |
-| `parse_content_stream_text_only` | `parse_and_execute_text_only` |
-| `OcrLite` | `PaddleOcrEngine` |
-| `LayoutRegion::class()`, `LayoutDetection::class()` | The `class_name` field |
-| `ConversionOptions::expand_ligatures` | Nothing: it had no effect |
-| `DocumentStructure::node_rendered_offset` | Nothing: it always returned `None` |
-| `PdfDocument::apply_intelligent_text_processing`, `converters::TextPostProcessor` (`xberg-native-pdf`) | Nothing |
-| `load_unicode_fallback_bytes`, `load_cjk_fallback_bytes` (`xberg-native-pdf`) | Nothing |
-| `search`, `api`, `fdf`, `redaction`, `parser_config` and other `xberg-native-pdf` items | See [Direct users of xberg-native-pdf](#direct-users-of-xberg-native-pdf) |
-| `engine::seams::{ModelProvider, DefaultModelProvider, ModelId}` | `xberg::layout::LayoutModelManager` |
-| `engine::seams::{StructuredPolicy, DefaultStructuredPolicy}` | `xberg::choose_call_mode` |
-| `engine::seams::{PresetResolver, CorePresetResolver}` | Nothing |
-| `xberg::presets`, including the `generic_document` preset | Nothing: pass the schema and prompt to structured extraction |
-| The chunk-plan functions and types of `xberg::heuristics` (`analyze_document`, `calculate_chunk_plan`, `HeuristicsConfig` and related) | Nothing: keep your own copy |
-| `StructuredInput::{text_coverage, embedded_image_count}` | Nothing |
-| `xberg::enrichment` | `xberg::enrich` |
-| `PostProcessorConfig::{enabled_set, disabled_set}` | `enabled_processors`, `disabled_processors` |
-| `Plugin::description`, `Plugin::author`, `PostProcessor::estimated_duration_ms` | Nothing |
-| `utils::quality`, `text::string_utils` | `text::quality`, `utils::string_utils` |
-| `utils::{string_pool, json_utils}`, `types::TableCell`, `PptxExtractionOptions.include_structure` | Nothing (`include_document_structure` on `ExtractionConfig` replaces the last one) |
-| `NodeContent::node_type_name` | `node_type_str` |
-| `TextExtractionResult`, `XmlExtractionResult`, `PptxExtractionResult`, `PresentationHyperlink`, `types::serde_helpers` | Extraction returns `ExtractedDocument` |
-| `xberg::extraction::docx::theme` | Nothing |
-| `CandleOcrConfig::{max_new_tokens, temperature}` | Nothing: they had no effect |
-| `chunking::ChunkingProcessor` | See [Chunking](#chunking) |
-| `language_detection::LanguageDetector`, `TokenReductionConfig`, `TokenReducer` | See [Language and token reduction](#language-and-token-reduction) |
-| `StyledHtmlRenderer` | See [Output and rendering](#output-and-rendering) |
-| `engine::parsed::ParsedDocument` | See [Structured extraction and split](#structured-extraction-and-split) |
-| `ExtractionService`, its builder, layers and request types, `run_pipeline_sync` | See [Plugins and engine](#plugins-and-engine) |
-| `embeddings::warm_model` | See [Models](#models) |
-| `extraction::docx::MAX_*` | See [Errors and security limits](#errors-and-security-limits) |
+| Removed                                                                                                                                        | Use instead                                                                                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Feature `full-no-heic`                                                                                                                         | `full`, or `full-no-candle` to leave out the Candle OCR backends                                                                                                                                                                       |
+| `glyph_drop_capture_layer`, `install_pdf_render_diagnostics`, `take_xberg_native_pdf_render_warnings`                                          | Nothing to install: read the warnings from the result, or from `PdfRenderSession::render_page_to_png_with_warnings` or `BoundedPdfRenderSession::render_page_to_png_with_warnings` (`render_pdf_page_to_png_with_limits` reports none) |
+| `PdfDocument::page_count_u32`                                                                                                                  | `PdfDocument::page_count`                                                                                                                                                                                                              |
+| `PdfDocument::open_from_bytes`                                                                                                                 | `PdfDocument::from_bytes`                                                                                                                                                                                                              |
+| `edit_header`, `edit_footer`                                                                                                                   | `erase_header`, `erase_footer`                                                                                                                                                                                                         |
+| `decompress_ccitt_group4`                                                                                                                      | `decompress_ccitt` with `CcittParams { k: -1, .. }`                                                                                                                                                                                    |
+| `parse_content_stream_text_only`                                                                                                               | `parse_and_execute_text_only`                                                                                                                                                                                                          |
+| `OcrLite`                                                                                                                                      | `PaddleOcrEngine`                                                                                                                                                                                                                      |
+| `LayoutRegion::class()`, `LayoutDetection::class()`                                                                                            | The `class_name` field                                                                                                                                                                                                                 |
+| `ConversionOptions::expand_ligatures`                                                                                                          | Nothing: it had no effect                                                                                                                                                                                                              |
+| `DocumentStructure::node_rendered_offset`                                                                                                      | Nothing: it always returned `None`                                                                                                                                                                                                     |
+| `PdfDocument::apply_intelligent_text_processing`, `converters::TextPostProcessor` (`xberg-native-pdf`)                                         | Nothing                                                                                                                                                                                                                                |
+| `load_unicode_fallback_bytes`, `load_cjk_fallback_bytes` (`xberg-native-pdf`)                                                                  | Nothing                                                                                                                                                                                                                                |
+| `search`, `api`, `fdf`, `redaction`, `parser_config` and other `xberg-native-pdf` items                                                        | See [Direct users of xberg-native-pdf](#direct-users-of-xberg-native-pdf)                                                                                                                                                              |
+| `engine::seams::{ModelProvider, DefaultModelProvider, ModelId}`                                                                                | `xberg::layout::LayoutModelManager`                                                                                                                                                                                                    |
+| `engine::seams::{StructuredPolicy, DefaultStructuredPolicy}`                                                                                   | `xberg::choose_call_mode`                                                                                                                                                                                                              |
+| `engine::seams::{PresetResolver, CorePresetResolver}`                                                                                          | Nothing                                                                                                                                                                                                                                |
+| `xberg::presets`, including the `generic_document` preset                                                                                      | Nothing: pass the schema and prompt to structured extraction                                                                                                                                                                           |
+| The chunk-plan functions and types of `xberg::heuristics` (`analyze_document`, `calculate_chunk_plan`, `HeuristicsConfig` and related)         | Nothing: keep your own copy                                                                                                                                                                                                            |
+| `StructuredInput::{text_coverage, embedded_image_count}`                                                                                       | Nothing                                                                                                                                                                                                                                |
+| `xberg::enrichment`                                                                                                                            | `xberg::enrich`                                                                                                                                                                                                                        |
+| `PostProcessorConfig::{enabled_set, disabled_set}`                                                                                             | `enabled_processors`, `disabled_processors`                                                                                                                                                                                            |
+| `Plugin::description`, `Plugin::author`, `PostProcessor::estimated_duration_ms`                                                                | Nothing                                                                                                                                                                                                                                |
+| `utils::quality`, `text::string_utils`                                                                                                         | `text::quality`, `utils::string_utils`                                                                                                                                                                                                 |
+| `utils::{string_pool, json_utils}`, `types::TableCell`, `PptxExtractionOptions.include_structure`                                              | Nothing (`include_document_structure` on `ExtractionConfig` replaces the last one)                                                                                                                                                     |
+| `NodeContent::node_type_name`                                                                                                                  | `node_type_str`                                                                                                                                                                                                                        |
+| `TextExtractionResult`, `XmlExtractionResult`, `PptxExtractionResult`, `PresentationHyperlink`, `types::serde_helpers`                         | Extraction returns `ExtractedDocument`                                                                                                                                                                                                 |
+| `xberg::extraction::docx::theme`                                                                                                               | Nothing                                                                                                                                                                                                                                |
+| `CandleOcrConfig`, `CandleModelId`                                                                                                             | The option struct of the backend: `TrocrBackendOptions`, `PaddleOcrVlBackendOptions`                                                                                                                                                   |
+| `types::internal_builder::InternalDocumentBuilder`                                                                                             | `InternalDocument::new`, `InternalDocument::push_element` and `InternalElement::text` from `xberg::types::internal`                                                                                                                    |
+| `Engine::extract_with_options`, `extract_batch_with_options`, the other `*_with_options` methods of `Engine`, `split_and_extract_with_options` | The same name without `_with_options`; pass `&ExtractOptions` last                                                                                                                                                                     |
+| `chunking::ChunkingProcessor`                                                                                                                  | See [Chunking](#chunking)                                                                                                                                                                                                              |
+| `language_detection::LanguageDetector`, `TokenReductionConfig`, `TokenReducer`                                                                 | See [Language and token reduction](#language-and-token-reduction)                                                                                                                                                                      |
+| `StyledHtmlRenderer`                                                                                                                           | See [Output and rendering](#output-and-rendering)                                                                                                                                                                                      |
+| `engine::parsed::ParsedDocument`                                                                                                               | See [Structured extraction and split](#structured-extraction-and-split)                                                                                                                                                                |
+| `ExtractionService`, its builder, layers and request types, `run_pipeline_sync`                                                                | See [Plugins and engine](#plugins-and-engine)                                                                                                                                                                                          |
+| `embeddings::warm_model`                                                                                                                       | See [Models](#models)                                                                                                                                                                                                                  |
+| `extraction::docx::MAX_*`                                                                                                                      | See [Errors and security limits](#errors-and-security-limits)                                                                                                                                                                          |
 
 ## Moved items and signatures
 
 The crate root exports an explicit list of types.
 
-| 1.x | 2.0 |
-| --- | --- |
-| `xberg::internal::InternalDocument` and other `types` submodules at the root | `xberg::types::internal::InternalDocument`, `xberg::types::<module>` |
-| `xberg::compare` | `xberg::diff::compare` |
-| `xberg::ocr::validation::validate_language_code` | `xberg::ocr::validate_language_code` |
-| `xberg::ocr::{types, cache, processor, utils}::X` | `xberg::ocr::X` |
-| `xberg::layout::{engine, models}::X` | The `xberg::layout` re-exports |
-| `xberg::text::classification` | `xberg::classification::llm` |
-| `xberg::local_classification` | `xberg::classification::local` |
-| `xberg::local_captioning` | `xberg::captioning::local` |
+| 1.x                                                                                          | 2.0                                                                  |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `xberg::internal::InternalDocument` and other `types` submodules at the root                 | `xberg::types::internal::InternalDocument`, `xberg::types::<module>` |
+| `xberg::compare`                                                                             | `xberg::diff::compare`                                               |
+| `xberg::ocr::validation::validate_language_code`                                             | `xberg::ocr::validate_language_code`                                 |
+| `xberg::ocr::{types, cache, processor, utils}::X`                                            | `xberg::ocr::X`                                                      |
+| `xberg::layout::{engine, models}::X`                                                         | The `xberg::layout` re-exports                                       |
+| `xberg::text::classification`                                                                | `xberg::classification::llm`                                         |
+| `xberg::local_classification`                                                                | `xberg::classification::local`                                       |
+| `xberg::local_captioning`                                                                    | `xberg::captioning::local`                                           |
+| `xberg::text::ner::NerBackend`                                                               | `xberg::NerBackend`                                                  |
+| `xberg::text::ner::gline::{get_or_init_backend, GLINER_MODELS_REPO, GLINER_MODELS_REVISION}` | The same names in `xberg::text::ner`                                 |
+| `xberg::text::ner::gline::DEFAULT_MODEL_NAME`                                                | `xberg::text::ner::default_model_name()`                             |
+| `xberg::engine::structured::X`                                                               | `xberg::structured::X`                                               |
+| `extractors::text::PlainTextExtractor.version()` as a version probe                          | `xberg::version()`                                                   |
 
 `pdf::{bookmarks, structure, table_reconstruct}`, `layout::{engine, models, postprocessing, preprocessing, session}`,
 `table_core` and most `ocr` submodules are no longer public.
@@ -1517,6 +1540,9 @@ The crate root exports an explicit list of types.
 - Result types and config sections for features your build lacks now exist in every build, so exhaustive literals and
   matches in reduced builds must cover them. Validation rejects a section whose feature is missing.
 - Exhaustive `FileExtractionConfig` literals need the new per-input fields.
+- A `match` on `FormatMetadata`, `NodeContent`, `AnnotationKind`, `ImageKind`, `ElementType`, `ChunkType`,
+  `PiiCategory`, `EntityCategory`, `UriKind`, `RevisionKind`, `OutputFormat`, `TableModel`, `LayoutDetectionModel` or
+  `OcrBackendType` needs a wildcard arm.
 - In `xberg-native-pdf`, an exhaustive `match` on `ArtifactType` needs `UnpaintedLayout`, and `TextSpan` literals need
   the new fields, among them `style`.
 - `SceptreWasmEngine::recognize` returns `SceptreOcrOutput`.
@@ -1545,8 +1571,9 @@ These crates serve `xberg`; change code only if you depend on them directly.
   `OcrError::Inference`, `OcrError::Cancelled` is new, the enum is non-exhaustive and the `load-dynamic` feature is
   removed.
 - `xberg-candle-ocr`: model internals and `ModelKind` are private or removed, `CandleOcrError` is non-exhaustive,
-  `TrocrEngine` and `GlmOcrEngine` are built with `load`, which takes an artifact resolver. `CandleOcrOutput` has a new
-  field, `truncated`.
+  `TrocrEngine` and `GlmOcrEngine` are built with `load`, which takes an artifact resolver that returns
+  `Result<PathBuf, xberg_candle_ocr::artifacts::ResolveError>`; convert a `String` error with `.into()`.
+  `CandleOcrOutput` has a new field, `truncated`.
 - `xberg-gliner`: the ONNX `Gliner2` engine and the `cuda` and `metal` features are removed, `GlinerError::Ort` is
   `Runtime`, and `Gliner2Candle::extract_ner`
   returns `InputTooLong` for input over the encoder limit.
@@ -1618,10 +1645,10 @@ go run github.com/xberg-io/xberg/packages/go/v2/cmd/setup
 
 ## Other binding changes
 
-| Binding | 1.x | 2.0 |
-| --- | --- | --- |
-| Elixir | `Xberg.classify_chunks_owned(result, config)` | `Xberg.classify_chunks_owned(result: result, config: config)` |
-| Dart | `classifyChunksOwned(result, config)` | `classifyChunksOwned(result, config: config)` |
+| Binding | 1.x                                           | 2.0                                                           |
+| ------- | --------------------------------------------- | ------------------------------------------------------------- |
+| Elixir  | `Xberg.classify_chunks_owned(result, config)` | `Xberg.classify_chunks_owned(result: result, config: config)` |
+| Dart    | `classifyChunksOwned(result, config)`         | `classifyChunksOwned(result, config: config)`                 |
 
 In Python, the positional order of `ChunkClassificationConfig` and `StructuredExtractionConfig` follows the declared
 field order, so pass their arguments by keyword. Several fields of these configs are now optional: in TypeScript `llm`,
@@ -1688,11 +1715,11 @@ A key that `values.schema.json` does not define now fails the render; 1.x ignore
 
 ### The runtime user is 10001:10001
 
-| What | 1.x | 2.0 |
-| --- | --- | --- |
-| Helm chart | `1000:1000` | `10001:10001` |
+| What                 | 1.x                                     | 2.0           |
+| -------------------- | --------------------------------------- | ------------- |
+| Helm chart           | `1000:1000`                             | `10001:10001` |
 | Core and Full images | A UID assigned when the image was built | `10001:10001` |
-| CLI image | `10001:10001` | `10001:10001` |
+| CLI image            | `10001:10001`                           | `10001:10001` |
 
 A cache volume or bind mount written under another UID needs its ownership changed once.
 
@@ -1731,14 +1758,14 @@ docker run --no-healthcheck ghcr.io/xberg-io/xberg:latest mcp
 
 Telemetry names changed. Update dashboards and alerts. Log targets for `RUST_LOG` are unchanged.
 
-| 1.x | 2.0 |
-| --- | --- |
-| `extractor.name` | `xberg.extractor.name` |
-| `content.size_bytes` | `xberg.document.size_bytes` |
-| `registry.mime_type` | `xberg.document.mime_type` |
-| `registry.found` | `xberg.registry.found` |
-| `cache.hit`, `cache.key`, `cache.size_bytes` | `xberg.cache.*` |
-| Spans `xberg::pdf::*`, `xberg::ocr::*` | `xberg.pdf.*`, `xberg.ocr.*` |
+| 1.x                                          | 2.0                          |
+| -------------------------------------------- | ---------------------------- |
+| `extractor.name`                             | `xberg.extractor.name`       |
+| `content.size_bytes`                         | `xberg.document.size_bytes`  |
+| `registry.mime_type`                         | `xberg.document.mime_type`   |
+| `registry.found`                             | `xberg.registry.found`       |
+| `cache.hit`, `cache.key`, `cache.size_bytes` | `xberg.cache.*`              |
+| Spans `xberg::pdf::*`, `xberg::ocr::*`       | `xberg.pdf.*`, `xberg.ocr.*` |
 
 `xberg.error.type` is now the error type identifier, such as `parsing`, `timeout` or `io`, and `error.message` is the
 text the REST API reports.

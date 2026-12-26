@@ -1129,6 +1129,12 @@ xberg cache warm --ner
 # Download a specific xberg GLiNER alias or catalog id
 xberg cache warm --ner-model fast
 
+# Reranker, sparse, late-interaction and Whisper models
+xberg cache warm --reranker-model balanced
+xberg cache warm --all-sparse-embedding-models
+xberg cache warm --late-interaction-model colbert
+xberg cache warm --whisper-model base
+
 # Output download results as JSON
 xberg cache warm --format json
 

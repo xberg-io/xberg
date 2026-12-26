@@ -259,7 +259,6 @@ pub(crate) fn ensure_renderers_initialized(plugins: &crate::plugins::set::Plugin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::registry::test_support::RendererRegistryGuard;
 
     struct MockRenderer {
         format: &'static str,
@@ -313,7 +312,6 @@ mod tests {
 
     #[test]
     fn register_list_unregister_roundtrip() {
-        let _guard = RendererRegistryGuard::acquire();
         register_renderer(Arc::new(MockRenderer { format: "test-fmt-a" })).unwrap();
         assert!(list_renderers().unwrap().contains(&"test-fmt-a".to_string()));
 
@@ -365,11 +363,22 @@ mod tests {
         assert_eq!(Renderer::render_result(&renderer, &result).unwrap(), "already rendered");
     }
 
+    const CLEAR_CHILD: &str = "XBERG_RENDERER_CLEAR_CHILD";
+
+    /// Clearing drops the built-ins of the default set, so it runs in a process of its own.
     #[test]
     fn register_list_clear_list_roundtrip() {
-        // The guard restores the built-in renderers on both entry and exit, so this test can
-        // clear the registry outright without stranding later tests with an empty one.
-        let _guard = RendererRegistryGuard::acquire();
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let child = "register_list_clear_list_roundtrip_child";
+        crate::utils::test_support::run_child_test(&format!("{module}::{child}"), CLEAR_CHILD, child, |_| {});
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by register_list_clear_list_roundtrip"]
+    fn register_list_clear_list_roundtrip_child() {
+        if crate::utils::test_support::child_test_root(CLEAR_CHILD).is_none() {
+            return;
+        }
         register_renderer(Arc::new(MockRenderer { format: "test-fmt-b" })).unwrap();
         assert!(list_renderers().unwrap().contains(&"test-fmt-b".to_string()));
 

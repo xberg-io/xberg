@@ -558,55 +558,10 @@ async fn test_nested_container_enforces_max_files_in_archive_independently() {
     );
 }
 
-/// Direct, allocation-free test of the clamp itself: a forged multi-terabyte declared
-/// size (an attacker-controlled ZIP central-directory uncompressed-size field) must be
-/// clamped down to the configured cap, never passed through as-is.
-#[test]
-fn test_clamp_declared_size_bounds_forged_declaration_to_cap() {
-    let forged_declared_size = 4u64 * 1024 * 1024 * 1024 * 1024; // 4 TiB
-    let cap = 50 * 1024 * 1024; // the default max_embedded_file_bytes
-    assert_eq!(
-        clamp_declared_size(forged_declared_size, cap),
-        cap,
-        "a forged multi-terabyte declared size must be clamped to the configured cap"
-    );
-}
-
-/// Boundary: a declared size exactly at the cap must pass through unchanged (proves the
-/// clamp isn't off-by-one and doesn't needlessly shrink a legitimately-sized file).
-#[test]
-fn test_clamp_declared_size_passes_through_value_at_cap() {
-    let cap = 50 * 1024 * 1024;
-    assert_eq!(clamp_declared_size(cap, cap), cap);
-}
-
-/// An honest, small declared size well under the cap must pass through unchanged.
-#[test]
-fn test_clamp_declared_size_passes_through_honest_value_under_cap() {
-    let cap = 50 * 1024 * 1024;
-    assert_eq!(clamp_declared_size(1024, cap), 1024);
-}
-
-/// End-to-end reproduction of the vulnerability: a DOCX embedding whose ZIP
-/// central-directory record declares an uncompressed size of `u64::MAX` (via a forged
-/// Zip64 extended-information extra field) while the real stored payload is a few bytes.
-///
-/// `u64::MAX` is deliberately chosen over a merely large value like "4 TB": on unfixed
-/// code (`Vec::with_capacity(file.size() as usize)`), any capacity request whose byte
-/// count exceeds `isize::MAX` makes `Vec::with_capacity` panic with "capacity overflow"
-/// -- unconditionally, on any platform, regardless of available RAM or virtual-memory
-/// overcommit settings. A merely-large-but-representable value (a few TB) would not give
-/// this guarantee: 64-bit operating systems can often satisfy a multi-terabyte
-/// `with_capacity` as a lazy virtual-memory reservation without touching a single page,
-/// so such a test could pass "by accident" on unfixed code and prove nothing. Choosing a
-/// declared size just past `isize::MAX` instead makes the unfixed behavior a deterministic
-/// panic (this `#[tokio::test]` would fail with "capacity overflow"), not a
-/// platform-dependent maybe-OOM-maybe-not.
-///
-/// Against the fixed code, `clamp_declared_size` bounds the allocation hint to
-/// `embedded_capacity_cap` (here the default 50 MiB) before `Vec::with_capacity` is ever
-/// called, so no such request is made; the tiny real payload is read normally and (being
-/// undetectable-MIME junk) is reported exactly like any other unidentifiable embedding.
+/// A DOCX embedding whose ZIP central-directory record declares an uncompressed size of
+/// `u64::MAX` (through a forged Zip64 extra field) while the stored payload is a few bytes.
+/// The reader must not size a buffer from the declaration: the payload is read normally and,
+/// being of no detectable type, reported like any other unidentifiable embedding.
 #[tokio::test]
 async fn test_forged_multi_terabyte_declared_size_does_not_overflow_allocation() {
     let zip_bytes = make_forged_zip64_entry("word/embeddings/huge.bin", UNDETECTABLE_MIME_BYTES, u64::MAX);
@@ -668,8 +623,8 @@ async fn test_forged_declared_size_still_extracts_real_small_payload() {
 }
 
 /// Positive control: an ordinary embedded object (no forged metadata at all) with a real
-/// small payload must extract with exactly the same content as before this fix -- proving
-/// the clamp does not affect legitimate, honestly-declared embeddings.
+/// small payload must extract with exactly the same content as before -- proving
+/// the cap does not affect legitimate, honestly-declared embeddings.
 #[tokio::test]
 async fn test_legitimate_small_embedded_object_extracts_unchanged_bytes() {
     let payload = b"Hello, world!";
@@ -741,10 +696,9 @@ async fn test_embedded_file_one_byte_over_cap_is_rejected() {
         "a file one byte over the cap must not produce a child"
     );
     assert_eq!(warnings.len(), 1, "expected exactly one warning: {:?}", warnings);
-    assert!(
-        warnings[0].message.contains("exceeds cap"),
-        "warning must mention the cap: {}",
-        warnings[0].message
+    assert_eq!(
+        warnings[0].message,
+        "Skipped embedded file 'note.txt': size 14 bytes exceeds cap 13 bytes"
     );
 }
 

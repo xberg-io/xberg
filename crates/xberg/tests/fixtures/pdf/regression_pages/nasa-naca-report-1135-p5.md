@@ -11,11 +11,17 @@ REPORT
 
 FOR
 
-**AERONAUTICS PRESSURE-DENSITYRELATION**
+**AERONAUTICS PRESSURE-DENSITY RELATION**
 
 Energy equation From equations (27) and (28b) it follows that
 
-*dh+VdV=O )* from which *cpdT+ VdV=O* t *p p_* 3,.&#95;d(P)+vdV:O_ [adiab, thermperf] (28b) Additional useful variables are defined as follows: Combination Speed of sound equation for
+*dh+VdV=O )* from which *cpdT+ VdV=O* t
+
+*p p_* 3,.&#95;d(P)+vdV:O_ [adiab, thermperf] (28b) Additional useful variables are defined as follows:
+
+Combination Speed of sound
+
+equation for
 
 3"
 
@@ -43,7 +49,7 @@ of equations (32b) and (35) gives Bernoulli's compressible flow in the form
 
 ()
 
-**RELATIONSBETWEENLOCALAND** FREE-STREAM **CONDITIONS**
+**RELATIONS BETWEEN LOCALAND** FREE-STREAM **CONDITIONS**
 
 &#95;49.0 n/&#95;' ft/sec for air
 
@@ -69,7 +75,9 @@ Mach number
 
 I
 
-Dynamic pressure *p V* 2 1 &#95;--&#95;={1--"/2 -1 *M**2[(.V_)--I]}* v-t [isenperf] (39) (31 a) *q* -_ *o V* -_ In small-disturbance theory, where it is assumed that [therm perf] $(31b) (V--V.)<\<V$,,
+Dynamic pressure
+
+*p V* 2 1 &#95;--&#95;={1--"/2 -1 *M**2[(.V_)--I]}* v-t [isenperf] (39) (31 a) *q* -_ *o V* -_ In small-disturbance theory, where it is assumed that [therm perf] $(31b) (V--V.)<\<V$,,
 
 INTEGRATED
 

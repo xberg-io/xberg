@@ -149,7 +149,7 @@ pub(crate) fn read_image_file(path: &Path, base_dir: &Path, image_index: u32) ->
         kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     })
 }
 

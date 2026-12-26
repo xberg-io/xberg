@@ -324,6 +324,10 @@ Which flags exist depends on the features in the build.
 - `--layout-model <name>` — Also download this layout model: `rt_detr` (always included), `pp_doc_layout_v3` or `pp_doc_layout_v4`
 - `--all-grammars`, `--grammar-groups <list>`, `--grammars <list>` — Tree-sitter grammars (comma-separated lists)
 - `--ner`, `--ner-model <model>`, `--all-ner-models` — GLiNER NER models
+- `--reranker-model <preset>`, `--all-reranker-models` — reranker models
+- `--sparse-embedding-model <preset>`, `--all-sparse-embedding-models` — sparse embedding models
+- `--late-interaction-model <preset>`, `--all-late-interaction-models` — late-interaction models
+- `--whisper-model <model>`, `--all-whisper-models` — Whisper transcription models
 - `--captioning-model <id>`, `--captioning-precision <precision>`, `--captioning-backend <backend>` — Local captioning candidate
 - `--classification-model <id>`, `--classification-precision <precision>`, `--classification-backend <backend>` — Local classification candidate
 - `--tessdata-model <fast,best>`, `--tessdata-languages <list>` — Tesseract model sets and languages (default: all pinned languages)
@@ -355,16 +359,16 @@ xberg serve [FLAGS]
 
 ## Routes and authentication
 
-| Route | Purpose |
-| --- | --- |
-| `GET /health`, `GET /ready` | Probes; no token needed |
-| `POST /v2/extract` | Extract; multipart or JSON body |
-| `POST /v2/extract-async`, `GET`/`DELETE /v2/jobs/{job_id}` | Run an extraction as a job, read or cancel it |
-| `POST /v2/detect` | Detect the MIME type |
-| `GET /v2/formats`, `GET /v2/version`, `GET /v2/openapi.json` | Formats, version, OpenAPI schema |
-| `GET /admin/cache/stats`, `GET /admin/cache/manifest` | Cache statistics and model manifest |
-| `DELETE /admin/cache/clear`, `POST /admin/cache/warm` | Change the cache |
-| `GET /admin/metrics` | Metrics, in builds with `prometheus` |
+| Route                                                        | Purpose                                       |
+| ------------------------------------------------------------ | --------------------------------------------- |
+| `GET /health`, `GET /ready`                                  | Probes; no token needed                       |
+| `POST /v2/extract`                                           | Extract; multipart or JSON body               |
+| `POST /v2/extract-async`, `GET`/`DELETE /v2/jobs/{job_id}`   | Run an extraction as a job, read or cancel it |
+| `POST /v2/detect`                                            | Detect the MIME type                          |
+| `GET /v2/formats`, `GET /v2/version`, `GET /v2/openapi.json` | Formats, version, OpenAPI schema              |
+| `GET /admin/cache/stats`, `GET /admin/cache/manifest`        | Cache statistics and model manifest           |
+| `DELETE /admin/cache/clear`, `POST /admin/cache/warm`        | Change the cache                              |
+| `GET /admin/metrics`                                         | Metrics, in builds with `prometheus`          |
 
 With `XBERG_API_TOKEN` set, requests send `Authorization: Bearer <token>` or `X-Api-Key: <token>`. Binding a
 non-loopback host needs that token, or `XBERG_ALLOW_UNAUTHENTICATED=true` on a trusted network. The `/admin` routes
@@ -504,14 +508,14 @@ port = 8000
 
 ## Exit Codes
 
-| Code | Meaning |
-| ---- | ------- |
-| 0 | Success |
-| 1 | Extraction or other failure |
-| 2 | Usage error: an unknown flag, a flag value the command does not accept, or flags that contradict each other |
-| 3 | `batch` finished with some inputs failed and at least one result |
-| 4 | Missing runtime dependency or model |
-| 5 | Invalid configuration: config file, `--config-json`, server settings or environment variable |
+| Code | Meaning                                                                                                     |
+| ---- | ----------------------------------------------------------------------------------------------------------- |
+| 0    | Success                                                                                                     |
+| 1    | Extraction or other failure                                                                                 |
+| 2    | Usage error: an unknown flag, a flag value the command does not accept, or flags that contradict each other |
+| 3    | `batch` finished with some inputs failed and at least one result                                            |
+| 4    | Missing runtime dependency or model                                                                         |
+| 5    | Invalid configuration: config file, `--config-json`, server settings or environment variable                |
 
 `batch` exits 1 without extracting anything when a local input does not exist. `doctor` exits 5 for a failed configuration,
 server settings or `server.auth` check, else 4.

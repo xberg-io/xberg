@@ -228,7 +228,7 @@ fn validate_payload_fields(result: &ExtractedDocument) -> crate::Result<()> {
     if result.code_intelligence.is_some() {
         return Err(invalid_document("unsupported derived OCR code intelligence"));
     }
-    if result.extracted_keywords.is_some() {
+    if !result.extracted_keywords.is_empty() {
         return Err(invalid_document("unsupported derived OCR keywords"));
     }
     if result.extraction_confidence.is_some() {
@@ -252,11 +252,11 @@ fn has_enrichment_outputs(result: &ExtractedDocument) -> bool {
         || result.entities.is_some()
         || result.summary.is_some()
         || result.translation.is_some()
-        || result.page_classifications.is_some()
+        || !result.page_classifications.is_empty()
         || result.redaction_report.is_some()
         || result.formatted_content.is_some()
         || result.detected_languages.is_some()
-        || result.detected_language_confidences.is_some()
+        || !result.detected_language_confidences.is_empty()
         || result.quality_score.is_some()
         || result.ocr_page_failures.is_some()
 }

@@ -108,3 +108,45 @@ fn a_rendering_with_an_element_of_no_page_records_no_pages() {
     let map = result.plain_source_map.as_ref().expect("a source map");
     assert!(map.formatted_page_boundaries(formatted).is_none());
 }
+
+#[test]
+fn a_markdown_rendering_records_the_byte_range_of_each_element() {
+    let mut builder = InternalDocumentBuilder::new("docx");
+    builder.push_heading(1, "One", Some(1), None);
+    builder.push_paragraph("Same body.", vec![], Some(1), None);
+    builder.push_list(false);
+    builder.push_list_item("One list entry.", false, vec![], Some(1), None);
+    builder.end_list();
+    let cells = vec![vec!["Name".to_string()], vec!["Bolt".to_string()]];
+    builder.push_table_from_cells_with_header(&cells, true, None, Some(2), None);
+    builder.push_paragraph("Same body.", vec![], Some(2), None);
+
+    let result = derive_extraction_result(builder.build(), true, OutputFormat::Markdown);
+
+    let formatted = result.formatted_content.as_deref().expect("a rendering");
+    let map = result.plain_source_map.as_ref().expect("a source map");
+    let spans = map.formatted_element_spans(formatted).expect("recorded elements");
+    let slices: Vec<&str> = spans.iter().map(|span| &formatted[span.start..span.end]).collect();
+    let table = crate::rendering::render_markdown(&table_only());
+    assert_eq!(
+        slices,
+        [
+            "# One",
+            "Same body.",
+            "- One list entry.",
+            table.trim_end(),
+            "Same body."
+        ]
+    );
+    assert!(spans.iter().all(|span| span.node_index.is_some()));
+    assert!(map.formatted_element_spans("Rewritten.").is_none());
+}
+
+#[test]
+fn a_markdown_rendering_without_a_document_structure_records_no_elements() {
+    let result = derive_extraction_result(sample(), false, OutputFormat::Markdown);
+
+    let formatted = result.formatted_content.as_deref().expect("a rendering");
+    let map = result.plain_source_map.as_ref().expect("a source map");
+    assert!(map.formatted_element_spans(formatted).is_none());
+}

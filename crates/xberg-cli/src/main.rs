@@ -87,7 +87,11 @@ use clap::{CommandFactory, Parser, Subcommand};
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 use commands::cache::WarmOptions;
 use commands::configure_process_runtime;
@@ -104,7 +108,11 @@ use commands::overrides::ExtractionOverrides;
         feature = "paddle-ocr",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     )
 ))]
 use commands::seal_model_store_command;
@@ -119,7 +127,11 @@ use commands::serve_command;
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 use commands::warm_command;
 use commands::{
@@ -650,7 +662,11 @@ enum CacheCommands {
             feature = "paddle-ocr",
             feature = "ner-onnx",
             feature = "classification-onnx",
-            feature = "captioning-onnx"
+            feature = "captioning-onnx",
+            feature = "reranker",
+            feature = "sparse-embeddings",
+            feature = "late-interaction",
+            feature = "transcription"
         )
     ))]
     /// Record the SHA-256 identity of every file in a read-only model store
@@ -702,7 +718,11 @@ enum CacheCommands {
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     ))]
     Warm {
         /// Xberg cache directory; for HF models, an explicit HF cache root
@@ -781,6 +801,54 @@ enum CacheCommands {
         #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long)]
         all_ner_models: bool,
+
+        /// Download every reranker model preset
+        #[cfg(feature = "reranker")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long)]
+        all_reranker_models: bool,
+
+        /// Download a specific reranker preset
+        #[cfg(feature = "reranker")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long, value_name = "PRESET")]
+        reranker_model: Option<String>,
+
+        /// Download every sparse embedding model preset
+        #[cfg(feature = "sparse-embeddings")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long)]
+        all_sparse_embedding_models: bool,
+
+        /// Download a specific sparse embedding preset
+        #[cfg(feature = "sparse-embeddings")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long, value_name = "PRESET")]
+        sparse_embedding_model: Option<String>,
+
+        /// Download every late-interaction model preset
+        #[cfg(feature = "late-interaction")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long)]
+        all_late_interaction_models: bool,
+
+        /// Download a specific late-interaction preset
+        #[cfg(feature = "late-interaction")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long, value_name = "PRESET")]
+        late_interaction_model: Option<String>,
+
+        /// Download every Whisper transcription model
+        #[cfg(feature = "transcription")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long)]
+        all_whisper_models: bool,
+
+        /// Download a specific Whisper model: tiny, base, small, medium or large_v3
+        #[cfg(feature = "transcription")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long, value_name = "MODEL")]
+        whisper_model: Option<String>,
 
         /// Stage an experimental local captioning candidate so its first request needs no network
         #[cfg(feature = "captioning-onnx")]
@@ -1312,7 +1380,11 @@ fn run() -> Result<()> {
                     feature = "paddle-ocr",
                     feature = "ner-onnx",
                     feature = "classification-onnx",
-                    feature = "captioning-onnx"
+                    feature = "captioning-onnx",
+                    feature = "reranker",
+                    feature = "sparse-embeddings",
+                    feature = "late-interaction",
+                    feature = "transcription"
                 )
             ))]
             CacheCommands::SealModelStore { root, format } => {
@@ -1329,7 +1401,11 @@ fn run() -> Result<()> {
                 feature = "tree-sitter",
                 feature = "ner-onnx",
                 feature = "classification-onnx",
-                feature = "captioning-onnx"
+                feature = "captioning-onnx",
+                feature = "reranker",
+                feature = "sparse-embeddings",
+                feature = "late-interaction",
+                feature = "transcription"
             ))]
             CacheCommands::Warm {
                 cache_dir,
@@ -1354,6 +1430,22 @@ fn run() -> Result<()> {
                 ner_model,
                 #[cfg(feature = "ner-onnx")]
                 all_ner_models,
+                #[cfg(feature = "reranker")]
+                all_reranker_models,
+                #[cfg(feature = "reranker")]
+                reranker_model,
+                #[cfg(feature = "sparse-embeddings")]
+                all_sparse_embedding_models,
+                #[cfg(feature = "sparse-embeddings")]
+                sparse_embedding_model,
+                #[cfg(feature = "late-interaction")]
+                all_late_interaction_models,
+                #[cfg(feature = "late-interaction")]
+                late_interaction_model,
+                #[cfg(feature = "transcription")]
+                all_whisper_models,
+                #[cfg(feature = "transcription")]
+                whisper_model,
                 #[cfg(feature = "captioning-onnx")]
                 captioning_model,
                 #[cfg(feature = "captioning-onnx")]
@@ -1394,6 +1486,22 @@ fn run() -> Result<()> {
                     ner_model,
                     #[cfg(feature = "ner-onnx")]
                     all_ner_models,
+                    #[cfg(feature = "reranker")]
+                    all_reranker_models,
+                    #[cfg(feature = "reranker")]
+                    reranker_model,
+                    #[cfg(feature = "sparse-embeddings")]
+                    all_sparse_embedding_models,
+                    #[cfg(feature = "sparse-embeddings")]
+                    sparse_embedding_model,
+                    #[cfg(feature = "late-interaction")]
+                    all_late_interaction_models,
+                    #[cfg(feature = "late-interaction")]
+                    late_interaction_model,
+                    #[cfg(feature = "transcription")]
+                    all_whisper_models,
+                    #[cfg(feature = "transcription")]
+                    whisper_model,
                     #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
                     onnx: commands::onnx_candidates::StageSelection {
                         #[cfg(feature = "captioning-onnx")]
@@ -1976,7 +2084,11 @@ mod feature_profile_tests {
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     )))]
     #[test]
     fn lean_profile_omits_warm_command() {
@@ -1992,7 +2104,11 @@ mod feature_profile_tests {
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     ))]
     #[test]
     fn warm_capable_profile_exposes_warm_command() {
@@ -2184,6 +2300,14 @@ mod tree_sitter_cli_tests {
         should_reject_tessdata_only_with_ner: "ner-onnx" => ["--ner"],
         should_reject_tessdata_only_with_ner_model: "ner-onnx" => ["--ner-model", "x"],
         should_reject_tessdata_only_with_all_ner_models: "ner-onnx" => ["--all-ner-models"],
+        should_reject_tessdata_only_with_all_reranker_models: "reranker" => ["--all-reranker-models"],
+        should_reject_tessdata_only_with_reranker_model: "reranker" => ["--reranker-model", "balanced"],
+        should_reject_tessdata_only_with_all_sparse_models: "sparse-embeddings" => ["--all-sparse-embedding-models"],
+        should_reject_tessdata_only_with_sparse_model: "sparse-embeddings" => ["--sparse-embedding-model", "splade"],
+        should_reject_tessdata_only_with_all_late_models: "late-interaction" => ["--all-late-interaction-models"],
+        should_reject_tessdata_only_with_late_model: "late-interaction" => ["--late-interaction-model", "colbert"],
+        should_reject_tessdata_only_with_all_whisper_models: "transcription" => ["--all-whisper-models"],
+        should_reject_tessdata_only_with_whisper_model: "transcription" => ["--whisper-model", "tiny"],
         should_reject_tessdata_only_with_captioning_model: "captioning-onnx" => ["--captioning-model", "x"],
         should_reject_tessdata_only_with_captioning_precision: "captioning-onnx" => ["--captioning-precision", "fp32"],
         should_reject_tessdata_only_with_captioning_backend: "captioning-onnx" => ["--captioning-backend", "onnx_cpu"],

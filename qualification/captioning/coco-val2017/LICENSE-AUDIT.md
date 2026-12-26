@@ -48,4 +48,4 @@ Five short references per image were written independently by crowd workers. The
 
 They do **not** support precision: a correct caption fact absent from all five references is not
 an invention, and a hallucinated relation can reuse reference words. The scorer therefore reports
-invented *numbers* as unverified candidates and refuses to compute a fact-precision number.
+invented _numbers_ as unverified candidates and refuses to compute a fact-precision number.

@@ -112,15 +112,15 @@ Xberg's default output provides richer metadata than Unstructured:
 
 ## API Endpoint Mapping
 
-| Unstructured               | Xberg          | Notes                             |
-| -------------------------- | ------------------ | --------------------------------- |
-| `POST /general/v0/general` | `POST /v2/extract`    | Single/batch extraction           |
-| N/A                        | `GET /health`      | Health check                      |
-| N/A                        | `GET /admin/cache/stats` | Cache statistics                  |
+| Unstructured               | Xberg                    | Notes                   |
+| -------------------------- | ------------------------ | ----------------------- |
+| `POST /general/v0/general` | `POST /v2/extract`       | Single/batch extraction |
+| N/A                        | `GET /health`            | Health check            |
+| N/A                        | `GET /admin/cache/stats` | Cache statistics        |
 
 ## Element Type Mapping
 
-| Unstructured    | Xberg        | Notes                               |
+| Unstructured    | Xberg            | Notes                               |
 | --------------- | ---------------- | ----------------------------------- |
 | `Title`         | `title`          | PDF hierarchy (h1-h6) detection     |
 | `NarrativeText` | `narrative_text` | Paragraphs split on double newlines |
@@ -284,13 +284,13 @@ curl -X POST "http://localhost:8000/v2/extract" \
 
 ## Configuration Mapping
 
-| Unstructured Parameter                | Xberg Config                     | Notes                              |
+| Unstructured Parameter                | Xberg Config                         | Notes                              |
 | ------------------------------------- | ------------------------------------ | ---------------------------------- |
 | `strategy=hi_res`                     | `pdf_options.hierarchy.enabled=true` | PDF hierarchy extraction           |
 | `coordinates=true`                    | Always included when available       | Bounding boxes in element metadata |
 | `languages=["eng"]`                   | `ocr.language="eng"`                 | OCR language                       |
 | `extract_image_block_types=["image"]` | `images.extract_images=true`         | Image extraction                   |
-| `chunking_strategy="by_title"`        | `chunking.max_size=1000`            | Text chunking (basic)              |
+| `chunking_strategy="by_title"`        | `chunking.max_size=1000`             | Text chunking (basic)              |
 | `embedding_model="..."`               | `chunking.embedding.model="..."`     | Embedding generation               |
 
 ## Migration Checklist

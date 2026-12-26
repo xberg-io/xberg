@@ -7,7 +7,6 @@
 ))]
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 use xberg_candle_ocr::DevicePreference;
 
@@ -261,78 +260,6 @@ pub(crate) fn validate_optional_non_empty(
     Ok(())
 }
 
-/// Identifier used by [`CandleOcrConfig::backend_name`] for its legacy model pair.
-#[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CandleModelId {
-    #[default]
-    Trocr,
-    PaddleocrVl,
-}
-
-/// Legacy common configuration for TrOCR and PaddleOCR-VL.
-///
-/// Use the backend-specific option objects for new code. This type remains for
-/// 1.x compatibility and can produce the backend name and common runtime options.
-#[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct CandleOcrConfig {
-    pub model: CandleModelId,
-    pub device: DevicePreference,
-    /// Optional explicit Hugging Face Hub cache root. When unset, the standard
-    /// Hugging Face environment-variable conventions are used.
-    #[serde(alias = "cache-dir")]
-    pub cache_dir: Option<PathBuf>,
-    /// Optional immutable Hugging Face revision for caller-selected models.
-    #[serde(alias = "hf-revision", alias = "revision")]
-    pub hf_revision: Option<String>,
-}
-
-impl CandleOcrConfig {
-    /// Backend registry name corresponding to [`Self::model`].
-    #[must_use]
-    pub fn backend_name(&self) -> &'static str {
-        match self.model {
-            CandleModelId::Trocr => "candle-trocr",
-            CandleModelId::PaddleocrVl => "candle-paddleocr-vl",
-        }
-    }
-
-    /// Common runtime options understood by both legacy model choices.
-    #[must_use]
-    pub fn backend_options(&self) -> serde_json::Value {
-        let device = CandleDevicePreference::from(self.device);
-        let mut options = serde_json::Map::new();
-        options.insert("device".to_string(), serde_json::json!(device));
-        if let Some(cache_dir) = &self.cache_dir {
-            options.insert(
-                "cache_dir".to_string(),
-                serde_json::Value::String(cache_dir.to_string_lossy().into_owned()),
-            );
-        }
-        if let Some(hf_revision) = &self.hf_revision {
-            options.insert(
-                "hf_revision".to_string(),
-                serde_json::Value::String(hf_revision.clone()),
-            );
-        }
-        serde_json::Value::Object(options)
-    }
-}
-
-impl Default for CandleOcrConfig {
-    fn default() -> Self {
-        Self {
-            model: CandleModelId::default(),
-            device: DevicePreference::Auto,
-            cache_dir: None,
-            hf_revision: None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -547,37 +474,5 @@ mod tests {
         parse_backend_options::<PaddleOcrVlBackendOptions>(Some(&value), "candle-paddleocr-vl").unwrap();
         parse_backend_options::<GlmOcrBackendOptions>(Some(&value), "candle-glm-ocr").unwrap();
         parse_backend_options::<DeepseekOcrBackendOptions>(Some(&value), "candle-deepseek-ocr").unwrap();
-    }
-
-    #[test]
-    fn should_load_a_stored_config_that_still_names_the_removed_decode_fields() {
-        let stored = serde_json::json!({"model": "paddleocr-vl", "max_new_tokens": 128, "temperature": 0.75});
-
-        let config: CandleOcrConfig = serde_json::from_value(stored).unwrap();
-
-        assert_eq!(config.model, CandleModelId::PaddleocrVl);
-        assert_eq!(
-            serde_json::to_value(&config).unwrap(),
-            serde_json::json!({"model": "paddleocr-vl", "device": "auto", "cache_dir": null, "hf_revision": null})
-        );
-    }
-
-    #[test]
-    fn should_convert_legacy_config_to_runtime_backend_options() {
-        let config = CandleOcrConfig {
-            model: CandleModelId::PaddleocrVl,
-            device: DevicePreference::Cuda,
-            cache_dir: Some(PathBuf::from("/legacy-cache")),
-            hf_revision: Some("legacy-revision".to_string()),
-        };
-        assert_eq!(
-            config.backend_options(),
-            serde_json::json!({
-                "device": "cuda",
-                "cache_dir": "/legacy-cache",
-                "hf_revision": "legacy-revision"
-            })
-        );
-        assert_eq!(config.backend_name(), "candle-paddleocr-vl");
     }
 }

@@ -67,7 +67,7 @@ fn in_pinned_child(case: &str) -> bool {
     fs::write(tessdata.join("eng.traineddata"), english).unwrap();
     for format in ["plain", "default"] {
         let output = Command::new(env::current_exe().unwrap())
-            .args(["--exact", case, "--nocapture"])
+            .args(["--exact", case, "--include-ignored", "--nocapture"])
             .env(FORMAT, format)
             .env(CHILD, case)
             .env("HF_HOME", temp.path())
@@ -126,6 +126,7 @@ fn heading_and_cell_words(tables: &[Vec<Vec<String>>]) -> Vec<&str> {
 
 #[cfg(feature = "pdf-native")]
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn automatic_two_tables_and_heading_preserve_every_source_word() {
     if !in_pinned_child("automatic_two_tables_and_heading_preserve_every_source_word") {
         return;
@@ -272,6 +273,7 @@ fn source_points([left, top, right, bottom]: [u32; 4], angle: u16) -> BoundingBo
 
 #[cfg(feature = "pdf-native")]
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn automatic_upright_tables_stay_in_source_drawing_regions() {
     if !in_pinned_child("automatic_upright_tables_stay_in_source_drawing_regions") {
         return;
@@ -308,6 +310,7 @@ async fn automatic_upright_tables_stay_in_source_drawing_regions() {
 
 #[cfg(all(feature = "pdf-native", feature = "paddle-ocr-ort"))]
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn detached_mixed_tables_keep_source_words_structure_and_frames() {
     if !in_pinned_child("detached_mixed_tables_keep_source_words_structure_and_frames") {
         return;
@@ -471,6 +474,7 @@ fn independent_source_bounds_refuse_degenerate_subboxes() {
 
 #[cfg(feature = "pdf-native")]
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn mixed_tables_keep_primary_words_outside_the_corrected_proof() {
     if !in_pinned_child("mixed_tables_keep_primary_words_outside_the_corrected_proof") {
         return;
@@ -541,6 +545,7 @@ fn assert_source_words(actual: Vec<&str>, expected: &[&str], route: &str) {
 
 #[cfg(feature = "pdf-native")]
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn single_table_heading_recovers_both_sideways_source_poses() {
     if !in_pinned_child("single_table_heading_recovers_both_sideways_source_poses") {
         return;

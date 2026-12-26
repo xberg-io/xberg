@@ -43,7 +43,7 @@ fn test_cluster_tiles_basic() {
             kind_confidence: Some(0.7),
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         },
         ExtractedImage {
             data: Bytes::new(),
@@ -63,7 +63,7 @@ fn test_cluster_tiles_basic() {
             kind_confidence: Some(0.7),
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         },
     ];
 
@@ -103,7 +103,7 @@ fn test_extracted_image_with_classification() {
         kind_confidence: Some(0.85),
         cluster_id: Some(1),
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     };
 
     let json = serde_json::to_string(&image).unwrap();
@@ -137,7 +137,7 @@ fn test_extracted_image_with_classification_none() {
         kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     };
 
     let json = serde_json::to_string(&image).unwrap();

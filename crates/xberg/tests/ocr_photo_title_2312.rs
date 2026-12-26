@@ -434,7 +434,10 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for OcrCacheLookups {
 
 async fn read_engine(engine: &xberg::engine::Engine, bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
     let input = ExtractInput::from_bytes(bytes.to_vec(), "image/png", None);
-    let mut batch = engine.extract(input, config).await.expect("extract the synthetic PNG");
+    let mut batch = engine
+        .extract(input, config, &Default::default())
+        .await
+        .expect("extract the synthetic PNG");
     assert!(batch.errors.is_empty(), "{:?}", batch.errors);
     assert_eq!(batch.results.len(), 1);
     batch.results.remove(0)

@@ -160,6 +160,7 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
             .extract(
                 xberg::ExtractInput::from_bytes(bytes.clone(), "application/pdf", None),
                 &config,
+                &Default::default(),
             )
             .await
             .expect("extract the pinned scan");

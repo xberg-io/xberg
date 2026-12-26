@@ -64,11 +64,11 @@ resolved `config` (`max_size`, `overlap`, `chunker_type`), and
 `--chunker-type` selects the splitting strategy (standalone `chunk`
 command):
 
-| Type       | Behavior                                                            |
-| ---------- | ------------------------------------------------------------------- |
-| `text`     | **Default.** Plain character-window splitting with overlap.         |
-| `markdown` | Markdown-aware — splits on structure (headings, blocks) where possible. |
-| `yaml`     | YAML-aware splitting for structured config/data documents.          |
+| Type       | Behavior                                                                        |
+| ---------- | ------------------------------------------------------------------------------- |
+| `text`     | **Default.** Plain character-window splitting with overlap.                     |
+| `markdown` | Markdown-aware — splits on structure (headings, blocks) where possible.         |
+| `yaml`     | YAML-aware splitting for structured config/data documents.                      |
 | `semantic` | Topic-boundary splitting driven by `--topic-threshold` (0.0–1.0, default 0.75). |
 
 ```bash

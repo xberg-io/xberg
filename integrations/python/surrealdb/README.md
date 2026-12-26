@@ -26,11 +26,11 @@ docker run --rm -p 8000:8000 surrealdb/surrealdb:latest start --user root --pass
 
 ## Choose a class
 
-| Class                           | Stores             | Indexes             | Use for                          |
-| ------------------------------- | ------------------ | ------------------- | -------------------------------- |
-| `DocumentConnector`             | Whole documents    | BM25 on documents   | Keyword search over documents    |
-| `DocumentPipeline`              | Documents + chunks | BM25 + HNSW         | Semantic / hybrid search         |
-| `DocumentPipeline(embed=False)` | Documents + chunks | BM25 on chunks      | Keyword search over chunks       |
+| Class                           | Stores             | Indexes           | Use for                       |
+| ------------------------------- | ------------------ | ----------------- | ----------------------------- |
+| `DocumentConnector`             | Whole documents    | BM25 on documents | Keyword search over documents |
+| `DocumentPipeline`              | Documents + chunks | BM25 + HNSW       | Semantic / hybrid search      |
+| `DocumentPipeline(embed=False)` | Documents + chunks | BM25 on chunks    | Keyword search over chunks    |
 
 Both are fully async and accept any async SurrealDB connection, session, or transaction.
 

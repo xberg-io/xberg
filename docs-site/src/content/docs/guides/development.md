@@ -292,15 +292,15 @@ CI is not a single pipeline — it is split into per-domain workflows under
 workflows it touches. Editing Rust core fires `ci-rust`; touching docs fires `ci-docs`;
 changing a binding fires `ci-e2e` and, for mobile, `ci-mobile`.
 
-| Workflow            | Scope                                                     |
-| ------------------- | -------------------------------------------------------- |
-| `ci-lint.yaml`      | Format + lint validation via poly, plus commit/PR checks |
-| `ci-rust.yaml`      | Rust core build and tests (Linux x86_64/arm64 and macOS) |
-| `ci-e2e.yaml`       | Cross-language binding build and e2e suites              |
-| `ci-mobile.yaml`    | Android + iOS binding checks                             |
-| `ci-docker.yaml`    | Docker build and smoke tests                             |
-| `ci-docs.yaml`      | Documentation build and validation                      |
-| `ci-gpu.yaml`       | GPU-backed jobs (manual dispatch)                        |
+| Workflow         | Scope                                                    |
+| ---------------- | -------------------------------------------------------- |
+| `ci-lint.yaml`   | Format + lint validation via poly, plus commit/PR checks |
+| `ci-rust.yaml`   | Rust core build and tests (Linux x86_64/arm64 and macOS) |
+| `ci-e2e.yaml`    | Cross-language binding build and e2e suites              |
+| `ci-mobile.yaml` | Android + iOS binding checks                             |
+| `ci-docker.yaml` | Docker build and smoke tests                             |
+| `ci-docs.yaml`   | Documentation build and validation                       |
+| `ci-gpu.yaml`    | GPU-backed jobs (manual dispatch)                        |
 
 ### Running CI Checks Locally
 
@@ -315,14 +315,14 @@ mise run <lang>:e2e         # One e2e suite, as each ci-e2e leg runs it
 
 ### Other Workflows
 
-| Workflow              | When it runs                          | What it does                       |
-| --------------------- | ------------------------------------- | ---------------------------------- |
+| Workflow              | When it runs                             | What it does                                 |
+| --------------------- | ---------------------------------------- | -------------------------------------------- |
 | `ci-docs.yaml`        | Changes to `docs-site/**` or `alef.toml` | Builds, validates, and deploys documentation |
-| `validate-pr.yml`     | Every PR                              | Conventional-commit and PR checks  |
-| `benchmarks.yaml`     | Manual trigger                        | Runs the full benchmark suite      |
-| `profiling.yaml`      | Manual trigger                        | Generates flamegraphs              |
-| `publish.yaml`        | Release events                        | Publishes packages to registries   |
-| `publish-docker.yaml` | Tags and releases                     | Builds and pushes Docker images    |
+| `validate-pr.yml`     | Every PR                                 | Conventional-commit and PR checks            |
+| `benchmarks.yaml`     | Manual trigger                           | Runs the full benchmark suite                |
+| `profiling.yaml`      | Manual trigger                           | Generates flamegraphs                        |
+| `publish.yaml`        | Release events                           | Publishes packages to registries             |
+| `publish-docker.yaml` | Tags and releases                        | Builds and pushes Docker images              |
 
 ---
 

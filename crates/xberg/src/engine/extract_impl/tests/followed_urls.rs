@@ -51,7 +51,11 @@ async fn a_followed_document_is_extracted_with_the_config_of_its_input() {
     };
 
     let output = crate::engine::Engine::new_default()
-        .extract(linking_input(&server, "/child", following_override(true)), &config)
+        .extract(
+            linking_input(&server, "/child", following_override(true)),
+            &config,
+            &Default::default(),
+        )
         .await
         .unwrap();
 
@@ -68,7 +72,11 @@ async fn an_input_that_turns_following_off_has_nothing_followed() {
     };
 
     let output = crate::engine::Engine::new_default()
-        .extract(linking_input(&server, "/child", following_override(false)), &config)
+        .extract(
+            linking_input(&server, "/child", following_override(false)),
+            &config,
+            &Default::default(),
+        )
         .await
         .unwrap();
 
@@ -89,7 +97,7 @@ async fn each_batch_input_is_followed_under_its_own_config() {
     ];
 
     let output = crate::engine::Engine::new_default()
-        .extract_batch(inputs, &config)
+        .extract_batch(inputs, &config, &Default::default())
         .await
         .unwrap();
 
@@ -148,7 +156,11 @@ async fn request_headers_stay_on_the_origin_of_the_input() {
     };
 
     crate::engine::Engine::new_default()
-        .extract(ExtractInput::from_uri(format!("{}/start", server.uri())), &config)
+        .extract(
+            ExtractInput::from_uri(format!("{}/start", server.uri())),
+            &config,
+            &Default::default(),
+        )
         .await
         .unwrap();
 

@@ -1734,7 +1734,6 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn plugin_backend_rerank_roundtrip() {
         use crate::core::config::RerankerConfig;
-        use crate::plugins::registry::test_support::RerankerRegistryGuard;
         use crate::plugins::{Plugin, RerankerBackend, register_reranker_backend, unregister_reranker_backend};
         use async_trait::async_trait;
         use std::sync::Arc;
@@ -1769,10 +1768,6 @@ mod tests {
             }
         }
 
-        // Shares the global reranker registry with `plugins::reranker`'s tests, so it takes the
-        // same lock: without it, that module's `clear_reranker_backends` can wipe this backend
-        // between registration and the `rerank_async` call below. ~keep
-        let _guard = RerankerRegistryGuard::acquire();
         let name = "test-mock-reranker".to_string();
 
         register_reranker_backend(Arc::new(MockPlugin { name: name.clone() })).unwrap();
@@ -1798,12 +1793,12 @@ mod tests {
     }
 
     #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
-    struct SlowPlugin;
+    struct SlowPlugin(&'static str);
 
     #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
     impl crate::plugins::Plugin for SlowPlugin {
         fn name(&self) -> &str {
-            "test-slow-reranker"
+            self.0
         }
         fn version(&self) -> String {
             "1.0.0".to_string()
@@ -1826,11 +1821,9 @@ mod tests {
     }
 
     #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
-    fn slow_plugin_config() -> crate::core::config::RerankerConfig {
+    fn slow_plugin_config(name: &str) -> crate::core::config::RerankerConfig {
         crate::core::config::RerankerConfig {
-            model: crate::core::config::RerankerModelType::Plugin {
-                name: "test-slow-reranker".to_string(),
-            },
+            model: crate::core::config::RerankerModelType::Plugin { name: name.to_string() },
             rerank_timeout_secs: 1,
             ..Default::default()
         }
@@ -1848,15 +1841,17 @@ mod tests {
     #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
     #[tokio::test(flavor = "multi_thread")]
     async fn plugin_backend_rerank_deadline_is_a_retryable_timeout() {
-        use crate::plugins::registry::test_support::RerankerRegistryGuard;
         use crate::plugins::{register_reranker_backend, unregister_reranker_backend};
 
-        let _guard = RerankerRegistryGuard::acquire();
-        register_reranker_backend(std::sync::Arc::new(SlowPlugin)).unwrap();
+        register_reranker_backend(std::sync::Arc::new(SlowPlugin("test-slow-reranker"))).unwrap();
 
-        let err = rerank_async("query".to_string(), vec!["doc".to_string()], &slow_plugin_config())
-            .await
-            .expect_err("timeout should fire");
+        let err = rerank_async(
+            "query".to_string(),
+            vec!["doc".to_string()],
+            &slow_plugin_config("test-slow-reranker"),
+        )
+        .await
+        .expect_err("timeout should fire");
         assert_retryable_deadline(err);
 
         unregister_reranker_backend("test-slow-reranker").unwrap();
@@ -1865,17 +1860,19 @@ mod tests {
     #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
     #[tokio::test(flavor = "multi_thread")]
     async fn plugin_backend_sync_rerank_deadline_is_a_retryable_timeout() {
-        use crate::plugins::registry::test_support::RerankerRegistryGuard;
         use crate::plugins::{register_reranker_backend, unregister_reranker_backend};
 
-        let _guard = RerankerRegistryGuard::acquire();
-        register_reranker_backend(std::sync::Arc::new(SlowPlugin)).unwrap();
+        register_reranker_backend(std::sync::Arc::new(SlowPlugin("test-slow-sync-reranker"))).unwrap();
 
-        let err =
-            rerank("query".to_string(), &["doc".to_string()], &slow_plugin_config()).expect_err("timeout should fire");
+        let err = rerank(
+            "query".to_string(),
+            &["doc".to_string()],
+            &slow_plugin_config("test-slow-sync-reranker"),
+        )
+        .expect_err("timeout should fire");
         assert_retryable_deadline(err);
 
-        unregister_reranker_backend("test-slow-reranker").unwrap();
+        unregister_reranker_backend("test-slow-sync-reranker").unwrap();
     }
 
     #[cfg(feature = "reranker")]

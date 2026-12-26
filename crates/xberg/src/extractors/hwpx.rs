@@ -465,7 +465,7 @@ fn build_hwpx_internal_document_with_furniture(
                                 kind_confidence: None,
                                 cluster_id: None,
                                 caption: None,
-                                qr_codes: None,
+                                qr_codes: Vec::new(),
                             };
                             builder.push_image(img_ref.alt_text.as_deref(), image, None, None);
                             image_index += 1;

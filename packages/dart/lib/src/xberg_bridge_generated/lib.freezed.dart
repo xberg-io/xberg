@@ -56,14 +56,11 @@ extension AlefBridgeErrorWirePatterns on AlefBridgeErrorWire {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( AlefBridgeErrorWire_XbergError value)?  xbergError,TResult Function( AlefBridgeErrorWire_HeuristicsError value)?  heuristicsError,TResult Function( AlefBridgeErrorWire_LoadError value)?  loadError,TResult Function( AlefBridgeErrorWire_ResolveError value)?  resolveError,TResult Function( AlefBridgeErrorWire_InvalidInput value)?  invalidInput,TResult Function( AlefBridgeErrorWire_NativeFailure value)?  nativeFailure,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( AlefBridgeErrorWire_XbergError value)?  xbergError,TResult Function( AlefBridgeErrorWire_InvalidInput value)?  invalidInput,TResult Function( AlefBridgeErrorWire_NativeFailure value)?  nativeFailure,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case AlefBridgeErrorWire_XbergError() when xbergError != null:
-return xbergError(_that);case AlefBridgeErrorWire_HeuristicsError() when heuristicsError != null:
-return heuristicsError(_that);case AlefBridgeErrorWire_LoadError() when loadError != null:
-return loadError(_that);case AlefBridgeErrorWire_ResolveError() when resolveError != null:
-return resolveError(_that);case AlefBridgeErrorWire_InvalidInput() when invalidInput != null:
+return xbergError(_that);case AlefBridgeErrorWire_InvalidInput() when invalidInput != null:
 return invalidInput(_that);case AlefBridgeErrorWire_NativeFailure() when nativeFailure != null:
 return nativeFailure(_that);case _:
   return orElse();
@@ -83,14 +80,11 @@ return nativeFailure(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( AlefBridgeErrorWire_XbergError value)  xbergError,required TResult Function( AlefBridgeErrorWire_HeuristicsError value)  heuristicsError,required TResult Function( AlefBridgeErrorWire_LoadError value)  loadError,required TResult Function( AlefBridgeErrorWire_ResolveError value)  resolveError,required TResult Function( AlefBridgeErrorWire_InvalidInput value)  invalidInput,required TResult Function( AlefBridgeErrorWire_NativeFailure value)  nativeFailure,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( AlefBridgeErrorWire_XbergError value)  xbergError,required TResult Function( AlefBridgeErrorWire_InvalidInput value)  invalidInput,required TResult Function( AlefBridgeErrorWire_NativeFailure value)  nativeFailure,}){
 final _that = this;
 switch (_that) {
 case AlefBridgeErrorWire_XbergError():
-return xbergError(_that);case AlefBridgeErrorWire_HeuristicsError():
-return heuristicsError(_that);case AlefBridgeErrorWire_LoadError():
-return loadError(_that);case AlefBridgeErrorWire_ResolveError():
-return resolveError(_that);case AlefBridgeErrorWire_InvalidInput():
+return xbergError(_that);case AlefBridgeErrorWire_InvalidInput():
 return invalidInput(_that);case AlefBridgeErrorWire_NativeFailure():
 return nativeFailure(_that);}
 }
@@ -106,14 +100,11 @@ return nativeFailure(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( AlefBridgeErrorWire_XbergError value)?  xbergError,TResult? Function( AlefBridgeErrorWire_HeuristicsError value)?  heuristicsError,TResult? Function( AlefBridgeErrorWire_LoadError value)?  loadError,TResult? Function( AlefBridgeErrorWire_ResolveError value)?  resolveError,TResult? Function( AlefBridgeErrorWire_InvalidInput value)?  invalidInput,TResult? Function( AlefBridgeErrorWire_NativeFailure value)?  nativeFailure,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( AlefBridgeErrorWire_XbergError value)?  xbergError,TResult? Function( AlefBridgeErrorWire_InvalidInput value)?  invalidInput,TResult? Function( AlefBridgeErrorWire_NativeFailure value)?  nativeFailure,}){
 final _that = this;
 switch (_that) {
 case AlefBridgeErrorWire_XbergError() when xbergError != null:
-return xbergError(_that);case AlefBridgeErrorWire_HeuristicsError() when heuristicsError != null:
-return heuristicsError(_that);case AlefBridgeErrorWire_LoadError() when loadError != null:
-return loadError(_that);case AlefBridgeErrorWire_ResolveError() when resolveError != null:
-return resolveError(_that);case AlefBridgeErrorWire_InvalidInput() when invalidInput != null:
+return xbergError(_that);case AlefBridgeErrorWire_InvalidInput() when invalidInput != null:
 return invalidInput(_that);case AlefBridgeErrorWire_NativeFailure() when nativeFailure != null:
 return nativeFailure(_that);case _:
   return null;
@@ -132,13 +123,10 @@ return nativeFailure(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( XbergError error)?  xbergError,TResult Function( HeuristicsError error)?  heuristicsError,TResult Function( LoadError error)?  loadError,TResult Function( ResolveError error)?  resolveError,TResult Function( String message)?  invalidInput,TResult Function( String message)?  nativeFailure,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( XbergError error)?  xbergError,TResult Function( String message)?  invalidInput,TResult Function( String message)?  nativeFailure,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case AlefBridgeErrorWire_XbergError() when xbergError != null:
-return xbergError(_that.error);case AlefBridgeErrorWire_HeuristicsError() when heuristicsError != null:
-return heuristicsError(_that.error);case AlefBridgeErrorWire_LoadError() when loadError != null:
-return loadError(_that.error);case AlefBridgeErrorWire_ResolveError() when resolveError != null:
-return resolveError(_that.error);case AlefBridgeErrorWire_InvalidInput() when invalidInput != null:
+return xbergError(_that.error);case AlefBridgeErrorWire_InvalidInput() when invalidInput != null:
 return invalidInput(_that.message);case AlefBridgeErrorWire_NativeFailure() when nativeFailure != null:
 return nativeFailure(_that.message);case _:
   return orElse();
@@ -158,13 +146,10 @@ return nativeFailure(_that.message);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( XbergError error)  xbergError,required TResult Function( HeuristicsError error)  heuristicsError,required TResult Function( LoadError error)  loadError,required TResult Function( ResolveError error)  resolveError,required TResult Function( String message)  invalidInput,required TResult Function( String message)  nativeFailure,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( XbergError error)  xbergError,required TResult Function( String message)  invalidInput,required TResult Function( String message)  nativeFailure,}) {final _that = this;
 switch (_that) {
 case AlefBridgeErrorWire_XbergError():
-return xbergError(_that.error);case AlefBridgeErrorWire_HeuristicsError():
-return heuristicsError(_that.error);case AlefBridgeErrorWire_LoadError():
-return loadError(_that.error);case AlefBridgeErrorWire_ResolveError():
-return resolveError(_that.error);case AlefBridgeErrorWire_InvalidInput():
+return xbergError(_that.error);case AlefBridgeErrorWire_InvalidInput():
 return invalidInput(_that.message);case AlefBridgeErrorWire_NativeFailure():
 return nativeFailure(_that.message);}
 }
@@ -180,13 +165,10 @@ return nativeFailure(_that.message);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( XbergError error)?  xbergError,TResult? Function( HeuristicsError error)?  heuristicsError,TResult? Function( LoadError error)?  loadError,TResult? Function( ResolveError error)?  resolveError,TResult? Function( String message)?  invalidInput,TResult? Function( String message)?  nativeFailure,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( XbergError error)?  xbergError,TResult? Function( String message)?  invalidInput,TResult? Function( String message)?  nativeFailure,}) {final _that = this;
 switch (_that) {
 case AlefBridgeErrorWire_XbergError() when xbergError != null:
-return xbergError(_that.error);case AlefBridgeErrorWire_HeuristicsError() when heuristicsError != null:
-return heuristicsError(_that.error);case AlefBridgeErrorWire_LoadError() when loadError != null:
-return loadError(_that.error);case AlefBridgeErrorWire_ResolveError() when resolveError != null:
-return resolveError(_that.error);case AlefBridgeErrorWire_InvalidInput() when invalidInput != null:
+return xbergError(_that.error);case AlefBridgeErrorWire_InvalidInput() when invalidInput != null:
 return invalidInput(_that.message);case AlefBridgeErrorWire_NativeFailure() when nativeFailure != null:
 return nativeFailure(_that.message);case _:
   return null;
@@ -271,228 +253,6 @@ $XbergErrorCopyWith<$Res> get error {
     return _then(_self.copyWith(error: value));
   });
 }
-}
-
-/// @nodoc
-
-
-class AlefBridgeErrorWire_HeuristicsError extends AlefBridgeErrorWire {
-  const AlefBridgeErrorWire_HeuristicsError({required this.error}): super._();
-
-
- final  HeuristicsError error;
-
-/// Create a copy of AlefBridgeErrorWire
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$AlefBridgeErrorWire_HeuristicsErrorCopyWith<AlefBridgeErrorWire_HeuristicsError> get copyWith => _$AlefBridgeErrorWire_HeuristicsErrorCopyWithImpl<AlefBridgeErrorWire_HeuristicsError>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is AlefBridgeErrorWire_HeuristicsError&&(identical(other.error, error) || other.error == error));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,error);
-}
-
-@override
-String toString() {
-    return 'AlefBridgeErrorWire.heuristicsError(error: $error)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $AlefBridgeErrorWire_HeuristicsErrorCopyWith<$Res> implements $AlefBridgeErrorWireCopyWith<$Res> {
-  factory $AlefBridgeErrorWire_HeuristicsErrorCopyWith(AlefBridgeErrorWire_HeuristicsError value, $Res Function(AlefBridgeErrorWire_HeuristicsError) _then) = _$AlefBridgeErrorWire_HeuristicsErrorCopyWithImpl;
-@useResult
-$Res call({
- HeuristicsError error
-});
-
-
-$HeuristicsErrorCopyWith<$Res> get error;
-
-}
-/// @nodoc
-class _$AlefBridgeErrorWire_HeuristicsErrorCopyWithImpl<$Res>
-    implements $AlefBridgeErrorWire_HeuristicsErrorCopyWith<$Res> {
-  _$AlefBridgeErrorWire_HeuristicsErrorCopyWithImpl(this._self, this._then);
-
-  final AlefBridgeErrorWire_HeuristicsError _self;
-  final $Res Function(AlefBridgeErrorWire_HeuristicsError) _then;
-
-/// Create a copy of AlefBridgeErrorWire
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? error = null,}) {
-  return _then(AlefBridgeErrorWire_HeuristicsError(
-error: null == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
-as HeuristicsError,
-  ));
-}
-
-/// Create a copy of AlefBridgeErrorWire
-/// with the given fields replaced by the non-null parameter values.
-@override
-@pragma('vm:prefer-inline')
-$HeuristicsErrorCopyWith<$Res> get error {
-
-  return $HeuristicsErrorCopyWith<$Res>(_self.error, (value) {
-    return _then(_self.copyWith(error: value));
-  });
-}
-}
-
-/// @nodoc
-
-
-class AlefBridgeErrorWire_LoadError extends AlefBridgeErrorWire {
-  const AlefBridgeErrorWire_LoadError({required this.error}): super._();
-
-
- final  LoadError error;
-
-/// Create a copy of AlefBridgeErrorWire
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$AlefBridgeErrorWire_LoadErrorCopyWith<AlefBridgeErrorWire_LoadError> get copyWith => _$AlefBridgeErrorWire_LoadErrorCopyWithImpl<AlefBridgeErrorWire_LoadError>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is AlefBridgeErrorWire_LoadError&&(identical(other.error, error) || other.error == error));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,error);
-}
-
-@override
-String toString() {
-    return 'AlefBridgeErrorWire.loadError(error: $error)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $AlefBridgeErrorWire_LoadErrorCopyWith<$Res> implements $AlefBridgeErrorWireCopyWith<$Res> {
-  factory $AlefBridgeErrorWire_LoadErrorCopyWith(AlefBridgeErrorWire_LoadError value, $Res Function(AlefBridgeErrorWire_LoadError) _then) = _$AlefBridgeErrorWire_LoadErrorCopyWithImpl;
-@useResult
-$Res call({
- LoadError error
-});
-
-
-$LoadErrorCopyWith<$Res> get error;
-
-}
-/// @nodoc
-class _$AlefBridgeErrorWire_LoadErrorCopyWithImpl<$Res>
-    implements $AlefBridgeErrorWire_LoadErrorCopyWith<$Res> {
-  _$AlefBridgeErrorWire_LoadErrorCopyWithImpl(this._self, this._then);
-
-  final AlefBridgeErrorWire_LoadError _self;
-  final $Res Function(AlefBridgeErrorWire_LoadError) _then;
-
-/// Create a copy of AlefBridgeErrorWire
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? error = null,}) {
-  return _then(AlefBridgeErrorWire_LoadError(
-error: null == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
-as LoadError,
-  ));
-}
-
-/// Create a copy of AlefBridgeErrorWire
-/// with the given fields replaced by the non-null parameter values.
-@override
-@pragma('vm:prefer-inline')
-$LoadErrorCopyWith<$Res> get error {
-
-  return $LoadErrorCopyWith<$Res>(_self.error, (value) {
-    return _then(_self.copyWith(error: value));
-  });
-}
-}
-
-/// @nodoc
-
-
-class AlefBridgeErrorWire_ResolveError extends AlefBridgeErrorWire {
-  const AlefBridgeErrorWire_ResolveError({required this.error}): super._();
-
-
- final  ResolveError error;
-
-/// Create a copy of AlefBridgeErrorWire
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$AlefBridgeErrorWire_ResolveErrorCopyWith<AlefBridgeErrorWire_ResolveError> get copyWith => _$AlefBridgeErrorWire_ResolveErrorCopyWithImpl<AlefBridgeErrorWire_ResolveError>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is AlefBridgeErrorWire_ResolveError&&(identical(other.error, error) || other.error == error));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,error);
-}
-
-@override
-String toString() {
-    return 'AlefBridgeErrorWire.resolveError(error: $error)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $AlefBridgeErrorWire_ResolveErrorCopyWith<$Res> implements $AlefBridgeErrorWireCopyWith<$Res> {
-  factory $AlefBridgeErrorWire_ResolveErrorCopyWith(AlefBridgeErrorWire_ResolveError value, $Res Function(AlefBridgeErrorWire_ResolveError) _then) = _$AlefBridgeErrorWire_ResolveErrorCopyWithImpl;
-@useResult
-$Res call({
- ResolveError error
-});
-
-
-
-
-}
-/// @nodoc
-class _$AlefBridgeErrorWire_ResolveErrorCopyWithImpl<$Res>
-    implements $AlefBridgeErrorWire_ResolveErrorCopyWith<$Res> {
-  _$AlefBridgeErrorWire_ResolveErrorCopyWithImpl(this._self, this._then);
-
-  final AlefBridgeErrorWire_ResolveError _self;
-  final $Res Function(AlefBridgeErrorWire_ResolveError) _then;
-
-/// Create a copy of AlefBridgeErrorWire
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? error = null,}) {
-  return _then(AlefBridgeErrorWire_ResolveError(
-error: null == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
-as ResolveError,
-  ));
-}
-
-
 }
 
 /// @nodoc
@@ -2037,466 +1797,6 @@ as String?,
 }
 
 /// @nodoc
-mixin _$ChunkingReason {
-
-
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is ChunkingReason);
-}
-
-
-@override
-int get hashCode => runtimeType.hashCode;
-
-@override
-String toString() {
-    return 'ChunkingReason()';
-}
-
-
-}
-
-/// @nodoc
-class $ChunkingReasonCopyWith<$Res>  {
-$ChunkingReasonCopyWith(ChunkingReason _, $Res Function(ChunkingReason) __);
-}
-
-
-/// Adds pattern-matching-related methods to [ChunkingReason].
-extension ChunkingReasonPatterns on ChunkingReason {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( ChunkingReason_LargeFile value)?  largeFile,TResult Function( ChunkingReason_ManyPages value)?  manyPages,TResult Function( ChunkingReason_OcrRequired value)?  ocrRequired,TResult Function( ChunkingReason_LargeAndManyPages value)?  largeAndManyPages,required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case ChunkingReason_LargeFile() when largeFile != null:
-return largeFile(_that);case ChunkingReason_ManyPages() when manyPages != null:
-return manyPages(_that);case ChunkingReason_OcrRequired() when ocrRequired != null:
-return ocrRequired(_that);case ChunkingReason_LargeAndManyPages() when largeAndManyPages != null:
-return largeAndManyPages(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( ChunkingReason_LargeFile value)  largeFile,required TResult Function( ChunkingReason_ManyPages value)  manyPages,required TResult Function( ChunkingReason_OcrRequired value)  ocrRequired,required TResult Function( ChunkingReason_LargeAndManyPages value)  largeAndManyPages,}){
-final _that = this;
-switch (_that) {
-case ChunkingReason_LargeFile():
-return largeFile(_that);case ChunkingReason_ManyPages():
-return manyPages(_that);case ChunkingReason_OcrRequired():
-return ocrRequired(_that);case ChunkingReason_LargeAndManyPages():
-return largeAndManyPages(_that);}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( ChunkingReason_LargeFile value)?  largeFile,TResult? Function( ChunkingReason_ManyPages value)?  manyPages,TResult? Function( ChunkingReason_OcrRequired value)?  ocrRequired,TResult? Function( ChunkingReason_LargeAndManyPages value)?  largeAndManyPages,}){
-final _that = this;
-switch (_that) {
-case ChunkingReason_LargeFile() when largeFile != null:
-return largeFile(_that);case ChunkingReason_ManyPages() when manyPages != null:
-return manyPages(_that);case ChunkingReason_OcrRequired() when ocrRequired != null:
-return ocrRequired(_that);case ChunkingReason_LargeAndManyPages() when largeAndManyPages != null:
-return largeAndManyPages(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( BigInt sizeBytes,  BigInt thresholdBytes)?  largeFile,TResult Function( PlatformInt64 pageCount,  PlatformInt64 threshold)?  manyPages,TResult Function( PlatformInt64 pageCount,  bool forceOcr)?  ocrRequired,TResult Function( BigInt sizeBytes,  PlatformInt64 pageCount)?  largeAndManyPages,required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case ChunkingReason_LargeFile() when largeFile != null:
-return largeFile(_that.sizeBytes,_that.thresholdBytes);case ChunkingReason_ManyPages() when manyPages != null:
-return manyPages(_that.pageCount,_that.threshold);case ChunkingReason_OcrRequired() when ocrRequired != null:
-return ocrRequired(_that.pageCount,_that.forceOcr);case ChunkingReason_LargeAndManyPages() when largeAndManyPages != null:
-return largeAndManyPages(_that.sizeBytes,_that.pageCount);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( BigInt sizeBytes,  BigInt thresholdBytes)  largeFile,required TResult Function( PlatformInt64 pageCount,  PlatformInt64 threshold)  manyPages,required TResult Function( PlatformInt64 pageCount,  bool forceOcr)  ocrRequired,required TResult Function( BigInt sizeBytes,  PlatformInt64 pageCount)  largeAndManyPages,}) {final _that = this;
-switch (_that) {
-case ChunkingReason_LargeFile():
-return largeFile(_that.sizeBytes,_that.thresholdBytes);case ChunkingReason_ManyPages():
-return manyPages(_that.pageCount,_that.threshold);case ChunkingReason_OcrRequired():
-return ocrRequired(_that.pageCount,_that.forceOcr);case ChunkingReason_LargeAndManyPages():
-return largeAndManyPages(_that.sizeBytes,_that.pageCount);}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( BigInt sizeBytes,  BigInt thresholdBytes)?  largeFile,TResult? Function( PlatformInt64 pageCount,  PlatformInt64 threshold)?  manyPages,TResult? Function( PlatformInt64 pageCount,  bool forceOcr)?  ocrRequired,TResult? Function( BigInt sizeBytes,  PlatformInt64 pageCount)?  largeAndManyPages,}) {final _that = this;
-switch (_that) {
-case ChunkingReason_LargeFile() when largeFile != null:
-return largeFile(_that.sizeBytes,_that.thresholdBytes);case ChunkingReason_ManyPages() when manyPages != null:
-return manyPages(_that.pageCount,_that.threshold);case ChunkingReason_OcrRequired() when ocrRequired != null:
-return ocrRequired(_that.pageCount,_that.forceOcr);case ChunkingReason_LargeAndManyPages() when largeAndManyPages != null:
-return largeAndManyPages(_that.sizeBytes,_that.pageCount);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-
-
-class ChunkingReason_LargeFile extends ChunkingReason {
-  const ChunkingReason_LargeFile({required this.sizeBytes, required this.thresholdBytes}): super._();
-
-
-/// Actual size in bytes.
- final  BigInt sizeBytes;
-/// Threshold in bytes.
- final  BigInt thresholdBytes;
-
-/// Create a copy of ChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$ChunkingReason_LargeFileCopyWith<ChunkingReason_LargeFile> get copyWith => _$ChunkingReason_LargeFileCopyWithImpl<ChunkingReason_LargeFile>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is ChunkingReason_LargeFile&&(identical(other.sizeBytes, sizeBytes) || other.sizeBytes == sizeBytes)&&(identical(other.thresholdBytes, thresholdBytes) || other.thresholdBytes == thresholdBytes));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,sizeBytes,thresholdBytes);
-}
-
-@override
-String toString() {
-    return 'ChunkingReason.largeFile(sizeBytes: $sizeBytes, thresholdBytes: $thresholdBytes)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $ChunkingReason_LargeFileCopyWith<$Res> implements $ChunkingReasonCopyWith<$Res> {
-  factory $ChunkingReason_LargeFileCopyWith(ChunkingReason_LargeFile value, $Res Function(ChunkingReason_LargeFile) _then) = _$ChunkingReason_LargeFileCopyWithImpl;
-@useResult
-$Res call({
- BigInt sizeBytes, BigInt thresholdBytes
-});
-
-
-
-
-}
-/// @nodoc
-class _$ChunkingReason_LargeFileCopyWithImpl<$Res>
-    implements $ChunkingReason_LargeFileCopyWith<$Res> {
-  _$ChunkingReason_LargeFileCopyWithImpl(this._self, this._then);
-
-  final ChunkingReason_LargeFile _self;
-  final $Res Function(ChunkingReason_LargeFile) _then;
-
-/// Create a copy of ChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? sizeBytes = null,Object? thresholdBytes = null,}) {
-  return _then(ChunkingReason_LargeFile(
-sizeBytes: null == sizeBytes ? _self.sizeBytes : sizeBytes // ignore: cast_nullable_to_non_nullable
-as BigInt,thresholdBytes: null == thresholdBytes ? _self.thresholdBytes : thresholdBytes // ignore: cast_nullable_to_non_nullable
-as BigInt,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class ChunkingReason_ManyPages extends ChunkingReason {
-  const ChunkingReason_ManyPages({required this.pageCount, required this.threshold}): super._();
-
-
-/// Actual page count.
- final  PlatformInt64 pageCount;
-/// Threshold page count.
- final  PlatformInt64 threshold;
-
-/// Create a copy of ChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$ChunkingReason_ManyPagesCopyWith<ChunkingReason_ManyPages> get copyWith => _$ChunkingReason_ManyPagesCopyWithImpl<ChunkingReason_ManyPages>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is ChunkingReason_ManyPages&&(identical(other.pageCount, pageCount) || other.pageCount == pageCount)&&(identical(other.threshold, threshold) || other.threshold == threshold));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,pageCount,threshold);
-}
-
-@override
-String toString() {
-    return 'ChunkingReason.manyPages(pageCount: $pageCount, threshold: $threshold)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $ChunkingReason_ManyPagesCopyWith<$Res> implements $ChunkingReasonCopyWith<$Res> {
-  factory $ChunkingReason_ManyPagesCopyWith(ChunkingReason_ManyPages value, $Res Function(ChunkingReason_ManyPages) _then) = _$ChunkingReason_ManyPagesCopyWithImpl;
-@useResult
-$Res call({
- PlatformInt64 pageCount, PlatformInt64 threshold
-});
-
-
-
-
-}
-/// @nodoc
-class _$ChunkingReason_ManyPagesCopyWithImpl<$Res>
-    implements $ChunkingReason_ManyPagesCopyWith<$Res> {
-  _$ChunkingReason_ManyPagesCopyWithImpl(this._self, this._then);
-
-  final ChunkingReason_ManyPages _self;
-  final $Res Function(ChunkingReason_ManyPages) _then;
-
-/// Create a copy of ChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? pageCount = null,Object? threshold = null,}) {
-  return _then(ChunkingReason_ManyPages(
-pageCount: null == pageCount ? _self.pageCount : pageCount // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,threshold: null == threshold ? _self.threshold : threshold // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class ChunkingReason_OcrRequired extends ChunkingReason {
-  const ChunkingReason_OcrRequired({required this.pageCount, required this.forceOcr}): super._();
-
-
-/// Page count.
- final  PlatformInt64 pageCount;
-/// Whether OCR is forced.
- final  bool forceOcr;
-
-/// Create a copy of ChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$ChunkingReason_OcrRequiredCopyWith<ChunkingReason_OcrRequired> get copyWith => _$ChunkingReason_OcrRequiredCopyWithImpl<ChunkingReason_OcrRequired>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is ChunkingReason_OcrRequired&&(identical(other.pageCount, pageCount) || other.pageCount == pageCount)&&(identical(other.forceOcr, forceOcr) || other.forceOcr == forceOcr));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,pageCount,forceOcr);
-}
-
-@override
-String toString() {
-    return 'ChunkingReason.ocrRequired(pageCount: $pageCount, forceOcr: $forceOcr)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $ChunkingReason_OcrRequiredCopyWith<$Res> implements $ChunkingReasonCopyWith<$Res> {
-  factory $ChunkingReason_OcrRequiredCopyWith(ChunkingReason_OcrRequired value, $Res Function(ChunkingReason_OcrRequired) _then) = _$ChunkingReason_OcrRequiredCopyWithImpl;
-@useResult
-$Res call({
- PlatformInt64 pageCount, bool forceOcr
-});
-
-
-
-
-}
-/// @nodoc
-class _$ChunkingReason_OcrRequiredCopyWithImpl<$Res>
-    implements $ChunkingReason_OcrRequiredCopyWith<$Res> {
-  _$ChunkingReason_OcrRequiredCopyWithImpl(this._self, this._then);
-
-  final ChunkingReason_OcrRequired _self;
-  final $Res Function(ChunkingReason_OcrRequired) _then;
-
-/// Create a copy of ChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? pageCount = null,Object? forceOcr = null,}) {
-  return _then(ChunkingReason_OcrRequired(
-pageCount: null == pageCount ? _self.pageCount : pageCount // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,forceOcr: null == forceOcr ? _self.forceOcr : forceOcr // ignore: cast_nullable_to_non_nullable
-as bool,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class ChunkingReason_LargeAndManyPages extends ChunkingReason {
-  const ChunkingReason_LargeAndManyPages({required this.sizeBytes, required this.pageCount}): super._();
-
-
-/// Actual size in bytes.
- final  BigInt sizeBytes;
-/// Actual page count.
- final  PlatformInt64 pageCount;
-
-/// Create a copy of ChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$ChunkingReason_LargeAndManyPagesCopyWith<ChunkingReason_LargeAndManyPages> get copyWith => _$ChunkingReason_LargeAndManyPagesCopyWithImpl<ChunkingReason_LargeAndManyPages>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is ChunkingReason_LargeAndManyPages&&(identical(other.sizeBytes, sizeBytes) || other.sizeBytes == sizeBytes)&&(identical(other.pageCount, pageCount) || other.pageCount == pageCount));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,sizeBytes,pageCount);
-}
-
-@override
-String toString() {
-    return 'ChunkingReason.largeAndManyPages(sizeBytes: $sizeBytes, pageCount: $pageCount)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $ChunkingReason_LargeAndManyPagesCopyWith<$Res> implements $ChunkingReasonCopyWith<$Res> {
-  factory $ChunkingReason_LargeAndManyPagesCopyWith(ChunkingReason_LargeAndManyPages value, $Res Function(ChunkingReason_LargeAndManyPages) _then) = _$ChunkingReason_LargeAndManyPagesCopyWithImpl;
-@useResult
-$Res call({
- BigInt sizeBytes, PlatformInt64 pageCount
-});
-
-
-
-
-}
-/// @nodoc
-class _$ChunkingReason_LargeAndManyPagesCopyWithImpl<$Res>
-    implements $ChunkingReason_LargeAndManyPagesCopyWith<$Res> {
-  _$ChunkingReason_LargeAndManyPagesCopyWithImpl(this._self, this._then);
-
-  final ChunkingReason_LargeAndManyPages _self;
-  final $Res Function(ChunkingReason_LargeAndManyPages) _then;
-
-/// Create a copy of ChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? sizeBytes = null,Object? pageCount = null,}) {
-  return _then(ChunkingReason_LargeAndManyPages(
-sizeBytes: null == sizeBytes ? _self.sizeBytes : sizeBytes // ignore: cast_nullable_to_non_nullable
-as BigInt,pageCount: null == pageCount ? _self.pageCount : pageCount // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,
-  ));
-}
-
-
-}
-
-/// @nodoc
 mixin _$ConfidenceSemantics {
 
 
@@ -3788,11 +3088,11 @@ return plugin(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  preset,TResult Function( String modelId,  PlatformInt64 dimensions)?  custom,TResult Function( LlmConfig llm)?  llm,TResult Function( String name)?  plugin,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  preset,TResult Function( String modelId,  PlatformInt64 dimensions,  String? modelFile,  String? revision,  String? pooling,  List<String> additionalFiles)?  custom,TResult Function( LlmConfig llm)?  llm,TResult Function( String name)?  plugin,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case EmbeddingModelType_Preset() when preset != null:
 return preset(_that.name);case EmbeddingModelType_Custom() when custom != null:
-return custom(_that.modelId,_that.dimensions);case EmbeddingModelType_Llm() when llm != null:
+return custom(_that.modelId,_that.dimensions,_that.modelFile,_that.revision,_that.pooling,_that.additionalFiles);case EmbeddingModelType_Llm() when llm != null:
 return llm(_that.llm);case EmbeddingModelType_Plugin() when plugin != null:
 return plugin(_that.name);case _:
   return orElse();
@@ -3812,11 +3112,11 @@ return plugin(_that.name);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  preset,required TResult Function( String modelId,  PlatformInt64 dimensions)  custom,required TResult Function( LlmConfig llm)  llm,required TResult Function( String name)  plugin,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  preset,required TResult Function( String modelId,  PlatformInt64 dimensions,  String? modelFile,  String? revision,  String? pooling,  List<String> additionalFiles)  custom,required TResult Function( LlmConfig llm)  llm,required TResult Function( String name)  plugin,}) {final _that = this;
 switch (_that) {
 case EmbeddingModelType_Preset():
 return preset(_that.name);case EmbeddingModelType_Custom():
-return custom(_that.modelId,_that.dimensions);case EmbeddingModelType_Llm():
+return custom(_that.modelId,_that.dimensions,_that.modelFile,_that.revision,_that.pooling,_that.additionalFiles);case EmbeddingModelType_Llm():
 return llm(_that.llm);case EmbeddingModelType_Plugin():
 return plugin(_that.name);}
 }
@@ -3832,11 +3132,11 @@ return plugin(_that.name);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  preset,TResult? Function( String modelId,  PlatformInt64 dimensions)?  custom,TResult? Function( LlmConfig llm)?  llm,TResult? Function( String name)?  plugin,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  preset,TResult? Function( String modelId,  PlatformInt64 dimensions,  String? modelFile,  String? revision,  String? pooling,  List<String> additionalFiles)?  custom,TResult? Function( LlmConfig llm)?  llm,TResult? Function( String name)?  plugin,}) {final _that = this;
 switch (_that) {
 case EmbeddingModelType_Preset() when preset != null:
 return preset(_that.name);case EmbeddingModelType_Custom() when custom != null:
-return custom(_that.modelId,_that.dimensions);case EmbeddingModelType_Llm() when llm != null:
+return custom(_that.modelId,_that.dimensions,_that.modelFile,_that.revision,_that.pooling,_that.additionalFiles);case EmbeddingModelType_Llm() when llm != null:
 return llm(_that.llm);case EmbeddingModelType_Plugin() when plugin != null:
 return plugin(_that.name);case _:
   return null;
@@ -3919,13 +3219,32 @@ as String,
 
 
 class EmbeddingModelType_Custom extends EmbeddingModelType {
-  const EmbeddingModelType_Custom({required this.modelId, required this.dimensions}): super._();
+  const EmbeddingModelType_Custom({required this.modelId, required this.dimensions, this.modelFile, this.revision, this.pooling, required  List<String> additionalFiles}): _additionalFiles = additionalFiles,super._();
 
 
 /// HuggingFace model repository ID (e.g. "BAAI/bge-small-en-v1.5").
  final  String modelId;
-/// Number of dimensions in the model's output embedding vectors.
+/// Number of values in each vector the model returns. A model that returns another number
+/// is an error.
  final  PlatformInt64 dimensions;
+/// Path of the ONNX model file inside the repository. Defaults to `onnx/model.onnx`.
+/// Files it reads, such as external data, go in `additional_files`.
+ final  String? modelFile;
+/// Repository revision (branch, tag or commit) to fetch. `None` follows `main`. A preset
+/// repository is always read at its pinned revision, and naming another one is an error.
+ final  String? revision;
+/// How the token embeddings become one vector: `"mean"` (default), `"cls"` or `"last"`.
+/// Use the one the model was trained with; `BAAI/bge-small-en-v1.5`, for one, needs `"cls"`.
+ final  String? pooling;
+/// Files of the repository to download beside `model_file`, such as `onnx/model.onnx_data`.
+ final  List<String> _additionalFiles;
+/// Files of the repository to download beside `model_file`, such as `onnx/model.onnx_data`.
+ List<String> get additionalFiles {
+  if (_additionalFiles is EqualUnmodifiableListView) return _additionalFiles;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_additionalFiles);
+}
+
 
 /// Create a copy of EmbeddingModelType
 /// with the given fields replaced by the non-null parameter values.
@@ -3937,18 +3256,18 @@ $EmbeddingModelType_CustomCopyWith<EmbeddingModelType_Custom> get copyWith => _$
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is EmbeddingModelType_Custom&&(identical(other.modelId, modelId) || other.modelId == modelId)&&(identical(other.dimensions, dimensions) || other.dimensions == dimensions));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is EmbeddingModelType_Custom&&(identical(other.modelId, modelId) || other.modelId == modelId)&&(identical(other.dimensions, dimensions) || other.dimensions == dimensions)&&(identical(other.modelFile, modelFile) || other.modelFile == modelFile)&&(identical(other.revision, revision) || other.revision == revision)&&(identical(other.pooling, pooling) || other.pooling == pooling)&&const DeepCollectionEquality().equals(other.additionalFiles, _additionalFiles));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,modelId,dimensions);
+    return Object.hash(runtimeType,modelId,dimensions,modelFile,revision,pooling,const DeepCollectionEquality().hash(_additionalFiles));
 }
 
 @override
 String toString() {
-    return 'EmbeddingModelType.custom(modelId: $modelId, dimensions: $dimensions)';
+    return 'EmbeddingModelType.custom(modelId: $modelId, dimensions: $dimensions, modelFile: $modelFile, revision: $revision, pooling: $pooling, additionalFiles: $additionalFiles)';
 }
 
 
@@ -3959,7 +3278,7 @@ abstract mixin class $EmbeddingModelType_CustomCopyWith<$Res> implements $Embedd
   factory $EmbeddingModelType_CustomCopyWith(EmbeddingModelType_Custom value, $Res Function(EmbeddingModelType_Custom) _then) = _$EmbeddingModelType_CustomCopyWithImpl;
 @useResult
 $Res call({
- String modelId, PlatformInt64 dimensions
+ String modelId, PlatformInt64 dimensions, String? modelFile, String? revision, String? pooling, List<String> additionalFiles
 });
 
 
@@ -3976,11 +3295,15 @@ class _$EmbeddingModelType_CustomCopyWithImpl<$Res>
 
 /// Create a copy of EmbeddingModelType
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? modelId = null,Object? dimensions = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? modelId = null,Object? dimensions = null,Object? modelFile = freezed,Object? revision = freezed,Object? pooling = freezed,Object? additionalFiles = null,}) {
   return _then(EmbeddingModelType_Custom(
 modelId: null == modelId ? _self.modelId : modelId // ignore: cast_nullable_to_non_nullable
 as String,dimensions: null == dimensions ? _self.dimensions : dimensions // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,
+as PlatformInt64,modelFile: freezed == modelFile ? _self.modelFile : modelFile // ignore: cast_nullable_to_non_nullable
+as String?,revision: freezed == revision ? _self.revision : revision // ignore: cast_nullable_to_non_nullable
+as String?,pooling: freezed == pooling ? _self.pooling : pooling // ignore: cast_nullable_to_non_nullable
+as String?,additionalFiles: null == additionalFiles ? _self._additionalFiles : additionalFiles // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 
@@ -4780,7 +4103,7 @@ extension FormatMetadataPatterns on FormatMetadata {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FormatMetadata_Pdf value)?  pdf,TResult Function( FormatMetadata_Docx value)?  docx,TResult Function( FormatMetadata_Excel value)?  excel,TResult Function( FormatMetadata_Email value)?  email,TResult Function( FormatMetadata_Pptx value)?  pptx,TResult Function( FormatMetadata_Archive value)?  archive,TResult Function( FormatMetadata_Image value)?  image,TResult Function( FormatMetadata_Xml value)?  xml,TResult Function( FormatMetadata_Text value)?  text,TResult Function( FormatMetadata_Html value)?  html,TResult Function( FormatMetadata_Ocr value)?  ocr,TResult Function( FormatMetadata_Csv value)?  csv,TResult Function( FormatMetadata_Bibtex value)?  bibtex,TResult Function( FormatMetadata_Citation value)?  citation,TResult Function( FormatMetadata_FictionBook value)?  fictionBook,TResult Function( FormatMetadata_Dbf value)?  dbf,TResult Function( FormatMetadata_Jats value)?  jats,TResult Function( FormatMetadata_Epub value)?  epub,TResult Function( FormatMetadata_Pst value)?  pst,TResult Function( FormatMetadata_Audio value)?  audio,TResult Function( FormatMetadata_Code value)?  code,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FormatMetadata_Pdf value)?  pdf,TResult Function( FormatMetadata_Docx value)?  docx,TResult Function( FormatMetadata_Excel value)?  excel,TResult Function( FormatMetadata_Email value)?  email,TResult Function( FormatMetadata_Pptx value)?  pptx,TResult Function( FormatMetadata_Archive value)?  archive,TResult Function( FormatMetadata_Image value)?  image,TResult Function( FormatMetadata_Xml value)?  xml,TResult Function( FormatMetadata_Text value)?  text,TResult Function( FormatMetadata_Html value)?  html,TResult Function( FormatMetadata_Ocr value)?  ocr,TResult Function( FormatMetadata_Csv value)?  csv,TResult Function( FormatMetadata_Bibtex value)?  bibtex,TResult Function( FormatMetadata_Citation value)?  citation,TResult Function( FormatMetadata_FictionBook value)?  fictionBook,TResult Function( FormatMetadata_Dbf value)?  dbf,TResult Function( FormatMetadata_Jats value)?  jats,TResult Function( FormatMetadata_Epub value)?  epub,TResult Function( FormatMetadata_Pst value)?  pst,TResult Function( FormatMetadata_Audio value)?  audio,TResult Function( FormatMetadata_Code value)?  code,TResult Function( FormatMetadata_GeoJson value)?  geoJson,TResult Function( FormatMetadata_Dxf value)?  dxf,TResult Function( FormatMetadata_Gpx value)?  gpx,TResult Function( FormatMetadata_Gml value)?  gml,TResult Function( FormatMetadata_Ifc value)?  ifc,TResult Function( FormatMetadata_Step value)?  step,TResult Function( FormatMetadata_Iges value)?  iges,TResult Function( FormatMetadata_Shapefile value)?  shapefile,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case FormatMetadata_Pdf() when pdf != null:
@@ -4804,7 +4127,15 @@ return jats(_that);case FormatMetadata_Epub() when epub != null:
 return epub(_that);case FormatMetadata_Pst() when pst != null:
 return pst(_that);case FormatMetadata_Audio() when audio != null:
 return audio(_that);case FormatMetadata_Code() when code != null:
-return code(_that);case _:
+return code(_that);case FormatMetadata_GeoJson() when geoJson != null:
+return geoJson(_that);case FormatMetadata_Dxf() when dxf != null:
+return dxf(_that);case FormatMetadata_Gpx() when gpx != null:
+return gpx(_that);case FormatMetadata_Gml() when gml != null:
+return gml(_that);case FormatMetadata_Ifc() when ifc != null:
+return ifc(_that);case FormatMetadata_Step() when step != null:
+return step(_that);case FormatMetadata_Iges() when iges != null:
+return iges(_that);case FormatMetadata_Shapefile() when shapefile != null:
+return shapefile(_that);case _:
   return orElse();
 
 }
@@ -4822,7 +4153,7 @@ return code(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FormatMetadata_Pdf value)  pdf,required TResult Function( FormatMetadata_Docx value)  docx,required TResult Function( FormatMetadata_Excel value)  excel,required TResult Function( FormatMetadata_Email value)  email,required TResult Function( FormatMetadata_Pptx value)  pptx,required TResult Function( FormatMetadata_Archive value)  archive,required TResult Function( FormatMetadata_Image value)  image,required TResult Function( FormatMetadata_Xml value)  xml,required TResult Function( FormatMetadata_Text value)  text,required TResult Function( FormatMetadata_Html value)  html,required TResult Function( FormatMetadata_Ocr value)  ocr,required TResult Function( FormatMetadata_Csv value)  csv,required TResult Function( FormatMetadata_Bibtex value)  bibtex,required TResult Function( FormatMetadata_Citation value)  citation,required TResult Function( FormatMetadata_FictionBook value)  fictionBook,required TResult Function( FormatMetadata_Dbf value)  dbf,required TResult Function( FormatMetadata_Jats value)  jats,required TResult Function( FormatMetadata_Epub value)  epub,required TResult Function( FormatMetadata_Pst value)  pst,required TResult Function( FormatMetadata_Audio value)  audio,required TResult Function( FormatMetadata_Code value)  code,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FormatMetadata_Pdf value)  pdf,required TResult Function( FormatMetadata_Docx value)  docx,required TResult Function( FormatMetadata_Excel value)  excel,required TResult Function( FormatMetadata_Email value)  email,required TResult Function( FormatMetadata_Pptx value)  pptx,required TResult Function( FormatMetadata_Archive value)  archive,required TResult Function( FormatMetadata_Image value)  image,required TResult Function( FormatMetadata_Xml value)  xml,required TResult Function( FormatMetadata_Text value)  text,required TResult Function( FormatMetadata_Html value)  html,required TResult Function( FormatMetadata_Ocr value)  ocr,required TResult Function( FormatMetadata_Csv value)  csv,required TResult Function( FormatMetadata_Bibtex value)  bibtex,required TResult Function( FormatMetadata_Citation value)  citation,required TResult Function( FormatMetadata_FictionBook value)  fictionBook,required TResult Function( FormatMetadata_Dbf value)  dbf,required TResult Function( FormatMetadata_Jats value)  jats,required TResult Function( FormatMetadata_Epub value)  epub,required TResult Function( FormatMetadata_Pst value)  pst,required TResult Function( FormatMetadata_Audio value)  audio,required TResult Function( FormatMetadata_Code value)  code,required TResult Function( FormatMetadata_GeoJson value)  geoJson,required TResult Function( FormatMetadata_Dxf value)  dxf,required TResult Function( FormatMetadata_Gpx value)  gpx,required TResult Function( FormatMetadata_Gml value)  gml,required TResult Function( FormatMetadata_Ifc value)  ifc,required TResult Function( FormatMetadata_Step value)  step,required TResult Function( FormatMetadata_Iges value)  iges,required TResult Function( FormatMetadata_Shapefile value)  shapefile,}){
 final _that = this;
 switch (_that) {
 case FormatMetadata_Pdf():
@@ -4846,7 +4177,15 @@ return jats(_that);case FormatMetadata_Epub():
 return epub(_that);case FormatMetadata_Pst():
 return pst(_that);case FormatMetadata_Audio():
 return audio(_that);case FormatMetadata_Code():
-return code(_that);}
+return code(_that);case FormatMetadata_GeoJson():
+return geoJson(_that);case FormatMetadata_Dxf():
+return dxf(_that);case FormatMetadata_Gpx():
+return gpx(_that);case FormatMetadata_Gml():
+return gml(_that);case FormatMetadata_Ifc():
+return ifc(_that);case FormatMetadata_Step():
+return step(_that);case FormatMetadata_Iges():
+return iges(_that);case FormatMetadata_Shapefile():
+return shapefile(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -4860,7 +4199,7 @@ return code(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FormatMetadata_Pdf value)?  pdf,TResult? Function( FormatMetadata_Docx value)?  docx,TResult? Function( FormatMetadata_Excel value)?  excel,TResult? Function( FormatMetadata_Email value)?  email,TResult? Function( FormatMetadata_Pptx value)?  pptx,TResult? Function( FormatMetadata_Archive value)?  archive,TResult? Function( FormatMetadata_Image value)?  image,TResult? Function( FormatMetadata_Xml value)?  xml,TResult? Function( FormatMetadata_Text value)?  text,TResult? Function( FormatMetadata_Html value)?  html,TResult? Function( FormatMetadata_Ocr value)?  ocr,TResult? Function( FormatMetadata_Csv value)?  csv,TResult? Function( FormatMetadata_Bibtex value)?  bibtex,TResult? Function( FormatMetadata_Citation value)?  citation,TResult? Function( FormatMetadata_FictionBook value)?  fictionBook,TResult? Function( FormatMetadata_Dbf value)?  dbf,TResult? Function( FormatMetadata_Jats value)?  jats,TResult? Function( FormatMetadata_Epub value)?  epub,TResult? Function( FormatMetadata_Pst value)?  pst,TResult? Function( FormatMetadata_Audio value)?  audio,TResult? Function( FormatMetadata_Code value)?  code,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FormatMetadata_Pdf value)?  pdf,TResult? Function( FormatMetadata_Docx value)?  docx,TResult? Function( FormatMetadata_Excel value)?  excel,TResult? Function( FormatMetadata_Email value)?  email,TResult? Function( FormatMetadata_Pptx value)?  pptx,TResult? Function( FormatMetadata_Archive value)?  archive,TResult? Function( FormatMetadata_Image value)?  image,TResult? Function( FormatMetadata_Xml value)?  xml,TResult? Function( FormatMetadata_Text value)?  text,TResult? Function( FormatMetadata_Html value)?  html,TResult? Function( FormatMetadata_Ocr value)?  ocr,TResult? Function( FormatMetadata_Csv value)?  csv,TResult? Function( FormatMetadata_Bibtex value)?  bibtex,TResult? Function( FormatMetadata_Citation value)?  citation,TResult? Function( FormatMetadata_FictionBook value)?  fictionBook,TResult? Function( FormatMetadata_Dbf value)?  dbf,TResult? Function( FormatMetadata_Jats value)?  jats,TResult? Function( FormatMetadata_Epub value)?  epub,TResult? Function( FormatMetadata_Pst value)?  pst,TResult? Function( FormatMetadata_Audio value)?  audio,TResult? Function( FormatMetadata_Code value)?  code,TResult? Function( FormatMetadata_GeoJson value)?  geoJson,TResult? Function( FormatMetadata_Dxf value)?  dxf,TResult? Function( FormatMetadata_Gpx value)?  gpx,TResult? Function( FormatMetadata_Gml value)?  gml,TResult? Function( FormatMetadata_Ifc value)?  ifc,TResult? Function( FormatMetadata_Step value)?  step,TResult? Function( FormatMetadata_Iges value)?  iges,TResult? Function( FormatMetadata_Shapefile value)?  shapefile,}){
 final _that = this;
 switch (_that) {
 case FormatMetadata_Pdf() when pdf != null:
@@ -4884,7 +4223,15 @@ return jats(_that);case FormatMetadata_Epub() when epub != null:
 return epub(_that);case FormatMetadata_Pst() when pst != null:
 return pst(_that);case FormatMetadata_Audio() when audio != null:
 return audio(_that);case FormatMetadata_Code() when code != null:
-return code(_that);case _:
+return code(_that);case FormatMetadata_GeoJson() when geoJson != null:
+return geoJson(_that);case FormatMetadata_Dxf() when dxf != null:
+return dxf(_that);case FormatMetadata_Gpx() when gpx != null:
+return gpx(_that);case FormatMetadata_Gml() when gml != null:
+return gml(_that);case FormatMetadata_Ifc() when ifc != null:
+return ifc(_that);case FormatMetadata_Step() when step != null:
+return step(_that);case FormatMetadata_Iges() when iges != null:
+return iges(_that);case FormatMetadata_Shapefile() when shapefile != null:
+return shapefile(_that);case _:
   return null;
 
 }
@@ -4901,7 +4248,7 @@ return code(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( PdfMetadata field0)?  pdf,TResult Function( DocxMetadata field0)?  docx,TResult Function( ExcelMetadata field0)?  excel,TResult Function( EmailMetadata field0)?  email,TResult Function( PptxMetadata field0)?  pptx,TResult Function( ArchiveMetadata field0)?  archive,TResult Function( ImageMetadata field0)?  image,TResult Function( XmlMetadata field0)?  xml,TResult Function( TextMetadata field0)?  text,TResult Function( HtmlMetadata field0)?  html,TResult Function( OcrMetadata field0)?  ocr,TResult Function( CsvMetadata field0)?  csv,TResult Function( BibtexMetadata field0)?  bibtex,TResult Function( CitationMetadata field0)?  citation,TResult Function( FictionBookMetadata field0)?  fictionBook,TResult Function( DbfMetadata field0)?  dbf,TResult Function( JatsMetadata field0)?  jats,TResult Function( EpubMetadata field0)?  epub,TResult Function( PstMetadata field0)?  pst,TResult Function( AudioMetadata field0)?  audio,TResult Function( CodeMetadata field0)?  code,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( PdfMetadata field0)?  pdf,TResult Function( DocxMetadata field0)?  docx,TResult Function( ExcelMetadata field0)?  excel,TResult Function( EmailMetadata field0)?  email,TResult Function( PptxMetadata field0)?  pptx,TResult Function( ArchiveMetadata field0)?  archive,TResult Function( ImageMetadata field0)?  image,TResult Function( XmlMetadata field0)?  xml,TResult Function( TextMetadata field0)?  text,TResult Function( HtmlMetadata field0)?  html,TResult Function( OcrMetadata field0)?  ocr,TResult Function( CsvMetadata field0)?  csv,TResult Function( BibtexMetadata field0)?  bibtex,TResult Function( CitationMetadata field0)?  citation,TResult Function( FictionBookMetadata field0)?  fictionBook,TResult Function( DbfMetadata field0)?  dbf,TResult Function( JatsMetadata field0)?  jats,TResult Function( EpubMetadata field0)?  epub,TResult Function( PstMetadata field0)?  pst,TResult Function( AudioMetadata field0)?  audio,TResult Function( CodeMetadata field0)?  code,TResult Function( GeoJsonMetadata field0)?  geoJson,TResult Function( DxfMetadata field0)?  dxf,TResult Function( GpxMetadata field0)?  gpx,TResult Function( GmlMetadata field0)?  gml,TResult Function( IfcMetadata field0)?  ifc,TResult Function( IfcMetadata field0)?  step,TResult Function( IgesMetadata field0)?  iges,TResult Function( ShapefileMetadata field0)?  shapefile,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case FormatMetadata_Pdf() when pdf != null:
 return pdf(_that.field0);case FormatMetadata_Docx() when docx != null:
@@ -4924,7 +4271,15 @@ return jats(_that.field0);case FormatMetadata_Epub() when epub != null:
 return epub(_that.field0);case FormatMetadata_Pst() when pst != null:
 return pst(_that.field0);case FormatMetadata_Audio() when audio != null:
 return audio(_that.field0);case FormatMetadata_Code() when code != null:
-return code(_that.field0);case _:
+return code(_that.field0);case FormatMetadata_GeoJson() when geoJson != null:
+return geoJson(_that.field0);case FormatMetadata_Dxf() when dxf != null:
+return dxf(_that.field0);case FormatMetadata_Gpx() when gpx != null:
+return gpx(_that.field0);case FormatMetadata_Gml() when gml != null:
+return gml(_that.field0);case FormatMetadata_Ifc() when ifc != null:
+return ifc(_that.field0);case FormatMetadata_Step() when step != null:
+return step(_that.field0);case FormatMetadata_Iges() when iges != null:
+return iges(_that.field0);case FormatMetadata_Shapefile() when shapefile != null:
+return shapefile(_that.field0);case _:
   return orElse();
 
 }
@@ -4942,7 +4297,7 @@ return code(_that.field0);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( PdfMetadata field0)  pdf,required TResult Function( DocxMetadata field0)  docx,required TResult Function( ExcelMetadata field0)  excel,required TResult Function( EmailMetadata field0)  email,required TResult Function( PptxMetadata field0)  pptx,required TResult Function( ArchiveMetadata field0)  archive,required TResult Function( ImageMetadata field0)  image,required TResult Function( XmlMetadata field0)  xml,required TResult Function( TextMetadata field0)  text,required TResult Function( HtmlMetadata field0)  html,required TResult Function( OcrMetadata field0)  ocr,required TResult Function( CsvMetadata field0)  csv,required TResult Function( BibtexMetadata field0)  bibtex,required TResult Function( CitationMetadata field0)  citation,required TResult Function( FictionBookMetadata field0)  fictionBook,required TResult Function( DbfMetadata field0)  dbf,required TResult Function( JatsMetadata field0)  jats,required TResult Function( EpubMetadata field0)  epub,required TResult Function( PstMetadata field0)  pst,required TResult Function( AudioMetadata field0)  audio,required TResult Function( CodeMetadata field0)  code,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( PdfMetadata field0)  pdf,required TResult Function( DocxMetadata field0)  docx,required TResult Function( ExcelMetadata field0)  excel,required TResult Function( EmailMetadata field0)  email,required TResult Function( PptxMetadata field0)  pptx,required TResult Function( ArchiveMetadata field0)  archive,required TResult Function( ImageMetadata field0)  image,required TResult Function( XmlMetadata field0)  xml,required TResult Function( TextMetadata field0)  text,required TResult Function( HtmlMetadata field0)  html,required TResult Function( OcrMetadata field0)  ocr,required TResult Function( CsvMetadata field0)  csv,required TResult Function( BibtexMetadata field0)  bibtex,required TResult Function( CitationMetadata field0)  citation,required TResult Function( FictionBookMetadata field0)  fictionBook,required TResult Function( DbfMetadata field0)  dbf,required TResult Function( JatsMetadata field0)  jats,required TResult Function( EpubMetadata field0)  epub,required TResult Function( PstMetadata field0)  pst,required TResult Function( AudioMetadata field0)  audio,required TResult Function( CodeMetadata field0)  code,required TResult Function( GeoJsonMetadata field0)  geoJson,required TResult Function( DxfMetadata field0)  dxf,required TResult Function( GpxMetadata field0)  gpx,required TResult Function( GmlMetadata field0)  gml,required TResult Function( IfcMetadata field0)  ifc,required TResult Function( IfcMetadata field0)  step,required TResult Function( IgesMetadata field0)  iges,required TResult Function( ShapefileMetadata field0)  shapefile,}) {final _that = this;
 switch (_that) {
 case FormatMetadata_Pdf():
 return pdf(_that.field0);case FormatMetadata_Docx():
@@ -4965,7 +4320,15 @@ return jats(_that.field0);case FormatMetadata_Epub():
 return epub(_that.field0);case FormatMetadata_Pst():
 return pst(_that.field0);case FormatMetadata_Audio():
 return audio(_that.field0);case FormatMetadata_Code():
-return code(_that.field0);}
+return code(_that.field0);case FormatMetadata_GeoJson():
+return geoJson(_that.field0);case FormatMetadata_Dxf():
+return dxf(_that.field0);case FormatMetadata_Gpx():
+return gpx(_that.field0);case FormatMetadata_Gml():
+return gml(_that.field0);case FormatMetadata_Ifc():
+return ifc(_that.field0);case FormatMetadata_Step():
+return step(_that.field0);case FormatMetadata_Iges():
+return iges(_that.field0);case FormatMetadata_Shapefile():
+return shapefile(_that.field0);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -4979,7 +4342,7 @@ return code(_that.field0);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( PdfMetadata field0)?  pdf,TResult? Function( DocxMetadata field0)?  docx,TResult? Function( ExcelMetadata field0)?  excel,TResult? Function( EmailMetadata field0)?  email,TResult? Function( PptxMetadata field0)?  pptx,TResult? Function( ArchiveMetadata field0)?  archive,TResult? Function( ImageMetadata field0)?  image,TResult? Function( XmlMetadata field0)?  xml,TResult? Function( TextMetadata field0)?  text,TResult? Function( HtmlMetadata field0)?  html,TResult? Function( OcrMetadata field0)?  ocr,TResult? Function( CsvMetadata field0)?  csv,TResult? Function( BibtexMetadata field0)?  bibtex,TResult? Function( CitationMetadata field0)?  citation,TResult? Function( FictionBookMetadata field0)?  fictionBook,TResult? Function( DbfMetadata field0)?  dbf,TResult? Function( JatsMetadata field0)?  jats,TResult? Function( EpubMetadata field0)?  epub,TResult? Function( PstMetadata field0)?  pst,TResult? Function( AudioMetadata field0)?  audio,TResult? Function( CodeMetadata field0)?  code,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( PdfMetadata field0)?  pdf,TResult? Function( DocxMetadata field0)?  docx,TResult? Function( ExcelMetadata field0)?  excel,TResult? Function( EmailMetadata field0)?  email,TResult? Function( PptxMetadata field0)?  pptx,TResult? Function( ArchiveMetadata field0)?  archive,TResult? Function( ImageMetadata field0)?  image,TResult? Function( XmlMetadata field0)?  xml,TResult? Function( TextMetadata field0)?  text,TResult? Function( HtmlMetadata field0)?  html,TResult? Function( OcrMetadata field0)?  ocr,TResult? Function( CsvMetadata field0)?  csv,TResult? Function( BibtexMetadata field0)?  bibtex,TResult? Function( CitationMetadata field0)?  citation,TResult? Function( FictionBookMetadata field0)?  fictionBook,TResult? Function( DbfMetadata field0)?  dbf,TResult? Function( JatsMetadata field0)?  jats,TResult? Function( EpubMetadata field0)?  epub,TResult? Function( PstMetadata field0)?  pst,TResult? Function( AudioMetadata field0)?  audio,TResult? Function( CodeMetadata field0)?  code,TResult? Function( GeoJsonMetadata field0)?  geoJson,TResult? Function( DxfMetadata field0)?  dxf,TResult? Function( GpxMetadata field0)?  gpx,TResult? Function( GmlMetadata field0)?  gml,TResult? Function( IfcMetadata field0)?  ifc,TResult? Function( IfcMetadata field0)?  step,TResult? Function( IgesMetadata field0)?  iges,TResult? Function( ShapefileMetadata field0)?  shapefile,}) {final _that = this;
 switch (_that) {
 case FormatMetadata_Pdf() when pdf != null:
 return pdf(_that.field0);case FormatMetadata_Docx() when docx != null:
@@ -5002,7 +4365,15 @@ return jats(_that.field0);case FormatMetadata_Epub() when epub != null:
 return epub(_that.field0);case FormatMetadata_Pst() when pst != null:
 return pst(_that.field0);case FormatMetadata_Audio() when audio != null:
 return audio(_that.field0);case FormatMetadata_Code() when code != null:
-return code(_that.field0);case _:
+return code(_that.field0);case FormatMetadata_GeoJson() when geoJson != null:
+return geoJson(_that.field0);case FormatMetadata_Dxf() when dxf != null:
+return dxf(_that.field0);case FormatMetadata_Gpx() when gpx != null:
+return gpx(_that.field0);case FormatMetadata_Gml() when gml != null:
+return gml(_that.field0);case FormatMetadata_Ifc() when ifc != null:
+return ifc(_that.field0);case FormatMetadata_Step() when step != null:
+return step(_that.field0);case FormatMetadata_Iges() when iges != null:
+return iges(_that.field0);case FormatMetadata_Shapefile() when shapefile != null:
+return shapefile(_that.field0);case _:
   return null;
 
 }
@@ -6439,45 +5810,47 @@ as CodeMetadata,
 }
 
 /// @nodoc
-mixin _$HeuristicsError {
 
- String get field0;
-/// Create a copy of HeuristicsError
+
+class FormatMetadata_GeoJson extends FormatMetadata {
+  const FormatMetadata_GeoJson({required this.field0}): super._();
+
+
+@override final  GeoJsonMetadata field0;
+
+/// Create a copy of FormatMetadata
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
-$HeuristicsErrorCopyWith<HeuristicsError> get copyWith => _$HeuristicsErrorCopyWithImpl<HeuristicsError>(this as HeuristicsError, _$identity);
+$FormatMetadata_GeoJsonCopyWith<FormatMetadata_GeoJson> get copyWith => _$FormatMetadata_GeoJsonCopyWithImpl<FormatMetadata_GeoJson>(this, _$identity);
 
 
 
 @override
 bool operator ==(Object other) {
-  final _this = this as HeuristicsError;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is HeuristicsError&&(identical(other.field0, _this.field0) || other.field0 == _this.field0));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FormatMetadata_GeoJson&&(identical(other.field0, field0) || other.field0 == field0));
 }
 
 
 @override
 int get hashCode {
-  final _this = this as HeuristicsError;
-  return Object.hash(runtimeType,_this.field0);
+    return Object.hash(runtimeType,field0);
 }
 
 @override
 String toString() {
-  final _this = this as HeuristicsError;
-  return 'HeuristicsError(field0: ${_this.field0})';
+    return 'FormatMetadata.geoJson(field0: $field0)';
 }
 
 
 }
 
 /// @nodoc
-abstract mixin class $HeuristicsErrorCopyWith<$Res>  {
-  factory $HeuristicsErrorCopyWith(HeuristicsError value, $Res Function(HeuristicsError) _then) = _$HeuristicsErrorCopyWithImpl;
+abstract mixin class $FormatMetadata_GeoJsonCopyWith<$Res> implements $FormatMetadataCopyWith<$Res> {
+  factory $FormatMetadata_GeoJsonCopyWith(FormatMetadata_GeoJson value, $Res Function(FormatMetadata_GeoJson) _then) = _$FormatMetadata_GeoJsonCopyWithImpl;
 @useResult
 $Res call({
- String field0
+ GeoJsonMetadata field0
 });
 
 
@@ -6485,175 +5858,45 @@ $Res call({
 
 }
 /// @nodoc
-class _$HeuristicsErrorCopyWithImpl<$Res>
-    implements $HeuristicsErrorCopyWith<$Res> {
-  _$HeuristicsErrorCopyWithImpl(this._self, this._then);
+class _$FormatMetadata_GeoJsonCopyWithImpl<$Res>
+    implements $FormatMetadata_GeoJsonCopyWith<$Res> {
+  _$FormatMetadata_GeoJsonCopyWithImpl(this._self, this._then);
 
-  final HeuristicsError _self;
-  final $Res Function(HeuristicsError) _then;
+  final FormatMetadata_GeoJson _self;
+  final $Res Function(FormatMetadata_GeoJson) _then;
 
-/// Create a copy of HeuristicsError
+/// Create a copy of FormatMetadata
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? field0 = null,}) {
-  return _then(_self.copyWith(
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(FormatMetadata_GeoJson(
 field0: null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
-as String,
+as GeoJsonMetadata,
   ));
 }
 
-}
-
-
-/// Adds pattern-matching-related methods to [HeuristicsError].
-extension HeuristicsErrorPatterns on HeuristicsError {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( HeuristicsError_ConfigError value)?  configError,TResult Function( HeuristicsError_PdfAnalysisError value)?  pdfAnalysisError,required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case HeuristicsError_ConfigError() when configError != null:
-return configError(_that);case HeuristicsError_PdfAnalysisError() when pdfAnalysisError != null:
-return pdfAnalysisError(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( HeuristicsError_ConfigError value)  configError,required TResult Function( HeuristicsError_PdfAnalysisError value)  pdfAnalysisError,}){
-final _that = this;
-switch (_that) {
-case HeuristicsError_ConfigError():
-return configError(_that);case HeuristicsError_PdfAnalysisError():
-return pdfAnalysisError(_that);}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( HeuristicsError_ConfigError value)?  configError,TResult? Function( HeuristicsError_PdfAnalysisError value)?  pdfAnalysisError,}){
-final _that = this;
-switch (_that) {
-case HeuristicsError_ConfigError() when configError != null:
-return configError(_that);case HeuristicsError_PdfAnalysisError() when pdfAnalysisError != null:
-return pdfAnalysisError(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String field0)?  configError,TResult Function( String field0)?  pdfAnalysisError,required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case HeuristicsError_ConfigError() when configError != null:
-return configError(_that.field0);case HeuristicsError_PdfAnalysisError() when pdfAnalysisError != null:
-return pdfAnalysisError(_that.field0);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String field0)  configError,required TResult Function( String field0)  pdfAnalysisError,}) {final _that = this;
-switch (_that) {
-case HeuristicsError_ConfigError():
-return configError(_that.field0);case HeuristicsError_PdfAnalysisError():
-return pdfAnalysisError(_that.field0);}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String field0)?  configError,TResult? Function( String field0)?  pdfAnalysisError,}) {final _that = this;
-switch (_that) {
-case HeuristicsError_ConfigError() when configError != null:
-return configError(_that.field0);case HeuristicsError_PdfAnalysisError() when pdfAnalysisError != null:
-return pdfAnalysisError(_that.field0);case _:
-  return null;
-
-}
-}
 
 }
 
 /// @nodoc
 
 
-class HeuristicsError_ConfigError extends HeuristicsError {
-  const HeuristicsError_ConfigError({required this.field0}): super._();
+class FormatMetadata_Dxf extends FormatMetadata {
+  const FormatMetadata_Dxf({required this.field0}): super._();
 
 
-@override final  String field0;
+@override final  DxfMetadata field0;
 
-/// Create a copy of HeuristicsError
+/// Create a copy of FormatMetadata
 /// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
+@JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
-$HeuristicsError_ConfigErrorCopyWith<HeuristicsError_ConfigError> get copyWith => _$HeuristicsError_ConfigErrorCopyWithImpl<HeuristicsError_ConfigError>(this, _$identity);
+$FormatMetadata_DxfCopyWith<FormatMetadata_Dxf> get copyWith => _$FormatMetadata_DxfCopyWithImpl<FormatMetadata_Dxf>(this, _$identity);
 
 
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is HeuristicsError_ConfigError&&(identical(other.field0, field0) || other.field0 == field0));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FormatMetadata_Dxf&&(identical(other.field0, field0) || other.field0 == field0));
 }
 
 
@@ -6664,18 +5907,18 @@ int get hashCode {
 
 @override
 String toString() {
-  return "Invalid heuristics configuration: " + field0.toString() + "";
+    return 'FormatMetadata.dxf(field0: $field0)';
 }
 
 
 }
 
 /// @nodoc
-abstract mixin class $HeuristicsError_ConfigErrorCopyWith<$Res> implements $HeuristicsErrorCopyWith<$Res> {
-  factory $HeuristicsError_ConfigErrorCopyWith(HeuristicsError_ConfigError value, $Res Function(HeuristicsError_ConfigError) _then) = _$HeuristicsError_ConfigErrorCopyWithImpl;
-@override @useResult
+abstract mixin class $FormatMetadata_DxfCopyWith<$Res> implements $FormatMetadataCopyWith<$Res> {
+  factory $FormatMetadata_DxfCopyWith(FormatMetadata_Dxf value, $Res Function(FormatMetadata_Dxf) _then) = _$FormatMetadata_DxfCopyWithImpl;
+@useResult
 $Res call({
- String field0
+ DxfMetadata field0
 });
 
 
@@ -6683,19 +5926,19 @@ $Res call({
 
 }
 /// @nodoc
-class _$HeuristicsError_ConfigErrorCopyWithImpl<$Res>
-    implements $HeuristicsError_ConfigErrorCopyWith<$Res> {
-  _$HeuristicsError_ConfigErrorCopyWithImpl(this._self, this._then);
+class _$FormatMetadata_DxfCopyWithImpl<$Res>
+    implements $FormatMetadata_DxfCopyWith<$Res> {
+  _$FormatMetadata_DxfCopyWithImpl(this._self, this._then);
 
-  final HeuristicsError_ConfigError _self;
-  final $Res Function(HeuristicsError_ConfigError) _then;
+  final FormatMetadata_Dxf _self;
+  final $Res Function(FormatMetadata_Dxf) _then;
 
-/// Create a copy of HeuristicsError
+/// Create a copy of FormatMetadata
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
-  return _then(HeuristicsError_ConfigError(
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(FormatMetadata_Dxf(
 field0: null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
-as String,
+as DxfMetadata,
   ));
 }
 
@@ -6705,23 +5948,23 @@ as String,
 /// @nodoc
 
 
-class HeuristicsError_PdfAnalysisError extends HeuristicsError {
-  const HeuristicsError_PdfAnalysisError({required this.field0}): super._();
+class FormatMetadata_Gpx extends FormatMetadata {
+  const FormatMetadata_Gpx({required this.field0}): super._();
 
 
-@override final  String field0;
+@override final  GpxMetadata field0;
 
-/// Create a copy of HeuristicsError
+/// Create a copy of FormatMetadata
 /// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
+@JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
-$HeuristicsError_PdfAnalysisErrorCopyWith<HeuristicsError_PdfAnalysisError> get copyWith => _$HeuristicsError_PdfAnalysisErrorCopyWithImpl<HeuristicsError_PdfAnalysisError>(this, _$identity);
+$FormatMetadata_GpxCopyWith<FormatMetadata_Gpx> get copyWith => _$FormatMetadata_GpxCopyWithImpl<FormatMetadata_Gpx>(this, _$identity);
 
 
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is HeuristicsError_PdfAnalysisError&&(identical(other.field0, field0) || other.field0 == field0));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FormatMetadata_Gpx&&(identical(other.field0, field0) || other.field0 == field0));
 }
 
 
@@ -6732,18 +5975,18 @@ int get hashCode {
 
 @override
 String toString() {
-  return "PDF analysis failed: " + field0.toString() + "";
+    return 'FormatMetadata.gpx(field0: $field0)';
 }
 
 
 }
 
 /// @nodoc
-abstract mixin class $HeuristicsError_PdfAnalysisErrorCopyWith<$Res> implements $HeuristicsErrorCopyWith<$Res> {
-  factory $HeuristicsError_PdfAnalysisErrorCopyWith(HeuristicsError_PdfAnalysisError value, $Res Function(HeuristicsError_PdfAnalysisError) _then) = _$HeuristicsError_PdfAnalysisErrorCopyWithImpl;
-@override @useResult
+abstract mixin class $FormatMetadata_GpxCopyWith<$Res> implements $FormatMetadataCopyWith<$Res> {
+  factory $FormatMetadata_GpxCopyWith(FormatMetadata_Gpx value, $Res Function(FormatMetadata_Gpx) _then) = _$FormatMetadata_GpxCopyWithImpl;
+@useResult
 $Res call({
- String field0
+ GpxMetadata field0
 });
 
 
@@ -6751,19 +5994,359 @@ $Res call({
 
 }
 /// @nodoc
-class _$HeuristicsError_PdfAnalysisErrorCopyWithImpl<$Res>
-    implements $HeuristicsError_PdfAnalysisErrorCopyWith<$Res> {
-  _$HeuristicsError_PdfAnalysisErrorCopyWithImpl(this._self, this._then);
+class _$FormatMetadata_GpxCopyWithImpl<$Res>
+    implements $FormatMetadata_GpxCopyWith<$Res> {
+  _$FormatMetadata_GpxCopyWithImpl(this._self, this._then);
 
-  final HeuristicsError_PdfAnalysisError _self;
-  final $Res Function(HeuristicsError_PdfAnalysisError) _then;
+  final FormatMetadata_Gpx _self;
+  final $Res Function(FormatMetadata_Gpx) _then;
 
-/// Create a copy of HeuristicsError
+/// Create a copy of FormatMetadata
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
-  return _then(HeuristicsError_PdfAnalysisError(
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(FormatMetadata_Gpx(
 field0: null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
-as String,
+as GpxMetadata,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FormatMetadata_Gml extends FormatMetadata {
+  const FormatMetadata_Gml({required this.field0}): super._();
+
+
+@override final  GmlMetadata field0;
+
+/// Create a copy of FormatMetadata
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FormatMetadata_GmlCopyWith<FormatMetadata_Gml> get copyWith => _$FormatMetadata_GmlCopyWithImpl<FormatMetadata_Gml>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FormatMetadata_Gml&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'FormatMetadata.gml(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FormatMetadata_GmlCopyWith<$Res> implements $FormatMetadataCopyWith<$Res> {
+  factory $FormatMetadata_GmlCopyWith(FormatMetadata_Gml value, $Res Function(FormatMetadata_Gml) _then) = _$FormatMetadata_GmlCopyWithImpl;
+@useResult
+$Res call({
+ GmlMetadata field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$FormatMetadata_GmlCopyWithImpl<$Res>
+    implements $FormatMetadata_GmlCopyWith<$Res> {
+  _$FormatMetadata_GmlCopyWithImpl(this._self, this._then);
+
+  final FormatMetadata_Gml _self;
+  final $Res Function(FormatMetadata_Gml) _then;
+
+/// Create a copy of FormatMetadata
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(FormatMetadata_Gml(
+field0: null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as GmlMetadata,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FormatMetadata_Ifc extends FormatMetadata {
+  const FormatMetadata_Ifc({required this.field0}): super._();
+
+
+@override final  IfcMetadata field0;
+
+/// Create a copy of FormatMetadata
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FormatMetadata_IfcCopyWith<FormatMetadata_Ifc> get copyWith => _$FormatMetadata_IfcCopyWithImpl<FormatMetadata_Ifc>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FormatMetadata_Ifc&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'FormatMetadata.ifc(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FormatMetadata_IfcCopyWith<$Res> implements $FormatMetadataCopyWith<$Res> {
+  factory $FormatMetadata_IfcCopyWith(FormatMetadata_Ifc value, $Res Function(FormatMetadata_Ifc) _then) = _$FormatMetadata_IfcCopyWithImpl;
+@useResult
+$Res call({
+ IfcMetadata field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$FormatMetadata_IfcCopyWithImpl<$Res>
+    implements $FormatMetadata_IfcCopyWith<$Res> {
+  _$FormatMetadata_IfcCopyWithImpl(this._self, this._then);
+
+  final FormatMetadata_Ifc _self;
+  final $Res Function(FormatMetadata_Ifc) _then;
+
+/// Create a copy of FormatMetadata
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(FormatMetadata_Ifc(
+field0: null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as IfcMetadata,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FormatMetadata_Step extends FormatMetadata {
+  const FormatMetadata_Step({required this.field0}): super._();
+
+
+@override final  IfcMetadata field0;
+
+/// Create a copy of FormatMetadata
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FormatMetadata_StepCopyWith<FormatMetadata_Step> get copyWith => _$FormatMetadata_StepCopyWithImpl<FormatMetadata_Step>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FormatMetadata_Step&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'FormatMetadata.step(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FormatMetadata_StepCopyWith<$Res> implements $FormatMetadataCopyWith<$Res> {
+  factory $FormatMetadata_StepCopyWith(FormatMetadata_Step value, $Res Function(FormatMetadata_Step) _then) = _$FormatMetadata_StepCopyWithImpl;
+@useResult
+$Res call({
+ IfcMetadata field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$FormatMetadata_StepCopyWithImpl<$Res>
+    implements $FormatMetadata_StepCopyWith<$Res> {
+  _$FormatMetadata_StepCopyWithImpl(this._self, this._then);
+
+  final FormatMetadata_Step _self;
+  final $Res Function(FormatMetadata_Step) _then;
+
+/// Create a copy of FormatMetadata
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(FormatMetadata_Step(
+field0: null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as IfcMetadata,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FormatMetadata_Iges extends FormatMetadata {
+  const FormatMetadata_Iges({required this.field0}): super._();
+
+
+@override final  IgesMetadata field0;
+
+/// Create a copy of FormatMetadata
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FormatMetadata_IgesCopyWith<FormatMetadata_Iges> get copyWith => _$FormatMetadata_IgesCopyWithImpl<FormatMetadata_Iges>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FormatMetadata_Iges&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'FormatMetadata.iges(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FormatMetadata_IgesCopyWith<$Res> implements $FormatMetadataCopyWith<$Res> {
+  factory $FormatMetadata_IgesCopyWith(FormatMetadata_Iges value, $Res Function(FormatMetadata_Iges) _then) = _$FormatMetadata_IgesCopyWithImpl;
+@useResult
+$Res call({
+ IgesMetadata field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$FormatMetadata_IgesCopyWithImpl<$Res>
+    implements $FormatMetadata_IgesCopyWith<$Res> {
+  _$FormatMetadata_IgesCopyWithImpl(this._self, this._then);
+
+  final FormatMetadata_Iges _self;
+  final $Res Function(FormatMetadata_Iges) _then;
+
+/// Create a copy of FormatMetadata
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(FormatMetadata_Iges(
+field0: null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as IgesMetadata,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FormatMetadata_Shapefile extends FormatMetadata {
+  const FormatMetadata_Shapefile({required this.field0}): super._();
+
+
+@override final  ShapefileMetadata field0;
+
+/// Create a copy of FormatMetadata
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FormatMetadata_ShapefileCopyWith<FormatMetadata_Shapefile> get copyWith => _$FormatMetadata_ShapefileCopyWithImpl<FormatMetadata_Shapefile>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FormatMetadata_Shapefile&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'FormatMetadata.shapefile(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FormatMetadata_ShapefileCopyWith<$Res> implements $FormatMetadataCopyWith<$Res> {
+  factory $FormatMetadata_ShapefileCopyWith(FormatMetadata_Shapefile value, $Res Function(FormatMetadata_Shapefile) _then) = _$FormatMetadata_ShapefileCopyWithImpl;
+@useResult
+$Res call({
+ ShapefileMetadata field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$FormatMetadata_ShapefileCopyWithImpl<$Res>
+    implements $FormatMetadata_ShapefileCopyWith<$Res> {
+  _$FormatMetadata_ShapefileCopyWithImpl(this._self, this._then);
+
+  final FormatMetadata_Shapefile _self;
+  final $Res Function(FormatMetadata_Shapefile) _then;
+
+/// Create a copy of FormatMetadata
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(FormatMetadata_Shapefile(
+field0: null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as ShapefileMetadata,
   ));
 }
 
@@ -7779,11 +7362,11 @@ return plugin(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  preset,TResult Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength)?  custom,TResult Function( String name)?  plugin,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  preset,TResult Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength,  String? revision)?  custom,TResult Function( String name)?  plugin,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case LateInteractionModelType_Preset() when preset != null:
 return preset(_that.name);case LateInteractionModelType_Custom() when custom != null:
-return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength);case LateInteractionModelType_Plugin() when plugin != null:
+return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength,_that.revision);case LateInteractionModelType_Plugin() when plugin != null:
 return plugin(_that.name);case _:
   return orElse();
 
@@ -7802,11 +7385,11 @@ return plugin(_that.name);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  preset,required TResult Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength)  custom,required TResult Function( String name)  plugin,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  preset,required TResult Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength,  String? revision)  custom,required TResult Function( String name)  plugin,}) {final _that = this;
 switch (_that) {
 case LateInteractionModelType_Preset():
 return preset(_that.name);case LateInteractionModelType_Custom():
-return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength);case LateInteractionModelType_Plugin():
+return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength,_that.revision);case LateInteractionModelType_Plugin():
 return plugin(_that.name);}
 }
 /// A variant of `when` that fallback to returning `null`
@@ -7821,11 +7404,11 @@ return plugin(_that.name);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  preset,TResult? Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength)?  custom,TResult? Function( String name)?  plugin,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  preset,TResult? Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength,  String? revision)?  custom,TResult? Function( String name)?  plugin,}) {final _that = this;
 switch (_that) {
 case LateInteractionModelType_Preset() when preset != null:
 return preset(_that.name);case LateInteractionModelType_Custom() when custom != null:
-return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength);case LateInteractionModelType_Plugin() when plugin != null:
+return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength,_that.revision);case LateInteractionModelType_Plugin() when plugin != null:
 return plugin(_that.name);case _:
   return null;
 
@@ -7907,7 +7490,7 @@ as String,
 
 
 class LateInteractionModelType_Custom extends LateInteractionModelType {
-  const LateInteractionModelType_Custom({required this.modelId, this.modelFile, required  List<String> additionalFiles, this.maxLength}): _additionalFiles = additionalFiles,super._();
+  const LateInteractionModelType_Custom({required this.modelId, this.modelFile, required  List<String> additionalFiles, this.maxLength, this.revision}): _additionalFiles = additionalFiles,super._();
 
 
 /// HuggingFace model repository ID.
@@ -7926,6 +7509,9 @@ class LateInteractionModelType_Custom extends LateInteractionModelType {
 /// Maximum token sequence length. Stored as `i64` for FFI compatibility;
 /// negative values are clamped to the model default.
  final  PlatformInt64? maxLength;
+/// Repository revision (branch, tag or commit) to fetch. `None` follows `main`. A preset
+/// repository is always read at its pinned revision, and naming another one is an error.
+ final  String? revision;
 
 /// Create a copy of LateInteractionModelType
 /// with the given fields replaced by the non-null parameter values.
@@ -7937,18 +7523,18 @@ $LateInteractionModelType_CustomCopyWith<LateInteractionModelType_Custom> get co
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LateInteractionModelType_Custom&&(identical(other.modelId, modelId) || other.modelId == modelId)&&(identical(other.modelFile, modelFile) || other.modelFile == modelFile)&&const DeepCollectionEquality().equals(other.additionalFiles, _additionalFiles)&&(identical(other.maxLength, maxLength) || other.maxLength == maxLength));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is LateInteractionModelType_Custom&&(identical(other.modelId, modelId) || other.modelId == modelId)&&(identical(other.modelFile, modelFile) || other.modelFile == modelFile)&&const DeepCollectionEquality().equals(other.additionalFiles, _additionalFiles)&&(identical(other.maxLength, maxLength) || other.maxLength == maxLength)&&(identical(other.revision, revision) || other.revision == revision));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,modelId,modelFile,const DeepCollectionEquality().hash(_additionalFiles),maxLength);
+    return Object.hash(runtimeType,modelId,modelFile,const DeepCollectionEquality().hash(_additionalFiles),maxLength,revision);
 }
 
 @override
 String toString() {
-    return 'LateInteractionModelType.custom(modelId: $modelId, modelFile: $modelFile, additionalFiles: $additionalFiles, maxLength: $maxLength)';
+    return 'LateInteractionModelType.custom(modelId: $modelId, modelFile: $modelFile, additionalFiles: $additionalFiles, maxLength: $maxLength, revision: $revision)';
 }
 
 
@@ -7959,7 +7545,7 @@ abstract mixin class $LateInteractionModelType_CustomCopyWith<$Res> implements $
   factory $LateInteractionModelType_CustomCopyWith(LateInteractionModelType_Custom value, $Res Function(LateInteractionModelType_Custom) _then) = _$LateInteractionModelType_CustomCopyWithImpl;
 @useResult
 $Res call({
- String modelId, String? modelFile, List<String> additionalFiles, PlatformInt64? maxLength
+ String modelId, String? modelFile, List<String> additionalFiles, PlatformInt64? maxLength, String? revision
 });
 
 
@@ -7976,13 +7562,14 @@ class _$LateInteractionModelType_CustomCopyWithImpl<$Res>
 
 /// Create a copy of LateInteractionModelType
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? modelId = null,Object? modelFile = freezed,Object? additionalFiles = null,Object? maxLength = freezed,}) {
+@pragma('vm:prefer-inline') $Res call({Object? modelId = null,Object? modelFile = freezed,Object? additionalFiles = null,Object? maxLength = freezed,Object? revision = freezed,}) {
   return _then(LateInteractionModelType_Custom(
 modelId: null == modelId ? _self.modelId : modelId // ignore: cast_nullable_to_non_nullable
 as String,modelFile: freezed == modelFile ? _self.modelFile : modelFile // ignore: cast_nullable_to_non_nullable
 as String?,additionalFiles: null == additionalFiles ? _self._additionalFiles : additionalFiles // ignore: cast_nullable_to_non_nullable
 as List<String>,maxLength: freezed == maxLength ? _self.maxLength : maxLength // ignore: cast_nullable_to_non_nullable
-as PlatformInt64?,
+as PlatformInt64?,revision: freezed == revision ? _self.revision : revision // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 
@@ -8057,1137 +7644,6 @@ as String,
 
 
 }
-
-/// @nodoc
-mixin _$LoadError {
-
-
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LoadError);
-}
-
-
-@override
-int get hashCode => runtimeType.hashCode;
-
-@override
-String toString() {
-    return 'LoadError()';
-}
-
-
-}
-
-/// @nodoc
-class $LoadErrorCopyWith<$Res>  {
-$LoadErrorCopyWith(LoadError _, $Res Function(LoadError) __);
-}
-
-
-/// Adds pattern-matching-related methods to [LoadError].
-extension LoadErrorPatterns on LoadError {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( LoadError_Parse value)?  parse,TResult Function( LoadError_SchemaValidation value)?  schemaValidation,TResult Function( LoadError_Deserialize value)?  deserialize,TResult Function( LoadError_IdMismatch value)?  idMismatch,TResult Function( LoadError_BadMetaSchema value)?  badMetaSchema,TResult Function( LoadError_Io value)?  io,required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case LoadError_Parse() when parse != null:
-return parse(_that);case LoadError_SchemaValidation() when schemaValidation != null:
-return schemaValidation(_that);case LoadError_Deserialize() when deserialize != null:
-return deserialize(_that);case LoadError_IdMismatch() when idMismatch != null:
-return idMismatch(_that);case LoadError_BadMetaSchema() when badMetaSchema != null:
-return badMetaSchema(_that);case LoadError_Io() when io != null:
-return io(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( LoadError_Parse value)  parse,required TResult Function( LoadError_SchemaValidation value)  schemaValidation,required TResult Function( LoadError_Deserialize value)  deserialize,required TResult Function( LoadError_IdMismatch value)  idMismatch,required TResult Function( LoadError_BadMetaSchema value)  badMetaSchema,required TResult Function( LoadError_Io value)  io,}){
-final _that = this;
-switch (_that) {
-case LoadError_Parse():
-return parse(_that);case LoadError_SchemaValidation():
-return schemaValidation(_that);case LoadError_Deserialize():
-return deserialize(_that);case LoadError_IdMismatch():
-return idMismatch(_that);case LoadError_BadMetaSchema():
-return badMetaSchema(_that);case LoadError_Io():
-return io(_that);}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( LoadError_Parse value)?  parse,TResult? Function( LoadError_SchemaValidation value)?  schemaValidation,TResult? Function( LoadError_Deserialize value)?  deserialize,TResult? Function( LoadError_IdMismatch value)?  idMismatch,TResult? Function( LoadError_BadMetaSchema value)?  badMetaSchema,TResult? Function( LoadError_Io value)?  io,}){
-final _that = this;
-switch (_that) {
-case LoadError_Parse() when parse != null:
-return parse(_that);case LoadError_SchemaValidation() when schemaValidation != null:
-return schemaValidation(_that);case LoadError_Deserialize() when deserialize != null:
-return deserialize(_that);case LoadError_IdMismatch() when idMismatch != null:
-return idMismatch(_that);case LoadError_BadMetaSchema() when badMetaSchema != null:
-return badMetaSchema(_that);case LoadError_Io() when io != null:
-return io(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String path)?  parse,TResult Function( String path,  String errors)?  schemaValidation,TResult Function( String path)?  deserialize,TResult Function( String path,  String declared,  String expected)?  idMismatch,TResult Function( String field0)?  badMetaSchema,TResult Function( String field0)?  io,required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case LoadError_Parse() when parse != null:
-return parse(_that.path);case LoadError_SchemaValidation() when schemaValidation != null:
-return schemaValidation(_that.path,_that.errors);case LoadError_Deserialize() when deserialize != null:
-return deserialize(_that.path);case LoadError_IdMismatch() when idMismatch != null:
-return idMismatch(_that.path,_that.declared,_that.expected);case LoadError_BadMetaSchema() when badMetaSchema != null:
-return badMetaSchema(_that.field0);case LoadError_Io() when io != null:
-return io(_that.field0);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String path)  parse,required TResult Function( String path,  String errors)  schemaValidation,required TResult Function( String path)  deserialize,required TResult Function( String path,  String declared,  String expected)  idMismatch,required TResult Function( String field0)  badMetaSchema,required TResult Function( String field0)  io,}) {final _that = this;
-switch (_that) {
-case LoadError_Parse():
-return parse(_that.path);case LoadError_SchemaValidation():
-return schemaValidation(_that.path,_that.errors);case LoadError_Deserialize():
-return deserialize(_that.path);case LoadError_IdMismatch():
-return idMismatch(_that.path,_that.declared,_that.expected);case LoadError_BadMetaSchema():
-return badMetaSchema(_that.field0);case LoadError_Io():
-return io(_that.field0);}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String path)?  parse,TResult? Function( String path,  String errors)?  schemaValidation,TResult? Function( String path)?  deserialize,TResult? Function( String path,  String declared,  String expected)?  idMismatch,TResult? Function( String field0)?  badMetaSchema,TResult? Function( String field0)?  io,}) {final _that = this;
-switch (_that) {
-case LoadError_Parse() when parse != null:
-return parse(_that.path);case LoadError_SchemaValidation() when schemaValidation != null:
-return schemaValidation(_that.path,_that.errors);case LoadError_Deserialize() when deserialize != null:
-return deserialize(_that.path);case LoadError_IdMismatch() when idMismatch != null:
-return idMismatch(_that.path,_that.declared,_that.expected);case LoadError_BadMetaSchema() when badMetaSchema != null:
-return badMetaSchema(_that.field0);case LoadError_Io() when io != null:
-return io(_that.field0);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-
-
-class LoadError_Parse extends LoadError {
-  const LoadError_Parse({required this.path}): super._();
-
-
- final  String path;
-
-/// Create a copy of LoadError
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$LoadError_ParseCopyWith<LoadError_Parse> get copyWith => _$LoadError_ParseCopyWithImpl<LoadError_Parse>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LoadError_Parse&&(identical(other.path, path) || other.path == path));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,path);
-}
-
-@override
-String toString() {
-    return 'LoadError.parse(path: $path)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $LoadError_ParseCopyWith<$Res> implements $LoadErrorCopyWith<$Res> {
-  factory $LoadError_ParseCopyWith(LoadError_Parse value, $Res Function(LoadError_Parse) _then) = _$LoadError_ParseCopyWithImpl;
-@useResult
-$Res call({
- String path
-});
-
-
-
-
-}
-/// @nodoc
-class _$LoadError_ParseCopyWithImpl<$Res>
-    implements $LoadError_ParseCopyWith<$Res> {
-  _$LoadError_ParseCopyWithImpl(this._self, this._then);
-
-  final LoadError_Parse _self;
-  final $Res Function(LoadError_Parse) _then;
-
-/// Create a copy of LoadError
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? path = null,}) {
-  return _then(LoadError_Parse(
-path: null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
-as String,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class LoadError_SchemaValidation extends LoadError {
-  const LoadError_SchemaValidation({required this.path, required this.errors}): super._();
-
-
- final  String path;
- final  String errors;
-
-/// Create a copy of LoadError
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$LoadError_SchemaValidationCopyWith<LoadError_SchemaValidation> get copyWith => _$LoadError_SchemaValidationCopyWithImpl<LoadError_SchemaValidation>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LoadError_SchemaValidation&&(identical(other.path, path) || other.path == path)&&(identical(other.errors, errors) || other.errors == errors));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,path,errors);
-}
-
-@override
-String toString() {
-  return "preset " + path.toString() + ": failed meta-schema validation: " + errors.toString() + "";
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $LoadError_SchemaValidationCopyWith<$Res> implements $LoadErrorCopyWith<$Res> {
-  factory $LoadError_SchemaValidationCopyWith(LoadError_SchemaValidation value, $Res Function(LoadError_SchemaValidation) _then) = _$LoadError_SchemaValidationCopyWithImpl;
-@useResult
-$Res call({
- String path, String errors
-});
-
-
-
-
-}
-/// @nodoc
-class _$LoadError_SchemaValidationCopyWithImpl<$Res>
-    implements $LoadError_SchemaValidationCopyWith<$Res> {
-  _$LoadError_SchemaValidationCopyWithImpl(this._self, this._then);
-
-  final LoadError_SchemaValidation _self;
-  final $Res Function(LoadError_SchemaValidation) _then;
-
-/// Create a copy of LoadError
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? path = null,Object? errors = null,}) {
-  return _then(LoadError_SchemaValidation(
-path: null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
-as String,errors: null == errors ? _self.errors : errors // ignore: cast_nullable_to_non_nullable
-as String,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class LoadError_Deserialize extends LoadError {
-  const LoadError_Deserialize({required this.path}): super._();
-
-
- final  String path;
-
-/// Create a copy of LoadError
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$LoadError_DeserializeCopyWith<LoadError_Deserialize> get copyWith => _$LoadError_DeserializeCopyWithImpl<LoadError_Deserialize>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LoadError_Deserialize&&(identical(other.path, path) || other.path == path));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,path);
-}
-
-@override
-String toString() {
-    return 'LoadError.deserialize(path: $path)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $LoadError_DeserializeCopyWith<$Res> implements $LoadErrorCopyWith<$Res> {
-  factory $LoadError_DeserializeCopyWith(LoadError_Deserialize value, $Res Function(LoadError_Deserialize) _then) = _$LoadError_DeserializeCopyWithImpl;
-@useResult
-$Res call({
- String path
-});
-
-
-
-
-}
-/// @nodoc
-class _$LoadError_DeserializeCopyWithImpl<$Res>
-    implements $LoadError_DeserializeCopyWith<$Res> {
-  _$LoadError_DeserializeCopyWithImpl(this._self, this._then);
-
-  final LoadError_Deserialize _self;
-  final $Res Function(LoadError_Deserialize) _then;
-
-/// Create a copy of LoadError
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? path = null,}) {
-  return _then(LoadError_Deserialize(
-path: null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
-as String,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class LoadError_IdMismatch extends LoadError {
-  const LoadError_IdMismatch({required this.path, required this.declared, required this.expected}): super._();
-
-
- final  String path;
- final  String declared;
- final  String expected;
-
-/// Create a copy of LoadError
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$LoadError_IdMismatchCopyWith<LoadError_IdMismatch> get copyWith => _$LoadError_IdMismatchCopyWithImpl<LoadError_IdMismatch>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LoadError_IdMismatch&&(identical(other.path, path) || other.path == path)&&(identical(other.declared, declared) || other.declared == declared)&&(identical(other.expected, expected) || other.expected == expected));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,path,declared,expected);
-}
-
-@override
-String toString() {
-  return "preset " + path.toString() + ": id `" + declared.toString() + "` must match file path stem `" + expected.toString() + "`";
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $LoadError_IdMismatchCopyWith<$Res> implements $LoadErrorCopyWith<$Res> {
-  factory $LoadError_IdMismatchCopyWith(LoadError_IdMismatch value, $Res Function(LoadError_IdMismatch) _then) = _$LoadError_IdMismatchCopyWithImpl;
-@useResult
-$Res call({
- String path, String declared, String expected
-});
-
-
-
-
-}
-/// @nodoc
-class _$LoadError_IdMismatchCopyWithImpl<$Res>
-    implements $LoadError_IdMismatchCopyWith<$Res> {
-  _$LoadError_IdMismatchCopyWithImpl(this._self, this._then);
-
-  final LoadError_IdMismatch _self;
-  final $Res Function(LoadError_IdMismatch) _then;
-
-/// Create a copy of LoadError
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? path = null,Object? declared = null,Object? expected = null,}) {
-  return _then(LoadError_IdMismatch(
-path: null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
-as String,declared: null == declared ? _self.declared : declared // ignore: cast_nullable_to_non_nullable
-as String,expected: null == expected ? _self.expected : expected // ignore: cast_nullable_to_non_nullable
-as String,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class LoadError_BadMetaSchema extends LoadError {
-  const LoadError_BadMetaSchema({required this.field0}): super._();
-
-
- final  String field0;
-
-/// Create a copy of LoadError
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$LoadError_BadMetaSchemaCopyWith<LoadError_BadMetaSchema> get copyWith => _$LoadError_BadMetaSchemaCopyWithImpl<LoadError_BadMetaSchema>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LoadError_BadMetaSchema&&(identical(other.field0, field0) || other.field0 == field0));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,field0);
-}
-
-@override
-String toString() {
-  return "meta-schema is invalid: " + field0.toString() + "";
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $LoadError_BadMetaSchemaCopyWith<$Res> implements $LoadErrorCopyWith<$Res> {
-  factory $LoadError_BadMetaSchemaCopyWith(LoadError_BadMetaSchema value, $Res Function(LoadError_BadMetaSchema) _then) = _$LoadError_BadMetaSchemaCopyWithImpl;
-@useResult
-$Res call({
- String field0
-});
-
-
-
-
-}
-/// @nodoc
-class _$LoadError_BadMetaSchemaCopyWithImpl<$Res>
-    implements $LoadError_BadMetaSchemaCopyWith<$Res> {
-  _$LoadError_BadMetaSchemaCopyWithImpl(this._self, this._then);
-
-  final LoadError_BadMetaSchema _self;
-  final $Res Function(LoadError_BadMetaSchema) _then;
-
-/// Create a copy of LoadError
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
-  return _then(LoadError_BadMetaSchema(
-field0: null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
-as String,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class LoadError_Io extends LoadError {
-  const LoadError_Io({required this.field0}): super._();
-
-
- final  String field0;
-
-/// Create a copy of LoadError
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$LoadError_IoCopyWith<LoadError_Io> get copyWith => _$LoadError_IoCopyWithImpl<LoadError_Io>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is LoadError_Io&&(identical(other.field0, field0) || other.field0 == field0));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,field0);
-}
-
-@override
-String toString() {
-  return field0.toString();
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $LoadError_IoCopyWith<$Res> implements $LoadErrorCopyWith<$Res> {
-  factory $LoadError_IoCopyWith(LoadError_Io value, $Res Function(LoadError_Io) _then) = _$LoadError_IoCopyWithImpl;
-@useResult
-$Res call({
- String field0
-});
-
-
-
-
-}
-/// @nodoc
-class _$LoadError_IoCopyWithImpl<$Res>
-    implements $LoadError_IoCopyWith<$Res> {
-  _$LoadError_IoCopyWithImpl(this._self, this._then);
-
-  final LoadError_Io _self;
-  final $Res Function(LoadError_Io) _then;
-
-/// Create a copy of LoadError
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
-  return _then(LoadError_Io(
-field0: null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
-as String,
-  ));
-}
-
-
-}
-
-/// @nodoc
-mixin _$NoChunkingReason {
-
-
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is NoChunkingReason);
-}
-
-
-@override
-int get hashCode => runtimeType.hashCode;
-
-@override
-String toString() {
-    return 'NoChunkingReason()';
-}
-
-
-}
-
-/// @nodoc
-class $NoChunkingReasonCopyWith<$Res>  {
-$NoChunkingReasonCopyWith(NoChunkingReason _, $Res Function(NoChunkingReason) __);
-}
-
-
-/// Adds pattern-matching-related methods to [NoChunkingReason].
-extension NoChunkingReasonPatterns on NoChunkingReason {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( NoChunkingReason_SmallFile value)?  smallFile,TResult Function( NoChunkingReason_FewPages value)?  fewPages,TResult Function( NoChunkingReason_TextLayerDetected value)?  textLayerDetected,TResult Function( NoChunkingReason_FormatNotChunkable value)?  formatNotChunkable,TResult Function( NoChunkingReason_ChunkingDisabled value)?  chunkingDisabled,TResult Function( NoChunkingReason_FastTextExtraction value)?  fastTextExtraction,required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case NoChunkingReason_SmallFile() when smallFile != null:
-return smallFile(_that);case NoChunkingReason_FewPages() when fewPages != null:
-return fewPages(_that);case NoChunkingReason_TextLayerDetected() when textLayerDetected != null:
-return textLayerDetected(_that);case NoChunkingReason_FormatNotChunkable() when formatNotChunkable != null:
-return formatNotChunkable(_that);case NoChunkingReason_ChunkingDisabled() when chunkingDisabled != null:
-return chunkingDisabled(_that);case NoChunkingReason_FastTextExtraction() when fastTextExtraction != null:
-return fastTextExtraction(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( NoChunkingReason_SmallFile value)  smallFile,required TResult Function( NoChunkingReason_FewPages value)  fewPages,required TResult Function( NoChunkingReason_TextLayerDetected value)  textLayerDetected,required TResult Function( NoChunkingReason_FormatNotChunkable value)  formatNotChunkable,required TResult Function( NoChunkingReason_ChunkingDisabled value)  chunkingDisabled,required TResult Function( NoChunkingReason_FastTextExtraction value)  fastTextExtraction,}){
-final _that = this;
-switch (_that) {
-case NoChunkingReason_SmallFile():
-return smallFile(_that);case NoChunkingReason_FewPages():
-return fewPages(_that);case NoChunkingReason_TextLayerDetected():
-return textLayerDetected(_that);case NoChunkingReason_FormatNotChunkable():
-return formatNotChunkable(_that);case NoChunkingReason_ChunkingDisabled():
-return chunkingDisabled(_that);case NoChunkingReason_FastTextExtraction():
-return fastTextExtraction(_that);}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( NoChunkingReason_SmallFile value)?  smallFile,TResult? Function( NoChunkingReason_FewPages value)?  fewPages,TResult? Function( NoChunkingReason_TextLayerDetected value)?  textLayerDetected,TResult? Function( NoChunkingReason_FormatNotChunkable value)?  formatNotChunkable,TResult? Function( NoChunkingReason_ChunkingDisabled value)?  chunkingDisabled,TResult? Function( NoChunkingReason_FastTextExtraction value)?  fastTextExtraction,}){
-final _that = this;
-switch (_that) {
-case NoChunkingReason_SmallFile() when smallFile != null:
-return smallFile(_that);case NoChunkingReason_FewPages() when fewPages != null:
-return fewPages(_that);case NoChunkingReason_TextLayerDetected() when textLayerDetected != null:
-return textLayerDetected(_that);case NoChunkingReason_FormatNotChunkable() when formatNotChunkable != null:
-return formatNotChunkable(_that);case NoChunkingReason_ChunkingDisabled() when chunkingDisabled != null:
-return chunkingDisabled(_that);case NoChunkingReason_FastTextExtraction() when fastTextExtraction != null:
-return fastTextExtraction(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( BigInt sizeBytes,  BigInt thresholdBytes)?  smallFile,TResult Function( PlatformInt64 pageCount,  PlatformInt64 threshold)?  fewPages,TResult Function( double textCoverage,  PlatformInt64 avgCharsPerPage)?  textLayerDetected,TResult Function( String mimeType)?  formatNotChunkable,TResult Function()?  chunkingDisabled,TResult Function()?  fastTextExtraction,required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case NoChunkingReason_SmallFile() when smallFile != null:
-return smallFile(_that.sizeBytes,_that.thresholdBytes);case NoChunkingReason_FewPages() when fewPages != null:
-return fewPages(_that.pageCount,_that.threshold);case NoChunkingReason_TextLayerDetected() when textLayerDetected != null:
-return textLayerDetected(_that.textCoverage,_that.avgCharsPerPage);case NoChunkingReason_FormatNotChunkable() when formatNotChunkable != null:
-return formatNotChunkable(_that.mimeType);case NoChunkingReason_ChunkingDisabled() when chunkingDisabled != null:
-return chunkingDisabled();case NoChunkingReason_FastTextExtraction() when fastTextExtraction != null:
-return fastTextExtraction();case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( BigInt sizeBytes,  BigInt thresholdBytes)  smallFile,required TResult Function( PlatformInt64 pageCount,  PlatformInt64 threshold)  fewPages,required TResult Function( double textCoverage,  PlatformInt64 avgCharsPerPage)  textLayerDetected,required TResult Function( String mimeType)  formatNotChunkable,required TResult Function()  chunkingDisabled,required TResult Function()  fastTextExtraction,}) {final _that = this;
-switch (_that) {
-case NoChunkingReason_SmallFile():
-return smallFile(_that.sizeBytes,_that.thresholdBytes);case NoChunkingReason_FewPages():
-return fewPages(_that.pageCount,_that.threshold);case NoChunkingReason_TextLayerDetected():
-return textLayerDetected(_that.textCoverage,_that.avgCharsPerPage);case NoChunkingReason_FormatNotChunkable():
-return formatNotChunkable(_that.mimeType);case NoChunkingReason_ChunkingDisabled():
-return chunkingDisabled();case NoChunkingReason_FastTextExtraction():
-return fastTextExtraction();}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( BigInt sizeBytes,  BigInt thresholdBytes)?  smallFile,TResult? Function( PlatformInt64 pageCount,  PlatformInt64 threshold)?  fewPages,TResult? Function( double textCoverage,  PlatformInt64 avgCharsPerPage)?  textLayerDetected,TResult? Function( String mimeType)?  formatNotChunkable,TResult? Function()?  chunkingDisabled,TResult? Function()?  fastTextExtraction,}) {final _that = this;
-switch (_that) {
-case NoChunkingReason_SmallFile() when smallFile != null:
-return smallFile(_that.sizeBytes,_that.thresholdBytes);case NoChunkingReason_FewPages() when fewPages != null:
-return fewPages(_that.pageCount,_that.threshold);case NoChunkingReason_TextLayerDetected() when textLayerDetected != null:
-return textLayerDetected(_that.textCoverage,_that.avgCharsPerPage);case NoChunkingReason_FormatNotChunkable() when formatNotChunkable != null:
-return formatNotChunkable(_that.mimeType);case NoChunkingReason_ChunkingDisabled() when chunkingDisabled != null:
-return chunkingDisabled();case NoChunkingReason_FastTextExtraction() when fastTextExtraction != null:
-return fastTextExtraction();case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-
-
-class NoChunkingReason_SmallFile extends NoChunkingReason {
-  const NoChunkingReason_SmallFile({required this.sizeBytes, required this.thresholdBytes}): super._();
-
-
-/// Actual size in bytes.
- final  BigInt sizeBytes;
-/// Threshold in bytes.
- final  BigInt thresholdBytes;
-
-/// Create a copy of NoChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$NoChunkingReason_SmallFileCopyWith<NoChunkingReason_SmallFile> get copyWith => _$NoChunkingReason_SmallFileCopyWithImpl<NoChunkingReason_SmallFile>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is NoChunkingReason_SmallFile&&(identical(other.sizeBytes, sizeBytes) || other.sizeBytes == sizeBytes)&&(identical(other.thresholdBytes, thresholdBytes) || other.thresholdBytes == thresholdBytes));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,sizeBytes,thresholdBytes);
-}
-
-@override
-String toString() {
-    return 'NoChunkingReason.smallFile(sizeBytes: $sizeBytes, thresholdBytes: $thresholdBytes)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $NoChunkingReason_SmallFileCopyWith<$Res> implements $NoChunkingReasonCopyWith<$Res> {
-  factory $NoChunkingReason_SmallFileCopyWith(NoChunkingReason_SmallFile value, $Res Function(NoChunkingReason_SmallFile) _then) = _$NoChunkingReason_SmallFileCopyWithImpl;
-@useResult
-$Res call({
- BigInt sizeBytes, BigInt thresholdBytes
-});
-
-
-
-
-}
-/// @nodoc
-class _$NoChunkingReason_SmallFileCopyWithImpl<$Res>
-    implements $NoChunkingReason_SmallFileCopyWith<$Res> {
-  _$NoChunkingReason_SmallFileCopyWithImpl(this._self, this._then);
-
-  final NoChunkingReason_SmallFile _self;
-  final $Res Function(NoChunkingReason_SmallFile) _then;
-
-/// Create a copy of NoChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? sizeBytes = null,Object? thresholdBytes = null,}) {
-  return _then(NoChunkingReason_SmallFile(
-sizeBytes: null == sizeBytes ? _self.sizeBytes : sizeBytes // ignore: cast_nullable_to_non_nullable
-as BigInt,thresholdBytes: null == thresholdBytes ? _self.thresholdBytes : thresholdBytes // ignore: cast_nullable_to_non_nullable
-as BigInt,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class NoChunkingReason_FewPages extends NoChunkingReason {
-  const NoChunkingReason_FewPages({required this.pageCount, required this.threshold}): super._();
-
-
-/// Actual page count.
- final  PlatformInt64 pageCount;
-/// Threshold page count.
- final  PlatformInt64 threshold;
-
-/// Create a copy of NoChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$NoChunkingReason_FewPagesCopyWith<NoChunkingReason_FewPages> get copyWith => _$NoChunkingReason_FewPagesCopyWithImpl<NoChunkingReason_FewPages>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is NoChunkingReason_FewPages&&(identical(other.pageCount, pageCount) || other.pageCount == pageCount)&&(identical(other.threshold, threshold) || other.threshold == threshold));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,pageCount,threshold);
-}
-
-@override
-String toString() {
-    return 'NoChunkingReason.fewPages(pageCount: $pageCount, threshold: $threshold)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $NoChunkingReason_FewPagesCopyWith<$Res> implements $NoChunkingReasonCopyWith<$Res> {
-  factory $NoChunkingReason_FewPagesCopyWith(NoChunkingReason_FewPages value, $Res Function(NoChunkingReason_FewPages) _then) = _$NoChunkingReason_FewPagesCopyWithImpl;
-@useResult
-$Res call({
- PlatformInt64 pageCount, PlatformInt64 threshold
-});
-
-
-
-
-}
-/// @nodoc
-class _$NoChunkingReason_FewPagesCopyWithImpl<$Res>
-    implements $NoChunkingReason_FewPagesCopyWith<$Res> {
-  _$NoChunkingReason_FewPagesCopyWithImpl(this._self, this._then);
-
-  final NoChunkingReason_FewPages _self;
-  final $Res Function(NoChunkingReason_FewPages) _then;
-
-/// Create a copy of NoChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? pageCount = null,Object? threshold = null,}) {
-  return _then(NoChunkingReason_FewPages(
-pageCount: null == pageCount ? _self.pageCount : pageCount // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,threshold: null == threshold ? _self.threshold : threshold // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class NoChunkingReason_TextLayerDetected extends NoChunkingReason {
-  const NoChunkingReason_TextLayerDetected({required this.textCoverage, required this.avgCharsPerPage}): super._();
-
-
-/// Percentage of pages with text (0.0 to 1.0).
- final  double textCoverage;
-/// Average characters per page.
- final  PlatformInt64 avgCharsPerPage;
-
-/// Create a copy of NoChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$NoChunkingReason_TextLayerDetectedCopyWith<NoChunkingReason_TextLayerDetected> get copyWith => _$NoChunkingReason_TextLayerDetectedCopyWithImpl<NoChunkingReason_TextLayerDetected>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is NoChunkingReason_TextLayerDetected&&(identical(other.textCoverage, textCoverage) || other.textCoverage == textCoverage)&&(identical(other.avgCharsPerPage, avgCharsPerPage) || other.avgCharsPerPage == avgCharsPerPage));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,textCoverage,avgCharsPerPage);
-}
-
-@override
-String toString() {
-    return 'NoChunkingReason.textLayerDetected(textCoverage: $textCoverage, avgCharsPerPage: $avgCharsPerPage)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $NoChunkingReason_TextLayerDetectedCopyWith<$Res> implements $NoChunkingReasonCopyWith<$Res> {
-  factory $NoChunkingReason_TextLayerDetectedCopyWith(NoChunkingReason_TextLayerDetected value, $Res Function(NoChunkingReason_TextLayerDetected) _then) = _$NoChunkingReason_TextLayerDetectedCopyWithImpl;
-@useResult
-$Res call({
- double textCoverage, PlatformInt64 avgCharsPerPage
-});
-
-
-
-
-}
-/// @nodoc
-class _$NoChunkingReason_TextLayerDetectedCopyWithImpl<$Res>
-    implements $NoChunkingReason_TextLayerDetectedCopyWith<$Res> {
-  _$NoChunkingReason_TextLayerDetectedCopyWithImpl(this._self, this._then);
-
-  final NoChunkingReason_TextLayerDetected _self;
-  final $Res Function(NoChunkingReason_TextLayerDetected) _then;
-
-/// Create a copy of NoChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? textCoverage = null,Object? avgCharsPerPage = null,}) {
-  return _then(NoChunkingReason_TextLayerDetected(
-textCoverage: null == textCoverage ? _self.textCoverage : textCoverage // ignore: cast_nullable_to_non_nullable
-as double,avgCharsPerPage: null == avgCharsPerPage ? _self.avgCharsPerPage : avgCharsPerPage // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class NoChunkingReason_FormatNotChunkable extends NoChunkingReason {
-  const NoChunkingReason_FormatNotChunkable({required this.mimeType}): super._();
-
-
-/// MIME type of the document.
- final  String mimeType;
-
-/// Create a copy of NoChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$NoChunkingReason_FormatNotChunkableCopyWith<NoChunkingReason_FormatNotChunkable> get copyWith => _$NoChunkingReason_FormatNotChunkableCopyWithImpl<NoChunkingReason_FormatNotChunkable>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is NoChunkingReason_FormatNotChunkable&&(identical(other.mimeType, mimeType) || other.mimeType == mimeType));
-}
-
-
-@override
-int get hashCode {
-    return Object.hash(runtimeType,mimeType);
-}
-
-@override
-String toString() {
-    return 'NoChunkingReason.formatNotChunkable(mimeType: $mimeType)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $NoChunkingReason_FormatNotChunkableCopyWith<$Res> implements $NoChunkingReasonCopyWith<$Res> {
-  factory $NoChunkingReason_FormatNotChunkableCopyWith(NoChunkingReason_FormatNotChunkable value, $Res Function(NoChunkingReason_FormatNotChunkable) _then) = _$NoChunkingReason_FormatNotChunkableCopyWithImpl;
-@useResult
-$Res call({
- String mimeType
-});
-
-
-
-
-}
-/// @nodoc
-class _$NoChunkingReason_FormatNotChunkableCopyWithImpl<$Res>
-    implements $NoChunkingReason_FormatNotChunkableCopyWith<$Res> {
-  _$NoChunkingReason_FormatNotChunkableCopyWithImpl(this._self, this._then);
-
-  final NoChunkingReason_FormatNotChunkable _self;
-  final $Res Function(NoChunkingReason_FormatNotChunkable) _then;
-
-/// Create a copy of NoChunkingReason
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? mimeType = null,}) {
-  return _then(NoChunkingReason_FormatNotChunkable(
-mimeType: null == mimeType ? _self.mimeType : mimeType // ignore: cast_nullable_to_non_nullable
-as String,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class NoChunkingReason_ChunkingDisabled extends NoChunkingReason {
-  const NoChunkingReason_ChunkingDisabled(): super._();
-
-
-
-
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is NoChunkingReason_ChunkingDisabled);
-}
-
-
-@override
-int get hashCode => runtimeType.hashCode;
-
-@override
-String toString() {
-    return 'NoChunkingReason.chunkingDisabled()';
-}
-
-
-}
-
-
-
-
-/// @nodoc
-
-
-class NoChunkingReason_FastTextExtraction extends NoChunkingReason {
-  const NoChunkingReason_FastTextExtraction(): super._();
-
-
-
-
-
-
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is NoChunkingReason_FastTextExtraction);
-}
-
-
-@override
-int get hashCode => runtimeType.hashCode;
-
-@override
-String toString() {
-    return 'NoChunkingReason.fastTextExtraction()';
-}
-
-
-}
-
-
-
 
 /// @nodoc
 mixin _$NodeContent {
@@ -13376,11 +11832,11 @@ return plugin(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  preset,TResult Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength,  RerankerHead head)?  custom,TResult Function( LlmConfig llm)?  llm,TResult Function( String name)?  plugin,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  preset,TResult Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength,  RerankerHead head,  String? revision)?  custom,TResult Function( LlmConfig llm)?  llm,TResult Function( String name)?  plugin,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case RerankerModelType_Preset() when preset != null:
 return preset(_that.name);case RerankerModelType_Custom() when custom != null:
-return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength,_that.head);case RerankerModelType_Llm() when llm != null:
+return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength,_that.head,_that.revision);case RerankerModelType_Llm() when llm != null:
 return llm(_that.llm);case RerankerModelType_Plugin() when plugin != null:
 return plugin(_that.name);case _:
   return orElse();
@@ -13400,11 +11856,11 @@ return plugin(_that.name);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  preset,required TResult Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength,  RerankerHead head)  custom,required TResult Function( LlmConfig llm)  llm,required TResult Function( String name)  plugin,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  preset,required TResult Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength,  RerankerHead head,  String? revision)  custom,required TResult Function( LlmConfig llm)  llm,required TResult Function( String name)  plugin,}) {final _that = this;
 switch (_that) {
 case RerankerModelType_Preset():
 return preset(_that.name);case RerankerModelType_Custom():
-return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength,_that.head);case RerankerModelType_Llm():
+return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength,_that.head,_that.revision);case RerankerModelType_Llm():
 return llm(_that.llm);case RerankerModelType_Plugin():
 return plugin(_that.name);}
 }
@@ -13420,11 +11876,11 @@ return plugin(_that.name);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  preset,TResult? Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength,  RerankerHead head)?  custom,TResult? Function( LlmConfig llm)?  llm,TResult? Function( String name)?  plugin,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  preset,TResult? Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength,  RerankerHead head,  String? revision)?  custom,TResult? Function( LlmConfig llm)?  llm,TResult? Function( String name)?  plugin,}) {final _that = this;
 switch (_that) {
 case RerankerModelType_Preset() when preset != null:
 return preset(_that.name);case RerankerModelType_Custom() when custom != null:
-return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength,_that.head);case RerankerModelType_Llm() when llm != null:
+return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength,_that.head,_that.revision);case RerankerModelType_Llm() when llm != null:
 return llm(_that.llm);case RerankerModelType_Plugin() when plugin != null:
 return plugin(_that.name);case _:
   return null;
@@ -13507,7 +11963,7 @@ as String,
 
 
 class RerankerModelType_Custom extends RerankerModelType {
-  const RerankerModelType_Custom({required this.modelId, this.modelFile, required  List<String> additionalFiles, this.maxLength, required this.head}): _additionalFiles = additionalFiles,super._();
+  const RerankerModelType_Custom({required this.modelId, this.modelFile, required  List<String> additionalFiles, this.maxLength, required this.head, this.revision}): _additionalFiles = additionalFiles,super._();
 
 
 /// HuggingFace model repository ID (e.g. "cross-encoder/ms-marco-MiniLM-L6-v2").
@@ -13546,6 +12002,9 @@ class RerankerModelType_Custom extends RerankerModelType {
 /// [`RerankerHead::Qwen3Generative`] for Qwen3 generative-reranker
 /// checkpoints (e.g. `Qwen/Qwen3-Reranker-0.6B`).
  final  RerankerHead head;
+/// Repository revision (branch, tag or commit) to fetch. `None` follows `main`. A preset
+/// repository is always read at its pinned revision, and naming another one is an error.
+ final  String? revision;
 
 /// Create a copy of RerankerModelType
 /// with the given fields replaced by the non-null parameter values.
@@ -13557,18 +12016,18 @@ $RerankerModelType_CustomCopyWith<RerankerModelType_Custom> get copyWith => _$Re
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is RerankerModelType_Custom&&(identical(other.modelId, modelId) || other.modelId == modelId)&&(identical(other.modelFile, modelFile) || other.modelFile == modelFile)&&const DeepCollectionEquality().equals(other.additionalFiles, _additionalFiles)&&(identical(other.maxLength, maxLength) || other.maxLength == maxLength)&&(identical(other.head, head) || other.head == head));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RerankerModelType_Custom&&(identical(other.modelId, modelId) || other.modelId == modelId)&&(identical(other.modelFile, modelFile) || other.modelFile == modelFile)&&const DeepCollectionEquality().equals(other.additionalFiles, _additionalFiles)&&(identical(other.maxLength, maxLength) || other.maxLength == maxLength)&&(identical(other.head, head) || other.head == head)&&(identical(other.revision, revision) || other.revision == revision));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,modelId,modelFile,const DeepCollectionEquality().hash(_additionalFiles),maxLength,head);
+    return Object.hash(runtimeType,modelId,modelFile,const DeepCollectionEquality().hash(_additionalFiles),maxLength,head,revision);
 }
 
 @override
 String toString() {
-    return 'RerankerModelType.custom(modelId: $modelId, modelFile: $modelFile, additionalFiles: $additionalFiles, maxLength: $maxLength, head: $head)';
+    return 'RerankerModelType.custom(modelId: $modelId, modelFile: $modelFile, additionalFiles: $additionalFiles, maxLength: $maxLength, head: $head, revision: $revision)';
 }
 
 
@@ -13579,7 +12038,7 @@ abstract mixin class $RerankerModelType_CustomCopyWith<$Res> implements $Reranke
   factory $RerankerModelType_CustomCopyWith(RerankerModelType_Custom value, $Res Function(RerankerModelType_Custom) _then) = _$RerankerModelType_CustomCopyWithImpl;
 @useResult
 $Res call({
- String modelId, String? modelFile, List<String> additionalFiles, PlatformInt64? maxLength, RerankerHead head
+ String modelId, String? modelFile, List<String> additionalFiles, PlatformInt64? maxLength, RerankerHead head, String? revision
 });
 
 
@@ -13596,14 +12055,15 @@ class _$RerankerModelType_CustomCopyWithImpl<$Res>
 
 /// Create a copy of RerankerModelType
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? modelId = null,Object? modelFile = freezed,Object? additionalFiles = null,Object? maxLength = freezed,Object? head = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? modelId = null,Object? modelFile = freezed,Object? additionalFiles = null,Object? maxLength = freezed,Object? head = null,Object? revision = freezed,}) {
   return _then(RerankerModelType_Custom(
 modelId: null == modelId ? _self.modelId : modelId // ignore: cast_nullable_to_non_nullable
 as String,modelFile: freezed == modelFile ? _self.modelFile : modelFile // ignore: cast_nullable_to_non_nullable
 as String?,additionalFiles: null == additionalFiles ? _self._additionalFiles : additionalFiles // ignore: cast_nullable_to_non_nullable
 as List<String>,maxLength: freezed == maxLength ? _self.maxLength : maxLength // ignore: cast_nullable_to_non_nullable
 as PlatformInt64?,head: null == head ? _self.head : head // ignore: cast_nullable_to_non_nullable
-as RerankerHead,
+as RerankerHead,revision: freezed == revision ? _self.revision : revision // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 
@@ -14394,11 +12854,11 @@ return plugin(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  preset,TResult Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength)?  custom,TResult Function( String name)?  plugin,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  preset,TResult Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength,  String? revision)?  custom,TResult Function( String name)?  plugin,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case SparseEmbeddingModelType_Preset() when preset != null:
 return preset(_that.name);case SparseEmbeddingModelType_Custom() when custom != null:
-return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength);case SparseEmbeddingModelType_Plugin() when plugin != null:
+return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength,_that.revision);case SparseEmbeddingModelType_Plugin() when plugin != null:
 return plugin(_that.name);case _:
   return orElse();
 
@@ -14417,11 +12877,11 @@ return plugin(_that.name);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  preset,required TResult Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength)  custom,required TResult Function( String name)  plugin,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  preset,required TResult Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength,  String? revision)  custom,required TResult Function( String name)  plugin,}) {final _that = this;
 switch (_that) {
 case SparseEmbeddingModelType_Preset():
 return preset(_that.name);case SparseEmbeddingModelType_Custom():
-return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength);case SparseEmbeddingModelType_Plugin():
+return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength,_that.revision);case SparseEmbeddingModelType_Plugin():
 return plugin(_that.name);}
 }
 /// A variant of `when` that fallback to returning `null`
@@ -14436,11 +12896,11 @@ return plugin(_that.name);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  preset,TResult? Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength)?  custom,TResult? Function( String name)?  plugin,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  preset,TResult? Function( String modelId,  String? modelFile,  List<String> additionalFiles,  PlatformInt64? maxLength,  String? revision)?  custom,TResult? Function( String name)?  plugin,}) {final _that = this;
 switch (_that) {
 case SparseEmbeddingModelType_Preset() when preset != null:
 return preset(_that.name);case SparseEmbeddingModelType_Custom() when custom != null:
-return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength);case SparseEmbeddingModelType_Plugin() when plugin != null:
+return custom(_that.modelId,_that.modelFile,_that.additionalFiles,_that.maxLength,_that.revision);case SparseEmbeddingModelType_Plugin() when plugin != null:
 return plugin(_that.name);case _:
   return null;
 
@@ -14522,7 +12982,7 @@ as String,
 
 
 class SparseEmbeddingModelType_Custom extends SparseEmbeddingModelType {
-  const SparseEmbeddingModelType_Custom({required this.modelId, this.modelFile, required  List<String> additionalFiles, this.maxLength}): _additionalFiles = additionalFiles,super._();
+  const SparseEmbeddingModelType_Custom({required this.modelId, this.modelFile, required  List<String> additionalFiles, this.maxLength, this.revision}): _additionalFiles = additionalFiles,super._();
 
 
 /// HuggingFace model repository ID.
@@ -14541,6 +13001,9 @@ class SparseEmbeddingModelType_Custom extends SparseEmbeddingModelType {
 /// Maximum token sequence length. Stored as `i64` for FFI compatibility;
 /// negative values are clamped to the model default.
  final  PlatformInt64? maxLength;
+/// Repository revision (branch, tag or commit) to fetch. `None` follows `main`. A preset
+/// repository is always read at its pinned revision, and naming another one is an error.
+ final  String? revision;
 
 /// Create a copy of SparseEmbeddingModelType
 /// with the given fields replaced by the non-null parameter values.
@@ -14552,18 +13015,18 @@ $SparseEmbeddingModelType_CustomCopyWith<SparseEmbeddingModelType_Custom> get co
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is SparseEmbeddingModelType_Custom&&(identical(other.modelId, modelId) || other.modelId == modelId)&&(identical(other.modelFile, modelFile) || other.modelFile == modelFile)&&const DeepCollectionEquality().equals(other.additionalFiles, _additionalFiles)&&(identical(other.maxLength, maxLength) || other.maxLength == maxLength));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is SparseEmbeddingModelType_Custom&&(identical(other.modelId, modelId) || other.modelId == modelId)&&(identical(other.modelFile, modelFile) || other.modelFile == modelFile)&&const DeepCollectionEquality().equals(other.additionalFiles, _additionalFiles)&&(identical(other.maxLength, maxLength) || other.maxLength == maxLength)&&(identical(other.revision, revision) || other.revision == revision));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,modelId,modelFile,const DeepCollectionEquality().hash(_additionalFiles),maxLength);
+    return Object.hash(runtimeType,modelId,modelFile,const DeepCollectionEquality().hash(_additionalFiles),maxLength,revision);
 }
 
 @override
 String toString() {
-    return 'SparseEmbeddingModelType.custom(modelId: $modelId, modelFile: $modelFile, additionalFiles: $additionalFiles, maxLength: $maxLength)';
+    return 'SparseEmbeddingModelType.custom(modelId: $modelId, modelFile: $modelFile, additionalFiles: $additionalFiles, maxLength: $maxLength, revision: $revision)';
 }
 
 
@@ -14574,7 +13037,7 @@ abstract mixin class $SparseEmbeddingModelType_CustomCopyWith<$Res> implements $
   factory $SparseEmbeddingModelType_CustomCopyWith(SparseEmbeddingModelType_Custom value, $Res Function(SparseEmbeddingModelType_Custom) _then) = _$SparseEmbeddingModelType_CustomCopyWithImpl;
 @useResult
 $Res call({
- String modelId, String? modelFile, List<String> additionalFiles, PlatformInt64? maxLength
+ String modelId, String? modelFile, List<String> additionalFiles, PlatformInt64? maxLength, String? revision
 });
 
 
@@ -14591,13 +13054,14 @@ class _$SparseEmbeddingModelType_CustomCopyWithImpl<$Res>
 
 /// Create a copy of SparseEmbeddingModelType
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? modelId = null,Object? modelFile = freezed,Object? additionalFiles = null,Object? maxLength = freezed,}) {
+@pragma('vm:prefer-inline') $Res call({Object? modelId = null,Object? modelFile = freezed,Object? additionalFiles = null,Object? maxLength = freezed,Object? revision = freezed,}) {
   return _then(SparseEmbeddingModelType_Custom(
 modelId: null == modelId ? _self.modelId : modelId // ignore: cast_nullable_to_non_nullable
 as String,modelFile: freezed == modelFile ? _self.modelFile : modelFile // ignore: cast_nullable_to_non_nullable
 as String?,additionalFiles: null == additionalFiles ? _self._additionalFiles : additionalFiles // ignore: cast_nullable_to_non_nullable
 as List<String>,maxLength: freezed == maxLength ? _self.maxLength : maxLength // ignore: cast_nullable_to_non_nullable
-as PlatformInt64?,
+as PlatformInt64?,revision: freezed == revision ? _self.revision : revision // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 
@@ -15359,7 +13823,7 @@ extension XbergErrorPatterns on XbergError {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( XbergError_Io value)?  io,TResult Function( XbergError_Parsing value)?  parsing,TResult Function( XbergError_Ocr value)?  ocr,TResult Function( XbergError_Validation value)?  validation,TResult Function( XbergError_Cache value)?  cache,TResult Function( XbergError_ImageProcessing value)?  imageProcessing,TResult Function( XbergError_Serialization value)?  serialization,TResult Function( XbergError_MissingDependency value)?  missingDependency,TResult Function( XbergError_Plugin value)?  plugin,TResult Function( XbergError_LockPoisoned value)?  lockPoisoned,TResult Function( XbergError_UnsupportedFormat value)?  unsupportedFormat,TResult Function( XbergError_Embedding value)?  embedding,TResult Function( XbergError_Reranking value)?  reranking,TResult Function( XbergError_Transcription value)?  transcription,TResult Function( XbergError_Timeout value)?  timeout,TResult Function( XbergError_Cancelled value)?  cancelled,TResult Function( XbergError_Security value)?  security,TResult Function( XbergError_Other value)?  other,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( XbergError_Io value)?  io,TResult Function( XbergError_Parsing value)?  parsing,TResult Function( XbergError_Ocr value)?  ocr,TResult Function( XbergError_Validation value)?  validation,TResult Function( XbergError_Cache value)?  cache,TResult Function( XbergError_ImageProcessing value)?  imageProcessing,TResult Function( XbergError_Serialization value)?  serialization,TResult Function( XbergError_MissingDependency value)?  missingDependency,TResult Function( XbergError_Plugin value)?  plugin,TResult Function( XbergError_LockPoisoned value)?  lockPoisoned,TResult Function( XbergError_UnsupportedFormat value)?  unsupportedFormat,TResult Function( XbergError_Embedding value)?  embedding,TResult Function( XbergError_Reranking value)?  reranking,TResult Function( XbergError_Transcription value)?  transcription,TResult Function( XbergError_Timeout value)?  timeout,TResult Function( XbergError_Cancelled value)?  cancelled,TResult Function( XbergError_Security value)?  security,TResult Function( XbergError_Other value)?  other,TResult Function( XbergError_RegistryBusy value)?  registryBusy,TResult Function( XbergError_Encrypted value)?  encrypted,TResult Function( XbergError_Runtime value)?  runtime,TResult Function( XbergError_Inference value)?  inference,TResult Function( XbergError_Network value)?  network,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case XbergError_Io() when io != null:
@@ -15380,7 +13844,12 @@ return transcription(_that);case XbergError_Timeout() when timeout != null:
 return timeout(_that);case XbergError_Cancelled() when cancelled != null:
 return cancelled(_that);case XbergError_Security() when security != null:
 return security(_that);case XbergError_Other() when other != null:
-return other(_that);case _:
+return other(_that);case XbergError_RegistryBusy() when registryBusy != null:
+return registryBusy(_that);case XbergError_Encrypted() when encrypted != null:
+return encrypted(_that);case XbergError_Runtime() when runtime != null:
+return runtime(_that);case XbergError_Inference() when inference != null:
+return inference(_that);case XbergError_Network() when network != null:
+return network(_that);case _:
   return orElse();
 
 }
@@ -15398,7 +13867,7 @@ return other(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( XbergError_Io value)  io,required TResult Function( XbergError_Parsing value)  parsing,required TResult Function( XbergError_Ocr value)  ocr,required TResult Function( XbergError_Validation value)  validation,required TResult Function( XbergError_Cache value)  cache,required TResult Function( XbergError_ImageProcessing value)  imageProcessing,required TResult Function( XbergError_Serialization value)  serialization,required TResult Function( XbergError_MissingDependency value)  missingDependency,required TResult Function( XbergError_Plugin value)  plugin,required TResult Function( XbergError_LockPoisoned value)  lockPoisoned,required TResult Function( XbergError_UnsupportedFormat value)  unsupportedFormat,required TResult Function( XbergError_Embedding value)  embedding,required TResult Function( XbergError_Reranking value)  reranking,required TResult Function( XbergError_Transcription value)  transcription,required TResult Function( XbergError_Timeout value)  timeout,required TResult Function( XbergError_Cancelled value)  cancelled,required TResult Function( XbergError_Security value)  security,required TResult Function( XbergError_Other value)  other,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( XbergError_Io value)  io,required TResult Function( XbergError_Parsing value)  parsing,required TResult Function( XbergError_Ocr value)  ocr,required TResult Function( XbergError_Validation value)  validation,required TResult Function( XbergError_Cache value)  cache,required TResult Function( XbergError_ImageProcessing value)  imageProcessing,required TResult Function( XbergError_Serialization value)  serialization,required TResult Function( XbergError_MissingDependency value)  missingDependency,required TResult Function( XbergError_Plugin value)  plugin,required TResult Function( XbergError_LockPoisoned value)  lockPoisoned,required TResult Function( XbergError_UnsupportedFormat value)  unsupportedFormat,required TResult Function( XbergError_Embedding value)  embedding,required TResult Function( XbergError_Reranking value)  reranking,required TResult Function( XbergError_Transcription value)  transcription,required TResult Function( XbergError_Timeout value)  timeout,required TResult Function( XbergError_Cancelled value)  cancelled,required TResult Function( XbergError_Security value)  security,required TResult Function( XbergError_Other value)  other,required TResult Function( XbergError_RegistryBusy value)  registryBusy,required TResult Function( XbergError_Encrypted value)  encrypted,required TResult Function( XbergError_Runtime value)  runtime,required TResult Function( XbergError_Inference value)  inference,required TResult Function( XbergError_Network value)  network,}){
 final _that = this;
 switch (_that) {
 case XbergError_Io():
@@ -15419,7 +13888,12 @@ return transcription(_that);case XbergError_Timeout():
 return timeout(_that);case XbergError_Cancelled():
 return cancelled(_that);case XbergError_Security():
 return security(_that);case XbergError_Other():
-return other(_that);}
+return other(_that);case XbergError_RegistryBusy():
+return registryBusy(_that);case XbergError_Encrypted():
+return encrypted(_that);case XbergError_Runtime():
+return runtime(_that);case XbergError_Inference():
+return inference(_that);case XbergError_Network():
+return network(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -15433,7 +13907,7 @@ return other(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( XbergError_Io value)?  io,TResult? Function( XbergError_Parsing value)?  parsing,TResult? Function( XbergError_Ocr value)?  ocr,TResult? Function( XbergError_Validation value)?  validation,TResult? Function( XbergError_Cache value)?  cache,TResult? Function( XbergError_ImageProcessing value)?  imageProcessing,TResult? Function( XbergError_Serialization value)?  serialization,TResult? Function( XbergError_MissingDependency value)?  missingDependency,TResult? Function( XbergError_Plugin value)?  plugin,TResult? Function( XbergError_LockPoisoned value)?  lockPoisoned,TResult? Function( XbergError_UnsupportedFormat value)?  unsupportedFormat,TResult? Function( XbergError_Embedding value)?  embedding,TResult? Function( XbergError_Reranking value)?  reranking,TResult? Function( XbergError_Transcription value)?  transcription,TResult? Function( XbergError_Timeout value)?  timeout,TResult? Function( XbergError_Cancelled value)?  cancelled,TResult? Function( XbergError_Security value)?  security,TResult? Function( XbergError_Other value)?  other,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( XbergError_Io value)?  io,TResult? Function( XbergError_Parsing value)?  parsing,TResult? Function( XbergError_Ocr value)?  ocr,TResult? Function( XbergError_Validation value)?  validation,TResult? Function( XbergError_Cache value)?  cache,TResult? Function( XbergError_ImageProcessing value)?  imageProcessing,TResult? Function( XbergError_Serialization value)?  serialization,TResult? Function( XbergError_MissingDependency value)?  missingDependency,TResult? Function( XbergError_Plugin value)?  plugin,TResult? Function( XbergError_LockPoisoned value)?  lockPoisoned,TResult? Function( XbergError_UnsupportedFormat value)?  unsupportedFormat,TResult? Function( XbergError_Embedding value)?  embedding,TResult? Function( XbergError_Reranking value)?  reranking,TResult? Function( XbergError_Transcription value)?  transcription,TResult? Function( XbergError_Timeout value)?  timeout,TResult? Function( XbergError_Cancelled value)?  cancelled,TResult? Function( XbergError_Security value)?  security,TResult? Function( XbergError_Other value)?  other,TResult? Function( XbergError_RegistryBusy value)?  registryBusy,TResult? Function( XbergError_Encrypted value)?  encrypted,TResult? Function( XbergError_Runtime value)?  runtime,TResult? Function( XbergError_Inference value)?  inference,TResult? Function( XbergError_Network value)?  network,}){
 final _that = this;
 switch (_that) {
 case XbergError_Io() when io != null:
@@ -15454,7 +13928,12 @@ return transcription(_that);case XbergError_Timeout() when timeout != null:
 return timeout(_that);case XbergError_Cancelled() when cancelled != null:
 return cancelled(_that);case XbergError_Security() when security != null:
 return security(_that);case XbergError_Other() when other != null:
-return other(_that);case _:
+return other(_that);case XbergError_RegistryBusy() when registryBusy != null:
+return registryBusy(_that);case XbergError_Encrypted() when encrypted != null:
+return encrypted(_that);case XbergError_Runtime() when runtime != null:
+return runtime(_that);case XbergError_Inference() when inference != null:
+return inference(_that);case XbergError_Network() when network != null:
+return network(_that);case _:
   return null;
 
 }
@@ -15471,7 +13950,7 @@ return other(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String field0)?  io,TResult Function( String message)?  parsing,TResult Function( String message)?  ocr,TResult Function( String message)?  validation,TResult Function( String message)?  cache,TResult Function( String message)?  imageProcessing,TResult Function( String message)?  serialization,TResult Function( String field0)?  missingDependency,TResult Function( String message,  String pluginName)?  plugin,TResult Function( String field0)?  lockPoisoned,TResult Function( String field0)?  unsupportedFormat,TResult Function( String message)?  embedding,TResult Function( String message)?  reranking,TResult Function( String message)?  transcription,TResult Function( BigInt elapsedMs,  BigInt limitMs)?  timeout,TResult Function()?  cancelled,TResult Function( String message)?  security,TResult Function( String field0)?  other,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String field0)?  io,TResult Function( String message)?  parsing,TResult Function( String message)?  ocr,TResult Function( String message)?  validation,TResult Function( String message)?  cache,TResult Function( String message)?  imageProcessing,TResult Function( String message)?  serialization,TResult Function( String field0)?  missingDependency,TResult Function( String message,  String pluginName)?  plugin,TResult Function( String field0)?  lockPoisoned,TResult Function( String field0)?  unsupportedFormat,TResult Function( String message)?  embedding,TResult Function( String message)?  reranking,TResult Function( String message)?  transcription,TResult Function( BigInt elapsedMs,  BigInt limitMs)?  timeout,TResult Function()?  cancelled,TResult Function( String message)?  security,TResult Function( String field0)?  other,TResult Function( String registry)?  registryBusy,TResult Function( String format,  bool passwordSupported,  String message)?  encrypted,TResult Function( String message)?  runtime,TResult Function( String component,  String message)?  inference,TResult Function( String message,  PlatformInt64? status)?  network,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case XbergError_Io() when io != null:
 return io(_that.field0);case XbergError_Parsing() when parsing != null:
@@ -15491,7 +13970,12 @@ return transcription(_that.message);case XbergError_Timeout() when timeout != nu
 return timeout(_that.elapsedMs,_that.limitMs);case XbergError_Cancelled() when cancelled != null:
 return cancelled();case XbergError_Security() when security != null:
 return security(_that.message);case XbergError_Other() when other != null:
-return other(_that.field0);case _:
+return other(_that.field0);case XbergError_RegistryBusy() when registryBusy != null:
+return registryBusy(_that.registry);case XbergError_Encrypted() when encrypted != null:
+return encrypted(_that.format,_that.passwordSupported,_that.message);case XbergError_Runtime() when runtime != null:
+return runtime(_that.message);case XbergError_Inference() when inference != null:
+return inference(_that.component,_that.message);case XbergError_Network() when network != null:
+return network(_that.message,_that.status);case _:
   return orElse();
 
 }
@@ -15509,7 +13993,7 @@ return other(_that.field0);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String field0)  io,required TResult Function( String message)  parsing,required TResult Function( String message)  ocr,required TResult Function( String message)  validation,required TResult Function( String message)  cache,required TResult Function( String message)  imageProcessing,required TResult Function( String message)  serialization,required TResult Function( String field0)  missingDependency,required TResult Function( String message,  String pluginName)  plugin,required TResult Function( String field0)  lockPoisoned,required TResult Function( String field0)  unsupportedFormat,required TResult Function( String message)  embedding,required TResult Function( String message)  reranking,required TResult Function( String message)  transcription,required TResult Function( BigInt elapsedMs,  BigInt limitMs)  timeout,required TResult Function()  cancelled,required TResult Function( String message)  security,required TResult Function( String field0)  other,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String field0)  io,required TResult Function( String message)  parsing,required TResult Function( String message)  ocr,required TResult Function( String message)  validation,required TResult Function( String message)  cache,required TResult Function( String message)  imageProcessing,required TResult Function( String message)  serialization,required TResult Function( String field0)  missingDependency,required TResult Function( String message,  String pluginName)  plugin,required TResult Function( String field0)  lockPoisoned,required TResult Function( String field0)  unsupportedFormat,required TResult Function( String message)  embedding,required TResult Function( String message)  reranking,required TResult Function( String message)  transcription,required TResult Function( BigInt elapsedMs,  BigInt limitMs)  timeout,required TResult Function()  cancelled,required TResult Function( String message)  security,required TResult Function( String field0)  other,required TResult Function( String registry)  registryBusy,required TResult Function( String format,  bool passwordSupported,  String message)  encrypted,required TResult Function( String message)  runtime,required TResult Function( String component,  String message)  inference,required TResult Function( String message,  PlatformInt64? status)  network,}) {final _that = this;
 switch (_that) {
 case XbergError_Io():
 return io(_that.field0);case XbergError_Parsing():
@@ -15529,7 +14013,12 @@ return transcription(_that.message);case XbergError_Timeout():
 return timeout(_that.elapsedMs,_that.limitMs);case XbergError_Cancelled():
 return cancelled();case XbergError_Security():
 return security(_that.message);case XbergError_Other():
-return other(_that.field0);}
+return other(_that.field0);case XbergError_RegistryBusy():
+return registryBusy(_that.registry);case XbergError_Encrypted():
+return encrypted(_that.format,_that.passwordSupported,_that.message);case XbergError_Runtime():
+return runtime(_that.message);case XbergError_Inference():
+return inference(_that.component,_that.message);case XbergError_Network():
+return network(_that.message,_that.status);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -15543,7 +14032,7 @@ return other(_that.field0);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String field0)?  io,TResult? Function( String message)?  parsing,TResult? Function( String message)?  ocr,TResult? Function( String message)?  validation,TResult? Function( String message)?  cache,TResult? Function( String message)?  imageProcessing,TResult? Function( String message)?  serialization,TResult? Function( String field0)?  missingDependency,TResult? Function( String message,  String pluginName)?  plugin,TResult? Function( String field0)?  lockPoisoned,TResult? Function( String field0)?  unsupportedFormat,TResult? Function( String message)?  embedding,TResult? Function( String message)?  reranking,TResult? Function( String message)?  transcription,TResult? Function( BigInt elapsedMs,  BigInt limitMs)?  timeout,TResult? Function()?  cancelled,TResult? Function( String message)?  security,TResult? Function( String field0)?  other,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String field0)?  io,TResult? Function( String message)?  parsing,TResult? Function( String message)?  ocr,TResult? Function( String message)?  validation,TResult? Function( String message)?  cache,TResult? Function( String message)?  imageProcessing,TResult? Function( String message)?  serialization,TResult? Function( String field0)?  missingDependency,TResult? Function( String message,  String pluginName)?  plugin,TResult? Function( String field0)?  lockPoisoned,TResult? Function( String field0)?  unsupportedFormat,TResult? Function( String message)?  embedding,TResult? Function( String message)?  reranking,TResult? Function( String message)?  transcription,TResult? Function( BigInt elapsedMs,  BigInt limitMs)?  timeout,TResult? Function()?  cancelled,TResult? Function( String message)?  security,TResult? Function( String field0)?  other,TResult? Function( String registry)?  registryBusy,TResult? Function( String format,  bool passwordSupported,  String message)?  encrypted,TResult? Function( String message)?  runtime,TResult? Function( String component,  String message)?  inference,TResult? Function( String message,  PlatformInt64? status)?  network,}) {final _that = this;
 switch (_that) {
 case XbergError_Io() when io != null:
 return io(_that.field0);case XbergError_Parsing() when parsing != null:
@@ -15563,7 +14052,12 @@ return transcription(_that.message);case XbergError_Timeout() when timeout != nu
 return timeout(_that.elapsedMs,_that.limitMs);case XbergError_Cancelled() when cancelled != null:
 return cancelled();case XbergError_Security() when security != null:
 return security(_that.message);case XbergError_Other() when other != null:
-return other(_that.field0);case _:
+return other(_that.field0);case XbergError_RegistryBusy() when registryBusy != null:
+return registryBusy(_that.registry);case XbergError_Encrypted() when encrypted != null:
+return encrypted(_that.format,_that.passwordSupported,_that.message);case XbergError_Runtime() when runtime != null:
+return runtime(_that.message);case XbergError_Inference() when inference != null:
+return inference(_that.component,_that.message);case XbergError_Network() when network != null:
+return network(_that.message,_that.status);case _:
   return null;
 
 }
@@ -16556,7 +15050,7 @@ int get hashCode {
 
 @override
 String toString() {
-  return "Extraction timed out after " + elapsedMs.toString() + "ms (limit: " + limitMs.toString() + "ms)";
+  return "Timed out after " + elapsedMs.toString() + "ms (limit: " + limitMs.toString() + "ms)";
 }
 
 
@@ -16757,6 +15251,354 @@ class _$XbergError_OtherCopyWithImpl<$Res>
   return _then(XbergError_Other(
 field0: null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
 as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class XbergError_RegistryBusy extends XbergError {
+  const XbergError_RegistryBusy({required this.registry}): super._();
+
+
+ final  String registry;
+
+/// Create a copy of XbergError
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$XbergError_RegistryBusyCopyWith<XbergError_RegistryBusy> get copyWith => _$XbergError_RegistryBusyCopyWithImpl<XbergError_RegistryBusy>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is XbergError_RegistryBusy&&(identical(other.registry, registry) || other.registry == registry));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,registry);
+}
+
+@override
+String toString() {
+  return "" + registry.toString() + " registry is in use by an active extraction; retry the lifecycle mutation after extraction completes";
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $XbergError_RegistryBusyCopyWith<$Res> implements $XbergErrorCopyWith<$Res> {
+  factory $XbergError_RegistryBusyCopyWith(XbergError_RegistryBusy value, $Res Function(XbergError_RegistryBusy) _then) = _$XbergError_RegistryBusyCopyWithImpl;
+@useResult
+$Res call({
+ String registry
+});
+
+
+
+
+}
+/// @nodoc
+class _$XbergError_RegistryBusyCopyWithImpl<$Res>
+    implements $XbergError_RegistryBusyCopyWith<$Res> {
+  _$XbergError_RegistryBusyCopyWithImpl(this._self, this._then);
+
+  final XbergError_RegistryBusy _self;
+  final $Res Function(XbergError_RegistryBusy) _then;
+
+/// Create a copy of XbergError
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? registry = null,}) {
+  return _then(XbergError_RegistryBusy(
+registry: null == registry ? _self.registry : registry // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class XbergError_Encrypted extends XbergError {
+  const XbergError_Encrypted({required this.format, required this.passwordSupported, required this.message}): super._();
+
+
+ final  String format;
+ final  bool passwordSupported;
+ final  String message;
+
+/// Create a copy of XbergError
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$XbergError_EncryptedCopyWith<XbergError_Encrypted> get copyWith => _$XbergError_EncryptedCopyWithImpl<XbergError_Encrypted>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is XbergError_Encrypted&&(identical(other.format, format) || other.format == format)&&(identical(other.passwordSupported, passwordSupported) || other.passwordSupported == passwordSupported)&&(identical(other.message, message) || other.message == message));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,format,passwordSupported,message);
+}
+
+@override
+String toString() {
+  return "Encrypted document: " + message.toString() + "";
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $XbergError_EncryptedCopyWith<$Res> implements $XbergErrorCopyWith<$Res> {
+  factory $XbergError_EncryptedCopyWith(XbergError_Encrypted value, $Res Function(XbergError_Encrypted) _then) = _$XbergError_EncryptedCopyWithImpl;
+@useResult
+$Res call({
+ String format, bool passwordSupported, String message
+});
+
+
+
+
+}
+/// @nodoc
+class _$XbergError_EncryptedCopyWithImpl<$Res>
+    implements $XbergError_EncryptedCopyWith<$Res> {
+  _$XbergError_EncryptedCopyWithImpl(this._self, this._then);
+
+  final XbergError_Encrypted _self;
+  final $Res Function(XbergError_Encrypted) _then;
+
+/// Create a copy of XbergError
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? format = null,Object? passwordSupported = null,Object? message = null,}) {
+  return _then(XbergError_Encrypted(
+format: null == format ? _self.format : format // ignore: cast_nullable_to_non_nullable
+as String,passwordSupported: null == passwordSupported ? _self.passwordSupported : passwordSupported // ignore: cast_nullable_to_non_nullable
+as bool,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class XbergError_Runtime extends XbergError {
+  const XbergError_Runtime({required this.message}): super._();
+
+
+ final  String message;
+
+/// Create a copy of XbergError
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$XbergError_RuntimeCopyWith<XbergError_Runtime> get copyWith => _$XbergError_RuntimeCopyWithImpl<XbergError_Runtime>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is XbergError_Runtime&&(identical(other.message, message) || other.message == message));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,message);
+}
+
+@override
+String toString() {
+  return "Runtime error: " + message.toString() + "";
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $XbergError_RuntimeCopyWith<$Res> implements $XbergErrorCopyWith<$Res> {
+  factory $XbergError_RuntimeCopyWith(XbergError_Runtime value, $Res Function(XbergError_Runtime) _then) = _$XbergError_RuntimeCopyWithImpl;
+@useResult
+$Res call({
+ String message
+});
+
+
+
+
+}
+/// @nodoc
+class _$XbergError_RuntimeCopyWithImpl<$Res>
+    implements $XbergError_RuntimeCopyWith<$Res> {
+  _$XbergError_RuntimeCopyWithImpl(this._self, this._then);
+
+  final XbergError_Runtime _self;
+  final $Res Function(XbergError_Runtime) _then;
+
+/// Create a copy of XbergError
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? message = null,}) {
+  return _then(XbergError_Runtime(
+message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class XbergError_Inference extends XbergError {
+  const XbergError_Inference({required this.component, required this.message}): super._();
+
+
+ final  String component;
+ final  String message;
+
+/// Create a copy of XbergError
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$XbergError_InferenceCopyWith<XbergError_Inference> get copyWith => _$XbergError_InferenceCopyWithImpl<XbergError_Inference>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is XbergError_Inference&&(identical(other.component, component) || other.component == component)&&(identical(other.message, message) || other.message == message));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,component,message);
+}
+
+@override
+String toString() {
+  return "Inference error in '" + component.toString() + "': " + message.toString() + "";
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $XbergError_InferenceCopyWith<$Res> implements $XbergErrorCopyWith<$Res> {
+  factory $XbergError_InferenceCopyWith(XbergError_Inference value, $Res Function(XbergError_Inference) _then) = _$XbergError_InferenceCopyWithImpl;
+@useResult
+$Res call({
+ String component, String message
+});
+
+
+
+
+}
+/// @nodoc
+class _$XbergError_InferenceCopyWithImpl<$Res>
+    implements $XbergError_InferenceCopyWith<$Res> {
+  _$XbergError_InferenceCopyWithImpl(this._self, this._then);
+
+  final XbergError_Inference _self;
+  final $Res Function(XbergError_Inference) _then;
+
+/// Create a copy of XbergError
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? component = null,Object? message = null,}) {
+  return _then(XbergError_Inference(
+component: null == component ? _self.component : component // ignore: cast_nullable_to_non_nullable
+as String,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class XbergError_Network extends XbergError {
+  const XbergError_Network({required this.message, this.status}): super._();
+
+
+ final  String message;
+ final  PlatformInt64? status;
+
+/// Create a copy of XbergError
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$XbergError_NetworkCopyWith<XbergError_Network> get copyWith => _$XbergError_NetworkCopyWithImpl<XbergError_Network>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is XbergError_Network&&(identical(other.message, message) || other.message == message)&&(identical(other.status, status) || other.status == status));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,message,status);
+}
+
+@override
+String toString() {
+  return "Network error: " + message.toString() + "";
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $XbergError_NetworkCopyWith<$Res> implements $XbergErrorCopyWith<$Res> {
+  factory $XbergError_NetworkCopyWith(XbergError_Network value, $Res Function(XbergError_Network) _then) = _$XbergError_NetworkCopyWithImpl;
+@useResult
+$Res call({
+ String message, PlatformInt64? status
+});
+
+
+
+
+}
+/// @nodoc
+class _$XbergError_NetworkCopyWithImpl<$Res>
+    implements $XbergError_NetworkCopyWith<$Res> {
+  _$XbergError_NetworkCopyWithImpl(this._self, this._then);
+
+  final XbergError_Network _self;
+  final $Res Function(XbergError_Network) _then;
+
+/// Create a copy of XbergError
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? message = null,Object? status = freezed,}) {
+  return _then(XbergError_Network(
+message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
+as String,status: freezed == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
+as PlatformInt64?,
   ));
 }
 

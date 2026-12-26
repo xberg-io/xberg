@@ -181,7 +181,7 @@ pub(crate) struct GlmOcrConfig {
 }
 
 fn default_max_new_tokens() -> usize {
-    2048
+    4096
 }
 
 fn default_image_token_id() -> u32 {

@@ -42,7 +42,7 @@ fn text_input() -> ExtractInput {
 
 async fn content_of(engine: &Engine) -> String {
     let output = engine
-        .extract(text_input(), &ExtractionConfig::default())
+        .extract(text_input(), &ExtractionConfig::default(), &Default::default())
         .await
         .expect("extraction succeeds");
     output.results[0].content.trim_end().to_string()
@@ -140,7 +140,7 @@ async fn a_validator_of_an_isolated_set_runs_only_for_its_engine() {
     plugins.validators().write().register(Arc::new(Reject)).unwrap();
 
     let error = engine_with(&plugins)
-        .extract(text_input(), &ExtractionConfig::default())
+        .extract(text_input(), &ExtractionConfig::default(), &Default::default())
         .await
         .expect_err("the isolated validator rejects the result");
 
@@ -156,7 +156,11 @@ async fn a_batch_item_with_its_own_overrides_keeps_the_plugin_set() {
     overridden.config = Some(FileExtractionConfig::default());
 
     let output = engine_with(&plugins)
-        .extract_batch(vec![text_input(), overridden], &ExtractionConfig::default())
+        .extract_batch(
+            vec![text_input(), overridden],
+            &ExtractionConfig::default(),
+            &Default::default(),
+        )
         .await
         .expect("batch extraction succeeds");
 
@@ -272,14 +276,17 @@ async fn only_a_set_with_a_cache_identity_uses_the_cache_child() {
     let identified = |identity: &str| PluginSet::new().unwrap().with_cache_identity(identity);
 
     engine(Some(PluginSet::new().unwrap()))
-        .extract(text_input(), &config)
+        .extract(text_input(), &config, &Default::default())
         .await
         .unwrap();
     assert_eq!(cache.gets.lock().unwrap().len(), 0);
     assert_eq!(cache.puts.lock().unwrap().len(), 0);
 
     for plugins in [None, Some(identified("one")), Some(identified("two"))] {
-        engine(plugins).extract(text_input(), &config).await.unwrap();
+        engine(plugins)
+            .extract(text_input(), &config, &Default::default())
+            .await
+            .unwrap();
     }
 
     let puts = cache.puts.lock().unwrap().clone();
@@ -420,12 +427,15 @@ async fn a_renderer_of_an_isolated_set_is_known_only_to_its_engine() {
         ..Default::default()
     };
 
-    let output = engine_with(&plugins).extract(text_input(), &config).await.unwrap();
+    let output = engine_with(&plugins)
+        .extract(text_input(), &config, &Default::default())
+        .await
+        .unwrap();
 
     assert_eq!(output.results[0].content, RENDERING);
     assert_eq!(output.results[0].metadata.output_format.as_deref(), Some(RENDERER_NAME));
     let error = Engine::new_default()
-        .extract(text_input(), &config)
+        .extract(text_input(), &config, &Default::default())
         .await
         .expect_err("the default set has no such renderer");
     assert!(error.to_string().contains("unknown output format"), "{error}");
@@ -440,8 +450,14 @@ async fn a_built_in_renderer_replaced_in_a_set_is_replaced_only_there() {
         ..Default::default()
     };
 
-    let own = engine_with(&plugins).extract(text_input(), &config).await.unwrap();
-    let default = Engine::new_default().extract(text_input(), &config).await.unwrap();
+    let own = engine_with(&plugins)
+        .extract(text_input(), &config, &Default::default())
+        .await
+        .unwrap();
+    let default = Engine::new_default()
+        .extract(text_input(), &config, &Default::default())
+        .await
+        .unwrap();
 
     assert_eq!(own.results[0].content, RENDERING);
     assert_eq!(default.results[0].content.trim_end(), "hello");
@@ -478,7 +494,10 @@ async fn a_tokenizer_of_an_isolated_set_sizes_the_chunks_of_its_engine() {
         ..Default::default()
     };
 
-    let output = engine_with(&plugins).extract(text_input(), &config).await.unwrap();
+    let output = engine_with(&plugins)
+        .extract(text_input(), &config, &Default::default())
+        .await
+        .unwrap();
 
     let chunks = output.results[0].chunks.as_ref().expect("the document is chunked");
     assert_eq!(chunks.len(), 1);
@@ -526,8 +545,14 @@ async fn an_embedding_backend_of_an_isolated_set_embeds_the_chunks_of_its_engine
         ..Default::default()
     };
 
-    let own = engine_with(&plugins).extract(text_input(), &config).await.unwrap();
-    let default = Engine::new_default().extract(text_input(), &config).await.unwrap();
+    let own = engine_with(&plugins)
+        .extract(text_input(), &config, &Default::default())
+        .await
+        .unwrap();
+    let default = Engine::new_default()
+        .extract(text_input(), &config, &Default::default())
+        .await
+        .unwrap();
 
     let embedding_of = |output: &ExtractionResult| output.results[0].chunks.as_ref().unwrap()[0].embedding.clone();
     assert_eq!(embedding_of(&own), Some(vec![0.25, 0.75]));
@@ -663,9 +688,12 @@ mod ocr_validation {
             .unwrap();
         let input = || ExtractInput::from_bytes(png.get_ref().clone(), "image/png", None);
 
-        let own = engine_with(&plugins).extract(input(), &config).await.unwrap();
+        let own = engine_with(&plugins)
+            .extract(input(), &config, &Default::default())
+            .await
+            .unwrap();
         let error = Engine::new_default()
-            .extract(input(), &config)
+            .extract(input(), &config, &Default::default())
             .await
             .expect_err("the default set has no such backend");
 
@@ -695,9 +723,12 @@ mod ocr_validation {
         };
         let input = || ExtractInput::from_bytes(SCANNED_PDF.to_vec(), "application/pdf", None);
 
-        let own = engine_with(&plugins).extract(input(), &config).await.unwrap();
+        let own = engine_with(&plugins)
+            .extract(input(), &config, &Default::default())
+            .await
+            .unwrap();
         let error = Engine::new_default()
-            .extract(input(), &config)
+            .extract(input(), &config, &Default::default())
             .await
             .expect_err("the default set has no such backend");
 
@@ -757,7 +788,11 @@ mod ocr_validation {
             .unwrap();
         let input = || ExtractInput::from_bytes(png.get_ref().clone(), "image/png", None);
 
-        let (a, b) = tokio::join!(first.extract(input(), &config), second.extract(input(), &config));
+        let options = Default::default();
+        let (a, b) = tokio::join!(
+            first.extract(input(), &config, &options),
+            second.extract(input(), &config, &options)
+        );
 
         assert_eq!(a.unwrap().results[0].content.trim_end(), "read by A");
         assert_eq!(b.unwrap().results[0].content.trim_end(), "read by B");
@@ -787,7 +822,7 @@ mod ocr_validation {
             .unwrap();
         let input = ExtractInput::from_bytes(png.into_inner(), "image/png", None);
 
-        let result = engine.extract(input, &config).await.unwrap();
+        let result = engine.extract(input, &config, &Default::default()).await.unwrap();
 
         assert_eq!(result.results[0].content.trim_end(), "new");
     }

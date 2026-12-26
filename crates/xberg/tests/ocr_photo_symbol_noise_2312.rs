@@ -222,7 +222,10 @@ async fn pruned_pages_are_identical_with_the_caches_cold_warm_and_off() {
                 ..config(OutputFormat::Plain)
             };
             let input = ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None);
-            let mut batch = engine.extract(input, &config).await.expect("extract");
+            let mut batch = engine
+                .extract(input, &config, &Default::default())
+                .await
+                .expect("extract");
             assert!(batch.errors.is_empty(), "{:?}", batch.errors);
             let document = batch.results.remove(0);
             let warnings = prune_warnings(&document);

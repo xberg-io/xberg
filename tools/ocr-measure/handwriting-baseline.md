@@ -7,10 +7,10 @@ candidates and their licences. Nothing here downloads or commits data.
 
 ## What it measures
 
-| Mode | Input to the engine | Metric | Answers |
-| --- | --- | --- | --- |
-| page | the whole page image | page CER, WER, output length ratio | how well each engine reads a page today |
-| line | one crop per gold PAGE XML `TextLine` | median and micro line CER | how well a line recognizer reads with perfect segmentation |
+| Mode | Input to the engine                   | Metric                             | Answers                                                    |
+| ---- | ------------------------------------- | ---------------------------------- | ---------------------------------------------------------- |
+| page | the whole page image                  | page CER, WER, output length ratio | how well each engine reads a page today                    |
+| line | one crop per gold PAGE XML `TextLine` | median and micro line CER          | how well a line recognizer reads with perfect segmentation |
 
 The difference between a line engine's oracle-line CER and the page CER of the same recognizer
 behind a real line detector is the cost of segmentation. `candle-trocr` now has an opt-in
@@ -20,35 +20,35 @@ which bounds recognition accuracy from below. No real-weight baseline has been r
 
 Engines (`--engines`, default all local ones):
 
-| Engine | Mode | Backend |
-| --- | --- | --- |
-| `tesseract` | page | Tesseract, the control |
-| `paddle-ocr` | page | PP-OCR; PP-OCRv5 claims handwriting gains for Chinese and English |
-| `candle-trocr-page` | page | TrOCR `large-handwritten` on a whole page with `full_page` off. Expected to fail: the backend rejects inputs taller than 300 px. It stays in the matrix to show that failure. |
-| `candle-trocr-large-handwritten-full-page` | page | TrOCR `large-handwritten` with `full_page: true` (horizontal projection line crops) |
-| `candle-trocr-large-handwritten-german-full-page` | page | TrOCR `large-handwritten-german` with `full_page: true` |
-| `candle-paddleocr-vl` | page | PaddleOCR-VL 1.6 |
-| `candle-glm-ocr` | page | GLM-OCR |
-| `candle-deepseek-ocr` | page | DeepSeek-OCR |
-| `vlm` | page | a remote vision model through liter-llm; opt-in, see below |
-| `candle-trocr-base-handwritten-lines` | line | TrOCR `base-handwritten` per gold line |
-| `candle-trocr-large-handwritten-lines` | line | TrOCR `large-handwritten` per gold line |
-| `candle-trocr-large-handwritten-german-lines` | line | TrOCR `large-handwritten-german` per gold line |
+| Engine                                            | Mode | Backend                                                                                                                                                                       |
+| ------------------------------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tesseract`                                       | page | Tesseract, the control                                                                                                                                                        |
+| `paddle-ocr`                                      | page | PP-OCR; PP-OCRv5 claims handwriting gains for Chinese and English                                                                                                             |
+| `candle-trocr-page`                               | page | TrOCR `large-handwritten` on a whole page with `full_page` off. Expected to fail: the backend rejects inputs taller than 300 px. It stays in the matrix to show that failure. |
+| `candle-trocr-large-handwritten-full-page`        | page | TrOCR `large-handwritten` with `full_page: true` (horizontal projection line crops)                                                                                           |
+| `candle-trocr-large-handwritten-german-full-page` | page | TrOCR `large-handwritten-german` with `full_page: true`                                                                                                                       |
+| `candle-paddleocr-vl`                             | page | PaddleOCR-VL 1.6                                                                                                                                                              |
+| `candle-glm-ocr`                                  | page | GLM-OCR                                                                                                                                                                       |
+| `candle-deepseek-ocr`                             | page | DeepSeek-OCR                                                                                                                                                                  |
+| `vlm`                                             | page | a remote vision model through liter-llm; opt-in, see below                                                                                                                    |
+| `candle-trocr-base-handwritten-lines`             | line | TrOCR `base-handwritten` per gold line                                                                                                                                        |
+| `candle-trocr-large-handwritten-lines`            | line | TrOCR `large-handwritten` per gold line                                                                                                                                       |
+| `candle-trocr-large-handwritten-german-lines`     | line | TrOCR `large-handwritten-german` per gold line                                                                                                                                |
 
 ## Datasets
 
 `handwriting_datasets.json` is the registry. A manifest item must name a dataset in it, and the
 run refuses anything else.
 
-| Dataset | Languages | Gold | Licence | Use here |
-| --- | --- | --- | --- | --- |
-| Pinkas (in `test_documents`) | he, yi | PAGE XML lines | CC-BY-4.0 | seed; RTL control |
-| IAM | en | IAM XML lines and words | non-commercial research only, registration | English in-domain ceiling for TrOCR (its fine-tuning set) |
-| READ 2016 (ICFHR 2016) | de (Early Modern) | PAGE XML lines | CC-BY-4.0 | German, page and line mode |
-| CVL | de, en | page text, word boxes | CC-BY-NC-3.0, non-commercial research only | modern German and English, page mode |
-| fhswf/german_handwriting | de | line text | AFL-3.0 | modern German lines; not for fhswf's TrOCR model, which trained on it |
-| ORAND-CAR-2014 | digits | field strings | none published, research on request | numeric form fields |
-| xberg-authored | de, en | PAGE XML lines | to be decided | the only committable English and German forms and letters |
+| Dataset                      | Languages         | Gold                    | Licence                                    | Use here                                                              |
+| ---------------------------- | ----------------- | ----------------------- | ------------------------------------------ | --------------------------------------------------------------------- |
+| Pinkas (in `test_documents`) | he, yi            | PAGE XML lines          | CC-BY-4.0                                  | seed; RTL control                                                     |
+| IAM                          | en                | IAM XML lines and words | non-commercial research only, registration | English in-domain ceiling for TrOCR (its fine-tuning set)             |
+| READ 2016 (ICFHR 2016)       | de (Early Modern) | PAGE XML lines          | CC-BY-4.0                                  | German, page and line mode                                            |
+| CVL                          | de, en            | page text, word boxes   | CC-BY-NC-3.0, non-commercial research only | modern German and English, page mode                                  |
+| fhswf/german_handwriting     | de                | line text               | AFL-3.0                                    | modern German lines; not for fhswf's TrOCR model, which trained on it |
+| ORAND-CAR-2014               | digits            | field strings           | none published, research on request        | numeric form fields                                                   |
+| xberg-authored               | de, en            | PAGE XML lines          | to be decided                              | the only committable English and German forms and letters             |
 
 IAM, CVL and ORAND-CAR are research-only or have no licence. Whether an internal evaluation by
 xberg counts as permitted research is an open question in ADR 0028; until it is answered, use

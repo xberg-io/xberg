@@ -12,7 +12,7 @@ The `crewai-xberg` package gives [CrewAI](https://www.crewai.com/) agents docume
 
 The package exposes three CrewAI `BaseTool`s.
 
-| Tool                       | Input        | Returns                                                     |
+| Tool                       | Input        | Returns                                                    |
 | -------------------------- | ------------ | ---------------------------------------------------------- |
 | `XbergExtractTool`         | `file_path`  | Extracted text, plus any requested rich results.           |
 | `XbergExtractBatchTool`    | `file_paths` | One section per document via `extract_batch`, then errors. |

@@ -6,6 +6,11 @@
 
 use super::pagination_separators::BottomPaginationSeparators;
 use super::*;
+use crate::content::Operator;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
+use crate::elements::{LineCap, LineJoin};
+use crate::extractors::paths::{FillRule, PathExtractor, PathGraphicsState};
+use crate::layout::Color;
 
 // Apply these totals only to Form work. Page streams retain their existing parser limits. ~keep
 pub(super) const MAX_FORM_VISITS_PER_PAGE: usize = 16_384;
@@ -117,6 +122,193 @@ impl BoundedFormRead {
             scopes: HashMap::new(),
             verdicts: HashMap::new(),
         }
+    }
+}
+
+/// What `q` saves and `Q` restores in a path read.
+#[derive(Clone)]
+struct PathStreamState {
+    graphics: PathGraphicsState,
+    /// Whether a clip is in effect, for the focused separator query.
+    clipped: bool,
+}
+
+impl PathStreamState {
+    fn new(graphics: PathGraphicsState) -> Self {
+        Self {
+            graphics,
+            clipped: false,
+        }
+    }
+}
+
+/// One content stream of a path read, of a page or of a Form.
+struct PathStream<'a> {
+    document: &'a PdfDocument,
+    extractor: &'a mut PathExtractor,
+    form_budget: &'a mut FormPathBudget,
+    /// Set for the focused separator query, which reads page-local paths only.
+    bottom_pagination: Option<&'a mut BottomPaginationSeparators>,
+    in_form: bool,
+    /// The error of a nested Form read that left the paint sequence incomplete.
+    failure: Option<Error>,
+}
+
+impl ContentVisitor for PathStream<'_> {
+    type State = PathStreamState;
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, stream_state: &mut PathStreamState, depth: usize, op: Operator) -> bool {
+        let extractor = &mut *self.extractor;
+        if let Some(evidence) = self.bottom_pagination.as_deref_mut() {
+            evidence.observe(&op, extractor, &mut stream_state.clipped, depth);
+        }
+        let state = &mut stream_state.graphics;
+        match op {
+            Operator::SaveState => extractor.save_clip(),
+            Operator::RestoreState => {
+                extractor.update_from_path_state(state);
+                extractor.restore_clip();
+            }
+            Operator::Cm { a, b, c, d, e, f } => {
+                let new_matrix = crate::content::Matrix { a, b, c, d, e, f };
+                // PDF spec ISO 32000-1:2008 §8.3.4: cm concatenates as M_cm × CTM ~keep
+                state.ctm = new_matrix.multiply(&state.ctm);
+                extractor.set_ctm(state.ctm);
+            }
+
+            // Color and line style operators update both the saved state and the extractor, so
+            // q/Q restores them. ~keep
+            Operator::SetStrokeRgb { r, g, b } => {
+                state.stroke_color_rgb = (r, g, b);
+                extractor.set_stroke_color(Color::new(r, g, b));
+            }
+            Operator::SetStrokeGray { gray } => {
+                state.stroke_color_rgb = (gray, gray, gray);
+                extractor.set_stroke_color(Color::new(gray, gray, gray));
+            }
+            Operator::SetStrokeCmyk { c, m, y, k } => {
+                let (r, g, b) = crate::color::cmyk_to_rgb(c, m, y, k);
+                state.stroke_color_rgb = (r, g, b);
+                extractor.set_stroke_color(Color::new(r, g, b));
+            }
+
+            Operator::SetFillRgb { r, g, b } => {
+                state.fill_color_rgb = (r, g, b);
+                extractor.set_fill_color(Color::new(r, g, b));
+            }
+            Operator::SetFillGray { gray } => {
+                state.fill_color_rgb = (gray, gray, gray);
+                extractor.set_fill_color(Color::new(gray, gray, gray));
+            }
+            Operator::SetFillCmyk { c, m, y, k } => {
+                let (r, g, b) = crate::color::cmyk_to_rgb(c, m, y, k);
+                state.fill_color_rgb = (r, g, b);
+                extractor.set_fill_color(Color::new(r, g, b));
+            }
+
+            Operator::SetLineWidth { width } => {
+                state.line_width = width;
+                extractor.set_line_width(width);
+            }
+            Operator::SetLineCap { cap_style } => {
+                state.line_cap = cap_style;
+                let cap = match cap_style {
+                    1 => LineCap::Round,
+                    2 => LineCap::Square,
+                    _ => LineCap::Butt,
+                };
+                extractor.set_line_cap(cap);
+            }
+            Operator::SetExtGState { dict_name } => {
+                self.document.apply_path_extgstate(&dict_name, extractor, state);
+            }
+            Operator::SetDash { array, phase } => {
+                state.dash = (array.clone(), phase);
+                extractor.set_dash(array, phase);
+            }
+            Operator::SetLineJoin { join_style } => {
+                state.line_join = join_style;
+                let join = match join_style {
+                    1 => LineJoin::Round,
+                    2 => LineJoin::Bevel,
+                    _ => LineJoin::Miter,
+                };
+                extractor.set_line_join(join);
+            }
+
+            Operator::MoveTo { x, y } => extractor.move_to(x, y),
+            Operator::LineTo { x, y } => extractor.line_to(x, y),
+            Operator::CurveTo { x1, y1, x2, y2, x3, y3 } => extractor.curve_to(x1, y1, x2, y2, x3, y3),
+            Operator::CurveToV { x2, y2, x3, y3 } => extractor.curve_to_v(x2, y2, x3, y3),
+            Operator::CurveToY { x1, y1, x3, y3 } => extractor.curve_to_y(x1, y1, x3, y3),
+            Operator::Rectangle { x, y, width, height } => extractor.rectangle(x, y, width, height),
+            Operator::ClosePath => extractor.close_path(),
+
+            Operator::Stroke => extractor.stroke(),
+            Operator::CloseStroke => extractor.close_and_stroke(),
+            Operator::Fill => extractor.fill(FillRule::NonZero),
+            Operator::FillEvenOdd => extractor.fill(FillRule::EvenOdd),
+            Operator::CloseFillStroke => extractor.close_fill_and_stroke(FillRule::NonZero),
+            Operator::FillStroke => extractor.fill_and_stroke(FillRule::NonZero),
+            Operator::FillStrokeEvenOdd => extractor.fill_and_stroke(FillRule::EvenOdd),
+            Operator::CloseFillStrokeEvenOdd => extractor.close_fill_and_stroke(FillRule::EvenOdd),
+            Operator::EndPath => extractor.end_path(),
+
+            Operator::ClipNonZero => extractor.clip_non_zero(),
+            Operator::ClipEvenOdd => extractor.clip_even_odd(),
+
+            Operator::Do { name } => {
+                // The focused query observes page-local paths only. ~keep
+                if self.bottom_pagination.is_some() {
+                    return true;
+                }
+                if let Err(error) = self
+                    .document
+                    .process_form_xobject_paths(&name, extractor, state, self.form_budget)
+                {
+                    // A truncated paint sequence cannot safely serve as source evidence. ~keep
+                    if self.form_budget.incomplete {
+                        self.failure = Some(error);
+                        return false;
+                    }
+                    if self.in_form {
+                        crate::diagnostics::diag_warn!(target: LOG_TARGET,
+                            error_code = error.telemetry_code(),
+                            error_offset = ?error.telemetry_offset(),
+                            "failed to process nested XObject"
+                        );
+                    } else {
+                        crate::diagnostics::diag_warn!(target: LOG_TARGET,
+                            error_code = error.telemetry_code(),
+                            error_offset = ?error.telemetry_offset(),
+                            "failed to process XObject in path extraction"
+                        );
+                    }
+                }
+            }
+
+            // Marked content operators keep the active Optional Content Group ("layer") so each
+            // finalized path is tagged with the OCG it was emitted under. Every `BDC`/`BMC` pushes
+            // (with `None` for non-`/OC` tags) and every `EMC` pops (ISO 32000-1 §14.6). `/OC`
+            // property references resolve against the resource scope in effect, a Form's own
+            // inside a Form (§14.6.2, §8.10.1). ~keep
+            Operator::BeginMarkedContent { .. } => extractor.push_oc_layer(None),
+            Operator::BeginMarkedContentDict { tag, properties } => {
+                let layer = if tag == "OC" {
+                    self.document
+                        .resolve_oc_layer_name(extractor.current_resources(), &properties)
+                } else {
+                    None
+                };
+                extractor.push_oc_layer(layer);
+            }
+            Operator::EndMarkedContent => extractor.pop_oc_layer(),
+            Operator::Other { ref name, .. } if name == "re" => extractor.rectangle_without_operands(),
+
+            _ => {}
+        }
+        true
     }
 }
 
@@ -473,14 +665,10 @@ impl PdfDocument {
         &self,
         page_index: usize,
         mut form_budget: FormPathBudget,
-        mut bottom_pagination: Option<&mut BottomPaginationSeparators>,
+        bottom_pagination: Option<&mut BottomPaginationSeparators>,
         keep: PathKeep,
     ) -> Result<Vec<crate::elements::PathContent>> {
         let _warnings = self.warning_scope();
-        use crate::content::Operator;
-        use crate::elements::{LineCap, LineJoin};
-        use crate::extractors::paths::{FillRule, PathExtractor, PathGraphicsStateStack};
-        use crate::layout::Color;
         use std::ops::ControlFlow;
 
         let page = self.get_page_shared(page_index)?;
@@ -522,7 +710,6 @@ impl PdfDocument {
             PathKeep::VisibleFills => extractor.keep_fills_only(),
         }
         let mut refused = false;
-        let mut state_stack = PathGraphicsStateStack::new();
 
         if let Some(resources) = page_dict.get("Resources") {
             let resolved_resources = if let Some(ref_obj) = resources.as_reference() {
@@ -535,197 +722,29 @@ impl PdfDocument {
 
         let interrupt = self.limits().interrupt();
         let mut applied = 0_usize;
+        let mut walk = ContentWalk::new(PathStreamState::new(PathGraphicsState::new()));
+        let mut stream = PathStream {
+            document: self,
+            extractor: &mut extractor,
+            form_budget: &mut form_budget,
+            bottom_pagination,
+            in_form: false,
+            failure: None,
+        };
         let mut apply = |op: Operator| -> ControlFlow<Error> {
             if let Err(error) = crate::limits::check_interrupt_at(interrupt, applied) {
                 return ControlFlow::Break(error);
             }
             applied += 1;
-            if let Some(evidence) = bottom_pagination.as_deref_mut() {
-                evidence.observe(&op, &extractor);
-            }
             if fills_only && matches!(op, Operator::InlineImage { .. }) {
                 refused = true;
                 return ControlFlow::Break(Error::LayoutAnalysis("bounded path read refused".into()));
             }
-            match op {
-                Operator::SaveState => {
-                    state_stack.save();
-                    extractor.save_clip();
-                }
-                Operator::RestoreState => {
-                    state_stack.restore();
-                    extractor.update_from_path_state(state_stack.current());
-                    extractor.restore_clip();
-                }
-                Operator::Cm { a, b, c, d, e, f } => {
-                    let state = state_stack.current_mut();
-                    let new_matrix = crate::content::Matrix { a, b, c, d, e, f };
-                    // PDF spec ISO 32000-1:2008 §8.3.4: cm concatenates as M_cm × CTM ~keep
-                    state.ctm = new_matrix.multiply(&state.ctm);
-                    extractor.set_ctm(state.ctm);
-                }
-
-                Operator::SetStrokeRgb { r, g, b } => {
-                    state_stack.current_mut().stroke_color_rgb = (r, g, b);
-                    extractor.set_stroke_color(Color::new(r, g, b));
-                }
-                Operator::SetStrokeGray { gray } => {
-                    state_stack.current_mut().stroke_color_rgb = (gray, gray, gray);
-                    extractor.set_stroke_color(Color::new(gray, gray, gray));
-                }
-                Operator::SetStrokeCmyk { c, m, y, k } => {
-                    let (r, g, b) = crate::color::cmyk_to_rgb(c, m, y, k);
-                    state_stack.current_mut().stroke_color_rgb = (r, g, b);
-                    extractor.set_stroke_color(Color::new(r, g, b));
-                }
-
-                Operator::SetFillRgb { r, g, b } => {
-                    state_stack.current_mut().fill_color_rgb = (r, g, b);
-                    extractor.set_fill_color(Color::new(r, g, b));
-                }
-                Operator::SetFillGray { gray } => {
-                    state_stack.current_mut().fill_color_rgb = (gray, gray, gray);
-                    extractor.set_fill_color(Color::new(gray, gray, gray));
-                }
-                Operator::SetFillCmyk { c, m, y, k } => {
-                    let (r, g, b) = crate::color::cmyk_to_rgb(c, m, y, k);
-                    state_stack.current_mut().fill_color_rgb = (r, g, b);
-                    extractor.set_fill_color(Color::new(r, g, b));
-                }
-
-                Operator::SetLineWidth { width } => {
-                    state_stack.current_mut().line_width = width;
-                    extractor.set_line_width(width);
-                }
-                Operator::SetLineCap { cap_style } => {
-                    state_stack.current_mut().line_cap = cap_style;
-                    let cap = match cap_style {
-                        1 => LineCap::Round,
-                        2 => LineCap::Square,
-                        _ => LineCap::Butt,
-                    };
-                    extractor.set_line_cap(cap);
-                }
-                Operator::SetExtGState { dict_name } => {
-                    self.apply_path_extgstate(&dict_name, &mut extractor, &mut state_stack);
-                }
-                Operator::SetDash { array, phase } => {
-                    state_stack.current_mut().dash = (array.clone(), phase);
-                    extractor.set_dash(array, phase);
-                }
-                Operator::SetLineJoin { join_style } => {
-                    state_stack.current_mut().line_join = join_style;
-                    let join = match join_style {
-                        1 => LineJoin::Round,
-                        2 => LineJoin::Bevel,
-                        _ => LineJoin::Miter,
-                    };
-                    extractor.set_line_join(join);
-                }
-
-                Operator::MoveTo { x, y } => {
-                    extractor.move_to(x, y);
-                }
-                Operator::LineTo { x, y } => {
-                    extractor.line_to(x, y);
-                }
-                Operator::CurveTo { x1, y1, x2, y2, x3, y3 } => {
-                    extractor.curve_to(x1, y1, x2, y2, x3, y3);
-                }
-                Operator::CurveToV { x2, y2, x3, y3 } => {
-                    extractor.curve_to_v(x2, y2, x3, y3);
-                }
-                Operator::CurveToY { x1, y1, x3, y3 } => {
-                    extractor.curve_to_y(x1, y1, x3, y3);
-                }
-                Operator::Rectangle { x, y, width, height } => {
-                    extractor.rectangle(x, y, width, height);
-                }
-                Operator::ClosePath => {
-                    extractor.close_path();
-                }
-
-                Operator::Stroke => {
-                    extractor.stroke();
-                }
-                Operator::Fill => {
-                    extractor.fill(FillRule::NonZero);
-                }
-                Operator::FillEvenOdd => {
-                    extractor.fill(FillRule::EvenOdd);
-                }
-                Operator::CloseStroke => {
-                    extractor.close_and_stroke();
-                }
-                Operator::CloseFillStroke => {
-                    extractor.close_fill_and_stroke(FillRule::NonZero);
-                }
-                Operator::FillStroke => {
-                    extractor.fill_and_stroke(FillRule::NonZero);
-                }
-                Operator::FillStrokeEvenOdd => {
-                    extractor.fill_and_stroke(FillRule::EvenOdd);
-                }
-                Operator::CloseFillStrokeEvenOdd => {
-                    extractor.close_fill_and_stroke(FillRule::EvenOdd);
-                }
-                Operator::EndPath => {
-                    extractor.end_path();
-                }
-
-                Operator::ClipNonZero => {
-                    extractor.clip_non_zero();
-                }
-                Operator::ClipEvenOdd => {
-                    extractor.clip_even_odd();
-                }
-
-                Operator::Do { name } => {
-                    // The focused query observes page-local paths only. ~keep
-                    if paginating {
-                        return ControlFlow::Continue(());
-                    }
-                    if let Err(error) =
-                        self.process_form_xobject_paths(&name, &mut extractor, &mut state_stack, &mut form_budget)
-                    {
-                        // A truncated paint sequence cannot safely serve as source evidence. ~keep
-                        if form_budget.incomplete {
-                            return ControlFlow::Break(error);
-                        }
-                        crate::diagnostics::diag_warn!(target: LOG_TARGET,
-                            error_code = error.telemetry_code(),
-                            error_offset = ?error.telemetry_offset(),
-                            "failed to process XObject in path extraction"
-                        );
-                    }
-                }
-
-                // Marked content operators — maintain the active Optional
-                // Content Group (PDF "layer") so each finalized path gets
-                // tagged with the OCG it was emitted under. Per ISO 32000-1
-                // §14.6, every `BDC`/`BMC` must be balanced by an `EMC`,
-                // so we always push (with `None` for non-`/OC` tags) and
-                // always pop — keeps the stack depth in sync with the
-                // marked-content nesting. ~keep
-                Operator::BeginMarkedContent { .. } => {
-                    extractor.push_oc_layer(None);
-                }
-                Operator::BeginMarkedContentDict { tag, properties } => {
-                    let layer = if tag == "OC" {
-                        self.resolve_oc_layer_name(extractor.current_resources(), &properties)
-                    } else {
-                        None
-                    };
-                    extractor.push_oc_layer(layer);
-                }
-                Operator::EndMarkedContent => {
-                    extractor.pop_oc_layer();
-                }
-                Operator::Other { ref name, .. } if name == "re" => extractor.rectangle_without_operands(),
-
-                _ => {}
-            }
-            ControlFlow::Continue(())
+            walk.step(&mut stream, op);
+            stream
+                .failure
+                .take()
+                .map_or(ControlFlow::Continue(()), ControlFlow::Break)
         };
         let flow = match (separator_ops, page_content) {
             (Some(operators), _) => operators.into_iter().try_for_each(&mut apply),
@@ -831,12 +850,12 @@ impl PdfDocument {
         &self,
         name: &str,
         extractor: &mut crate::extractors::paths::PathExtractor,
-        stack: &mut crate::extractors::paths::PathGraphicsStateStack,
+        state: &mut PathGraphicsState,
     ) {
         extractor.prepare_path_extgstates(name, self.object_recovery_epoch.load(Ordering::Acquire), |reference| {
             self.path_reference_available(reference)
         });
-        if extractor.apply_cached_path_extgstate(name, stack.current_mut()) {
+        if extractor.apply_cached_path_extgstate(name, state) {
             return;
         }
         extractor.extgstate_container(
@@ -845,7 +864,7 @@ impl PdfDocument {
         );
         let parsed = self.resolve_path_extgstate(name, extractor);
         extractor.cache_path_extgstate(name, parsed);
-        extractor.apply_cached_path_extgstate(name, stack.current_mut());
+        extractor.apply_cached_path_extgstate(name, state);
     }
 
     fn resolve_path_extgstate(
@@ -929,19 +948,16 @@ impl PdfDocument {
     ///
     /// * `name` - The XObject name from the `Do` operator
     /// * `extractor` - The path extractor to accumulate paths
-    /// * `state_stack` - The graphics state stack for transformations
+    /// * `parent_state` - The graphics state at the `Do`, which the Form inherits
     fn process_form_xobject_paths(
         &self,
         name: &str,
         extractor: &mut crate::extractors::paths::PathExtractor,
-        state_stack: &mut crate::extractors::paths::PathGraphicsStateStack,
+        parent_state: &mut PathGraphicsState,
         form_budget: &mut FormPathBudget,
     ) -> Result<()> {
+        use crate::content::Matrix;
         use crate::content::parser::{count_complete_form_path_operators, visit_form_path_operators};
-        use crate::content::{Matrix, Operator};
-        use crate::elements::{LineCap, LineJoin};
-        use crate::extractors::paths::FillRule;
-        use crate::layout::Color;
 
         let xobject_ref = match extractor.resolve_xobject_ref(name, |ref_obj| self.load_object_shared(ref_obj)) {
             Some(r) => r,
@@ -1061,7 +1077,7 @@ impl PdfDocument {
             Matrix::identity()
         };
 
-        let state_frame = state_stack.enter_form();
+        let mut walk = ContentWalk::new(PathStreamState::new(parent_state.clone()));
         let clip_frame = extractor.enter_form_clip();
 
         if extractor.has_current_path() {
@@ -1070,7 +1086,7 @@ impl PdfDocument {
 
         // Apply XObject transformation to CTM
         // PDF spec ISO 32000-1:2008 §8.10.1: Form XObject Matrix concatenates as M × CTM ~keep
-        let state = state_stack.current_mut();
+        let state = &mut walk.state.graphics;
         state.ctm = matrix.multiply(&state.ctm);
         extractor.set_ctm(state.ctm);
 
@@ -1097,165 +1113,20 @@ impl PdfDocument {
         let oc_base_depth = extractor.oc_layer_depth();
         let oc_floor = extractor.set_oc_layer_floor(oc_base_depth);
 
-        let mut nested_failure = None;
+        let mut stream = PathStream {
+            document: self,
+            extractor: &mut *extractor,
+            form_budget,
+            bottom_pagination: None,
+            in_form: true,
+            failure: None,
+        };
         visit_form_path_operators(&stream_data, operator_limit, |op| {
-            if nested_failure.is_some() {
-                return;
-            }
-            match op {
-                Operator::SaveState => {
-                    state_stack.save();
-                    extractor.save_clip();
-                }
-                Operator::RestoreState => {
-                    state_stack.restore();
-                    extractor.update_from_path_state(state_stack.current());
-                    extractor.restore_clip();
-                }
-                Operator::Cm { a, b, c, d, e, f } => {
-                    let state = state_stack.current_mut();
-                    let new_matrix = Matrix { a, b, c, d, e, f };
-                    // PDF spec ISO 32000-1:2008 §8.3.4: cm concatenates as M_cm × CTM ~keep
-                    state.ctm = new_matrix.multiply(&state.ctm);
-                    extractor.set_ctm(state.ctm);
-                }
-
-                // Color and line style operators — must update both state_stack
-                // and extractor so q/Q save/restore works correctly. ~keep
-                Operator::SetStrokeRgb { r, g, b } => {
-                    state_stack.current_mut().stroke_color_rgb = (r, g, b);
-                    extractor.set_stroke_color(Color::new(r, g, b));
-                }
-                Operator::SetStrokeGray { gray } => {
-                    state_stack.current_mut().stroke_color_rgb = (gray, gray, gray);
-                    extractor.set_stroke_color(Color::new(gray, gray, gray));
-                }
-                Operator::SetStrokeCmyk { c, m, y, k } => {
-                    let (r, g, b) = crate::color::cmyk_to_rgb(c, m, y, k);
-                    state_stack.current_mut().stroke_color_rgb = (r, g, b);
-                    extractor.set_stroke_color(Color::new(r, g, b));
-                }
-                Operator::SetFillRgb { r, g, b } => {
-                    state_stack.current_mut().fill_color_rgb = (r, g, b);
-                    extractor.set_fill_color(Color::new(r, g, b));
-                }
-                Operator::SetFillGray { gray } => {
-                    state_stack.current_mut().fill_color_rgb = (gray, gray, gray);
-                    extractor.set_fill_color(Color::new(gray, gray, gray));
-                }
-                Operator::SetFillCmyk { c, m, y, k } => {
-                    let (r, g, b) = crate::color::cmyk_to_rgb(c, m, y, k);
-                    state_stack.current_mut().fill_color_rgb = (r, g, b);
-                    extractor.set_fill_color(Color::new(r, g, b));
-                }
-                Operator::SetLineWidth { width } => {
-                    state_stack.current_mut().line_width = width;
-                    extractor.set_line_width(width);
-                }
-                Operator::SetLineCap { cap_style } => {
-                    state_stack.current_mut().line_cap = cap_style;
-                    let cap = match cap_style {
-                        1 => LineCap::Round,
-                        2 => LineCap::Square,
-                        _ => LineCap::Butt,
-                    };
-                    extractor.set_line_cap(cap);
-                }
-                Operator::SetExtGState { dict_name } => {
-                    self.apply_path_extgstate(&dict_name, extractor, state_stack);
-                }
-                Operator::SetDash { array, phase } => {
-                    state_stack.current_mut().dash = (array.clone(), phase);
-                    extractor.set_dash(array, phase);
-                }
-                Operator::SetLineJoin { join_style } => {
-                    state_stack.current_mut().line_join = join_style;
-                    let join = match join_style {
-                        1 => LineJoin::Round,
-                        2 => LineJoin::Bevel,
-                        _ => LineJoin::Miter,
-                    };
-                    extractor.set_line_join(join);
-                }
-
-                Operator::MoveTo { x, y } => extractor.move_to(x, y),
-                Operator::LineTo { x, y } => extractor.line_to(x, y),
-                Operator::CurveTo { x1, y1, x2, y2, x3, y3 } => {
-                    extractor.curve_to(x1, y1, x2, y2, x3, y3);
-                }
-                Operator::CurveToV { x2, y2, x3, y3 } => {
-                    extractor.curve_to_v(x2, y2, x3, y3);
-                }
-                Operator::CurveToY { x1, y1, x3, y3 } => {
-                    extractor.curve_to_y(x1, y1, x3, y3);
-                }
-                Operator::Rectangle { x, y, width, height } => {
-                    extractor.rectangle(x, y, width, height);
-                }
-                Operator::ClosePath => extractor.close_path(),
-
-                Operator::Stroke => extractor.stroke(),
-                Operator::CloseStroke => extractor.close_and_stroke(),
-                Operator::Fill => extractor.fill(FillRule::NonZero),
-                Operator::FillEvenOdd => extractor.fill(FillRule::EvenOdd),
-                Operator::CloseFillStroke => extractor.close_fill_and_stroke(FillRule::NonZero),
-                Operator::FillStroke => extractor.fill_and_stroke(FillRule::NonZero),
-                Operator::FillStrokeEvenOdd => extractor.fill_and_stroke(FillRule::EvenOdd),
-                Operator::CloseFillStrokeEvenOdd => {
-                    extractor.close_fill_and_stroke(FillRule::EvenOdd);
-                }
-                Operator::EndPath => extractor.end_path(),
-
-                Operator::ClipNonZero => {
-                    extractor.clip_non_zero();
-                }
-                Operator::ClipEvenOdd => {
-                    extractor.clip_even_odd();
-                }
-
-                Operator::Do { name: nested_name } => {
-                    if let Err(error) =
-                        self.process_form_xobject_paths(&nested_name, extractor, state_stack, form_budget)
-                    {
-                        if form_budget.incomplete {
-                            nested_failure = Some(error);
-                            return;
-                        }
-                        crate::diagnostics::diag_warn!(target: LOG_TARGET,
-                            error_code = error.telemetry_code(),
-                            error_offset = ?error.telemetry_offset(),
-                            "failed to process nested XObject"
-                        );
-                    }
-                }
-
-                // Marked content — same Optional Content Group ("layer")
-                // tracking as the page-level loop, but `/OC` property
-                // references resolve against *this* XObject's resource scope
-                // (swapped in above), per §14.6.2 + §8.10.1. CAD exports that
-                // reuse Form XObjects for repeated symbols (gridline labels,
-                // callouts) carry their `/OC` markers and local `/Properties`
-                // here rather than on the page. ~keep
-                Operator::BeginMarkedContent { .. } => {
-                    extractor.push_oc_layer(None);
-                }
-                Operator::BeginMarkedContentDict { tag, properties } => {
-                    let layer = if tag == "OC" {
-                        self.resolve_oc_layer_name(extractor.current_resources(), &properties)
-                    } else {
-                        None
-                    };
-                    extractor.push_oc_layer(layer);
-                }
-                Operator::EndMarkedContent => {
-                    extractor.pop_oc_layer();
-                }
-                Operator::Other { ref name, .. } if name == "re" => extractor.rectangle_without_operands(),
-
-                _ => {}
+            if stream.failure.is_none() {
+                walk.step(&mut stream, op);
             }
         });
-        if let Some(error) = nested_failure {
+        if let Some(error) = stream.failure {
             return Err(error);
         }
 
@@ -1270,8 +1141,7 @@ impl PdfDocument {
             extractor.restore_resources(saved);
         }
 
-        state_stack.leave_form(state_frame);
-        extractor.update_from_path_state(state_stack.current());
+        extractor.update_from_path_state(parent_state);
         extractor.leave_form_clip(clip_frame);
 
         extractor.pop_xobject();

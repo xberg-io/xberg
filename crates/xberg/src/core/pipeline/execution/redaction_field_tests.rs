@@ -319,12 +319,12 @@ fn page() -> PageContent {
             }],
         }),
         is_blank: Some(false),
-        layout_regions: Some(vec![LayoutRegion {
+        layout_regions: vec![LayoutRegion {
             class_name: canary(),
             confidence: 1.0,
             bounding_box: bbox(),
             area_fraction: 0.5,
-        }]),
+        }],
         speaker_notes: some(),
         section_name: some(),
         sheet_name: some(),
@@ -349,11 +349,11 @@ fn page() -> PageContent {
                 text: canary(),
             }],
         }),
-        viewports: Some(vec![PageViewport {
+        viewports: vec![PageViewport {
             bounding_box: bbox(),
             name: some(),
             measure: Some(measure()),
-        }]),
+        }],
     }
 }
 
@@ -376,11 +376,11 @@ fn image() -> ExtractedImage {
         kind_confidence: Some(1.0),
         cluster_id: None,
         caption: some(),
-        qr_codes: Some(vec![QrCode {
+        qr_codes: vec![QrCode {
             payload: canary(),
             confidence: None,
             bbox: None,
-        }]),
+        }],
     }
 }
 
@@ -487,17 +487,17 @@ fn maximal_document() -> ExtractedDocument {
             images: 1,
         },
         detected_languages: Some(list()),
-        detected_language_confidences: Some(vec![LanguageConfidence {
+        detected_language_confidences: vec![LanguageConfidence {
             language: canary(),
             confidence: 1.0,
             proportion: 1.0,
             script: canary(),
             reliable: true,
-        }]),
+        }],
         chunks: Some(vec![chunk()]),
         images: Some(vec![image()]),
         pages: Some(vec![page()]),
-        pdf_page_coordinate_frames: Some(vec![PdfPageCoordinateFrame {
+        pdf_page_coordinate_frames: vec![PdfPageCoordinateFrame {
             page_number: 1,
             origin_x: 0.0,
             origin_y: 0.0,
@@ -506,14 +506,14 @@ fn maximal_document() -> ExtractedDocument {
             unit: CoordinateUnit::Point,
             origin: CoordinateOrigin::BottomLeft,
             clockwise_rotation: 0,
-        }]),
-        ocr_page_coordinate_frames: Some(vec![OcrPageCoordinateFrame {
+        }],
+        ocr_page_coordinate_frames: vec![OcrPageCoordinateFrame {
             page_number: 1,
             width: 1,
             height: 1,
             unit: CoordinateUnit::Pixel,
             origin: CoordinateOrigin::TopLeft,
-        }]),
+        }],
         elements: Some(vec![Element {
             element_id: canary(),
             element_type: ElementType::NarrativeText,
@@ -548,12 +548,12 @@ fn maximal_document() -> ExtractedDocument {
             backend_metadata: HashMap::from([("key".to_string(), json!(CANARY))]),
         }]),
         document: Some(structure()),
-        extracted_keywords: Some(vec![Keyword {
+        extracted_keywords: vec![Keyword {
             text: canary(),
             score: 1.0,
             algorithm: KeywordAlgorithm::Yake,
             positions: None,
-        }]),
+        }],
         quality_score: Some(1.0),
         processing_warnings: vec![ProcessingWarning {
             source: Cow::Borrowed(CANARY),
@@ -640,13 +640,13 @@ fn maximal_document() -> ExtractedDocument {
             content: canary(),
             formatted_content: some(),
         }),
-        page_classifications: Some(vec![PageClassification {
+        page_classifications: vec![PageClassification {
             page_number: 1,
             labels: vec![ClassificationLabel {
                 label: canary(),
                 confidence: None,
             }],
-        }]),
+        }],
         redaction_report: None,
         formulas: vec![Formula {
             latex: canary(),

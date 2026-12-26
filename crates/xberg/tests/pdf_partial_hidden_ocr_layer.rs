@@ -804,6 +804,30 @@ async fn the_probe_decision_follows_the_language_check_on_a_covered_layer() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_decision_is_captured_when_another_thread_logs_it_first() {
+    let log = || {
+        tracing::debug!(
+            page = 1,
+            plausible = false,
+            probed = true,
+            "Hidden PDF text probe decision"
+        )
+    };
+    let ((), decisions) = probe_capture::capture(
+        async {
+            std::thread::scope(|scope| {
+                scope.spawn(log);
+            });
+            log();
+        },
+        "plausible",
+        None,
+    )
+    .await;
+    assert_eq!(decisions, [("1".into(), "false".into(), "true".into())]);
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn stock_use_native_probe_publishes_text_without_tables_and_keeps_page_ranges() {
     let raster = make_raster();
     let (document, decisions) = probe_capture::capture(

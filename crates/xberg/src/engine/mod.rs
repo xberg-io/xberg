@@ -110,16 +110,11 @@ impl Engine {
     /// caller of 1 to 2 MB) cannot overflow it. The task keeps the caller's tracing span and subscriber, but
     /// the caller's tokio task-locals do not cross into the extraction. It costs one task spawn and one clone
     /// of `config` per call.
-    pub async fn extract(&self, input: ExtractInput, config: &ExtractionConfig) -> Result<ExtractionResult> {
-        self.extract_with_options(input, config, &ExtractOptions::default())
-            .await
-    }
-
-    /// Extract content from a single bytes or URI input with per-call [`ExtractOptions`].
     ///
-    /// Behaves as [`Engine::extract`]; `options.cancel` cancels this call when requested.
+    /// `options` carries the per-call cancellation token, render admission hook and thread budget;
+    /// pass `&ExtractOptions::default()` for none.
     #[cfg_attr(alef, alef(skip))]
-    pub async fn extract_with_options(
+    pub async fn extract(
         &self,
         input: ExtractInput,
         config: &ExtractionConfig,
@@ -196,21 +191,10 @@ impl Engine {
 
     /// Extract one PDF bytes input using request-owned explicit layout-page selection. ~keep
     /// Enables the native layout path and bypasses both caches after resolving per-input overrides.
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    pub async fn extract_with_layout_pages(
-        &self,
-        input: ExtractInput,
-        config: &ExtractionConfig,
-        pages: Vec<u32>,
-    ) -> Result<ExtractionResult> {
-        self.extract_with_layout_pages_with_options(input, config, pages, &ExtractOptions::default())
-            .await
-    }
-
-    /// [`Engine::extract_with_layout_pages`] with per-call [`ExtractOptions`].
+    /// `options.cancel` cancels this call when requested.
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
     #[cfg_attr(alef, alef(skip))]
-    pub async fn extract_with_layout_pages_with_options(
+    pub async fn extract_with_layout_pages(
         &self,
         input: ExtractInput,
         config: &ExtractionConfig,
@@ -309,29 +293,8 @@ impl Engine {
     /// extraction caches because the findings intentionally do not become part
     /// of [`ExtractionConfig`]. `max_findings` defaults to 10,000 when omitted.
     #[cfg(feature = "redaction")]
-    pub async fn extract_with_external_redaction(
-        &self,
-        input: ExtractInput,
-        config: &ExtractionConfig,
-        findings: Vec<ExternalRedactionFinding>,
-        offset_encoding: RedactionOffsetEncoding,
-        max_findings: Option<u32>,
-    ) -> Result<ExtractionResult> {
-        self.extract_with_external_redaction_with_options(
-            input,
-            config,
-            findings,
-            offset_encoding,
-            max_findings,
-            &ExtractOptions::default(),
-        )
-        .await
-    }
-
-    /// [`Engine::extract_with_external_redaction`] with per-call [`ExtractOptions`].
-    #[cfg(feature = "redaction")]
     #[cfg_attr(alef, alef(skip))]
-    pub async fn extract_with_external_redaction_with_options(
+    pub async fn extract_with_external_redaction(
         &self,
         input: ExtractInput,
         config: &ExtractionConfig,
@@ -419,20 +382,10 @@ impl Engine {
     /// Honours the injected [`CacheBackend`] and [`ProgressSink`] seams. Each bytes or local
     /// path input is cached on its own by content and configuration; remote inputs, failed
     /// inputs and documents found by following URLs are not cached.
-    pub async fn extract_batch(
-        &self,
-        inputs: Vec<ExtractInput>,
-        config: &ExtractionConfig,
-    ) -> Result<ExtractionResult> {
-        self.extract_batch_with_options(inputs, config, &ExtractOptions::default())
-            .await
-    }
-
-    /// Extract content from multiple bytes or URI inputs with per-call [`ExtractOptions`].
     ///
-    /// Behaves as [`Engine::extract_batch`]; one `options.cancel` token cancels every input of the batch.
+    /// One `options.cancel` token cancels every input of the batch.
     #[cfg_attr(alef, alef(skip))]
-    pub async fn extract_batch_with_options(
+    pub async fn extract_batch(
         &self,
         inputs: Vec<ExtractInput>,
         config: &ExtractionConfig,
@@ -771,14 +724,14 @@ mod tests {
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank: None,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             }]),
             images: Some(vec![crate::types::ExtractedImage {
                 format: "png".into(),
@@ -838,7 +791,11 @@ mod tests {
         let extraction = root.join("extraction");
 
         engine
-            .extract(text_input("kept in memory"), &ExtractionConfig::default())
+            .extract(
+                text_input("kept in memory"),
+                &ExtractionConfig::default(),
+                &Default::default(),
+            )
             .await
             .unwrap();
         assert!(!extraction.exists(), "a default request writes nothing");
@@ -854,7 +811,10 @@ mod tests {
                 .filter(|name| name.ends_with(".msgpack"))
                 .collect()
         };
-        engine.extract(text_input("written to disk"), &config).await.unwrap();
+        engine
+            .extract(text_input("written to disk"), &config, &Default::default())
+            .await
+            .unwrap();
 
         let written = entries();
         assert_eq!(written.len(), 1, "{written:?}");
@@ -864,7 +824,11 @@ mod tests {
         let path = root.join("document.txt");
         std::fs::write(&path, "read from a path").unwrap();
         engine
-            .extract(ExtractInput::from_uri(path.to_string_lossy()), &config)
+            .extract(
+                ExtractInput::from_uri(path.to_string_lossy()),
+                &config,
+                &Default::default(),
+            )
             .await
             .unwrap();
         assert_eq!(entries().len(), 2, "a path input writes its own entry");
@@ -921,7 +885,7 @@ mod tests {
         let options = ExtractOptions::new().with_cancel(cancelled_token());
 
         let error = Engine::new_default()
-            .extract_with_options(text_input("hello"), &ExtractionConfig::default(), &options)
+            .extract(text_input("hello"), &ExtractionConfig::default(), &options)
             .await
             .unwrap_err();
 
@@ -934,7 +898,7 @@ mod tests {
         let inputs = vec![text_input("one"), text_input("two"), text_input("three")];
 
         let output = Engine::new_default()
-            .extract_batch_with_options(inputs, &ExtractionConfig::default(), &options)
+            .extract_batch(inputs, &ExtractionConfig::default(), &options)
             .await;
 
         let (results, errors) = match output {
@@ -956,7 +920,7 @@ mod tests {
         let options = ExtractOptions::new().with_cancel(crate::cancellation::CancellationToken::new());
 
         let output = Engine::new_default()
-            .extract_with_options(text_input("hello"), &config, &options)
+            .extract(text_input("hello"), &config, &options)
             .await
             .expect("a live options token must replace the cancelled config token");
 
@@ -971,7 +935,7 @@ mod tests {
         };
 
         let error = Engine::new_default()
-            .extract(text_input("hello"), &config)
+            .extract(text_input("hello"), &config, &Default::default())
             .await
             .unwrap_err();
 
@@ -1038,13 +1002,13 @@ mod tests {
 
         expect_rejected(
             engine
-                .extract_with_options(text_input("hello"), &config, &options)
+                .extract(text_input("hello"), &config, &options)
                 .await
                 .unwrap_err(),
         );
         expect_rejected(
             engine
-                .extract_batch_with_options(vec![text_input("hello")], &config, &options)
+                .extract_batch(vec![text_input("hello")], &config, &options)
                 .await
                 .unwrap_err(),
         );
@@ -1059,7 +1023,7 @@ mod tests {
         {
             expect_rejected(
                 engine
-                    .extract_with_layout_pages_with_options(text_input("hello"), &config, vec![1], &options)
+                    .extract_with_layout_pages(text_input("hello"), &config, vec![1], &options)
                     .await
                     .unwrap_err(),
             );
@@ -1073,7 +1037,7 @@ mod tests {
         #[cfg(feature = "redaction")]
         expect_rejected(
             engine
-                .extract_with_external_redaction_with_options(
+                .extract_with_external_redaction(
                     text_input("hello"),
                     &config,
                     Vec::new(),
@@ -1085,7 +1049,12 @@ mod tests {
                 .unwrap_err(),
         );
         let by_default = Engine::builder().with_default_max_threads(0).build();
-        expect_rejected(by_default.extract(text_input("hello"), &config).await.unwrap_err());
+        expect_rejected(
+            by_default
+                .extract(text_input("hello"), &config, &Default::default())
+                .await
+                .unwrap_err(),
+        );
     }
 
     #[tokio::test]
@@ -1093,8 +1062,14 @@ mod tests {
         let engine = Engine::new_default();
         let config = ExtractionConfig::default();
 
-        let single = engine.extract(text_input("hello"), &config).await.unwrap();
-        let batch = engine.extract_batch(vec![text_input("hello")], &config).await.unwrap();
+        let single = engine
+            .extract(text_input("hello"), &config, &Default::default())
+            .await
+            .unwrap();
+        let batch = engine
+            .extract_batch(vec![text_input("hello")], &config, &Default::default())
+            .await
+            .unwrap();
 
         assert_eq!(single.results[0].content, "hello\n");
         assert!(batch.errors.is_empty());
@@ -1111,11 +1086,11 @@ mod tests {
         let options = ExtractOptions::new().with_cancel(cancelled_token());
 
         engine
-            .extract_with_options(text_input("hello"), &config, &options)
+            .extract(text_input("hello"), &config, &options)
             .await
             .unwrap_err();
         let next = engine
-            .extract_with_options(text_input("hello"), &config, &ExtractOptions::new())
+            .extract(text_input("hello"), &config, &ExtractOptions::new())
             .await
             .expect("a call without a token must not inherit the earlier cancellation");
 
@@ -1141,7 +1116,7 @@ mod tests {
         let input = || ExtractInput::from_bytes(b"hello stack".to_vec(), "text/plain", None);
 
         runtime
-            .block_on(engine.extract(input(), &ExtractionConfig::default()))
+            .block_on(engine.extract(input(), &ExtractionConfig::default(), &Default::default()))
             .unwrap();
         let single = std::mem::take(&mut *sink.threads.lock().unwrap());
         assert!(!single.is_empty(), "extract emitted no progress events");
@@ -1151,7 +1126,7 @@ mod tests {
         );
 
         runtime
-            .block_on(engine.extract_batch(vec![input()], &ExtractionConfig::default()))
+            .block_on(engine.extract_batch(vec![input()], &ExtractionConfig::default(), &Default::default()))
             .unwrap();
         let batch = std::mem::take(&mut *sink.threads.lock().unwrap());
         assert!(!batch.is_empty(), "extract_batch emitted no progress events");
@@ -1183,6 +1158,7 @@ mod tests {
             .extract(
                 ExtractInput::from_bytes(b"hello progress".to_vec(), "text/plain", None),
                 &ExtractionConfig::default(),
+                &Default::default(),
             )
             .await
             .unwrap();
@@ -1204,6 +1180,7 @@ mod tests {
             .extract(
                 ExtractInput::from_uri("s3://bucket/file.txt"),
                 &ExtractionConfig::default(),
+                &Default::default(),
             )
             .await
             .unwrap_err();
@@ -1272,6 +1249,7 @@ mod tests {
             .extract(
                 ExtractInput::from_bytes(b"this is not the cached content".to_vec(), "text/plain", None),
                 &caching_config(),
+                &Default::default(),
             )
             .await
             .unwrap();
@@ -1354,7 +1332,10 @@ mod tests {
         let engine = Engine::builder().with_cache_backend(cache.clone()).build();
         let input = ExtractInput::from_bytes(b"fresh content".to_vec(), "text/plain", None);
 
-        let output = engine.extract(input, &caching_config()).await.unwrap();
+        let output = engine
+            .extract(input, &caching_config(), &Default::default())
+            .await
+            .unwrap();
 
         assert_eq!(output.results.len(), 1);
         assert!(output.results[0].content.contains("fresh content"));
@@ -1379,7 +1360,10 @@ mod tests {
         let engine = Engine::builder().with_cache_backend(cache.clone()).build();
         let inputs = vec![ExtractInput::from_bytes(b"batch content".to_vec(), "text/plain", None)];
 
-        let output = engine.extract_batch(inputs, &caching_config()).await.unwrap();
+        let output = engine
+            .extract_batch(inputs, &caching_config(), &Default::default())
+            .await
+            .unwrap();
 
         assert_eq!(output.results.len(), 1);
         assert!(output.results[0].content.contains("batch content"));
@@ -1431,8 +1415,14 @@ mod tests {
         ]);
         let engine = Engine::builder().with_cache_backend(cache.clone()).build();
 
-        let single = engine.extract(input.clone(), &config).await.unwrap();
-        let batch = engine.extract_batch(vec![input.clone()], &config).await.unwrap();
+        let single = engine
+            .extract(input.clone(), &config, &Default::default())
+            .await
+            .unwrap();
+        let batch = engine
+            .extract_batch(vec![input.clone()], &config, &Default::default())
+            .await
+            .unwrap();
         assert_eq!(
             single.results[0].content.trim(),
             TEXT,
@@ -1442,8 +1432,14 @@ mod tests {
         assert_eq!(cache.gets.load(Ordering::SeqCst), 2);
         assert_eq!(cache.puts.load(Ordering::SeqCst), 2);
 
-        let warm_single = engine.extract(input.clone(), &config).await.unwrap();
-        let warm_batch = engine.extract_batch(vec![input], &config).await.unwrap();
+        let warm_single = engine
+            .extract(input.clone(), &config, &Default::default())
+            .await
+            .unwrap();
+        let warm_batch = engine
+            .extract_batch(vec![input], &config, &Default::default())
+            .await
+            .unwrap();
         assert_eq!(
             serde_json::to_value(warm_single).unwrap(),
             serde_json::to_value(single).unwrap()
@@ -1479,9 +1475,9 @@ mod tests {
                 let input = input();
                 async move {
                     let output = if batch {
-                        engine.extract_batch(vec![input], &config).await
+                        engine.extract_batch(vec![input], &config, &Default::default()).await
                     } else {
-                        engine.extract(input, &config).await
+                        engine.extract(input, &config, &Default::default()).await
                     }
                     .unwrap();
                     assert!(output.errors.is_empty(), "{:?}", output.errors);
@@ -1549,9 +1545,10 @@ mod tests {
         };
         let input = || ExtractInput::from_uri(path.to_string_lossy());
 
+        let options = Default::default();
         let (single, batch) = tokio::join!(
-            engine.extract(input(), &config),
-            engine.extract_batch(vec![input()], &config),
+            engine.extract(input(), &config, &options),
+            engine.extract_batch(vec![input()], &config, &options),
         );
 
         for output in [single.unwrap(), batch.unwrap()] {
@@ -1571,18 +1568,25 @@ mod tests {
         let config = caching_config();
 
         for stage in ["extract_complete", "extract_cache_hit"] {
-            engine.extract(text_input("single stages"), &config).await.unwrap();
+            engine
+                .extract(text_input("single stages"), &config, &Default::default())
+                .await
+                .unwrap();
             assert_eq!(sink.take(), ["extract_start", stage]);
         }
         engine
-            .extract(ExtractInput::from_uri("s3://bucket/file.txt"), &config)
+            .extract(
+                ExtractInput::from_uri("s3://bucket/file.txt"),
+                &config,
+                &Default::default(),
+            )
             .await
             .unwrap_err();
         assert_eq!(sink.take(), ["extract_start", "extract_error"]);
 
         for stage in ["extract_batch_complete", "extract_batch_cache_hit"] {
             engine
-                .extract_batch(vec![text_input("batch stages")], &config)
+                .extract_batch(vec![text_input("batch stages")], &config, &Default::default())
                 .await
                 .unwrap();
             assert_eq!(sink.take(), ["extract_batch_start", stage]);
@@ -1590,7 +1594,7 @@ mod tests {
         let mut invalid = caching_config();
         invalid.url.document_url_pattern = Some("(".to_string());
         engine
-            .extract_batch(vec![text_input("batch stages")], &invalid)
+            .extract_batch(vec![text_input("batch stages")], &invalid, &Default::default())
             .await
             .unwrap_err();
         assert_eq!(sink.take(), ["extract_batch_start", "extract_batch_error"]);
@@ -1607,7 +1611,7 @@ mod tests {
             .to_vec();
 
         let error = engine
-            .extract_batch(inputs, &config)
+            .extract_batch(inputs, &config, &Default::default())
             .await
             .expect_err("the pattern must be rejected");
 
@@ -1631,7 +1635,11 @@ mod tests {
         let bytes = b"identical bytes for cache".to_vec();
 
         let first = engine
-            .extract(ExtractInput::from_bytes(bytes.clone(), "text/plain", None), &config)
+            .extract(
+                ExtractInput::from_bytes(bytes.clone(), "text/plain", None),
+                &config,
+                &Default::default(),
+            )
             .await
             .unwrap();
 
@@ -1647,7 +1655,11 @@ mod tests {
         );
 
         let second = engine
-            .extract(ExtractInput::from_bytes(bytes, "text/plain", None), &config)
+            .extract(
+                ExtractInput::from_bytes(bytes, "text/plain", None),
+                &config,
+                &Default::default(),
+            )
             .await
             .unwrap();
 
@@ -1679,7 +1691,11 @@ mod tests {
 
         let config_a = caching_config();
         engine
-            .extract(ExtractInput::from_bytes(bytes.clone(), "text/plain", None), &config_a)
+            .extract(
+                ExtractInput::from_bytes(bytes.clone(), "text/plain", None),
+                &config_a,
+                &Default::default(),
+            )
             .await
             .unwrap();
 
@@ -1689,7 +1705,11 @@ mod tests {
             ..Default::default()
         });
         engine
-            .extract(ExtractInput::from_bytes(bytes, "text/plain", None), &config_b)
+            .extract(
+                ExtractInput::from_bytes(bytes, "text/plain", None),
+                &config_b,
+                &Default::default(),
+            )
             .await
             .unwrap();
 
@@ -1723,7 +1743,10 @@ mod tests {
         };
 
         for model in [b"first model".as_slice(), b"second model".as_slice()] {
-            engine.extract(text_input("same text"), &config(model)).await.unwrap();
+            engine
+                .extract(text_input("same text"), &config(model), &Default::default())
+                .await
+                .unwrap();
         }
 
         assert_eq!(cache.puts.load(Ordering::SeqCst), 2);
@@ -1740,8 +1763,14 @@ mod tests {
                 ..Default::default()
             });
 
-            engine.extract(text_input("single"), &config).await.unwrap();
-            engine.extract_batch(vec![text_input("batch")], &config).await.unwrap();
+            engine
+                .extract(text_input("single"), &config, &Default::default())
+                .await
+                .unwrap();
+            engine
+                .extract_batch(vec![text_input("batch")], &config, &Default::default())
+                .await
+                .unwrap();
 
             assert_eq!(*cache.ttls.lock().unwrap(), vec![ttl, ttl]);
         }
@@ -1789,8 +1818,14 @@ mod tests {
                 ..Default::default()
             });
 
-            engine.extract(text_input("single"), &config).await.unwrap();
-            engine.extract_batch(vec![text_input("batch")], &config).await.unwrap();
+            engine
+                .extract(text_input("single"), &config, &Default::default())
+                .await
+                .unwrap();
+            engine
+                .extract_batch(vec![text_input("batch")], &config, &Default::default())
+                .await
+                .unwrap();
 
             let gets = cache.gets.lock().unwrap().clone();
             assert_eq!(gets.len(), 2);
@@ -1812,8 +1847,14 @@ mod tests {
             ..Default::default()
         });
 
-        engine.extract(text_input("single"), &config).await.unwrap();
-        engine.extract_batch(vec![text_input("batch")], &config).await.unwrap();
+        engine
+            .extract(text_input("single"), &config, &Default::default())
+            .await
+            .unwrap();
+        engine
+            .extract_batch(vec![text_input("batch")], &config, &Default::default())
+            .await
+            .unwrap();
 
         assert_eq!(cache.gets.load(Ordering::SeqCst), 0);
         assert_eq!(cache.puts.load(Ordering::SeqCst), 0);
@@ -1844,6 +1885,7 @@ mod tests {
             .extract(
                 ExtractInput::from_bytes(b"progress on cache hit".to_vec(), "text/plain", None),
                 &caching_config(),
+                &Default::default(),
             )
             .await
             .unwrap();
@@ -1869,8 +1911,14 @@ mod tests {
             ExtractInput::from_bytes(b"second batch item".to_vec(), "text/plain", None),
         ];
 
-        let first = engine.extract_batch(inputs.clone(), &config).await.unwrap();
-        let second = engine.extract_batch(inputs, &config).await.unwrap();
+        let first = engine
+            .extract_batch(inputs.clone(), &config, &Default::default())
+            .await
+            .unwrap();
+        let second = engine
+            .extract_batch(inputs, &config, &Default::default())
+            .await
+            .unwrap();
 
         assert_eq!(first.results.len(), 2);
         assert_eq!(second.results.len(), 2);
@@ -1900,6 +1948,7 @@ mod tests {
             .extract(
                 ExtractInput::from_bytes(b"uncached single input".to_vec(), "text/plain", None),
                 &config,
+                &Default::default(),
             )
             .await
             .unwrap();
@@ -1910,6 +1959,7 @@ mod tests {
                     ExtractInput::from_bytes(b"uncached batch item two".to_vec(), "text/plain", None),
                 ],
                 &config,
+                &Default::default(),
             )
             .await
             .unwrap();
@@ -1951,11 +2001,19 @@ mod tests {
         let config = caching_config();
 
         engine
-            .extract_batch(vec![text_input("alpha"), text_input("beta")], &config)
+            .extract_batch(
+                vec![text_input("alpha"), text_input("beta")],
+                &config,
+                &Default::default(),
+            )
             .await
             .unwrap();
         let reversed = engine
-            .extract_batch(vec![text_input("beta"), text_input("alpha")], &config)
+            .extract_batch(
+                vec![text_input("beta"), text_input("alpha")],
+                &config,
+                &Default::default(),
+            )
             .await
             .unwrap();
 
@@ -1987,11 +2045,19 @@ mod tests {
         let config = caching_config();
 
         engine
-            .extract_batch(vec![text_input("alpha"), text_input("beta")], &config)
+            .extract_batch(
+                vec![text_input("alpha"), text_input("beta")],
+                &config,
+                &Default::default(),
+            )
             .await
             .unwrap();
         let second = engine
-            .extract_batch(vec![text_input("gamma"), text_input("alpha")], &config)
+            .extract_batch(
+                vec![text_input("gamma"), text_input("alpha")],
+                &config,
+                &Default::default(),
+            )
             .await
             .unwrap();
 
@@ -2015,8 +2081,14 @@ mod tests {
         let config = caching_config();
         let inputs = vec![ExtractInput::from_uri("s3://bucket/file.txt"), text_input("alpha")];
 
-        engine.extract_batch(inputs.clone(), &config).await.unwrap();
-        let second = engine.extract_batch(inputs, &config).await.unwrap();
+        engine
+            .extract_batch(inputs.clone(), &config, &Default::default())
+            .await
+            .unwrap();
+        let second = engine
+            .extract_batch(inputs, &config, &Default::default())
+            .await
+            .unwrap();
 
         assert_eq!(contents_and_positions(&second), vec![("alpha", Some(1))]);
         assert_eq!(second.errors.len(), 1);
@@ -2034,14 +2106,20 @@ mod tests {
         ];
         let config = caching_config();
 
-        let first = engine.extract_batch(inputs.clone(), &config).await.unwrap();
+        let first = engine
+            .extract_batch(inputs.clone(), &config, &Default::default())
+            .await
+            .unwrap();
 
         assert_eq!(first.results.len(), 1);
         assert_eq!(first.errors.len(), 1);
         assert_eq!(cache.gets.load(Ordering::SeqCst), 2);
         assert_eq!(cache.puts.load(Ordering::SeqCst), 1);
 
-        let second = engine.extract_batch(inputs, &config).await.unwrap();
+        let second = engine
+            .extract_batch(inputs, &config, &Default::default())
+            .await
+            .unwrap();
 
         assert_eq!(contents_and_positions(&second), vec![("valid batch item", Some(0))]);
         assert_eq!(second.errors.len(), 1);
@@ -2071,7 +2149,7 @@ mod tests {
         });
 
         let single_error = engine
-            .extract(text_input("single"), &forced)
+            .extract(text_input("single"), &forced, &Default::default())
             .await
             .expect_err("a build without OCR must reject forced OCR before a cache hit");
         assert!(
@@ -2088,7 +2166,7 @@ mod tests {
             ..text_input("single override")
         };
         let override_error = engine
-            .extract(overridden.clone(), &caching_config())
+            .extract(overridden.clone(), &caching_config(), &Default::default())
             .await
             .expect_err("a per-input page-selection override must be validated before the cache");
         assert!(
@@ -2098,7 +2176,7 @@ mod tests {
         );
 
         let batch_error = engine
-            .extract_batch(vec![overridden], &caching_config())
+            .extract_batch(vec![overridden], &caching_config(), &Default::default())
             .await
             .expect_err("batch extraction must validate per-input overrides before the cache");
         assert!(
@@ -2136,8 +2214,14 @@ mod tests {
         });
         let input = ExtractInput::from_bytes(b"invalid config".to_vec(), "text/plain", None);
 
-        let single_error = engine.extract(input.clone(), &config).await.unwrap_err();
-        let batch_error = engine.extract_batch(vec![input], &config).await.unwrap_err();
+        let single_error = engine
+            .extract(input.clone(), &config, &Default::default())
+            .await
+            .unwrap_err();
+        let batch_error = engine
+            .extract_batch(vec![input], &config, &Default::default())
+            .await
+            .unwrap_err();
 
         assert!(matches!(single_error, crate::XbergError::Validation { .. }));
         assert!(matches!(batch_error, crate::XbergError::Validation { .. }));
@@ -2208,9 +2292,12 @@ mod tests {
         };
         config.runtime.plugins = Some(plugins.clone());
 
-        engine.extract(text_input("stored single"), &config).await.unwrap();
         engine
-            .extract_batch(vec![text_input("stored batch")], &config)
+            .extract(text_input("stored single"), &config, &Default::default())
+            .await
+            .unwrap();
+        engine
+            .extract_batch(vec![text_input("stored batch")], &config, &Default::default())
             .await
             .unwrap();
         assert_eq!(
@@ -2221,7 +2308,7 @@ mod tests {
 
         *processor.0.lock().unwrap() = Some(token.clone());
         let single = engine
-            .extract(text_input("unchecked single"), &config)
+            .extract(text_input("unchecked single"), &config, &Default::default())
             .await
             .expect("a failed dependency check must not discard a single result");
         assert!(token.is_cancelled());
@@ -2237,7 +2324,7 @@ mod tests {
         batch_config.runtime.plugins = Some(plugins.clone());
         *processor.0.lock().unwrap() = Some(batch_token.clone());
         let batch = engine
-            .extract_batch(vec![text_input("unchecked batch")], &batch_config)
+            .extract_batch(vec![text_input("unchecked batch")], &batch_config, &Default::default())
             .await
             .expect("a failed dependency check must not discard a batch result");
         assert!(batch_token.is_cancelled());

@@ -34,7 +34,7 @@ Fig. 3. Experiment for CSI calibration. (a) Phase Offset Measurement Experiment 
 
 Experiments conducted with the RT-AC86U router demonstrate a distinctive pattern in the phase difference between receiving antennas, which is shown in Fig. 4.
 
-2.0 qT q qT qT q t qT qT qT T q qT — = von Mises fit: kappa=27.63, loc=0.19, scale=1 —— von Mises fit: kapp a=19.61, loc=-0.87, scale=1 —— von Mises fit: kappa=17.46, loc=-1.74, scale=1 2.0 2.0 2.0 | | 15 | 1.5 | | --- | --- | --- | | 15 | | | | Density Density | Density | | | | 1.0 | 1.0 | | 1.0 | | | | 0.5 | 0.5 | 0.5 | | 0.0 0.0 0.0 | | | | | | | | | | | | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | | -1 | 0 | 1 | -1 | 0 | 1 | 2 | -1 | 0 | 1 | 2 | | Phase Difference (radians) | | | Phase Difference (radians) | | | | Phase Difference (radians) | | | |
+2.0 qT q qT qT q t qT qT qT T q qT — = von Mises fit: kappa=27.63, loc=0.19, scale=1 —— von Mises fit: kapp a=19.61, loc=-0.87, scale=1 —— von Mises fit: kappa=17.46, loc=-1.74, scale=1 2.0 2.0 2.0 | | 15 | 1.5 | | --- | --- | --- | | 15 | | | | Density Density | Density | | | | 1.0 | 1.0 | | 1.0 | | | | 0.5 | 0.5 | 0.5 | | 0.0 | | 0.0 | | | | 0.0 | | | | | | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | | -1 | 0 | 1 | -1 | 0 | 1 | 2 | -1 | 0 | 1 | 2 | | Phase Difference (radians) | | | Phase Difference (radians) | | | | Phase Difference (radians) | | | |
 
 Fig. 4. Distribution of phase difference between Rx 2,3,4 with Rx 1.
 

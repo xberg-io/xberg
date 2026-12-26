@@ -9,7 +9,7 @@
 //! rendered through the builder.
 //!
 //! Run with:
-//!   cargo test -p xberg --test issue_220_single_table_renderer --features office
+//!   cargo test -p xberg --lib builder_output_tests::issue_220_single_table_renderer
 //! The `office` feature is required for the OrgMode cross-source parity test;
 //! the builder-only tests compile and run without any features.
 

@@ -1040,7 +1040,7 @@ mod tests {
             kind_confidence: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         };
         let doc = PptExtractor::build_internal_document(&slides, std::slice::from_ref(&image));
 

@@ -83,19 +83,19 @@ pub struct ExtractedDocument {
 
 Key sub-configs that unlock capabilities at the field level:
 
-| Field on `ExtractionConfig` | Type | Capability |
-|---|---|---|
-| `ocr` | `Option<OcrConfig>` | OCR backend selection and language |
-| `chunking` | `Option<ChunkingConfig>` | Text chunking |
-| `images` | `Option<ImageExtractionConfig>` | Image extraction |
-| `pdf_options` | `Option<PdfConfig>` | PDF hierarchy and page settings |
-| `ner` | `Option<NerConfig>` | Named-entity recognition |
-| `redaction` | `Option<RedactionConfig>` | PII redaction patterns |
-| `summarization` | `Option<SummarizationConfig>` | Document summarization |
-| `translation` | `Option<TranslationConfig>` | Output translation |
-| `layout` | `Option<LayoutDetectionConfig>` | Table and layout detection |
-| `tree_sitter` | `Option<TreeSitterConfig>` | Code intelligence |
-| `security_limits` | `Option<SecurityLimits>` | Archive and size caps |
+| Field on `ExtractionConfig` | Type                            | Capability                         |
+| --------------------------- | ------------------------------- | ---------------------------------- |
+| `ocr`                       | `Option<OcrConfig>`             | OCR backend selection and language |
+| `chunking`                  | `Option<ChunkingConfig>`        | Text chunking                      |
+| `images`                    | `Option<ImageExtractionConfig>` | Image extraction                   |
+| `pdf_options`               | `Option<PdfConfig>`             | PDF hierarchy and page settings    |
+| `ner`                       | `Option<NerConfig>`             | Named-entity recognition           |
+| `redaction`                 | `Option<RedactionConfig>`       | PII redaction patterns             |
+| `summarization`             | `Option<SummarizationConfig>`   | Document summarization             |
+| `translation`               | `Option<TranslationConfig>`     | Output translation                 |
+| `layout`                    | `Option<LayoutDetectionConfig>` | Table and layout detection         |
+| `tree_sitter`               | `Option<TreeSitterConfig>`      | Code intelligence                  |
+| `security_limits`           | `Option<SecurityLimits>`        | Archive and size caps              |
 
 See [`docs/reference/configuration.md`](/reference/configuration/) for all fields and defaults.
 
@@ -433,14 +433,14 @@ pub fn compare(
 
 `DiffOptions` has three fields: `include_metadata`, `include_embedded`, and `max_content_chars` (truncates `content` before diffing; `None` means no truncation). `ExtractionDiff` contains:
 
-| Field | Type | Description |
-|---|---|---|
-| `content_diff` | `Vec<DiffHunk>` | Unified-diff hunks over plain text |
-| `tables_added` | `Vec<Table>` | Tables only in `b` |
-| `tables_removed` | `Vec<Table>` | Tables only in `a` |
-| `tables_changed` | `Vec<TableDiff>` | Per-cell changes for matching tables |
+| Field              | Type                  | Description                                                                       |
+| ------------------ | --------------------- | --------------------------------------------------------------------------------- |
+| `content_diff`     | `Vec<DiffHunk>`       | Unified-diff hunks over plain text                                                |
+| `tables_added`     | `Vec<Table>`          | Tables only in `b`                                                                |
+| `tables_removed`   | `Vec<Table>`          | Tables only in `a`                                                                |
+| `tables_changed`   | `Vec<TableDiff>`      | Per-cell changes for matching tables                                              |
 | `metadata_changed` | `Vec<MetadataChange>` | Differing top-level metadata fields (`field`, `before`, `after`), sorted by field |
-| `embedded_changes` | `EmbeddedChanges` | Added/removed/changed embedded files |
+| `embedded_changes` | `EmbeddedChanges`     | Added/removed/changed embedded files                                              |
 
 `DiffLine` and `CellChange` are always available (no feature gate) via `pub use types::*`.
 

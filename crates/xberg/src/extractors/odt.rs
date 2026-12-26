@@ -663,7 +663,7 @@ fn handle_odt_frame(
                 kind_confidence: None,
                 cluster_id: None,
                 caption: None,
-                qr_codes: None,
+                qr_codes: Vec::new(),
             };
             let idx = builder.push_image(description.as_deref(), image, None, None);
             if let Some(h) = href {

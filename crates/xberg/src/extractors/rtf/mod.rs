@@ -385,7 +385,7 @@ fn extracted_image(index: usize, rtf_img: images::RtfImage, limits: &SecurityLim
         kind_confidence: Some(kind_confidence),
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     }
 }
 

@@ -169,13 +169,16 @@ pub(crate) fn transcode(
     transcode_sized(data, format, target, limits).map(|(bytes, new_format, _)| (bytes, new_format))
 }
 
+/// Encoded bytes, their format name, and the width and height of the image.
+type SizedImage = (Vec<u8>, &'static str, (u32, u32));
+
 /// [`transcode`], with the width and height of the encoded image.
 fn transcode_sized(
     data: &[u8],
     format: &str,
     target: ImageOutputFormat,
     limits: &SecurityLimits,
-) -> Result<(Vec<u8>, &'static str, (u32, u32)), EncodeWarning> {
+) -> Result<SizedImage, EncodeWarning> {
     let dynamic = decode_source(data, format, limits)?;
     validate_reencode_peak(&dynamic, target, data.len(), limits)?;
     let (bytes, new_format) = encode_to_target(&dynamic, target)?;

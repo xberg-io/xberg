@@ -6,18 +6,18 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use candle_core::Device;
-use xberg_candle_ocr::artifacts::ArtifactRequest;
+use xberg_candle_ocr::artifacts::{ArtifactRequest, ResolveError};
 
 type Seen = (String, String, String, String);
 
-fn record(seen: &RefCell<Vec<Seen>>, request: &ArtifactRequest<'_>) -> Result<PathBuf, String> {
+fn record(seen: &RefCell<Vec<Seen>>, request: &ArtifactRequest<'_>) -> Result<PathBuf, ResolveError> {
     seen.borrow_mut().push((
         request.repo_id.to_string(),
         request.filename.to_string(),
         request.revision.to_string(),
         request.sha256.to_string(),
     ));
-    Err("stop".to_string())
+    Err("stop".into())
 }
 
 #[cfg(feature = "trocr")]

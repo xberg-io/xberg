@@ -328,6 +328,15 @@ impl ClassifiedFailure {
 /// The enum is `#[non_exhaustive]`: a downstream `match` needs a wildcard arm, so a new variant is
 /// not a breaking change.
 ///
+/// Errors of the serialization and spreadsheet libraries do not convert into it, so their versions
+/// are not part of the public API:
+///
+/// ```compile_fail,E0277
+/// fn parse() -> xberg::Result<serde_json::Value> {
+///     Ok(serde_json::from_str("1")?)
+/// }
+/// ```
+///
 /// ```compile_fail,E0004
 /// use xberg::XbergError;
 ///
@@ -601,43 +610,6 @@ impl From<crate::extractors::security::SecurityError> for XbergError {
         let message = err.to_string();
         XbergError::Security {
             message,
-            source: Some(Box::new(err)),
-        }
-    }
-}
-
-#[cfg(any(feature = "excel", feature = "excel-wasm"))]
-impl From<calamine::Error> for XbergError {
-    fn from(err: calamine::Error) -> Self {
-        XbergError::Parsing {
-            message: err.to_string(),
-            source: Some(Box::new(err)),
-        }
-    }
-}
-
-impl From<serde_json::Error> for XbergError {
-    fn from(err: serde_json::Error) -> Self {
-        XbergError::Serialization {
-            message: err.to_string(),
-            source: Some(Box::new(err)),
-        }
-    }
-}
-
-impl From<rmp_serde::encode::Error> for XbergError {
-    fn from(err: rmp_serde::encode::Error) -> Self {
-        XbergError::Serialization {
-            message: err.to_string(),
-            source: Some(Box::new(err)),
-        }
-    }
-}
-
-impl From<rmp_serde::decode::Error> for XbergError {
-    fn from(err: rmp_serde::decode::Error) -> Self {
-        XbergError::Serialization {
-            message: err.to_string(),
             source: Some(Box::new(err)),
         }
     }
@@ -1271,44 +1243,6 @@ mod tests {
     fn test_other_error() {
         let err = XbergError::Other("unexpected error".to_string());
         assert_eq!(err.to_string(), "unexpected error");
-    }
-
-    #[test]
-    #[cfg(any(feature = "excel", feature = "excel-wasm"))]
-    fn test_calamine_error_conversion() {
-        let cal_err = calamine::Error::Msg("invalid Excel file");
-        let krz_err: XbergError = cal_err.into();
-        assert!(matches!(krz_err, XbergError::Parsing { .. }));
-        assert!(krz_err.to_string().contains("Parsing error"));
-    }
-
-    #[test]
-    fn test_serde_json_error_conversion() {
-        let json_err = serde_json::from_str::<serde_json::Value>("invalid json").unwrap_err();
-        let krz_err: XbergError = json_err.into();
-        assert!(matches!(krz_err, XbergError::Serialization { .. }));
-        assert!(krz_err.to_string().contains("Serialization error"));
-    }
-
-    #[test]
-    fn test_rmp_encode_error_conversion() {
-        use std::collections::HashMap;
-        let mut map: HashMap<Vec<u8>, String> = HashMap::new();
-        map.insert(vec![255, 255], "test".to_string());
-
-        let result = rmp_serde::to_vec(&map);
-        if let Err(rmp_err) = result {
-            let krz_err: XbergError = rmp_err.into();
-            assert!(matches!(krz_err, XbergError::Serialization { .. }));
-        }
-    }
-
-    #[test]
-    fn test_rmp_decode_error_conversion() {
-        let invalid_msgpack = vec![0xFF, 0xFF, 0xFF];
-        let rmp_err = rmp_serde::from_slice::<String>(&invalid_msgpack).unwrap_err();
-        let krz_err: XbergError = rmp_err.into();
-        assert!(matches!(krz_err, XbergError::Serialization { .. }));
     }
 
     #[test]

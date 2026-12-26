@@ -8,20 +8,20 @@
 |  |  | 10 2 |
 | 0.0 | 0.0 0.0 |  |
 |   0.0016 | 0.0525 0.1574   | 10 1 |
-| Bu := | , |  |
+| B<sub>u</sub> := | , |  |
 |  − 0.0 − 0.0031 | 0.0008  |  |
 | 0.0 − 0.4503 | − 0.0614 | 10 0 |
 |   |  |  |
 | 0 |  | 10 -1 |
 |  1  |  |  |
-| Bd :=   . |  | 10 -2 |
+| B<sub>d</sub> :=   . |  | 10 -2 |
 |  0  |  |  |
 | 0 |  | 10 -3 |
 | The control objective is to keep perturbations in the flight- |  | Actuator |
-| path angle θ − α and Vt to be small due to the disturbance in |  | Fig. 3. Minimum actuator cutoff frequencies (rad/s). |
-| Vt , in the H2 and H ∞ sense. Therefore, |  |  |
+| path angle θ − α and V<sub>t</sub> to be small due to the disturbance in |  | Fig. 3. Minimum actuator cutoff frequencies (rad/s). |
+| V<sub>t</sub> , in the H<sub>2</sub> and H ∞ sense. Therefore, |  |  |
 |  | 1 0 − 1 0 0 |  |
-| Cz := W z | , Dd := | , 1 |
+| C<sub>z</sub> := W z | , D<sub>d</sub> := | , 1 |
 |  | 0 1 0 0 0 | 10 |
 
 $$
@@ -44,7 +44,7 @@ $$
 
 where $W_{z}:=\mathrm{diag}\ 11.46\\;0.1$ , scales **z** such that the desired closed-loop performance, defined by the $\mathcal{H}&#95;{2}$ or $\mathcal{H}&#95;{\infty}$
 
-**¯ d**
+**¯d**
 
 **10**<sup>**0**</sup>
 

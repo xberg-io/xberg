@@ -54,14 +54,14 @@ xberg extract financials.pdf --layout --format json \
 
 `--layout-table-model` picks the reconstruction backend:
 
-| Model              | Best for                                              | Notes                                       |
-| ------------------ | ----------------------------------------------------- | ------------------------------------------- |
-| `tatr`             | dense complex tables (academic, financial)            | **Default.** Heaviest, highest accuracy.    |
-| `slanet_auto`      | dispatches per-table to wired/wireless                | Good when table styles are mixed.           |
-| `slanet_wired`     | tables with visible borders                           | Faster than tatr.                           |
-| `slanet_wireless`  | tables without borders (whitespace-separated)         | For invoices, simple grids.                 |
-| `slanet_plus`      | hybrid wired / wireless                               | Lighter than `slanet_auto`.                 |
-| `disabled`         | layout detection only, no table structure             | Use to skip table model cost.               |
+| Model             | Best for                                      | Notes                                    |
+| ----------------- | --------------------------------------------- | ---------------------------------------- |
+| `tatr`            | dense complex tables (academic, financial)    | **Default.** Heaviest, highest accuracy. |
+| `slanet_auto`     | dispatches per-table to wired/wireless        | Good when table styles are mixed.        |
+| `slanet_wired`    | tables with visible borders                   | Faster than tatr.                        |
+| `slanet_wireless` | tables without borders (whitespace-separated) | For invoices, simple grids.              |
+| `slanet_plus`     | hybrid wired / wireless                       | Lighter than `slanet_auto`.              |
+| `disabled`        | layout detection only, no table structure     | Use to skip table model cost.            |
 
 ```bash
 xberg extract bank-statement.pdf \

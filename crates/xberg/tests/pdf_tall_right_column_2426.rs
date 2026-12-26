@@ -182,6 +182,7 @@ async fn read_pinned(
         .extract(
             xberg::ExtractInput::from_bytes(bytes.to_vec(), "application/pdf", Some("page4.pdf".into())),
             config,
+            &Default::default(),
         )
         .await
         .unwrap();

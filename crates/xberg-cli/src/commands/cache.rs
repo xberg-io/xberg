@@ -12,12 +12,25 @@ use serde_json::json;
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 use std::path::Path;
 use std::path::PathBuf;
 use xberg::cache;
-#[cfg(any(feature = "embeddings", feature = "paddle-ocr", feature = "layout-detection"))]
+#[cfg(any(
+    feature = "embeddings",
+    feature = "paddle-ocr",
+    feature = "layout-detection",
+    feature = "ner-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
+))]
 use xberg::service::cache_admin;
 
 use crate::{WireFormat, style};
@@ -29,7 +42,11 @@ use crate::{WireFormat, style};
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 use super::warm_report::print_warm_summary;
 
@@ -50,7 +67,11 @@ pub fn parse_nonempty_cache_dir(value: &str) -> std::result::Result<PathBuf, Str
         feature = "paddle-ocr",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     )
 ))]
 #[expect(
@@ -337,7 +358,11 @@ fn print_manifest(format: WireFormat, entries: &[xberg::ModelManifestEntry]) -> 
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 #[derive(Debug, Default)]
 pub struct WarmOptions {
@@ -361,6 +386,22 @@ pub struct WarmOptions {
     pub ner_model: Option<String>,
     #[cfg(feature = "ner-onnx")]
     pub all_ner_models: bool,
+    #[cfg(feature = "reranker")]
+    pub all_reranker_models: bool,
+    #[cfg(feature = "reranker")]
+    pub reranker_model: Option<String>,
+    #[cfg(feature = "sparse-embeddings")]
+    pub all_sparse_embedding_models: bool,
+    #[cfg(feature = "sparse-embeddings")]
+    pub sparse_embedding_model: Option<String>,
+    #[cfg(feature = "late-interaction")]
+    pub all_late_interaction_models: bool,
+    #[cfg(feature = "late-interaction")]
+    pub late_interaction_model: Option<String>,
+    #[cfg(feature = "transcription")]
+    pub all_whisper_models: bool,
+    #[cfg(feature = "transcription")]
+    pub whisper_model: Option<String>,
     #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
     pub onnx: super::onnx_candidates::StageSelection,
     /// Tesseract model sets to warm; empty means the default set.
@@ -383,7 +424,11 @@ pub struct WarmOptions {
     feature = "ner-onnx",
     feature = "paddle-ocr",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 fn resolve_hf_cache_label(
     hf_cache_dir: &Option<PathBuf>,
@@ -392,7 +437,11 @@ fn resolve_hf_cache_label(
             feature = "embeddings",
             feature = "ner-onnx",
             feature = "ocr",
-            feature = "paddle-ocr"
+            feature = "paddle-ocr",
+            feature = "reranker",
+            feature = "sparse-embeddings",
+            feature = "late-interaction",
+            feature = "transcription"
         )),
         allow(unused_variables)
     )]
@@ -426,6 +475,42 @@ fn resolve_hf_cache_label(
             options.ner || options.ner_model.is_some() || options.all_ner_models
         }
         #[cfg(not(feature = "ner-onnx"))]
+        {
+            false
+        }
+    } || {
+        #[cfg(feature = "reranker")]
+        {
+            options.all_reranker_models || options.reranker_model.is_some()
+        }
+        #[cfg(not(feature = "reranker"))]
+        {
+            false
+        }
+    } || {
+        #[cfg(feature = "sparse-embeddings")]
+        {
+            options.all_sparse_embedding_models || options.sparse_embedding_model.is_some()
+        }
+        #[cfg(not(feature = "sparse-embeddings"))]
+        {
+            false
+        }
+    } || {
+        #[cfg(feature = "late-interaction")]
+        {
+            options.all_late_interaction_models || options.late_interaction_model.is_some()
+        }
+        #[cfg(not(feature = "late-interaction"))]
+        {
+            false
+        }
+    } || {
+        #[cfg(feature = "transcription")]
+        {
+            options.all_whisper_models || options.whisper_model.is_some()
+        }
+        #[cfg(not(feature = "transcription"))]
         {
             false
         }
@@ -508,7 +593,15 @@ fn embedding_warm_options(
 }
 
 /// Fetch the models `options` names and add their labels to the summary lists.
-#[cfg(any(feature = "embeddings", feature = "paddle-ocr", feature = "layout-detection"))]
+#[cfg(any(
+    feature = "embeddings",
+    feature = "paddle-ocr",
+    feature = "layout-detection",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
+))]
 fn warm_shared_models(
     options: &cache_admin::WarmOptions,
     downloaded: &mut Vec<String>,
@@ -530,7 +623,16 @@ fn warm_shared_models(
 }
 
 /// Word a failed warm-up. A missing dependency stays in the error chain, which sets the exit code.
-#[cfg(any(feature = "embeddings", feature = "paddle-ocr", feature = "layout-detection"))]
+#[cfg(any(
+    feature = "embeddings",
+    feature = "paddle-ocr",
+    feature = "layout-detection",
+    feature = "ner-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
+))]
 fn warm_failure(error: cache_admin::WarmError) -> anyhow::Error {
     use cache_admin::WarmError;
 
@@ -540,9 +642,110 @@ fn warm_failure(error: cache_admin::WarmError) -> anyhow::Error {
         WarmError::FormulaRecognition(source) => anyhow::Error::new(source).context(context),
         WarmError::Layout(source) | WarmError::LayoutModel { source, .. } => anyhow::anyhow!(source).context(context),
         WarmError::Embedding { source, .. } => anyhow::anyhow!("{context}: {source}"),
-        WarmError::Ner { source, .. } => anyhow::Error::new(source).context(context),
+        WarmError::Reranker { source, .. }
+        | WarmError::SparseEmbedding { source, .. }
+        | WarmError::LateInteraction { source, .. }
+        | WarmError::Ner { source, .. } => anyhow::Error::new(source).context(context),
+        WarmError::Whisper { source, .. } => anyhow::anyhow!(source).context(context),
         other => anyhow::Error::new(other),
     }
+}
+
+/// The presets one retrieval family's `--all-*-models` flag and `--*-model` name select.
+#[cfg(any(feature = "reranker", feature = "sparse-embeddings", feature = "late-interaction"))]
+fn select_presets(
+    family: &str,
+    all: bool,
+    name: Option<&str>,
+    every_model: impl FnOnce() -> Vec<String>,
+    accepted: Vec<String>,
+) -> Result<Vec<String>> {
+    if all {
+        return Ok(every_model());
+    }
+    match name {
+        None => Ok(Vec::new()),
+        Some(name) if accepted.iter().any(|preset| preset == name) => Ok(vec![name.to_string()]),
+        Some(name) => {
+            let error = anyhow::anyhow!("Unknown {family} preset '{name}'. Available: {}", accepted.join(", "));
+            Err(crate::exit::CliError::tagged(crate::exit::CliExit::Usage, error))
+        }
+    }
+}
+
+/// The Whisper models that `--all-whisper-models` or `--whisper-model` asks for.
+#[cfg(feature = "transcription")]
+fn select_whisper_models(all: bool, name: Option<&str>) -> Result<Vec<xberg::WhisperModel>> {
+    if all {
+        return Ok(cache_admin::WHISPER_MODELS.to_vec());
+    }
+    let Some(name) = name else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_value(serde_json::Value::from(name))
+        .map(|model| vec![model])
+        .map_err(|_| {
+            let error =
+                anyhow::anyhow!("Unknown Whisper model '{name}'. Available: tiny, base, small, medium, large_v3");
+            crate::exit::CliError::tagged(crate::exit::CliExit::Usage, error)
+        })
+}
+
+/// The reranker, sparse, late-interaction and Whisper models to fetch into `hf_cache_dir`.
+#[cfg(any(
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
+))]
+// Each field exists only with its feature, so struct-update syntax is needless in some builds. ~keep
+#[allow(clippy::field_reassign_with_default)]
+fn retrieval_warm_options(options: &WarmOptions, hf_cache_dir: Option<PathBuf>) -> Result<cache_admin::WarmOptions> {
+    let mut warm = cache_admin::WarmOptions::default();
+    warm.hf_cache_dir = hf_cache_dir;
+
+    #[cfg(feature = "reranker")]
+    {
+        warm.reranker_presets = select_presets(
+            "reranker",
+            options.all_reranker_models,
+            options.reranker_model.as_deref(),
+            // The accepted names include aliases, which would fetch a model twice. ~keep
+            || {
+                xberg::reranking::RERANKER_PRESETS
+                    .iter()
+                    .map(|preset| preset.name.clone())
+                    .collect()
+            },
+            xberg::list_reranker_presets(),
+        )?;
+    }
+    #[cfg(feature = "sparse-embeddings")]
+    {
+        warm.sparse_embedding_presets = select_presets(
+            "sparse embedding",
+            options.all_sparse_embedding_models,
+            options.sparse_embedding_model.as_deref(),
+            xberg::list_sparse_embedding_presets,
+            xberg::list_sparse_embedding_presets(),
+        )?;
+    }
+    #[cfg(feature = "late-interaction")]
+    {
+        warm.late_interaction_presets = select_presets(
+            "late-interaction",
+            options.all_late_interaction_models,
+            options.late_interaction_model.as_deref(),
+            xberg::list_late_interaction_presets,
+            xberg::list_late_interaction_presets(),
+        )?;
+    }
+    #[cfg(feature = "transcription")]
+    {
+        warm.whisper_models = select_whisper_models(options.all_whisper_models, options.whisper_model.as_deref())?;
+    }
+
+    Ok(warm)
 }
 
 /// Download (or confirm already cached) the Tesseract language data files of each requested
@@ -559,7 +762,11 @@ fn warm_failure(error: cache_admin::WarmError) -> anyhow::Error {
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     )
 ))]
 fn warm_tessdata(
@@ -614,7 +821,11 @@ fn warm_tessdata(
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     )
 ))]
 fn tessdata_requested(options: &WarmOptions) -> bool {
@@ -692,8 +903,10 @@ fn warm_tree_sitter_grammars(
     Ok(())
 }
 
-/// Download the requested GLiNER NER model(s).
+/// Download the requested GLiNER NER model(s) into `hf_cache_dir`.
 #[cfg(feature = "ner-onnx")]
+// Each field exists only with its feature, so struct-update syntax is needless in some builds. ~keep
+#[allow(clippy::field_reassign_with_default)]
 fn warm_ner_models(
     ner: bool,
     ner_model: Option<String>,
@@ -703,15 +916,30 @@ fn warm_ner_models(
 ) -> Result<()> {
     let ner_models: Vec<String> = ner_model.into_iter().collect();
     if ner || !ner_models.is_empty() || all_ner_models {
-        let to_download = crate::commands::ner::select_models(ner, ner_models, all_ner_models)?;
+        let mut warm = cache_admin::WarmOptions::default();
+        warm.ner_models = crate::commands::ner::select_models(ner, ner_models, all_ner_models)?;
+        warm.ner_cache_dir = hf_cache_dir;
+        let report = cache_admin::warm(&warm)
+            .map_err(warm_failure)
+            .context("Failed to download GLiNER NER models")?;
+        // The report lists the models in the order they were asked for. ~keep
         downloaded.extend(
-            crate::commands::ner::download_models(&to_download, hf_cache_dir)
-                .context("Failed to download GLiNER NER models")?
-                .into_iter()
-                .map(|entry| format!("ner gliner ({entry})")),
+            warm.ner_models
+                .iter()
+                .zip(report.models)
+                .map(|(model, warmed)| ner_summary(model, warmed)),
         );
     }
     Ok(())
+}
+
+/// The summary line of a warmed NER model, naming the files a local caller may see.
+#[cfg(feature = "ner-onnx")]
+fn ner_summary(model: &str, warmed: cache_admin::WarmedModel) -> String {
+    match warmed.path {
+        Some(path) => format!("ner gliner ({model} -> {} (Hugging Face cache))", path.display()),
+        None => warmed.label,
+    }
 }
 
 /// Warm every model family this binary was built with. Kept separate from [`warm_command`] so the
@@ -723,7 +951,11 @@ fn warm_ner_models(
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 fn warm_model_families(
     options: &WarmOptions,
@@ -734,7 +966,11 @@ fn warm_model_families(
         feature = "ner-onnx",
         feature = "paddle-ocr",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     ))]
     hf_cache_dir: &Option<PathBuf>,
     downloaded: &mut Vec<String>,
@@ -759,6 +995,14 @@ fn warm_model_families(
     #[cfg(feature = "embeddings")]
     let embedding_presets = select_embedding_presets(options.all_embeddings, options.embedding_model.as_deref())?;
 
+    #[cfg(any(
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
+    ))]
+    let retrieval = retrieval_warm_options(options, hf_cache_dir.clone())?;
+
     #[cfg(any(feature = "paddle-ocr", feature = "layout-detection"))]
     {
         let vision = vision_warm_options(options, cache_dir)?;
@@ -776,6 +1020,19 @@ fn warm_model_families(
     #[cfg(feature = "embeddings")]
     warm_shared_models(
         &embedding_warm_options(&embedding_presets, hf_cache_dir.clone()),
+        downloaded,
+        #[cfg(feature = "layout-detection")]
+        already_cached,
+    )?;
+
+    #[cfg(any(
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
+    ))]
+    warm_shared_models(
+        &retrieval,
         downloaded,
         #[cfg(feature = "layout-detection")]
         already_cached,
@@ -820,7 +1077,11 @@ fn warm_model_families(
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: WarmOptions) -> Result<()> {
     #[cfg(any(
@@ -828,7 +1089,11 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
         feature = "ner-onnx",
         feature = "paddle-ocr",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     ))]
     let hf_cache_dir = cache_dir.clone();
     #[cfg(any(
@@ -836,7 +1101,11 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
         feature = "ner-onnx",
         feature = "paddle-ocr",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     ))]
     let hf_cache_label = resolve_hf_cache_label(&hf_cache_dir, &options);
     #[cfg(not(any(
@@ -844,7 +1113,11 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
         feature = "ner-onnx",
         feature = "paddle-ocr",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     )))]
     let hf_cache_label: Option<String> = None;
     let cache_base = resolve_cache_base(cache_dir.clone());
@@ -880,7 +1153,11 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
             feature = "ner-onnx",
             feature = "paddle-ocr",
             feature = "classification-onnx",
-            feature = "captioning-onnx"
+            feature = "captioning-onnx",
+            feature = "reranker",
+            feature = "sparse-embeddings",
+            feature = "late-interaction",
+            feature = "transcription"
         ))]
         &hf_cache_dir,
         &mut downloaded,
@@ -978,7 +1255,11 @@ mod layout_warm_tests {
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     )
 ))]
 mod tessdata_warm_tests {
@@ -1033,6 +1314,14 @@ mod tessdata_warm_tests {
         {
             options.ner = true;
         }
+        #[cfg(feature = "reranker")]
+        {
+            options.all_reranker_models = true;
+        }
+        #[cfg(feature = "transcription")]
+        {
+            options.all_whisper_models = true;
+        }
         options
     }
 
@@ -1041,7 +1330,11 @@ mod tessdata_warm_tests {
         feature = "ner-onnx",
         feature = "paddle-ocr",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     ))]
     #[test]
     fn tessdata_only_never_labels_a_hugging_face_cache() {
@@ -1103,5 +1396,41 @@ mod manifest_report_tests {
             serde_json::to_value(xberg::models::manifest()).expect("registry serializes")
         );
         assert_eq!(report["model_count"], entries.len());
+    }
+}
+
+#[cfg(all(test, feature = "reranker", feature = "transcription"))]
+mod retrieval_warm_tests {
+    use super::*;
+
+    #[test]
+    fn should_select_the_named_retrieval_and_whisper_models_into_the_named_cache() {
+        let options = WarmOptions {
+            reranker_model: Some("balanced".to_string()),
+            whisper_model: Some("large_v3".to_string()),
+            ..Default::default()
+        };
+
+        let warm = retrieval_warm_options(&options, Some(PathBuf::from("/hf"))).expect("known names");
+
+        assert_eq!(warm.reranker_presets, ["balanced"]);
+        assert_eq!(warm.whisper_models, [xberg::WhisperModel::LargeV3]);
+        assert_eq!(warm.hf_cache_dir, Some(PathBuf::from("/hf")));
+    }
+
+    #[test]
+    fn should_reject_an_unknown_whisper_model_as_a_usage_error() {
+        let options = WarmOptions {
+            whisper_model: Some("huge".to_string()),
+            ..Default::default()
+        };
+
+        let error = retrieval_warm_options(&options, None).expect_err("unknown model");
+
+        assert_eq!(
+            error.to_string(),
+            "Unknown Whisper model 'huge'. Available: tiny, base, small, medium, large_v3"
+        );
+        assert_eq!(crate::exit::exit_code(&error), crate::exit::CliExit::Usage);
     }
 }

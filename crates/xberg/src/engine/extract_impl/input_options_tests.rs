@@ -283,10 +283,12 @@ async fn should_reject_an_invalid_per_input_override_before_extracting_any_input
             ..plain.clone()
         };
 
-        let single = engine.extract(invalid.clone(), &config).await;
+        let single = engine.extract(invalid.clone(), &config, &Default::default()).await;
         assert!(matches!(single, Err(XbergError::Validation { .. })), "got: {single:?}");
 
-        let batch = engine.extract_batch(vec![plain.clone(), invalid], &config).await;
+        let batch = engine
+            .extract_batch(vec![plain.clone(), invalid], &config, &Default::default())
+            .await;
         assert!(matches!(batch, Err(XbergError::Validation { .. })), "got: {batch:?}");
     }
 }

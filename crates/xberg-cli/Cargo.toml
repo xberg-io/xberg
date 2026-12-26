@@ -157,6 +157,9 @@ captioning-onnx = ["captioning", "xberg/captioning-onnx"]
 captioning = ["legacy-base", "xberg/captioning"]
 tree-sitter = ["legacy-base", "xberg/tree-sitter", "dep:tree-sitter-language-pack"]
 ner-onnx = ["legacy-base", "xberg/ner-onnx"]
+reranker = ["legacy-base", "xberg/reranker"]
+sparse-embeddings = ["legacy-base", "xberg/sparse-embeddings"]
+late-interaction = ["legacy-base", "xberg/late-interaction"]
 # NER (default backend: GLiNER via `ner-onnx`) and summarization were silently
 # absent from container builds (#1336): `all` never enabled them, so the
 # processors were compiled out and their config was silently dropped. Ship the
@@ -224,6 +227,9 @@ all = [
     "summarization",
     "summarization-llm",
     "transcription",
+    "reranker",
+    "sparse-embeddings",
+    "late-interaction",
     # Enables `--pdf-backend pdfium` (#700/#702). The Docker `cli`/`core`/`full`/
     # `musl-build` images stage a runtime libpdfium via PDFIUM_DYNAMIC_LIB_PATH
     # (see docker/Dockerfile.*), so this feature has a real library to load.

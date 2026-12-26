@@ -118,11 +118,7 @@ async fn enrich_classification_leaves_other_stages_none() {
         .await
         .expect("classification against the mock server succeeds");
 
-    let pages = enriched
-        .extraction
-        .page_classifications
-        .as_ref()
-        .expect("classification ran");
+    let pages = &enriched.extraction.page_classifications;
     assert_eq!(pages[0].labels[0].label, "invoice");
     #[cfg(feature = "ner")]
     assert!(enriched.entities.is_none());
@@ -242,11 +238,7 @@ async fn enrich_failure_keeps_the_document_and_the_earlier_stage_results() {
 
     assert!(!format!("{error:?}").contains("Invoice 42"));
     assert_eq!(error.extraction.content, "Invoice 42 for Acme.");
-    let pages = error
-        .extraction
-        .page_classifications
-        .as_ref()
-        .expect("classification ran before the failure");
+    let pages = &error.extraction.page_classifications;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].labels[0].label, "invoice");
     assert_eq!(error.extraction.llm_usage.as_ref().map(Vec::len), Some(1));

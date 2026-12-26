@@ -119,6 +119,7 @@ use crate::error::{ClassifiedFailure, FailureKind};
 use crate::model_download::VerifiedSnapshot;
 use crate::ocr::conversion::{detailed_text_block_to_elements, elements_to_hocr_words};
 use crate::ocr::table::drop_document_elements_claimed_by_tables;
+use crate::ocr::table::{RegionCells, accept_region_cells};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::table_core::reconstruct_table;
 use crate::text::language_codes::to_iso639_3;
@@ -2120,51 +2121,38 @@ impl PaddleOcrBackend {
             }
 
             let cells = reconstruct_table(&region_words, TABLE_COLUMN_ALIGNMENT_THRESHOLD_PX, 0.5);
-            if cells.is_empty() || cells[0].is_empty() {
-                continue;
-            }
 
-            // Pixel-space extents of the words that formed this region, mirroring
-            // Tesseract's derivation in `ocr::processor::execution::process_ocr_result`
-            // (region_left/top/right/bottom from region_words' min/max). This is the
-            // same raster pixel space (x0=left, y0=top, x1=right, y1=bottom, y increasing
-            // downward) already used for every other OCR-sourced `BoundingBox` in this
-            // file (see the line-element bbox construction in `process_image`).
+            // Pixel-space extents of the words that formed this region, in the same raster
+            // space (x0=left, y0=top, x1=right, y1=bottom, y increasing downward) as every
+            // other OCR-sourced `BoundingBox` in this file.
             let region_left = region_words.iter().map(|w| w.left).min().unwrap_or(0);
             let region_top = region_words.iter().map(|w| w.top).min().unwrap_or(0);
             let region_right = region_words.iter().map(|w| w.right()).max().unwrap_or(0);
             let region_bottom = region_words.iter().map(|w| w.bottom()).max().unwrap_or(0);
 
-            // PaddleOCR has no per-word table-candidate confidence carve-out the way
-            // Tesseract's TSV does, so every recognised word on the page is a clustering
-            // candidate (`elements_to_hocr_words` above just filters by OCR confidence, not
-            // "is this tabular"). Left unfiltered, a page of ordinary prose reconstructs into
-            // one giant sparse grid: each line's words rarely share x-positions with any other
-            // line, so `reconstruct_table`'s column detection manufactures one column per word
-            // (xberg-io/xberg — measured 36 columns / 390 rows of near-empty cells on a
-            // 16-page municipal ordinance with zero real tables). Tesseract's own OCR table
-            // path (`ocr::processor::execution::process_ocr_result`) avoids this by running
-            // every candidate grid through `pdf::table_reconstruct::post_process_table`, the
-            // shared structural validator (column count, cell-content density, prose-length,
-            // and column-flow heuristics tuned against the PDF native-text table corpus) —
-            // reused here rather than duplicated so both backends reject the same shapes for
-            // the same reasons. Only available under the `pdf` feature (same as Tesseract's own
-            // gate at `ocr::processor::execution`); without it, table candidates pass through
-            // unfiltered, matching Tesseract's degraded behavior in that build.
-            #[cfg(feature = "pdf")]
-            let cleaned = crate::pdf::table_reconstruct::post_process_table(cells, false, false);
-            #[cfg(not(feature = "pdf"))]
-            let cleaned = Some(cells);
-            let Some(cells) = cleaned else {
-                rejected_candidates += 1;
-                continue;
+            // Every recognised word on the page is a clustering candidate, so ordinary prose can
+            // reconstruct into one giant sparse grid (measured: 36 columns by 390 rows on a
+            // 16-page ordinance with no tables). The structural filter Tesseract's proof starts
+            // with rejects those shapes. It needs the `pdf` feature; without it candidates pass
+            // unfiltered, as Tesseract's do in that build. ~keep
+            let verdict = accept_region_cells(cells, |cells| {
+                #[cfg(feature = "pdf")]
+                {
+                    crate::pdf::table_reconstruct::post_process_table(cells, false, false)
+                }
+                #[cfg(not(feature = "pdf"))]
+                {
+                    Some(cells)
+                }
+            });
+            let cells = match verdict {
+                RegionCells::Table(cells) => cells,
+                RegionCells::Empty => continue,
+                RegionCells::Unproven | RegionCells::NoGrid => {
+                    rejected_candidates += 1;
+                    continue;
+                }
             };
-            // Same shape rule as the Tesseract producer: labels that only sit in scattered
-            // positions (a cover, a map) are text, not a table. ~keep
-            if !crate::ocr::table::has_table_grid(&cells) {
-                rejected_candidates += 1;
-                continue;
-            }
 
             table_count += 1;
             if table_rows.is_none() {

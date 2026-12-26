@@ -697,13 +697,12 @@ mod tests {
     #[ignore = "run in an isolated subprocess by cache_snapshot_rejects_clear_started_after_feature_fast_path"]
     #[cfg(all(feature = "quality", feature = "summarization"))]
     fn cache_snapshot_rejects_clear_started_after_feature_fast_path_child() {
-        use crate::plugins::registry::test_support::PostProcessorRegistryGuard;
         use std::sync::mpsc;
 
         if !in_initialization_child() {
             return;
         }
-        let _guard = PostProcessorRegistryGuard::acquire();
+        crate::plugins::clear_post_processors().unwrap();
         initialize_features();
         initialize_processor_cache().unwrap();
         assert!(!lifecycle().required.load(Ordering::Acquire));
@@ -750,7 +749,6 @@ mod tests {
     #[ignore = "run in an isolated subprocess by cache_initialization_waits_without_polling_during_registry_update"]
     #[cfg(all(feature = "quality", feature = "summarization"))]
     fn cache_initialization_waits_without_polling_during_registry_update_child() {
-        use crate::plugins::registry::test_support::PostProcessorRegistryGuard;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::{Arc, mpsc};
         use std::time::Duration;
@@ -758,7 +756,7 @@ mod tests {
         if !in_initialization_child() {
             return;
         }
-        let _guard = PostProcessorRegistryGuard::acquire();
+        crate::plugins::clear_post_processors().unwrap();
         initialize_processor_cache().unwrap();
         let (fast_path_sender, fast_path_receiver) = mpsc::channel();
         let (resume_sender, resume_receiver) = mpsc::channel();
@@ -836,14 +834,13 @@ mod tests {
     #[ignore = "run in an isolated subprocess by stable_cache_handoff_skips_blocking_initialization"]
     #[cfg(all(feature = "tokio-runtime", feature = "quality", feature = "summarization"))]
     async fn stable_cache_handoff_skips_blocking_initialization_child() {
-        use crate::plugins::registry::test_support::PostProcessorRegistryGuard;
         use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         if !in_initialization_child() {
             return;
         }
-        let _guard = PostProcessorRegistryGuard::acquire();
+        crate::plugins::clear_post_processors().unwrap();
         initialize_processor_cache().unwrap();
         let blocking_initializations = Arc::new(AtomicUsize::new(0));
         let hook_count = Arc::clone(&blocking_initializations);
@@ -882,13 +879,12 @@ mod tests {
     #[ignore = "run in an isolated subprocess by keyword_recovery_runs_after_a_concurrent_clear"]
     #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
     fn keyword_recovery_runs_after_a_concurrent_clear_child() {
-        use crate::plugins::registry::test_support::PostProcessorRegistryGuard;
         use std::sync::mpsc;
 
         if !in_initialization_child() {
             return;
         }
-        let _guard = PostProcessorRegistryGuard::acquire();
+        crate::plugins::clear_post_processors().unwrap();
         initialize_processor_cache().unwrap();
         let (reached_sender, reached_receiver) = mpsc::channel();
         let (release_sender, release_receiver) = mpsc::channel();

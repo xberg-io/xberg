@@ -6,6 +6,7 @@
 
 use super::paths::MAX_FORM_VISITS_PER_PAGE;
 use super::*;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
 
 /// Images one read of a page returns.
 const MAX_IMAGES_PER_PAGE: usize = 65_536;
@@ -110,6 +111,54 @@ fn held_image_bytes(image: &crate::extractors::PdfImage) -> usize {
     match image.data() {
         crate::extractors::images::ImageData::Jpeg(data) => data.len(),
         crate::extractors::images::ImageData::Raw { pixels, .. } => pixels.len(),
+    }
+}
+
+/// An image an image read may return.
+enum ImagePaint {
+    XObject(String),
+    Inline {
+        dict: std::collections::HashMap<String, Object>,
+        data: Vec<u8>,
+    },
+}
+
+/// One content stream of an image read. Its state is the CTM; the paint reader returns `false` to
+/// stop the walk.
+struct ImageStream<F>(F);
+
+impl<F: FnMut(ImagePaint, crate::content::Matrix) -> bool> ContentVisitor for ImageStream<F> {
+    type State = crate::content::Matrix;
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, ctm: &mut Self::State, _depth: usize, operator: crate::content::Operator) -> bool {
+        use crate::content::Operator;
+
+        match operator {
+            Operator::Cm { a, b, c, d, e, f } => {
+                // PDF spec ISO 32000-1:2008 §8.3.4: cm concatenates as M_cm × CTM ~keep
+                *ctm = crate::content::Matrix { a, b, c, d, e, f }.multiply(ctm);
+                true
+            }
+            Operator::Do { name } => (self.0)(ImagePaint::XObject(name), *ctm),
+            Operator::InlineImage { dict, data } => (self.0)(ImagePaint::Inline { dict: *dict, data }, *ctm),
+            _ => true,
+        }
+    }
+}
+
+/// Walks `operators` from `ctm` and passes each image paint to `paint` until it returns `false`.
+fn walk_image_paints(
+    operators: Vec<crate::content::Operator>,
+    ctm: crate::content::Matrix,
+    paint: impl FnMut(ImagePaint, crate::content::Matrix) -> bool,
+) {
+    let mut state = ContentWalk::new(ctm);
+    let mut stream = ImageStream(paint);
+    for operator in operators {
+        if !state.step(&mut stream, operator) {
+            break;
+        }
     }
 }
 
@@ -435,7 +484,6 @@ impl PdfDocument {
     fn read_page_image_handles(&self, page_index: usize) -> Result<Vec<crate::extractors::images::PdfImageHandle<'_>>> {
         let _warnings = self.warning_scope();
         let _page = crate::extractors::warnings::page_scope(page_index);
-        use crate::content::Operator;
         use crate::content::parser::parse_content_stream_images_only_with_limit;
         use crate::extractors::images::image_handle_from_inline;
 
@@ -484,54 +532,29 @@ impl PdfDocument {
         };
 
         let mut handles = Vec::new();
-        let mut ctm_stack = vec![crate::content::Matrix::identity()];
         let mut paint_order: usize = 0;
         let mut walk = ImageWalk::new(self.limits());
 
-        for op in operators {
+        walk_image_paints(operators, crate::content::Matrix::identity(), |paint, ctm| {
             if walk.stopped {
-                break;
+                return false;
             }
-            match op {
-                Operator::SaveState => {
-                    if let Some(current) = ctm_stack.last() {
-                        ctm_stack.push(*current);
-                    }
-                }
-                Operator::RestoreState => {
-                    if ctm_stack.len() > 1 {
-                        ctm_stack.pop();
-                    }
-                }
-                Operator::Cm { a, b, c, d, e, f } => {
-                    if let Some(current) = ctm_stack.last_mut() {
-                        let m = crate::content::Matrix { a, b, c, d, e, f };
-                        *current = m.multiply(current);
-                    }
-                }
-                Operator::Do { name } => {
-                    if let Some(xobj_dict_map) = xobject_dict {
-                        let ctm = ctm_stack
-                            .last()
-                            .copied()
-                            .unwrap_or_else(crate::content::Matrix::identity);
-                        if let Ok(mut more) = self.collect_handles_from_do(
+            match paint {
+                ImagePaint::XObject(name) => {
+                    if let Some(xobj_dict_map) = xobject_dict
+                        && let Ok(mut more) = self.collect_handles_from_do(
                             &name,
                             xobj_dict_map,
                             resources.as_deref(),
                             ctm,
                             &mut paint_order,
                             &mut walk,
-                        ) {
-                            handles.append(&mut more);
-                        }
+                        )
+                    {
+                        handles.append(&mut more);
                     }
                 }
-                Operator::InlineImage { dict, data } => {
-                    let ctm = ctm_stack
-                        .last()
-                        .copied()
-                        .unwrap_or_else(crate::content::Matrix::identity);
+                ImagePaint::Inline { dict, data } => {
                     if let Some(handle) = image_handle_from_inline(self, &dict, data, ctm, paint_order, &cs_map)
                         && walk.admit_image(self, handle.byte_size_compressed as usize)
                     {
@@ -539,9 +562,9 @@ impl PdfDocument {
                         paint_order += 1;
                     }
                 }
-                _ => {}
             }
-        }
+            !walk.stopped
+        });
 
         for handle in &mut handles {
             handle.page_index = Some(page_index);
@@ -697,7 +720,6 @@ impl PdfDocument {
         paint_order: &mut usize,
         walk: &mut ImageWalk,
     ) -> Result<Vec<crate::extractors::images::PdfImageHandle<'s>>> {
-        use crate::content::Operator;
         use crate::content::parser::parse_content_stream_images_only_with_limit;
         use crate::extractors::images::image_handle_from_inline;
 
@@ -782,67 +804,33 @@ impl PdfDocument {
         // handle's bbox/rotation/ctm computed with the *final* transform that
         // will be active when the image is painted on the page. ~keep
         let start_ctm = form_matrix.multiply(&parent_ctm);
-        let mut ctm_stack = vec![start_ctm];
         let mut handles = Vec::new();
         let cs_map = std::sync::Arc::new(self.build_color_space_map(Some(form_resources)));
 
-        for op in operators {
+        walk_image_paints(operators, start_ctm, |paint, ctm| {
             if walk.stopped {
-                break;
+                return false;
             }
-            match op {
-                Operator::SaveState => {
-                    if let Some(current) = ctm_stack.last() {
-                        ctm_stack.push(*current);
+            match paint {
+                ImagePaint::XObject(name) => {
+                    if let Some(xobj_d) = form_xobject_dict
+                        && let Ok(mut more) =
+                            self.collect_handles_from_do(&name, xobj_d, Some(form_resources), ctm, paint_order, walk)
+                    {
+                        handles.append(&mut more);
                     }
                 }
-                Operator::RestoreState => {
-                    if ctm_stack.len() > 1 {
-                        ctm_stack.pop();
-                    }
-                }
-                Operator::Cm { a, b, c, d, e, f } => {
-                    if let Some(current) = ctm_stack.last_mut() {
-                        let m = crate::content::Matrix { a, b, c, d, e, f };
-                        *current = m.multiply(current);
-                    }
-                }
-
-                Operator::Do { name } => {
-                    if let Some(xobj_d) = form_xobject_dict {
-                        let current_ctm = ctm_stack
-                            .last()
-                            .copied()
-                            .unwrap_or_else(crate::content::Matrix::identity);
-                        if let Ok(mut more) = self.collect_handles_from_do(
-                            &name,
-                            xobj_d,
-                            Some(form_resources),
-                            current_ctm,
-                            paint_order,
-                            walk,
-                        ) {
-                            handles.append(&mut more);
-                        }
-                    }
-                }
-
-                Operator::InlineImage { dict, data } => {
-                    let current_ctm = ctm_stack
-                        .last()
-                        .copied()
-                        .unwrap_or_else(crate::content::Matrix::identity);
-                    if let Some(h) = image_handle_from_inline(self, &dict, data, current_ctm, *paint_order, &cs_map)
+                ImagePaint::Inline { dict, data } => {
+                    if let Some(h) = image_handle_from_inline(self, &dict, data, ctm, *paint_order, &cs_map)
                         && walk.admit_image(self, h.byte_size_compressed as usize)
                     {
                         handles.push(h);
                         *paint_order += 1;
                     }
                 }
-
-                _ => {}
             }
-        }
+            !walk.stopped
+        });
 
         Ok(handles)
     }
@@ -900,7 +888,6 @@ impl PdfDocument {
     ) -> Result<Vec<crate::extractors::PdfImage>> {
         let _warnings = self.warning_scope();
         let _page = crate::extractors::warnings::page_scope(page_index);
-        use crate::content::Operator;
         use crate::content::parser::parse_content_stream_images_only_with_limit;
 
         let page = self.get_page_shared(page_index)?;
@@ -931,7 +918,6 @@ impl PdfDocument {
         };
 
         let mut images = Vec::new();
-        let mut ctm_stack = vec![crate::content::Matrix::identity()];
         let mut walk = ImageWalk::new(self.limits());
 
         // Pre-resolve XObject dictionary once (avoids re-resolving per Do operator) ~keep
@@ -950,63 +936,35 @@ impl PdfDocument {
             None => None,
         };
 
-        for op in operators {
+        walk_image_paints(operators, crate::content::Matrix::identity(), |paint, ctm| {
             if walk.stopped {
-                break;
+                return false;
             }
-            match op {
-                Operator::SaveState => {
-                    if let Some(current_ctm) = ctm_stack.last() {
-                        ctm_stack.push(*current_ctm);
-                    }
-                }
-                Operator::RestoreState => {
-                    if ctm_stack.len() > 1 {
-                        ctm_stack.pop();
-                    }
-                }
-                Operator::Cm { a, b, c, d, e, f } => {
-                    if let Some(current_ctm) = ctm_stack.last_mut() {
-                        let matrix = crate::content::Matrix { a, b, c, d, e, f };
-                        // PDF spec ISO 32000-1:2008 §8.3.4: cm concatenates as M_cm × CTM ~keep
-                        *current_ctm = matrix.multiply(current_ctm);
-                    }
-                }
-
-                Operator::Do { name } => {
-                    if let Some(xobj_dict) = xobject_dict {
-                        let current_ctm = ctm_stack
-                            .last()
-                            .copied()
-                            .unwrap_or_else(crate::content::Matrix::identity);
-                        if let Ok(mut xobj_images) = self.extract_images_from_xobject_do(
+            match paint {
+                ImagePaint::XObject(name) => {
+                    if let Some(xobj_dict) = xobject_dict
+                        && let Ok(mut xobj_images) = self.extract_images_from_xobject_do(
                             &name,
                             xobj_dict,
                             resources.as_deref(),
-                            current_ctm,
+                            ctm,
                             &mut walk,
                             filter,
-                        ) {
-                            images.append(&mut xobj_images);
-                        }
+                        )
+                    {
+                        images.append(&mut xobj_images);
                     }
                 }
-
-                Operator::InlineImage { dict, data } => {
-                    let current_ctm = ctm_stack
-                        .last()
-                        .copied()
-                        .unwrap_or_else(crate::content::Matrix::identity);
-                    if let Ok(image) = self.extract_image_from_inline(&dict, &data, current_ctm)
+                ImagePaint::Inline { dict, data } => {
+                    if let Ok(image) = self.extract_image_from_inline(&dict, &data, ctm)
                         && walk.admit_image(self, held_image_bytes(&image))
                     {
                         images.push(image);
                     }
                 }
-
-                _ => {}
             }
-        }
+            !walk.stopped
+        });
 
         Ok(images)
     }
@@ -1199,7 +1157,6 @@ impl PdfDocument {
         walk: &mut ImageWalk,
         filter: &ImageExtractFilter,
     ) -> Result<Vec<crate::extractors::PdfImage>> {
-        use crate::content::Operator;
         use crate::content::parser::parse_content_stream_images_only_with_limit;
 
         let xobj_dict = xobject.as_dict().ok_or_else(|| Error::ParseError {
@@ -1278,68 +1235,32 @@ impl PdfDocument {
         // Extract using only the Form's own Matrix (no parent_ctm yet).
         // This allows caching the results and applying different parent CTMs later. ~keep
         let mut raw_images = Vec::new();
-        let mut ctm_stack = vec![form_matrix];
         let refused_before = walk.refused;
 
-        for op in operators {
+        // A nested `Do` is read without the caller's CTM: the raw images are cached and placed later. ~keep
+        walk_image_paints(operators, form_matrix, |paint, ctm| {
             if walk.stopped {
-                break;
+                return false;
             }
-            match op {
-                Operator::SaveState => {
-                    if let Some(current_ctm) = ctm_stack.last() {
-                        ctm_stack.push(*current_ctm);
+            match paint {
+                ImagePaint::XObject(name) => {
+                    if let Some(xobj_d) = form_xobject_dict
+                        && let Ok(mut xobj_images) =
+                            self.extract_images_from_xobject_do(&name, xobj_d, Some(form_resources), ctm, walk, filter)
+                    {
+                        raw_images.append(&mut xobj_images);
                     }
                 }
-                Operator::RestoreState => {
-                    if ctm_stack.len() > 1 {
-                        ctm_stack.pop();
-                    }
-                }
-                Operator::Cm { a, b, c, d, e, f } => {
-                    if let Some(current_ctm) = ctm_stack.last_mut() {
-                        let matrix = crate::content::Matrix { a, b, c, d, e, f };
-                        // PDF spec ISO 32000-1:2008 §8.3.4: cm concatenates as M_cm × CTM ~keep
-                        *current_ctm = matrix.multiply(current_ctm);
-                    }
-                }
-
-                Operator::Do { name } => {
-                    if let Some(xobj_d) = form_xobject_dict {
-                        let current_ctm = ctm_stack
-                            .last()
-                            .copied()
-                            .unwrap_or_else(crate::content::Matrix::identity);
-                        // For nested Do operators, pass identity as parent_ctm since
-                        // we're building raw (un-transformed) images for caching ~keep
-                        if let Ok(mut xobj_images) = self.extract_images_from_xobject_do(
-                            &name,
-                            xobj_d,
-                            Some(form_resources),
-                            current_ctm,
-                            walk,
-                            filter,
-                        ) {
-                            raw_images.append(&mut xobj_images);
-                        }
-                    }
-                }
-
-                Operator::InlineImage { dict, data } => {
-                    let current_ctm = ctm_stack
-                        .last()
-                        .copied()
-                        .unwrap_or_else(crate::content::Matrix::identity);
-                    if let Ok(image) = self.extract_image_from_inline(&dict, &data, current_ctm)
+                ImagePaint::Inline { dict, data } => {
+                    if let Ok(image) = self.extract_image_from_inline(&dict, &data, ctm)
                         && walk.admit_image(self, held_image_bytes(&image))
                     {
                         raw_images.push(image);
                     }
                 }
-
-                _ => {}
             }
-        }
+            !walk.stopped
+        });
 
         // Cache the raw images (with Form's own Matrix applied, but no parent CTM). A Form without
         // /Resources names its images through its caller, and a walk that left something out must

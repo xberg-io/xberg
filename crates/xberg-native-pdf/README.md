@@ -29,10 +29,10 @@ Everything the crate can do is unconditional. The only two knobs bundle multi-me
 fonts via `include_bytes!`, and are opt-in because xberg's WASM bundle sits inside a hard CDN
 size budget:
 
-| Feature | Effect |
-|---|---|
-| `cjk-form-fonts` | Bundles a CJK font for form-field appearance generation |
-| `cjk-render-fallback` | Bundles a CJK fallback font for page rendering |
+| Feature               | Effect                                                  |
+| --------------------- | ------------------------------------------------------- |
+| `cjk-form-fonts`      | Bundles a CJK font for form-field appearance generation |
+| `cjk-render-fallback` | Bundles a CJK fallback font for page rendering          |
 
 ## Diagnostics
 

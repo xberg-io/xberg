@@ -266,7 +266,6 @@ be broken. Later releases follow semver normally.
   correctness baselines are kept, since a reader can still resolve those.
 - The CodeQL workflow, and the `release-small` profile, which nothing referenced.
 
-
 ## [1.0.0] - 2026-08-18
 
 This is the first release under the `xberg-pdf-oxide` name: a reduced fork of PDFOxide, stripped

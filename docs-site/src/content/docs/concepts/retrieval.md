@@ -10,16 +10,16 @@ A single-vector embedding per text, compared by cosine similarity or dot product
 
 Configure via `EmbeddingConfig` (`EmbeddingModelType::Preset { name }`):
 
-| Preset | Dimensions | Pooling | Context | Notes |
-| --- | --- | --- | --- | --- |
-| `gte-modernbert-base` | 768 | cls | 8192 | Default. General-purpose English RAG with long-context ModernBERT tokenization. |
-| `fast` | 384 | mean | — | all-MiniLM-L6-v2 quantized. Prototyping, resource-constrained environments. |
-| `balanced` | 768 | cls | — | BGE-base-en-v1.5. General-purpose production RAG. |
-| `quality` | 1024 | cls | — | BGE-large-en-v1.5. Maximum accuracy, higher compute. |
-| `multilingual` | 768 | mean | — | multilingual-e5-base. 100+ languages. |
-| `lightweight` | 256 | mean | — | potion-base-8M (model2vec). Pure-Rust static backend — no ONNX Runtime. Runs on WASM, Android, and other no-ORT targets. |
-| `arctic-embed-m-v2.0` | 768 | cls | — | Snowflake Arctic-Embed-M v2.0, multilingual. Asymmetric: queries are auto-prefixed `"query: "`; document text is embedded verbatim. |
-| `qwen3-embedding-0.6b` | 1024 | last-token | 32k | Decoder-style model. Highest-quality multilingual/long-context retrieval when compute allows. |
+| Preset                 | Dimensions | Pooling    | Context | Notes                                                                                                                               |
+| ---------------------- | ---------- | ---------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `gte-modernbert-base`  | 768        | cls        | 8192    | Default. General-purpose English RAG with long-context ModernBERT tokenization.                                                     |
+| `fast`                 | 384        | mean       | —       | all-MiniLM-L6-v2 quantized. Prototyping, resource-constrained environments.                                                         |
+| `balanced`             | 768        | cls        | —       | BGE-base-en-v1.5. General-purpose production RAG.                                                                                   |
+| `quality`              | 1024       | cls        | —       | BGE-large-en-v1.5. Maximum accuracy, higher compute.                                                                                |
+| `multilingual`         | 768        | mean       | —       | multilingual-e5-base. 100+ languages.                                                                                               |
+| `lightweight`          | 256        | mean       | —       | potion-base-8M (model2vec). Pure-Rust static backend — no ONNX Runtime. Runs on WASM, Android, and other no-ORT targets.            |
+| `arctic-embed-m-v2.0`  | 768        | cls        | —       | Snowflake Arctic-Embed-M v2.0, multilingual. Asymmetric: queries are auto-prefixed `"query: "`; document text is embedded verbatim. |
+| `qwen3-embedding-0.6b` | 1024       | last-token | 32k     | Decoder-style model. Highest-quality multilingual/long-context retrieval when compute allows.                                       |
 
 Use `lightweight` when ONNX Runtime is unavailable or undesirable (WASM bundles, Android and iOS builds, minimal-dependency deployments). Use `arctic-embed-m-v2.0` or `qwen3-embedding-0.6b` when query/document roles are known and long-context or multilingual coverage matters more than raw speed. See [Embeddings](/guides/embeddings/).
 
@@ -36,7 +36,7 @@ Sparse embeddings pair naturally with dense embeddings in the hybrid arm below �
 
 ## ColBERT late-interaction
 
-A *sequence* of per-token vectors per text (one row per input token, including the ColBERT query or document marker), instead of a single pooled vector. Retrieval scores a query against a document with MaxSim: for each query token, take the maximum dot product over all document token rows, then sum across query rows. This preserves token-level interaction — closer to a cross-encoder's accuracy — while still allowing precomputed document vectors and index-time scoring.
+A _sequence_ of per-token vectors per text (one row per input token, including the ColBERT query or document marker), instead of a single pooled vector. Retrieval scores a query against a document with MaxSim: for each query token, take the maximum dot product over all document token rows, then sum across query rows. This preserves token-level interaction — closer to a cross-encoder's accuracy — while still allowing precomputed document vectors and index-time scoring.
 
 Configure via `LateInteractionConfig` (`LateInteractionModelType::Preset { name }`):
 
@@ -76,14 +76,14 @@ rrf_score(doc) = sum over arms( 1 / (k + rank_in_arm + 1) )
 
 Each arm contributes `1 / (k + rank + 1)` to a document's fused score, where `rank` is that document's 0-indexed position within the arm's own result list. Documents missing from an arm simply don't contribute for that arm — RRF needs no arm-specific score normalization, which is what makes it a robust way to combine dense cosine similarity, BM25-style text scores, and sparse dot products, three otherwise incomparable scales. Results are sorted by fused RRF score descending.
 
-Only the arms you actually run contribute, so a fusion over a full-text index plus `embed_texts` results is as valid as one that also folds in `embed_sparse`. Late-interaction is best kept out of the fusion: `max_sim_score` is a reranking-strength signal over a small candidate set, not a first-pass arm, so run it — or `rerank` — *after* the fusion rather than inside it.
+Only the arms you actually run contribute, so a fusion over a full-text index plus `embed_texts` results is as valid as one that also folds in `embed_sparse`. Late-interaction is best kept out of the fusion: `max_sim_score` is a reranking-strength signal over a small candidate set, not a first-pass arm, so run it — or `rerank` — _after_ the fusion rather than inside it.
 
 ## Choosing a mode
 
-| Need | Use |
-| --- | --- |
-| Fast first-pass retrieval over a large corpus | Dense embeddings |
-| Exact-term / rare-term recall (IDs, codes, keywords) | Sparse embeddings |
-| Best first-pass accuracy at the cost of storage/compute | ColBERT late-interaction |
-| Sharpen a small candidate set before it reaches an LLM | Reranking |
+| Need                                                        | Use                                                          |
+| ----------------------------------------------------------- | ------------------------------------------------------------ |
+| Fast first-pass retrieval over a large corpus               | Dense embeddings                                             |
+| Exact-term / rare-term recall (IDs, codes, keywords)        | Sparse embeddings                                            |
+| Best first-pass accuracy at the cost of storage/compute     | ColBERT late-interaction                                     |
+| Sharpen a small candidate set before it reaches an LLM      | Reranking                                                    |
 | Combine dense, full-text, and sparse strengths in one query | Run the arms yourself, then fuse their ranked lists with RRF |

@@ -799,11 +799,7 @@ impl FrameworkAdapter for NativeAdapter {
 
         let start = Instant::now();
 
-        let timed_result = tokio::time::timeout(
-            timeout,
-            self.engine.extract_batch_with_options(inputs, &config, &options),
-        )
-        .await;
+        let timed_result = tokio::time::timeout(timeout, self.engine.extract_batch(inputs, &config, &options)).await;
         let timed_out = timed_result.is_err();
         // Keep the whole envelope: output.errors carries per-input failures (with
         // their original index) that must not be dropped, or successful results

@@ -8,6 +8,8 @@
 //! and recursively processes them through the extraction pipeline.
 
 use crate::core::config::ExtractionConfig;
+use crate::error::XbergError;
+use crate::extraction::package::Package;
 use crate::extractors::security::{charge_child_output, is_cancelled};
 use crate::types::{ArchiveEntry, ProcessingWarning};
 use std::borrow::Cow;
@@ -56,41 +58,13 @@ fn enforce_max_files_in_archive(
     embedding_names.truncate(max_files_in_archive);
 }
 
-/// Upper bound for both the initial allocation hint and the actual read of a single
-/// embedded file. `file.size()` (read at the call site) is the *declared* uncompressed size
-/// from the ZIP central directory: it is attacker-controlled and is not verified against the
-/// real decompressed byte count before we use it. A forged declaration (e.g. a
-/// multi-terabyte value backed by a few bytes of real compressed data) must not
-/// translate into an equally large `Vec::with_capacity` call, which allocates before a
-/// single byte is read.
-///
-/// Prefers the caller's configured `max_embedded_file_bytes` (default 50 MiB, see
-/// `ExtractionConfig::default_max_embedded_file_bytes`) since that is the limit this
-/// module already enforces on the *actual* extracted size below -- one cap governs
-/// both the hint and the acceptance check. If the caller has explicitly disabled the
-/// per-file cap (`None`), fall back to the archive-wide `SecurityLimits::max_archive_size`
-/// (default 500 MiB) as a hard backstop: no single embedded member should be allowed to
-/// force a larger up-front allocation than the whole-archive budget the caller already
-/// agreed to.
-fn embedded_file_capacity_cap(
-    config: &ExtractionConfig,
-    security_limits: &crate::extractors::security::SecurityLimits,
-) -> u64 {
+/// The most bytes one embedded file may hold: the caller's `max_embedded_file_bytes`
+/// (50 MiB by default), or, when the caller has disabled that per-file cap, the
+/// `max_archive_size` of the whole package, so that no member goes unbounded.
+fn embedded_file_cap(config: &ExtractionConfig, security_limits: &crate::extractors::security::SecurityLimits) -> u64 {
     config
         .max_embedded_file_bytes
         .unwrap_or(security_limits.max_archive_size as u64)
-}
-
-/// Clamp an untrusted declared size to at most `cap` bytes.
-///
-/// `declared` is meant to be a size read straight from archive metadata the caller does not
-/// control (e.g. a ZIP central-directory uncompressed-size field), so it must never be used
-/// as-is to size an allocation: a forged multi-terabyte declaration would otherwise translate
-/// directly into an equally large `Vec::with_capacity` request before a single byte is read.
-/// Pulled out as its own function so the clamp itself -- not just its effect once wired into
-/// the extraction loop -- has a direct, allocation-free unit test.
-fn clamp_declared_size(declared: u64, cap: u64) -> u64 {
-    declared.min(cap)
 }
 
 /// Extract embedded objects from an OOXML ZIP archive and recursively process them.
@@ -129,7 +103,7 @@ pub(crate) async fn extract_ooxml_embedded_objects_excluding<R: Read + Seek + Se
     let mut children = Vec::new();
     let mut warnings = Vec::new();
 
-    let mut archive = match zip::ZipArchive::new(reader) {
+    let archive = match zip::ZipArchive::new(reader) {
         Ok(a) => a,
         Err(_) => return (children, warnings),
     };
@@ -163,7 +137,8 @@ pub(crate) async fn extract_ooxml_embedded_objects_excluding<R: Read + Seek + Se
 
     let child_config = config.child_for_container();
 
-    let embedded_capacity_cap = embedded_file_capacity_cap(config, &security_limits);
+    let embedded_cap = embedded_file_cap(config, &security_limits);
+    let mut package = Package::capped(archive, embedded_cap);
 
     for entry_name in &embedding_names {
         if is_cancelled(config) {
@@ -174,15 +149,8 @@ pub(crate) async fn extract_ooxml_embedded_objects_excluding<R: Read + Seek + Se
             break;
         }
 
-        let (child, mut entry_warnings) = process_embedded_entry(
-            &mut archive,
-            entry_name,
-            embeddings_prefix,
-            source_label,
-            embedded_capacity_cap,
-            &child_config,
-        )
-        .await;
+        let (child, mut entry_warnings) =
+            process_embedded_entry(&mut package, entry_name, embeddings_prefix, source_label, &child_config).await;
         warnings.append(&mut entry_warnings);
         if let Some(child) = child {
             if let Err(error) = charge_child_output(&child_config, child.result.content.len()) {
@@ -209,11 +177,10 @@ pub(crate) async fn extract_ooxml_embedded_objects_excluding<R: Read + Seek + Se
 /// any warnings raised along the way, mirroring the original inline `for` loop body of
 /// `extract_ooxml_embedded_objects` one entry at a time.
 async fn process_embedded_entry<R: Read + Seek + Send>(
-    archive: &mut zip::ZipArchive<R>,
+    package: &mut Package<R>,
     entry_name: &str,
     embeddings_prefix: &str,
     source_label: &str,
-    embedded_capacity_cap: u64,
     child_config: &ExtractionConfig,
 ) -> (Option<ArchiveEntry>, Vec<ProcessingWarning>) {
     let mut warnings = Vec::new();
@@ -222,14 +189,7 @@ async fn process_embedded_entry<R: Read + Seek + Send>(
         .unwrap_or(entry_name)
         .to_string();
 
-    let Some(data) = read_embedded_entry_bytes(
-        archive,
-        entry_name,
-        &filename,
-        embedded_capacity_cap,
-        source_label,
-        &mut warnings,
-    ) else {
+    let Some(data) = read_embedded_entry_bytes(package, entry_name, &filename, source_label, &mut warnings) else {
         return (None, warnings);
     };
 
@@ -243,62 +203,32 @@ async fn process_embedded_entry<R: Read + Seek + Send>(
     (child, warnings)
 }
 
-/// Read one archive entry's bytes, enforcing `embedded_capacity_cap` on both the
-/// allocation hint and the actual read, and skipping (with a pushed warning where
-/// applicable) an unreadable, empty, or oversized entry.
+/// Read one archive entry's bytes through the package's per-member cap, skipping (with a
+/// pushed warning where applicable) an unreadable, empty, or oversized entry.
 fn read_embedded_entry_bytes<R: Read + Seek>(
-    archive: &mut zip::ZipArchive<R>,
+    package: &mut Package<R>,
     entry_name: &str,
     filename: &str,
-    embedded_capacity_cap: u64,
     source_label: &str,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Option<Vec<u8>> {
-    let data = match archive.by_name(entry_name) {
-        Ok(file) => {
-            // `file.size()` is attacker-controlled declared metadata (see the comment
-            // on `embedded_capacity_cap` above); clamp the allocation hint so a forged
-            // value cannot force an immediate huge allocation. `Vec::with_capacity` is
-            // only a hint -- it does not by itself bound how far `read_to_end` can grow
-            // the buffer -- so the read itself is bounded via `.take()` below too.
-            let capacity_hint = clamp_declared_size(file.size(), embedded_capacity_cap) as usize;
-            let mut buf = Vec::with_capacity(capacity_hint);
-            // Read at most one byte past the cap: this lets the size check below still
-            // detect and report an oversized entry (it observes `cap + 1` bytes), while
-            // guaranteeing `buf` itself can never grow past `embedded_capacity_cap + 1`
-            // regardless of what the archive's central directory claims or what the
-            // entry actually decompresses to.
-            let read_cap = embedded_capacity_cap.saturating_add(1);
-            if file.take(read_cap).read_to_end(&mut buf).is_err() {
-                warnings.push(embedded_objects_warning(
-                    source_label,
-                    format!("Failed to read embedded file '{}'", filename),
-                ));
-                return None;
-            }
-            buf
-        }
-        Err(_) => return None,
+    // An entry that cannot be opened at all is left out without a warning.
+    if package.archive_mut().by_name(entry_name).is_err() {
+        return None;
+    }
+    let message = match package.read_member(entry_name) {
+        Ok(data) => return data.filter(|data| !data.is_empty()),
+        // The read stops one byte past the cap, so that is the size it saw.
+        Err(XbergError::Security { .. }) => format!(
+            "Skipped embedded file '{}': size {} bytes exceeds cap {} bytes",
+            filename,
+            package.member_cap().saturating_add(1),
+            package.member_cap()
+        ),
+        Err(_) => format!("Failed to read embedded file '{}'", filename),
     };
-
-    if data.is_empty() {
-        return None;
-    }
-
-    if data.len() as u64 > embedded_capacity_cap {
-        warnings.push(embedded_objects_warning(
-            source_label,
-            format!(
-                "Skipped embedded file '{}': size {} bytes exceeds cap {} bytes",
-                filename,
-                data.len(),
-                embedded_capacity_cap
-            ),
-        ));
-        return None;
-    }
-
-    Some(data)
+    warnings.push(embedded_objects_warning(source_label, message));
+    None
 }
 
 /// Unwrap and recursively extract an OLE (CFB) compound-file embedded object.

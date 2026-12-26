@@ -860,8 +860,7 @@ fn table_repeat_header_long_row_keeps_header_on_all_continuation_chunks() {
 #[cfg(feature = "chunking-tokenizers")]
 #[test]
 fn test_token_count_populated_from_registered_tokenizer_backend() {
-    use crate::plugins::registry::test_support::TokenizerRegistryGuard;
-    use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+    use crate::plugins::{Plugin, TokenizerBackend};
     use std::sync::Arc;
 
     struct WordCountTokenizer;
@@ -885,8 +884,10 @@ fn test_token_count_populated_from_registered_tokenizer_backend() {
         }
     }
 
-    let _guard = TokenizerRegistryGuard::acquire();
-    register_tokenizer_backend(Arc::new(WordCountTokenizer)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::isolated();
+    plugins
+        .register_tokenizer_backend(Arc::new(WordCountTokenizer))
+        .unwrap();
 
     let config = ChunkingConfig {
         max_size: 100,
@@ -900,7 +901,7 @@ fn test_token_count_populated_from_registered_tokenizer_backend() {
         ..Default::default()
     };
     let text = "one two three four five";
-    let result = chunk_text(text, &config, None).unwrap();
+    let result = chunk_text_lenient(&plugins, text, &config, None).unwrap();
 
     assert_eq!(result.chunks.len(), 1);
     assert_eq!(
@@ -916,8 +917,7 @@ fn test_token_count_populated_from_registered_tokenizer_backend() {
 #[cfg(feature = "chunking-tokenizers")]
 #[test]
 fn test_tokenizer_backend_with_special_tokens_keeps_chunks_within_budget() {
-    use crate::plugins::registry::test_support::TokenizerRegistryGuard;
-    use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+    use crate::plugins::{Plugin, TokenizerBackend};
     use std::sync::Arc;
 
     struct ByteCountTokenizer {
@@ -959,14 +959,14 @@ fn test_tokenizer_backend_with_special_tokens_keeps_chunks_within_budget() {
         .collect::<Vec<_>>()
         .join("\n");
 
-    let _guard = TokenizerRegistryGuard::acquire();
+    let plugins = crate::plugins::set::PluginSet::isolated();
     for special_tokens in [0_usize, 2, 5] {
         let name = format!("chunking-core-byte-count-tokenizer-{special_tokens}");
         let backend = Arc::new(ByteCountTokenizer {
             name: name.clone(),
             special_tokens,
         });
-        register_tokenizer_backend(backend.clone()).unwrap();
+        plugins.register_tokenizer_backend(backend.clone()).unwrap();
 
         for chunker_type in [ChunkerType::Text, ChunkerType::Markdown] {
             let config = ChunkingConfig {
@@ -980,7 +980,7 @@ fn test_tokenizer_backend_with_special_tokens_keeps_chunks_within_budget() {
                 },
                 ..Default::default()
             };
-            let result = chunk_text(&text, &config, None).unwrap();
+            let result = chunk_text_lenient(&plugins, &text, &config, None).unwrap();
 
             assert!(
                 result.chunks.len() > 1,
@@ -1098,8 +1098,8 @@ fn test_tokenizer_sizing_with_shared_arc_matches_owned_clone() {
 #[cfg(feature = "chunking-tokenizers")]
 mod token_sizes {
     use super::*;
-    use crate::plugins::registry::test_support::TokenizerRegistryGuard;
-    use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+    use crate::plugins::set::PluginSet;
+    use crate::plugins::{Plugin, TokenizerBackend};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1145,12 +1145,12 @@ mod token_sizes {
         }
     }
 
-    fn register(name: &str) -> Arc<CountingWordTokenizer> {
+    fn register(plugins: &PluginSet, name: &str) -> Arc<CountingWordTokenizer> {
         let backend = Arc::new(CountingWordTokenizer {
             name: name.to_string(),
             calls: AtomicUsize::new(0),
         });
-        register_tokenizer_backend(backend.clone()).unwrap();
+        plugins.register_tokenizer_backend(backend.clone()).unwrap();
         backend
     }
 
@@ -1171,9 +1171,9 @@ mod token_sizes {
 
     #[test]
     fn chunk_content_offsets_and_token_counts_are_pinned() {
-        let _guard = TokenizerRegistryGuard::acquire();
+        let plugins = PluginSet::isolated();
         let name = "chunking-core-pinned-word-tokenizer";
-        register(name);
+        register(&plugins, name);
         let mut cases = [
             ("text-trim-overlap", PROSE, config(name, ChunkerType::Text, true, 3, 8)),
             ("text-notrim", PROSE, config(name, ChunkerType::Text, false, 0, 8)),
@@ -1196,7 +1196,7 @@ mod token_sizes {
             r##"[("# Data", 0, 6, Some(2)), ("| name | value |\n|------|-------|\n| a | 1 |", 8, 51, Some(11)), ("| name | value |\n|------|-------|\n| b | 2 |\n| c | 3 |", 52, 71, Some(16)), ("| name | value |\n|------|-------|\n| d | 4 |\n| e | 5 |", 72, 91, Some(16)), ("| name | value |\n|------|-------|\n| f | 6 |\n\nClosing words after the table here.", 92, 138, Some(17))]"##,
         ];
         for ((label, text, cfg), want) in cases.iter().zip(expected) {
-            let result = chunk_text(text, cfg, None).unwrap();
+            let result = chunk_text_lenient(&plugins, text, cfg, None).unwrap();
             assert_eq!(format!("{:?}", rows(&result)), want, "{label}");
         }
     }
@@ -1205,9 +1205,9 @@ mod token_sizes {
     fn chunks_are_not_sized_again_after_the_splitter_measured_them() {
         use crate::chunking::builder::{TokenizerBackendSizer, build_chunk_config};
 
-        let _guard = TokenizerRegistryGuard::acquire();
+        let plugins = PluginSet::isolated();
         let name = "chunking-core-counting-word-tokenizer";
-        let backend = register(name);
+        let backend = register(&plugins, name);
         for chunker_type in [ChunkerType::Text, ChunkerType::Markdown] {
             let cfg = config(name, chunker_type, true, 3, 8);
 
@@ -1219,7 +1219,7 @@ mod token_sizes {
             let splitter_calls = backend.calls.load(Ordering::SeqCst);
 
             backend.calls.store(0, Ordering::SeqCst);
-            let result = chunk_text(PROSE, &cfg, None).unwrap();
+            let result = chunk_text_lenient(&plugins, PROSE, &cfg, None).unwrap();
             let chunk_text_calls = backend.calls.load(Ordering::SeqCst);
 
             assert!(
@@ -1548,8 +1548,7 @@ mod table_header_injection {
     #[cfg(feature = "chunking-tokenizers")]
     #[test]
     fn a_header_only_chunk_is_dropped_and_token_counts_stay_in_sync() {
-        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
-        use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+        use crate::plugins::{Plugin, TokenizerBackend};
 
         struct Words;
         impl Plugin for Words {
@@ -1572,8 +1571,8 @@ mod table_header_injection {
             }
         }
 
-        let _guard = TokenizerRegistryGuard::acquire();
-        register_tokenizer_backend(std::sync::Arc::new(Words)).unwrap();
+        let plugins = crate::plugins::set::PluginSet::isolated();
+        plugins.register_tokenizer_backend(std::sync::Arc::new(Words)).unwrap();
         let markdown = format!(
             "{HEADER}| one | two |\n| three | four |\n| five | six |\n\nClosing remarks follow the table and are long enough to stand alone."
         );
@@ -1589,7 +1588,7 @@ mod table_header_injection {
             },
             ..Default::default()
         };
-        let result = chunk_text(&markdown, &config, None).unwrap();
+        let result = chunk_text_lenient(&plugins, &markdown, &config, None).unwrap();
         assert!(result.chunks.len() > 1);
         for chunk in &result.chunks {
             assert_ne!(
@@ -1609,8 +1608,7 @@ mod table_header_injection {
     #[cfg(feature = "chunking-tokenizers")]
     #[test]
     fn token_counts_match_the_final_content_after_a_header_only_chunk_is_dropped() {
-        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
-        use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+        use crate::plugins::{Plugin, TokenizerBackend};
 
         struct Words;
         impl Plugin for Words {
@@ -1633,8 +1631,8 @@ mod table_header_injection {
             }
         }
 
-        let _guard = TokenizerRegistryGuard::acquire();
-        register_tokenizer_backend(std::sync::Arc::new(Words)).unwrap();
+        let plugins = crate::plugins::set::PluginSet::isolated();
+        plugins.register_tokenizer_backend(std::sync::Arc::new(Words)).unwrap();
         let long_row = vec!["news"; 60].join(" ");
         let markdown = format!("{HEADER}| {long_row} | last |\n\nText after the table.");
         let config = ChunkingConfig {
@@ -1649,7 +1647,7 @@ mod table_header_injection {
             },
             ..Default::default()
         };
-        let result = chunk_text(&markdown, &config, None).unwrap();
+        let result = chunk_text_lenient(&plugins, &markdown, &config, None).unwrap();
         assert!(result.chunks.len() > 2);
         for chunk in &result.chunks {
             assert_eq!(

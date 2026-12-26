@@ -86,7 +86,7 @@ pub(super) fn frame_images(content: &[u8], walk: &TiffIfdWalk, spec: &FrameImage
                 kind_confidence: spec.kind_confidence,
                 cluster_id: None,
                 caption: None,
-                qr_codes: None,
+                qr_codes: Vec::new(),
             })
         })
         .collect()
@@ -521,14 +521,14 @@ fn blank_page(page_number: u32) -> crate::types::PageContent {
         image_preprocessing: None,
         hierarchy: None,
         is_blank: Some(true),
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
     }
 }
 

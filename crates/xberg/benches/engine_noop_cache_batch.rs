@@ -61,7 +61,7 @@ fn bench_engine_noop_cache_batch(criterion: &mut Criterion) {
                 || template.clone(),
                 |batch| {
                     let output = runtime
-                        .block_on(engine.extract_batch(batch, &extraction_config))
+                        .block_on(engine.extract_batch(batch, &extraction_config, &Default::default()))
                         .expect("batch extraction");
                     black_box(output);
                 },

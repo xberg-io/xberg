@@ -102,13 +102,13 @@ registration order. Register above 50 to override a built-in. See
 
 All features live in `crates/xberg/Cargo.toml`; there is no `FEATURE_MATRIX.md`.
 
-| Group | Features |
-| --- | --- |
-| OCR | `ocr`, `ocr-wasm`, `paddle-ocr`, `paddle-ocr-tract`, `sceptre-ocr`, `candle-vlm-ocr` |
-| Formats | `pdf`, `office`, `excel`, `html`, `xml`, `email`, `archives`, and format-specific flags |
-| AI/ML | `embeddings`, `static-embeddings`, layout, keywords, language detection, and NER flags |
-| Server | `api` (Axum), `mcp`, `otel`, `prometheus`, `tokio-runtime` |
-| Aggregates | `formats`, `analysis`, `services`, `full`, and platform target groups |
+| Group      | Features                                                                                |
+| ---------- | --------------------------------------------------------------------------------------- |
+| OCR        | `ocr`, `ocr-wasm`, `paddle-ocr`, `paddle-ocr-tract`, `sceptre-ocr`, `candle-vlm-ocr`    |
+| Formats    | `pdf`, `office`, `excel`, `html`, `xml`, `email`, `archives`, and format-specific flags |
+| AI/ML      | `embeddings`, `static-embeddings`, layout, keywords, language detection, and NER flags  |
+| Server     | `api` (Axum), `mcp`, `otel`, `prometheus`, `tokio-runtime`                              |
+| Aggregates | `formats`, `analysis`, `services`, `full`, and platform target groups                   |
 
 Bindings are separate crates, not features of `crates/xberg`. The one mutually-exclusive pair
 is `ort-bundled` / `ort-dynamic`. WASM excludes ORT-backed `embeddings`, but **does** carry

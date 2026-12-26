@@ -40,7 +40,7 @@ fn bench_render_formats(criterion: &mut Criterion) {
     let input = ExtractInput::from_bytes(markdown(), "text/markdown", Some("bench.md".to_string()));
     let extract = |config: &ExtractionConfig| -> ExtractionResult {
         runtime
-            .block_on(engine.extract(input.clone(), config))
+            .block_on(engine.extract(input.clone(), config, &Default::default()))
             .expect("markdown extraction")
     };
     let mut group = criterion.benchmark_group("render_formats");

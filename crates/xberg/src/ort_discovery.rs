@@ -466,10 +466,7 @@ static SHARED_POOL_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::
 /// built, else the standard thread budget. Floored at 1.
 #[cfg(not(feature = "sceptre-ocr-ort"))]
 fn shared_pool_threads() -> usize {
-    match crate::ort_session_options().max_threads {
-        Some(n) => usize::try_from(n.max(1)).unwrap_or(1),
-        None => crate::core::config::concurrency::resolve_thread_budget(None),
-    }
+    crate::ort_options::intra_thread_count(&crate::ort_session_options())
 }
 
 #[cfg(all(any(ort_session_providers, feature = "ner-onnx"), not(feature = "sceptre-ocr-ort")))]

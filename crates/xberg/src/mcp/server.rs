@@ -448,11 +448,14 @@ impl XbergMcp {
 
         let context = error.to_string();
         match error {
-            WarmError::PaddleOcr(source) | WarmError::Embedding { source, .. } | WarmError::Ner { source, .. } => {
-                self.download_error(context, source)
-            }
+            WarmError::PaddleOcr(source)
+            | WarmError::Embedding { source, .. }
+            | WarmError::Reranker { source, .. }
+            | WarmError::SparseEmbedding { source, .. }
+            | WarmError::LateInteraction { source, .. }
+            | WarmError::Ner { source, .. } => self.download_error(context, source),
             WarmError::FormulaRecognition(source) => self.opaque_download_error(&context, &source),
-            WarmError::Layout(source) | WarmError::LayoutModel { source, .. } => {
+            WarmError::Layout(source) | WarmError::LayoutModel { source, .. } | WarmError::Whisper { source, .. } => {
                 self.opaque_download_error(&context, &source)
             }
         }
@@ -864,13 +867,21 @@ impl XbergMcp {
         }
 
         let cache_base = resolve_cache_base();
-        let options = cache_admin::WarmOptions::for_server_request(
-            params.all_embeddings,
-            params.embedding_model.as_deref(),
-            params.ner,
-            params.ner_model.as_deref(),
-            params.all_ner_models,
-        )
+        let options = cache_admin::WarmOptions::for_server_request(&cache_admin::ServerWarmRequest {
+            all_embeddings: params.all_embeddings,
+            embedding_model: params.embedding_model.as_deref(),
+            all_reranker_models: params.all_reranker_models,
+            reranker_model: params.reranker_model.as_deref(),
+            all_sparse_embedding_models: params.all_sparse_embedding_models,
+            sparse_embedding_model: params.sparse_embedding_model.as_deref(),
+            all_late_interaction_models: params.all_late_interaction_models,
+            late_interaction_model: params.late_interaction_model.as_deref(),
+            all_whisper_models: params.all_whisper_models,
+            whisper_model: params.whisper_model.as_deref(),
+            ner: params.ner,
+            ner_model: params.ner_model.as_deref(),
+            all_ner_models: params.all_ner_models,
+        })
         .map_err(|error| {
             let message = match error {
                 crate::XbergError::Validation { message, .. } | crate::XbergError::MissingDependency(message) => {
@@ -899,6 +910,14 @@ impl XbergMcp {
                 || params.ner
                 || params.all_ner_models
                 || params.ner_model.is_some()
+                || params.all_reranker_models
+                || params.reranker_model.is_some()
+                || params.all_sparse_embedding_models
+                || params.sparse_embedding_model.is_some()
+                || params.all_late_interaction_models
+                || params.late_interaction_model.is_some()
+                || params.all_whisper_models
+                || params.whisper_model.is_some()
             {
                 Some("HF_HUB_CACHE/HF_HOME/platform default")
             } else {
@@ -3596,6 +3615,7 @@ mod tests {
         let model = |label: &str, status| cache_admin::WarmedModel {
             label: label.to_string(),
             status,
+            path: None,
         };
         let report = cache_admin::WarmReport {
             models: vec![

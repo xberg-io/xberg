@@ -10,28 +10,28 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
 
 ## Desktop / server
 
-| Binding (registry) | Linux x64 (glibc) | Linux arm64 (glibc) | Linux x64 (musl) | Linux arm64 (musl) | macOS arm64 | Windows x64 |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|
-| **CLI** (standalone + npm proxy) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Java** (Maven Central) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **C#** (NuGet) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Elixir** (Hex) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Node** (npm) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Python** (PyPI) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **Go** (module + C FFI) ¹⁰ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **PHP** (Composer / PIE) ² | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **Dart** (pub.dev) ³ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **C FFI** (GitHub release) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **Zig** (Zig package) ⁴ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **Ruby** (RubyGems) | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ |
+| Binding (registry)               | Linux x64 (glibc) | Linux arm64 (glibc) | Linux x64 (musl) | Linux arm64 (musl) | macOS arm64 | Windows x64 |
+| -------------------------------- | :---------------: | :-----------------: | :--------------: | :----------------: | :---------: | :---------: |
+| **CLI** (standalone + npm proxy) |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **Java** (Maven Central)         |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **C#** (NuGet)                   |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **Elixir** (Hex)                 |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **Node** (npm)                   |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **Python** (PyPI)                |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **Go** (module + C FFI) ¹⁰       |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **PHP** (Composer / PIE) ²       |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **Dart** (pub.dev) ³             |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **C FFI** (GitHub release)       |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **Zig** (Zig package) ⁴          |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **Ruby** (RubyGems)              |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ❌      |
 
 ## Apple / mobile / portable
 
-| Binding (registry) | macOS arm64 | iOS arm64 | Android arm64-v8a | Android x86_64 | wasm32 |
-|---|:---:|:---:|:---:|:---:|:---:|
-| **Swift** (SwiftPM artifactbundle) ⁵ | ✅ | ✅ | — | — | — |
-| **Kotlin / Android** (Maven Central) ⁶ | — | — | ✅ | ✅ | — |
-| **WASM** (npm) | — | — | — | — | ✅ ⁷ |
+| Binding (registry)                     | macOS arm64 | iOS arm64 | Android arm64-v8a | Android x86_64 | wasm32 |
+| -------------------------------------- | :---------: | :-------: | :---------------: | :------------: | :----: |
+| **Swift** (SwiftPM artifactbundle) ⁵   |     ✅      |    ✅     |         —         |       —        |   —    |
+| **Kotlin / Android** (Maven Central) ⁶ |      —      |     —     |        ✅         |       ✅       |   —    |
+| **WASM** (npm)                         |      —      |     —     |         —         |       —        |  ✅ ⁷  |
 
 ## Known gaps and rationale
 

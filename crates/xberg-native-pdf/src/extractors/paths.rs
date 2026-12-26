@@ -160,55 +160,6 @@ impl PathGraphicsState {
     }
 }
 
-/// Graphics state stack using [`PathGraphicsState`]; save/restore clones it, allocating only while a dash is set.
-pub(crate) struct PathGraphicsStateStack {
-    stack: Vec<PathGraphicsState>,
-    /// Stack length below which `Q` does not pop: the frame of the Form XObject being drawn. ~keep
-    floor: usize,
-}
-
-impl PathGraphicsStateStack {
-    pub fn new() -> Self {
-        Self {
-            stack: vec![PathGraphicsState::new()],
-            floor: 1,
-        }
-    }
-
-    pub fn current(&self) -> &PathGraphicsState {
-        self.stack.last().expect("Stack should never be empty")
-    }
-
-    pub fn current_mut(&mut self) -> &mut PathGraphicsState {
-        self.stack.last_mut().expect("Stack should never be empty")
-    }
-
-    pub fn save(&mut self) {
-        let state = self.current().clone();
-        self.stack.push(state);
-    }
-
-    pub fn restore(&mut self) {
-        if self.stack.len() > self.floor {
-            self.stack.pop();
-        }
-    }
-
-    /// Open the state frame of a Form XObject. A `Q` inside the Form cannot pop below it, and
-    /// [`Self::leave_form`] drops whatever `q` the Form left unbalanced.
-    pub(crate) fn enter_form(&mut self) -> (usize, usize) {
-        let saved = (self.stack.len(), self.floor);
-        self.save();
-        self.floor = self.stack.len();
-        saved
-    }
-
-    pub(crate) fn leave_form(&mut self, (depth, floor): (usize, usize)) {
-        self.stack.truncate(depth.max(1));
-        self.floor = floor;
-    }
-}
-
 /// The dash pattern as drawn, in page space, or `None` when it paints a solid line: an empty array,
 /// lengths that are negative or non-finite, a collapsed CTM scale, or gaps of zero length (§8.4.3.6).
 fn visible_dash((array, phase): &(Vec<f32>, f32), scale: f32) -> Option<(Vec<f32>, f32)> {

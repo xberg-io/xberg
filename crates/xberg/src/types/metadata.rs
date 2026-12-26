@@ -54,6 +54,7 @@ mod additional_serde {
 /// type-safe, clean metadata without nested optionals.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "format_type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum FormatMetadata {
     /// Metadata extracted from a PDF document.
     Pdf(PdfMetadata),

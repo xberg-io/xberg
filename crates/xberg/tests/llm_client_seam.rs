@@ -156,7 +156,7 @@ async fn an_engine_without_a_client_reaches_the_provider() {
     let server = provider(1).await;
 
     let output = Engine::new_default()
-        .extract(text_input(), &structured(&server))
+        .extract(text_input(), &structured(&server), &Default::default())
         .await
         .expect("extraction succeeds");
 
@@ -169,7 +169,7 @@ async fn structured_extraction_uses_the_injected_client() {
     let client = HostClient::new(Answer::Reply("{\"total\":12}"));
 
     let output = engine(&client)
-        .extract(text_input(), &structured(&server))
+        .extract(text_input(), &structured(&server), &Default::default())
         .await
         .expect("extraction succeeds");
 
@@ -184,7 +184,7 @@ async fn every_item_of_a_batch_uses_the_injected_client() {
     let second = ExtractInput::from_bytes(b"A second document with its own total.".to_vec(), "text/plain", None);
 
     let output = engine(&client)
-        .extract_batch(vec![text_input(), second], &structured(&server))
+        .extract_batch(vec![text_input(), second], &structured(&server), &Default::default())
         .await
         .expect("batch succeeds");
 
@@ -257,7 +257,7 @@ async fn layout_page_extraction_uses_the_injected_client() {
     let input = ExtractInput::from_bytes(native_pdf(), "application/pdf", None);
 
     let output = engine(&client)
-        .extract_with_layout_pages(input, &structured(&server), Vec::new())
+        .extract_with_layout_pages(input, &structured(&server), Vec::new(), &Default::default())
         .await
         .expect("extraction succeeds");
 
@@ -271,7 +271,7 @@ async fn a_client_refusal_reaches_the_warning_unchanged() {
     let client = HostClient::new(Answer::Refuse);
 
     let output = engine(&client)
-        .extract(text_input(), &structured(&server))
+        .extract(text_input(), &structured(&server), &Default::default())
         .await
         .expect("a failed stage keeps the document");
 
@@ -295,7 +295,7 @@ async fn a_client_can_serve_a_request_through_a_public_function() {
     let client = HostClient::new(Answer::Delegate(Box::new(llm(&server))));
 
     let output = engine(&client)
-        .extract(text_input(), &structured(&server))
+        .extract(text_input(), &structured(&server), &Default::default())
         .await
         .expect("extraction succeeds");
 
@@ -319,7 +319,7 @@ async fn abstractive_summaries_use_the_injected_client() {
     };
 
     let output = engine(&client)
-        .extract(text_input(), &config)
+        .extract(text_input(), &config, &Default::default())
         .await
         .expect("extraction succeeds");
 
@@ -349,7 +349,7 @@ async fn chunk_classification_tasks_use_the_injected_client() {
     };
 
     engine(&client)
-        .extract(text_input(), &config)
+        .extract(text_input(), &config, &Default::default())
         .await
         .expect("extraction succeeds");
 
@@ -377,7 +377,7 @@ async fn hosted_chunk_embeddings_use_the_injected_client() {
     };
 
     let output = engine(&client)
-        .extract(text_input(), &config)
+        .extract(text_input(), &config, &Default::default())
         .await
         .expect("extraction succeeds");
 
@@ -412,7 +412,7 @@ async fn vlm_ocr_uses_the_injected_client() {
     };
 
     let output = engine(&client)
-        .extract(blank_png(), &config)
+        .extract(blank_png(), &config, &Default::default())
         .await
         .expect("extraction succeeds");
 
@@ -438,14 +438,11 @@ async fn page_classification_uses_the_injected_client() {
     };
 
     let output = engine(&client)
-        .extract(text_input(), &config)
+        .extract(text_input(), &config, &Default::default())
         .await
         .expect("extraction succeeds");
 
-    let pages = output.results[0]
-        .page_classifications
-        .as_ref()
-        .expect("classifications");
+    let pages = &output.results[0].page_classifications;
     assert_eq!(pages[0].labels[0].label, "invoice");
     assert_eq!(client.sources(), ["page_classification"]);
 }
@@ -468,7 +465,7 @@ async fn translation_uses_the_injected_client() {
     };
 
     let output = engine(&client)
-        .extract(text_input(), &config)
+        .extract(text_input(), &config, &Default::default())
         .await
         .expect("extraction succeeds");
 
@@ -495,7 +492,7 @@ async fn llm_entity_recognition_uses_the_injected_client() {
     };
 
     let output = engine(&client)
-        .extract(text_input(), &config)
+        .extract(text_input(), &config, &Default::default())
         .await
         .expect("extraction succeeds");
 
@@ -523,7 +520,7 @@ async fn captioning_tasks_use_the_injected_client() {
     };
 
     let output = engine(&client)
-        .extract(blank_png(), &config)
+        .extract(blank_png(), &config, &Default::default())
         .await
         .expect("extraction succeeds");
 
@@ -582,7 +579,7 @@ async fn every_stage_of_one_extraction_uses_the_injected_client() {
     };
 
     let output = engine(&client)
-        .extract(blank_png(), &config)
+        .extract(blank_png(), &config, &Default::default())
         .await
         .expect("extraction succeeds");
 

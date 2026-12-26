@@ -83,12 +83,12 @@ docker build -f docker/Dockerfile.core --target best \
 Compressed (registry) sizes. The best figures add the ~124 MB of compressed `tessdata_best`
 models to the measured fast images and are estimates until the first published build.
 
-| Image     | Tag                             | Compressed size |
-| --------- | ------------------------------- | --------------- |
-| Core      | `VERSION-core`, `core`          | ~239 MB         |
-| Full      | `VERSION`, `latest`             | ~1179 MB        |
+| Image     | Tag                              | Compressed size |
+| --------- | -------------------------------- | --------------- |
+| Core      | `VERSION-core`, `core`           | ~239 MB         |
+| Full      | `VERSION`, `latest`              | ~1179 MB        |
 | Core best | `VERSION-core-best`, `core-best` | ~363 MB (est.)  |
-| Full best | `VERSION-best`, `latest-best`   | ~1303 MB (est.) |
+| Full best | `VERSION-best`, `latest-best`    | ~1303 MB (est.) |
 
 ## Image User
 

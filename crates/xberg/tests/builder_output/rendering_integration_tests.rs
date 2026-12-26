@@ -3,13 +3,8 @@
 //! These tests construct `InternalDocument` instances via the builder API,
 //! run them through `derive_extraction_result`, and verify the rendered
 //! output in each supported `OutputFormat`.
-//!
-//! Usage:
-//!   cargo test -p xberg --test rendering_integration_tests
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
-
-mod helpers;
 
 use xberg::core::config::OutputFormat;
 use xberg::extraction::derive::derive_extraction_result;

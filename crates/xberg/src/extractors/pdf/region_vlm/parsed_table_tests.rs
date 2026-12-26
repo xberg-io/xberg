@@ -159,14 +159,14 @@ fn should_list_the_answers_table_on_its_prebuilt_page_in_place_of_the_native_one
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         })
         .collect();
     super::super::pages::reconcile_native_page_tables(&mut pages, &document.tables);

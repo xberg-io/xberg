@@ -58,7 +58,7 @@ async fn classification_single_label_yields_an_allowed_label() {
         .await
         .expect("classification should succeed");
 
-    let classifications = result.page_classifications.expect("page_classifications populated");
+    let classifications = result.page_classifications;
     assert_eq!(classifications.len(), 1, "exactly one page classification");
     assert_eq!(classifications[0].page_number, 1);
     let labels: Vec<&str> = classifications[0].labels.iter().map(|l| l.label.as_str()).collect();

@@ -464,7 +464,8 @@ impl ExtractInput {
             ExtractInputKind::Bytes
         }
 
-        let metadata: Metadata = serde_json::from_str(&metadata_json)?;
+        let metadata: Metadata = serde_json::from_str(&metadata_json)
+            .map_err(|error| crate::XbergError::serialization_with_source(error.to_string(), error))?;
         if metadata.kind != ExtractInputKind::Bytes {
             return Err(crate::XbergError::validation(
                 "extract input metadata kind must be bytes",

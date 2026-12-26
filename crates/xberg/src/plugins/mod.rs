@@ -61,7 +61,7 @@
 //!
 //! ```rust
 //! use xberg::plugins::{Plugin, DocumentExtractor};
-//! use xberg::{ExtractInput, ExtractionConfig, Result};
+//! use xberg::{ExtractInput, ExtractionConfig, Result, XbergError};
 //! use xberg::types::{ExtractedDocument, Metadata};
 //! use async_trait::async_trait;
 //!
@@ -86,7 +86,8 @@
 //!         -> Result<ExtractedDocument> {
 //!         // Parse JSON and extract all string values
 //!         let content = input.bytes.unwrap_or_default();
-//!         let json: serde_json::Value = serde_json::from_slice(&content)?;
+//!         let json: serde_json::Value = serde_json::from_slice(&content)
+//!             .map_err(|error| XbergError::parsing(format!("Invalid JSON: {error}")))?;
 //!         let extracted_text = extract_strings_from_json(&json);
 //!
 //!         let mut metadata = Metadata::default();

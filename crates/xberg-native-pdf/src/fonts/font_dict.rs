@@ -883,54 +883,10 @@ impl FontInfo {
             .to_string();
 
         if subtype == "Type3" {
-            let msg = format!(
-                "Font '{}' is Type 3 - may require special glyph name mapping",
-                base_font
-            );
-            crate::diagnostics::diag_warn!(
-                target: crate::LOG_TARGET_ROOT,
-                operation = "load_font",
-                error_code = "type3_font",
-                "using Type 3 glyph-name fallback"
-            );
-            // push into the structured warning
-            // sink. PDF Spec §9.6.4 "Type 3 Fonts" describes the
-            // user-defined CharProcs glyph-program model; the
-            // standard glyph name registry doesn't apply, so
-            // extraction may fall back to glyph-name heuristics. ~keep
-            doc.push_structured_warning(crate::diagnostics::warnings::Warning {
-                category: crate::diagnostics::warnings::WarningCategory::Type3Font,
-                page: None,
-                message: msg,
-                spec_section: Some("9.6.4"),
-            });
+            Self::warn_type3_font(doc, &base_font);
         }
 
-        // Parse FontMatrix [a] for Type 3 fonts.
-        // Standard Type 1 FontMatrix is [0.001 0 0 0.001 0 0], so widths are in 1/1000 em.
-        // Type 3 fonts can use an identity FontMatrix [1 0 0 1 0 0], meaning widths are
-        // in text-space units directly (no 1/1000 scaling needed). ~keep
-        let font_matrix_a = if subtype == "Type3" {
-            font_dict
-                .get("FontMatrix")
-                .and_then(|obj| obj.as_array())
-                .and_then(|arr| arr.first())
-                .and_then(|v| {
-                    v.as_real()
-                        .map(|r| r as f32)
-                        .or_else(|| v.as_integer().map(|i| i as f32))
-                })
-                // A degenerate FontMatrix[0] — zero, near-zero, or non-finite —
-                // is a malformed horizontal scale (ISO 32000-1 §9.2.4 / §9.6.5)
-                // and would make the `default_width * 0.001 / font_matrix_a`
-                // rescale below divide by ~0 → inf/NaN, and the
-                // `font_size * font_matrix_a` advance collapse to 0. Reject it
-                // and fall back to the standard 0.001 (Type 1) scale. ~keep
-                .filter(|a| a.is_finite() && a.abs() > 1e-6)
-                .unwrap_or(0.001)
-        } else {
-            0.001
-        };
+        let font_matrix_a = Self::font_matrix_scale(font_dict, &subtype);
 
         // Parse FontDescriptor FIRST to get font flags (needed for encoding decision)
         // PDF Spec: ISO 32000-1:2008, Section 9.6.2 - Font Descriptor ~keep
@@ -989,134 +945,11 @@ impl FontInfo {
             Self::map_blank_type3_charprocs(font_dict, doc, &diff_glyph_names, &mut encoding);
         }
 
-        // Parse ToUnicode CMap if present (Phase 5.1: Lazy Loading)
-        // The CMap stream is stored raw and parsed only on first character lookup ~keep
-        let to_unicode = if let Some(cmap_ref) = font_dict.get("ToUnicode").and_then(|obj| obj.as_reference()) {
-            let stream_opt = match doc.load_object(cmap_ref) {
-                Ok(cmap_obj) => match doc.decode_stream_with_encryption(&cmap_obj, cmap_ref) {
-                    Ok(data) => Some(data),
-                    Err(error) => {
-                        crate::error::trace_recovery("decode_tounicode_cmap", &error);
-                        None
-                    }
-                },
-                Err(error) => {
-                    crate::error::trace_recovery("load_tounicode_cmap", &error);
-                    None
-                }
-            };
+        let to_unicode = Self::load_to_unicode(font_dict, doc, &base_font, &subtype);
 
-            if let Some(stream_bytes) = stream_opt {
-                // Store raw bytes for lazy parsing — LazyCMap handles errors on first access.
-                // Skipping eager validation avoids parsing every CMap twice. ~keep
-                tracing::debug!(
-                    "ToUnicode CMap stream loaded for font '{}': {} bytes (lazy parsing enabled)",
-                    base_font,
-                    stream_bytes.len()
-                );
-                Some(LazyCMap::new_for_font(stream_bytes, base_font.clone()))
-            } else {
-                // Specific error already logged above in the match arms ~keep
-                None
-            }
-        } else {
-            if subtype == "Type0" {
-                crate::diagnostics::diag_warn!(
-                    target: crate::LOG_TARGET_ROOT,
-                    operation = "load_font",
-                    error_code = "missing_tounicode",
-                    "using composite-font fallback mapping"
-                );
-                record_missing_tounicode_warning(doc, &base_font);
-            }
-            None
-        };
+        let (widths, first_char, last_char) = Self::simple_font_widths(font_dict, doc, &base_font, &subtype);
 
-        // Parse /Widths array for glyph width information
-        // PDF Spec: ISO 32000-1:2008, Section 9.7.4 - Font Widths
-        //
-        // For simple fonts (Type1, TrueType), widths are specified as an array
-        // of integers in 1000ths of em, indexed from FirstChar to LastChar.
-        //
-        // Note: Type0 (CID) fonts use a different /W array format, parsed via parse_descendant_fonts below
-        // ~keep
-        let (widths, first_char, last_char) = if subtype != "Type0" {
-            let widths_opt = font_dict.get("Widths").and_then(|widths_obj| {
-                let resolved = if let Some(ref_obj) = widths_obj.as_reference() {
-                    doc.load_object(ref_obj).ok()?
-                } else {
-                    widths_obj.clone()
-                };
-
-                resolved.as_array().map(|arr| {
-                    // An unreadable entry keeps its slot so later codes do not shift. ~keep
-                    arr.iter()
-                        .map(|obj| Self::resolve_number(doc, obj).unwrap_or(0.0))
-                        .collect::<Vec<f32>>()
-                })
-            });
-
-            let first = font_dict
-                .get("FirstChar")
-                .and_then(|obj| Self::resolve_number(doc, obj))
-                .map(|n| n as u32);
-
-            let last = font_dict
-                .get("LastChar")
-                .and_then(|obj| Self::resolve_number(doc, obj))
-                .map(|n| n as u32);
-
-            if widths_opt.is_some() {
-                tracing::debug!(
-                    "Font '{}': parsed {} widths (FirstChar={:?}, LastChar={:?})",
-                    base_font,
-                    widths_opt.as_ref().map(|w| w.len()).unwrap_or(0),
-                    first,
-                    last
-                );
-            } else {
-                tracing::debug!("Font '{}': no /Widths array found, will use default width", base_font);
-            }
-
-            (widths_opt, first, last)
-        } else {
-            tracing::debug!("Font '{}': Type0 font, widths parsed from CIDFont /W array", base_font);
-            (None, None, None)
-        };
-
-        // Set default width based on font characteristics
-        // PDF Spec: Typical values are 500-600 for proportional fonts, ~600 for monospace
-        // ~keep
-        let default_width = if let Some(flags_val) = flags {
-            const FIXED_PITCH_BIT: i32 = 1 << 0;
-            if (flags_val & FIXED_PITCH_BIT) != 0 {
-                600.0
-            } else {
-                500.0
-            }
-        } else {
-            550.0
-        };
-
-        // The heuristic above is calibrated for standard fonts where font_matrix_a = 0.001
-        // (i.e. glyph-space units are 1/1000 em).  Type3 fonts can use an arbitrary
-        // FontMatrix; if font_matrix_a differs from 0.001, rescale so that callers
-        // multiplying by font_matrix_a still get the intended em-fraction result. ~keep
-        let default_width = if subtype == "Type3" && font_matrix_a != 0.001 {
-            default_width * 0.001 / font_matrix_a
-        } else {
-            default_width
-        };
-
-        // A zero /MissingWidth is the placeholder most producers emit, not a measured advance, so only a
-        // positive value overrides the heuristic. ~keep
-        let default_width = if subtype != "Type0" {
-            Self::descriptor_missing_width(doc, font_dict)
-                .filter(|missing| *missing > 0.0)
-                .unwrap_or(default_width)
-        } else {
-            default_width
-        };
+        let default_width = Self::fallback_advance(font_dict, doc, &subtype, flags, font_matrix_a);
 
         let (
             cid_to_gid_map,
@@ -1310,89 +1143,14 @@ impl FontInfo {
             }
         }
 
-        // Detect Adobe predefined CIDFont substitution candidates.
-        // Conditions (all must hold):
-        //   1. Type0 font (the only place predefined CMaps are referenced).
-        //   2. No embedded font program — neither the Type0 wrapper's nor the
-        //      CIDFont descendant's FontDescriptor carries a `/FontFile{,2,3}`
-        //      KEY. Key presence (not extraction success) is what gates here:
-        //      a present-but-undecodable program means the document embeds its
-        //      own outlines and the decode failure must surface as a warning,
-        //      not be masked by a silent sans-serif substitution.
-        //   3. The /Encoding resolves to an Identity charcode→CID mapping
-        //      (Identity-H/V or an Adobe-collection identity CMap stream).
-        //      Non-Identity predefined CMaps (90ms-RKSJ-H, GBK-EUC-H, …) carry
-        //      raw legacy multi-byte codes, not CIDs — substituting would
-        //      index the CID→Unicode tables with Shift-JIS / EUC values and
-        //      paint wrong glyphs. Those CMaps stay unsubstituted until a
-        //      charcode→CID CMap pass is wired.
-        //   4. The base font name (after subset-prefix + CMap-suffix strip)
-        //      matches one of the registered predefined names from
-        //      Technical Notes #5078 / #5079 / #5080 / #5093.
-        // The character collection comes from the descendant's /CIDSystemInfo
-        // Ordering when it names a known collection (it is authoritative for
-        // CID semantics per ISO 32000-1 §9.7.3); the name-derived collection
-        // is the fallback for Identity/unknown orderings.
-        // When all hold, the renderer routes the paint through the bundled
-        // covering font; otherwise we leave `cjk_substitution` at `None` and
-        // the existing render path runs unchanged. ~keep
-        let cjk_substitution = if subtype == "Type0"
-            && !has_font_program
-            && embedded_font_data.is_none()
-            && matches!(encoding, Encoding::Identity)
-        {
-            use super::predefined_cidfont::CharacterCollection;
-            let name_collection = super::predefined_cidfont::is_predefined(&base_font);
-            let ordering_collection = cid_system_info.as_ref().and_then(|info| match info.ordering.as_str() {
-                "Japan1" => Some(CharacterCollection::AdobeJapan1),
-                "GB1" => Some(CharacterCollection::AdobeGB1),
-                "CNS1" => Some(CharacterCollection::AdobeCNS1),
-                "Korea1" => Some(CharacterCollection::AdobeKorea1),
-                _ => None,
-            });
-            let collection = match (name_collection, ordering_collection) {
-                (Some(n), Some(o)) if n != o => {
-                    tracing::debug!(
-                        "Font '{}': base name implies collection {:?} but \
-                         /CIDSystemInfo Ordering says {:?}; trusting CIDSystemInfo",
-                        base_font,
-                        n,
-                        o
-                    );
-                    Some(o)
-                }
-                (Some(n), _) => Some(n),
-                (None, _) => None,
-            };
-            if collection.is_some() {
-                crate::diagnostics::diag_warn!(
-                    target: crate::LOG_TARGET_ROOT,
-                    operation = "load_cid_font",
-                    error_code = "predefined_font_substitution",
-                    "using bundled predefined CID font"
-                );
-            }
-            collection
-        } else {
-            if subtype == "Type0" && super::predefined_cidfont::is_predefined(&base_font).is_some() {
-                if has_font_program && embedded_font_data.is_none() {
-                    crate::diagnostics::diag_warn!(
-                        target: crate::LOG_TARGET_ROOT,
-                        operation = "load_cid_font",
-                        error_code = "embedded_font_unavailable",
-                        "skipping predefined CID font substitution"
-                    );
-                } else if !has_font_program && !matches!(encoding, Encoding::Identity) {
-                    crate::diagnostics::diag_warn!(
-                        target: crate::LOG_TARGET_ROOT,
-                        operation = "load_cid_font",
-                        error_code = "unsupported_predefined_encoding",
-                        "skipping predefined CID font substitution"
-                    );
-                }
-            }
-            None
-        };
+        let cjk_substitution = Self::cjk_substitution_for(
+            &subtype,
+            &base_font,
+            &encoding,
+            cid_system_info.as_ref(),
+            has_font_program,
+            embedded_font_data.is_some(),
+        );
 
         Ok(FontInfo {
             base_font,
@@ -1436,6 +1194,305 @@ impl FontInfo {
             cid_default_vertical_metrics,
             cjk_substitution,
         })
+    }
+
+    /// Records that a Type 3 font may decode by glyph name only.
+    fn warn_type3_font(doc: &PdfDocument, base_font: &str) {
+        let msg = format!(
+            "Font '{}' is Type 3 - may require special glyph name mapping",
+            base_font
+        );
+        crate::diagnostics::diag_warn!(
+            target: crate::LOG_TARGET_ROOT,
+            operation = "load_font",
+            error_code = "type3_font",
+            "using Type 3 glyph-name fallback"
+        );
+        // push into the structured warning
+        // sink. PDF Spec §9.6.4 "Type 3 Fonts" describes the
+        // user-defined CharProcs glyph-program model; the
+        // standard glyph name registry doesn't apply, so
+        // extraction may fall back to glyph-name heuristics. ~keep
+        doc.push_structured_warning(crate::diagnostics::warnings::Warning {
+            category: crate::diagnostics::warnings::WarningCategory::Type3Font,
+            page: None,
+            message: msg,
+            spec_section: Some("9.6.4"),
+        });
+    }
+
+    /// The horizontal scale of glyph space.
+    fn font_matrix_scale(font_dict: &HashMap<String, Object>, subtype: &str) -> f32 {
+        // Parse FontMatrix [a] for Type 3 fonts.
+        // Standard Type 1 FontMatrix is [0.001 0 0 0.001 0 0], so widths are in 1/1000 em.
+        // Type 3 fonts can use an identity FontMatrix [1 0 0 1 0 0], meaning widths are
+        // in text-space units directly (no 1/1000 scaling needed). ~keep
+        if subtype == "Type3" {
+            font_dict
+                .get("FontMatrix")
+                .and_then(|obj| obj.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|v| {
+                    v.as_real()
+                        .map(|r| r as f32)
+                        .or_else(|| v.as_integer().map(|i| i as f32))
+                })
+                // A degenerate FontMatrix[0] — zero, near-zero, or non-finite —
+                // is a malformed horizontal scale (ISO 32000-1 §9.2.4 / §9.6.5)
+                // and would make the `default_width * 0.001 / font_matrix_a`
+                // rescale below divide by ~0 → inf/NaN, and the
+                // `font_size * font_matrix_a` advance collapse to 0. Reject it
+                // and fall back to the standard 0.001 (Type 1) scale. ~keep
+                .filter(|a| a.is_finite() && a.abs() > 1e-6)
+                .unwrap_or(0.001)
+        } else {
+            0.001
+        }
+    }
+
+    /// The `/ToUnicode` CMap, kept as bytes until a code is first looked up.
+    fn load_to_unicode(
+        font_dict: &HashMap<String, Object>,
+        doc: &PdfDocument,
+        base_font: &str,
+        subtype: &str,
+    ) -> Option<LazyCMap> {
+        // Parse ToUnicode CMap if present (Phase 5.1: Lazy Loading)
+        // The CMap stream is stored raw and parsed only on first character lookup ~keep
+        if let Some(cmap_ref) = font_dict.get("ToUnicode").and_then(|obj| obj.as_reference()) {
+            let stream_opt = match doc.load_object(cmap_ref) {
+                Ok(cmap_obj) => match doc.decode_stream_with_encryption(&cmap_obj, cmap_ref) {
+                    Ok(data) => Some(data),
+                    Err(error) => {
+                        crate::error::trace_recovery("decode_tounicode_cmap", &error);
+                        None
+                    }
+                },
+                Err(error) => {
+                    crate::error::trace_recovery("load_tounicode_cmap", &error);
+                    None
+                }
+            };
+
+            if let Some(stream_bytes) = stream_opt {
+                // Store raw bytes for lazy parsing — LazyCMap handles errors on first access.
+                // Skipping eager validation avoids parsing every CMap twice. ~keep
+                tracing::debug!(
+                    "ToUnicode CMap stream loaded for font '{}': {} bytes (lazy parsing enabled)",
+                    base_font,
+                    stream_bytes.len()
+                );
+                Some(LazyCMap::new_for_font(stream_bytes, base_font.to_string()))
+            } else {
+                // Specific error already logged above in the match arms ~keep
+                None
+            }
+        } else {
+            if subtype == "Type0" {
+                crate::diagnostics::diag_warn!(
+                    target: crate::LOG_TARGET_ROOT,
+                    operation = "load_font",
+                    error_code = "missing_tounicode",
+                    "using composite-font fallback mapping"
+                );
+                record_missing_tounicode_warning(doc, base_font);
+            }
+            None
+        }
+    }
+
+    /// `/Widths`, `/FirstChar` and `/LastChar` of a simple font.
+    fn simple_font_widths(
+        font_dict: &HashMap<String, Object>,
+        doc: &PdfDocument,
+        base_font: &str,
+        subtype: &str,
+    ) -> (Option<Vec<f32>>, Option<u32>, Option<u32>) {
+        // Parse /Widths array for glyph width information
+        // PDF Spec: ISO 32000-1:2008, Section 9.7.4 - Font Widths
+        //
+        // For simple fonts (Type1, TrueType), widths are specified as an array
+        // of integers in 1000ths of em, indexed from FirstChar to LastChar.
+        //
+        // Note: Type0 (CID) fonts use a different /W array format, parsed via parse_descendant_fonts below
+        // ~keep
+        if subtype != "Type0" {
+            let widths_opt = font_dict.get("Widths").and_then(|widths_obj| {
+                let resolved = if let Some(ref_obj) = widths_obj.as_reference() {
+                    doc.load_object(ref_obj).ok()?
+                } else {
+                    widths_obj.clone()
+                };
+
+                resolved.as_array().map(|arr| {
+                    // An unreadable entry keeps its slot so later codes do not shift. ~keep
+                    arr.iter()
+                        .map(|obj| Self::resolve_number(doc, obj).unwrap_or(0.0))
+                        .collect::<Vec<f32>>()
+                })
+            });
+
+            let first = font_dict
+                .get("FirstChar")
+                .and_then(|obj| Self::resolve_number(doc, obj))
+                .map(|n| n as u32);
+
+            let last = font_dict
+                .get("LastChar")
+                .and_then(|obj| Self::resolve_number(doc, obj))
+                .map(|n| n as u32);
+
+            if widths_opt.is_some() {
+                tracing::debug!(
+                    "Font '{}': parsed {} widths (FirstChar={:?}, LastChar={:?})",
+                    base_font,
+                    widths_opt.as_ref().map(|w| w.len()).unwrap_or(0),
+                    first,
+                    last
+                );
+            } else {
+                tracing::debug!("Font '{}': no /Widths array found, will use default width", base_font);
+            }
+
+            (widths_opt, first, last)
+        } else {
+            tracing::debug!("Font '{}': Type0 font, widths parsed from CIDFont /W array", base_font);
+            (None, None, None)
+        }
+    }
+
+    /// The advance of a glyph that no width table names.
+    fn fallback_advance(
+        font_dict: &HashMap<String, Object>,
+        doc: &PdfDocument,
+        subtype: &str,
+        flags: Option<i32>,
+        font_matrix_a: f32,
+    ) -> f32 {
+        // Set default width based on font characteristics
+        // PDF Spec: Typical values are 500-600 for proportional fonts, ~600 for monospace
+        // ~keep
+        let default_width = if let Some(flags_val) = flags {
+            const FIXED_PITCH_BIT: i32 = 1 << 0;
+            if (flags_val & FIXED_PITCH_BIT) != 0 {
+                600.0
+            } else {
+                500.0
+            }
+        } else {
+            550.0
+        };
+
+        // The heuristic above is calibrated for standard fonts where font_matrix_a = 0.001
+        // (i.e. glyph-space units are 1/1000 em).  Type3 fonts can use an arbitrary
+        // FontMatrix; if font_matrix_a differs from 0.001, rescale so that callers
+        // multiplying by font_matrix_a still get the intended em-fraction result. ~keep
+        let default_width = if subtype == "Type3" && font_matrix_a != 0.001 {
+            default_width * 0.001 / font_matrix_a
+        } else {
+            default_width
+        };
+
+        // A zero /MissingWidth is the placeholder most producers emit, not a measured advance, so only a
+        // positive value overrides the heuristic. ~keep
+        if subtype != "Type0" {
+            Self::descriptor_missing_width(doc, font_dict)
+                .filter(|missing| *missing > 0.0)
+                .unwrap_or(default_width)
+        } else {
+            default_width
+        }
+    }
+
+    /// The bundled CID collection that paints a Type0 font which names a predefined CIDFont and
+    /// embeds no program.
+    fn cjk_substitution_for(
+        subtype: &str,
+        base_font: &str,
+        encoding: &Encoding,
+        cid_system_info: Option<&CIDSystemInfo>,
+        has_font_program: bool,
+        has_embedded_data: bool,
+    ) -> Option<super::predefined_cidfont::CharacterCollection> {
+        // Detect Adobe predefined CIDFont substitution candidates.
+        // Conditions (all must hold):
+        //   1. Type0 font (the only place predefined CMaps are referenced).
+        //   2. No embedded font program — neither the Type0 wrapper's nor the
+        //      CIDFont descendant's FontDescriptor carries a `/FontFile{,2,3}`
+        //      KEY. Key presence (not extraction success) is what gates here:
+        //      a present-but-undecodable program means the document embeds its
+        //      own outlines and the decode failure must surface as a warning,
+        //      not be masked by a silent sans-serif substitution.
+        //   3. The /Encoding resolves to an Identity charcode→CID mapping
+        //      (Identity-H/V or an Adobe-collection identity CMap stream).
+        //      Non-Identity predefined CMaps (90ms-RKSJ-H, GBK-EUC-H, …) carry
+        //      raw legacy multi-byte codes, not CIDs — substituting would
+        //      index the CID→Unicode tables with Shift-JIS / EUC values and
+        //      paint wrong glyphs. Those CMaps stay unsubstituted until a
+        //      charcode→CID CMap pass is wired.
+        //   4. The base font name (after subset-prefix + CMap-suffix strip)
+        //      matches one of the registered predefined names from
+        //      Technical Notes #5078 / #5079 / #5080 / #5093.
+        // The character collection comes from the descendant's /CIDSystemInfo
+        // Ordering when it names a known collection (it is authoritative for
+        // CID semantics per ISO 32000-1 §9.7.3); the name-derived collection
+        // is the fallback for Identity/unknown orderings.
+        // When all hold, the renderer routes the paint through the bundled
+        // covering font; otherwise we leave `cjk_substitution` at `None` and
+        // the existing render path runs unchanged. ~keep
+        if subtype == "Type0" && !has_font_program && !has_embedded_data && matches!(encoding, Encoding::Identity) {
+            use super::predefined_cidfont::CharacterCollection;
+            let name_collection = super::predefined_cidfont::is_predefined(base_font);
+            let ordering_collection = cid_system_info.and_then(|info| match info.ordering.as_str() {
+                "Japan1" => Some(CharacterCollection::AdobeJapan1),
+                "GB1" => Some(CharacterCollection::AdobeGB1),
+                "CNS1" => Some(CharacterCollection::AdobeCNS1),
+                "Korea1" => Some(CharacterCollection::AdobeKorea1),
+                _ => None,
+            });
+            let collection = match (name_collection, ordering_collection) {
+                (Some(n), Some(o)) if n != o => {
+                    tracing::debug!(
+                        "Font '{}': base name implies collection {:?} but \
+                         /CIDSystemInfo Ordering says {:?}; trusting CIDSystemInfo",
+                        base_font,
+                        n,
+                        o
+                    );
+                    Some(o)
+                }
+                (Some(n), _) => Some(n),
+                (None, _) => None,
+            };
+            if collection.is_some() {
+                crate::diagnostics::diag_warn!(
+                    target: crate::LOG_TARGET_ROOT,
+                    operation = "load_cid_font",
+                    error_code = "predefined_font_substitution",
+                    "using bundled predefined CID font"
+                );
+            }
+            collection
+        } else {
+            if subtype == "Type0" && super::predefined_cidfont::is_predefined(base_font).is_some() {
+                if has_font_program && !has_embedded_data {
+                    crate::diagnostics::diag_warn!(
+                        target: crate::LOG_TARGET_ROOT,
+                        operation = "load_cid_font",
+                        error_code = "embedded_font_unavailable",
+                        "skipping predefined CID font substitution"
+                    );
+                } else if !has_font_program && !matches!(encoding, Encoding::Identity) {
+                    crate::diagnostics::diag_warn!(
+                        target: crate::LOG_TARGET_ROOT,
+                        operation = "load_cid_font",
+                        error_code = "unsupported_predefined_encoding",
+                        "skipping predefined CID font substitution"
+                    );
+                }
+            }
+            None
+        }
     }
 
     /// Resolves the FontDescriptor-derived fields used by [`Self::from_dict`]: font
@@ -3688,564 +3745,23 @@ impl FontInfo {
         // Times-Roman / Times-Bold / Times-BoldItalic standard widths (Adobe AFM metrics) ~keep
         if is_times {
             if std14.is_bold_italic {
-                // Times-BoldItalic widths (Adobe Core 14 Fonts AFM). ~keep
-                return Some(match code {
-                    32 => 250.0,
-                    33 => 389.0,
-                    34 => 555.0,
-                    35 => 500.0,
-                    36 => 500.0,
-                    37 => 833.0,
-                    38 => 778.0,
-                    39 => 333.0,
-                    40 => 333.0,
-                    41 => 333.0,
-                    42 => 500.0,
-                    43 => 570.0,
-                    44 => 250.0,
-                    45 => 333.0,
-                    46 => 250.0,
-                    47 => 278.0,
-                    48..=57 => 500.0,
-                    58 => 333.0,
-                    59 => 333.0,
-                    60 => 570.0,
-                    61 => 570.0,
-                    62 => 570.0,
-                    63 => 500.0,
-                    64 => 832.0,
-                    65 => 667.0,
-                    66 => 667.0,
-                    67 => 667.0,
-                    68 => 722.0,
-                    69 => 667.0,
-                    70 => 667.0,
-                    71 => 722.0,
-                    72 => 778.0,
-                    73 => 389.0,
-                    74 => 500.0,
-                    75 => 667.0,
-                    76 => 611.0,
-                    77 => 889.0,
-                    78 => 722.0,
-                    79 => 722.0,
-                    80 => 611.0,
-                    81 => 722.0,
-                    82 => 667.0,
-                    83 => 556.0,
-                    84 => 611.0,
-                    85 => 722.0,
-                    86 => 667.0,
-                    87 => 889.0,
-                    88 => 667.0,
-                    89 => 611.0,
-                    90 => 611.0,
-                    91 => 333.0,
-                    92 => 278.0,
-                    93 => 333.0,
-                    94 => 570.0,
-                    95 => 500.0,
-                    96 => 333.0,
-                    97 => 500.0,
-                    98 => 500.0,
-                    99 => 444.0,
-                    100 => 500.0,
-                    101 => 444.0,
-                    102 => 333.0,
-                    103 => 500.0,
-                    104 => 556.0,
-                    105 => 278.0,
-                    106 => 278.0,
-                    107 => 500.0,
-                    108 => 278.0,
-                    109 => 778.0,
-                    110 => 556.0,
-                    111 => 500.0,
-                    112 => 500.0,
-                    113 => 500.0,
-                    114 => 389.0,
-                    115 => 389.0,
-                    116 => 278.0,
-                    117 => 556.0,
-                    118 => 444.0,
-                    119 => 667.0,
-                    120 => 500.0,
-                    121 => 444.0,
-                    122 => 389.0,
-                    123 => 348.0,
-                    124 => 220.0,
-                    125 => 348.0,
-                    126 => 570.0,
-                    _ => return None,
-                });
+                return times_bold_italic_width(code);
             }
             if is_bold {
-                // Times-Bold widths (Adobe Core 14 Fonts AFM). ~keep
-                return Some(match code {
-                    32 => 250.0,
-                    33 => 333.0,
-                    34 => 555.0,
-                    35 => 500.0,
-                    36 => 500.0,
-                    37 => 1000.0,
-                    38 => 833.0,
-                    39 => 333.0,
-                    40 => 333.0,
-                    41 => 333.0,
-                    42 => 500.0,
-                    43 => 570.0,
-                    44 => 250.0,
-                    45 => 333.0,
-                    46 => 250.0,
-                    47 => 278.0,
-                    48..=57 => 500.0,
-                    58 => 333.0,
-                    59 => 333.0,
-                    60 => 570.0,
-                    61 => 570.0,
-                    62 => 570.0,
-                    63 => 500.0,
-                    64 => 930.0,
-                    65 => 722.0,
-                    66 => 667.0,
-                    67 => 722.0,
-                    68 => 722.0,
-                    69 => 667.0,
-                    70 => 611.0,
-                    71 => 778.0,
-                    72 => 778.0,
-                    73 => 389.0,
-                    74 => 500.0,
-                    75 => 778.0,
-                    76 => 667.0,
-                    77 => 944.0,
-                    78 => 722.0,
-                    79 => 778.0,
-                    80 => 611.0,
-                    81 => 778.0,
-                    82 => 722.0,
-                    83 => 556.0,
-                    84 => 667.0,
-                    85 => 722.0,
-                    86 => 722.0,
-                    87 => 1000.0,
-                    88 => 722.0,
-                    89 => 722.0,
-                    90 => 667.0,
-                    91 => 333.0,
-                    92 => 278.0,
-                    93 => 333.0,
-                    94 => 581.0,
-                    95 => 500.0,
-                    96 => 333.0,
-                    97 => 500.0,
-                    98 => 556.0,
-                    99 => 444.0,
-                    100 => 556.0,
-                    101 => 444.0,
-                    102 => 333.0,
-                    103 => 500.0,
-                    104 => 556.0,
-                    105 => 278.0,
-                    106 => 333.0,
-                    107 => 556.0,
-                    108 => 278.0,
-                    109 => 833.0,
-                    110 => 556.0,
-                    111 => 500.0,
-                    112 => 556.0,
-                    113 => 556.0,
-                    114 => 444.0,
-                    115 => 389.0,
-                    116 => 333.0,
-                    117 => 556.0,
-                    118 => 500.0,
-                    119 => 722.0,
-                    120 => 500.0,
-                    121 => 500.0,
-                    122 => 444.0,
-                    123 => 394.0,
-                    124 => 220.0,
-                    125 => 394.0,
-                    126 => 520.0,
-                    _ => return None,
-                });
+                return times_bold_width(code);
             }
             if std14.is_italic {
-                // Times-Italic widths (Adobe Core 14 Fonts AFM). ~keep
-                return Some(match code {
-                    32 => 250.0,
-                    33 => 333.0,
-                    34 => 420.0,
-                    35 => 500.0,
-                    36 => 500.0,
-                    37 => 833.0,
-                    38 => 778.0,
-                    39 => 333.0,
-                    40 => 333.0,
-                    41 => 333.0,
-                    42 => 500.0,
-                    43 => 675.0,
-                    44 => 250.0,
-                    45 => 333.0,
-                    46 => 250.0,
-                    47 => 278.0,
-                    48..=57 => 500.0,
-                    58 => 333.0,
-                    59 => 333.0,
-                    60 => 675.0,
-                    61 => 675.0,
-                    62 => 675.0,
-                    63 => 500.0,
-                    64 => 920.0,
-                    65 => 611.0,
-                    66 => 611.0,
-                    67 => 667.0,
-                    68 => 722.0,
-                    69 => 611.0,
-                    70 => 611.0,
-                    71 => 722.0,
-                    72 => 722.0,
-                    73 => 333.0,
-                    74 => 444.0,
-                    75 => 667.0,
-                    76 => 556.0,
-                    77 => 833.0,
-                    78 => 667.0,
-                    79 => 722.0,
-                    80 => 611.0,
-                    81 => 722.0,
-                    82 => 611.0,
-                    83 => 500.0,
-                    84 => 556.0,
-                    85 => 722.0,
-                    86 => 611.0,
-                    87 => 833.0,
-                    88 => 611.0,
-                    89 => 556.0,
-                    90 => 556.0,
-                    91 => 389.0,
-                    92 => 278.0,
-                    93 => 389.0,
-                    94 => 422.0,
-                    95 => 500.0,
-                    96 => 333.0,
-                    97 => 500.0,
-                    98 => 500.0,
-                    99 => 444.0,
-                    100 => 500.0,
-                    101 => 444.0,
-                    102 => 278.0,
-                    103 => 500.0,
-                    104 => 500.0,
-                    105 => 278.0,
-                    106 => 278.0,
-                    107 => 444.0,
-                    108 => 278.0,
-                    109 => 722.0,
-                    110 => 500.0,
-                    111 => 500.0,
-                    112 => 500.0,
-                    113 => 500.0,
-                    114 => 389.0,
-                    115 => 389.0,
-                    116 => 278.0,
-                    117 => 500.0,
-                    118 => 444.0,
-                    119 => 667.0,
-                    120 => 444.0,
-                    121 => 444.0,
-                    122 => 389.0,
-                    123 => 400.0,
-                    124 => 275.0,
-                    125 => 400.0,
-                    126 => 541.0,
-                    _ => return None,
-                });
+                return times_italic_width(code);
             }
-            return Some(match code {
-                32 => 250.0,
-                33 => 333.0,
-                34 => 408.0,
-                35 => 500.0,
-                36 => 500.0,
-                37 => 833.0,
-                38 => 778.0,
-                39 => 333.0,
-                40 => 333.0,
-                41 => 333.0,
-                42 => 500.0,
-                43 => 564.0,
-                44 => 250.0,
-                45 => 333.0,
-                46 => 250.0,
-                47 => 278.0,
-                48 => 500.0,
-                49 => 500.0,
-                50 => 500.0,
-                51 => 500.0,
-                52 => 500.0,
-                53 => 500.0,
-                54 => 500.0,
-                55 => 500.0,
-                56 => 500.0,
-                57 => 500.0,
-                58 => 278.0,
-                59 => 278.0,
-                60 => 564.0,
-                61 => 564.0,
-                62 => 564.0,
-                63 => 444.0,
-                64 => 921.0,
-                65 => 722.0,
-                66 => 667.0,
-                67 => 667.0,
-                68 => 722.0,
-                69 => 611.0,
-                70 => 556.0,
-                71 => 722.0,
-                72 => 722.0,
-                73 => 333.0,
-                74 => 389.0,
-                75 => 722.0,
-                76 => 611.0,
-                77 => 889.0,
-                78 => 722.0,
-                79 => 722.0,
-                80 => 556.0,
-                81 => 722.0,
-                82 => 667.0,
-                83 => 556.0,
-                84 => 611.0,
-                85 => 722.0,
-                86 => 722.0,
-                87 => 944.0,
-                88 => 722.0,
-                89 => 722.0,
-                90 => 611.0,
-                91 => 333.0,
-                92 => 278.0,
-                93 => 333.0,
-                94 => 469.0,
-                95 => 500.0,
-                96 => 333.0,
-                97 => 444.0,
-                98 => 500.0,
-                99 => 444.0,
-                100 => 500.0,
-                101 => 444.0,
-                102 => 333.0,
-                103 => 500.0,
-                104 => 500.0,
-                105 => 278.0,
-                106 => 278.0,
-                107 => 500.0,
-                108 => 278.0,
-                109 => 778.0,
-                110 => 500.0,
-                111 => 500.0,
-                112 => 500.0,
-                113 => 500.0,
-                114 => 333.0,
-                115 => 389.0,
-                116 => 278.0,
-                117 => 500.0,
-                118 => 500.0,
-                119 => 722.0,
-                120 => 500.0,
-                121 => 500.0,
-                122 => 444.0,
-                123 => 480.0,
-                124 => 200.0,
-                125 => 480.0,
-                126 => 541.0,
-                _ => return None,
-            });
+            return times_roman_width(code);
         }
 
         // Helvetica / Helvetica-Bold standard widths (Adobe AFM metrics) ~keep
         if std14.is_helvetica {
             if is_bold {
-                // Helvetica-Bold / Helvetica-BoldOblique widths (Adobe Core 14 Fonts AFM). ~keep
-                return Some(match code {
-                    32 => 278.0,
-                    33 => 333.0,
-                    34 => 474.0,
-                    35 => 556.0,
-                    36 => 556.0,
-                    37 => 889.0,
-                    38 => 722.0,
-                    39 => 278.0,
-                    40 => 333.0,
-                    41 => 333.0,
-                    42 => 389.0,
-                    43 => 584.0,
-                    44 => 278.0,
-                    45 => 333.0,
-                    46 => 278.0,
-                    47 => 278.0,
-                    48..=57 => 556.0,
-                    58 => 333.0,
-                    59 => 333.0,
-                    60 => 584.0,
-                    61 => 584.0,
-                    62 => 584.0,
-                    63 => 611.0,
-                    64 => 975.0,
-                    65 => 722.0,
-                    66 => 722.0,
-                    67 => 722.0,
-                    68 => 722.0,
-                    69 => 667.0,
-                    70 => 611.0,
-                    71 => 778.0,
-                    72 => 722.0,
-                    73 => 278.0,
-                    74 => 556.0,
-                    75 => 722.0,
-                    76 => 611.0,
-                    77 => 833.0,
-                    78 => 722.0,
-                    79 => 778.0,
-                    80 => 667.0,
-                    81 => 778.0,
-                    82 => 722.0,
-                    83 => 667.0,
-                    84 => 611.0,
-                    85 => 722.0,
-                    86 => 667.0,
-                    87 => 944.0,
-                    88 => 667.0,
-                    89 => 667.0,
-                    90 => 611.0,
-                    91 => 333.0,
-                    92 => 278.0,
-                    93 => 333.0,
-                    94 => 584.0,
-                    95 => 556.0,
-                    96 => 278.0,
-                    97 => 556.0,
-                    98 => 611.0,
-                    99 => 556.0,
-                    100 => 611.0,
-                    101 => 556.0,
-                    102 => 333.0,
-                    103 => 611.0,
-                    104 => 611.0,
-                    105 => 278.0,
-                    106 => 278.0,
-                    107 => 556.0,
-                    108 => 278.0,
-                    109 => 889.0,
-                    110 => 611.0,
-                    111 => 611.0,
-                    112 => 611.0,
-                    113 => 611.0,
-                    114 => 389.0,
-                    115 => 556.0,
-                    116 => 333.0,
-                    117 => 611.0,
-                    118 => 556.0,
-                    119 => 778.0,
-                    120 => 556.0,
-                    121 => 556.0,
-                    122 => 500.0,
-                    123 => 389.0,
-                    124 => 280.0,
-                    125 => 389.0,
-                    126 => 584.0,
-                    _ => return None,
-                });
+                return helvetica_bold_width(code);
             }
-            return Some(match code {
-                32 => 278.0,
-                33 => 278.0,
-                34 => 355.0,
-                35 => 556.0,
-                36 => 556.0,
-                37 => 889.0,
-                38 => 667.0,
-                39 => 222.0,
-                40 => 333.0,
-                41 => 333.0,
-                42 => 389.0,
-                43 => 584.0,
-                44 => 278.0,
-                45 => 333.0,
-                46 => 278.0,
-                47 => 278.0,
-                48..=57 => 556.0,
-                58 => 278.0,
-                59 => 278.0,
-                60 => 584.0,
-                61 => 584.0,
-                62 => 584.0,
-                63 => 556.0,
-                64 => 1015.0,
-                65 => 667.0,
-                66 => 667.0,
-                67 => 722.0,
-                68 => 722.0,
-                69 => 667.0,
-                70 => 611.0,
-                71 => 778.0,
-                72 => 722.0,
-                73 => 278.0,
-                74 => 500.0,
-                75 => 667.0,
-                76 => 556.0,
-                77 => 833.0,
-                78 => 722.0,
-                79 => 778.0,
-                80 => 667.0,
-                81 => 778.0,
-                82 => 722.0,
-                83 => 667.0,
-                84 => 611.0,
-                85 => 722.0,
-                86 => 667.0,
-                87 => 944.0,
-                88 => 667.0,
-                89 => 667.0,
-                90 => 611.0,
-                91 => 278.0,
-                92 => 278.0,
-                93 => 278.0,
-                94 => 469.0,
-                95 => 556.0,
-                96 => 222.0,
-                97 => 556.0,
-                98 => 556.0,
-                99 => 500.0,
-                100 => 556.0,
-                101 => 556.0,
-                102 => 278.0,
-                103 => 556.0,
-                104 => 556.0,
-                105 => 222.0,
-                106 => 222.0,
-                107 => 500.0,
-                108 => 222.0,
-                109 => 833.0,
-                110 => 556.0,
-                111 => 556.0,
-                112 => 556.0,
-                113 => 556.0,
-                114 => 333.0,
-                115 => 500.0,
-                116 => 278.0,
-                117 => 556.0,
-                118 => 500.0,
-                119 => 722.0,
-                120 => 500.0,
-                121 => 500.0,
-                122 => 500.0,
-                123 => 334.0,
-                124 => 260.0,
-                125 => 334.0,
-                126 => 584.0,
-                _ => return None,
-            });
+            return helvetica_width(code);
         }
         None
     }
@@ -4760,6 +4276,128 @@ impl FontInfo {
         // This is backward compatible - u16 values are automatically promoted to u32 ~keep
 
         // ==================================================================================
+        if let Some(unicode) = self.to_unicode_mapping(char_code) {
+            return Some(unicode);
+        }
+
+        if let Some(unicode) = self.identity_cid_mapping(char_code) {
+            return Some(unicode);
+        }
+
+        if let Some(unicode) = self.predefined_cmap_mapping(char_code) {
+            return Some(unicode);
+        }
+
+        if let Some(unicode) = self.symbolic_font_mapping(char_code) {
+            return Some(unicode);
+        }
+
+        // ==================================================================================
+        // PRIORITY 3: Font's /Encoding Entry (PDF Spec Section 9.10.2, Method 3)
+        // ==================================================================================
+        // For non-symbolic fonts, use the /Encoding entry which can be:
+        // - A predefined encoding name (e.g., WinAnsiEncoding, MacRomanEncoding)
+        // - A custom encoding dictionary with /BaseEncoding and /Differences array
+        //
+        // The /Differences array allows overriding specific character codes with custom
+        // glyph names, which are then mapped to Unicode via the Adobe Glyph List (AGL). ~keep
+        match &self.encoding {
+            Encoding::Standard(name) => {
+                if let Some(unicode) = self.standard_encoding_mapping(name, char_code) {
+                    return Some(unicode);
+                }
+            }
+            Encoding::Custom(map) => {
+                if let Some(unicode) = self.custom_encoding_mapping(map, char_code) {
+                    return Some(unicode);
+                }
+            }
+            Encoding::Identity => {
+                // CRITICAL: Identity encoding assumes char_code == Unicode.
+                // This is ONLY valid for simple fonts, NOT Type0/CID fonts.
+                // Per PDF Spec ISO 32000-1:2008 Section 9.7.6.3:
+                // "Type0 fonts REQUIRE ToUnicode CMaps for proper character mapping" ~keep
+
+                if self.subtype == "Type0" {
+                    return self.identity_type0_mapping(char_code);
+                }
+
+                if let Some(ch) = char::from_u32(char_code) {
+                    tracing::trace!(
+                        "Identity encoding (simple font '{}'): code 0x{:02X} → '{}' (U+{:04X})",
+                        self.base_font,
+                        char_code,
+                        ch,
+                        ch as u32
+                    );
+                    return Some(ch.to_string());
+                }
+            }
+        }
+
+        // ==================================================================================
+        // PRIORITY 4: TrueType cmap fallback for simple fonts
+        // ==================================================================================
+        // When all encoding-based lookups fail, try the embedded TrueType cmap as a last
+        // resort. For subset fonts, character codes may be GIDs that the encoding table
+        // doesn't cover. The cmap provides GID → Unicode mapping. ~keep
+        if self.subtype != "Type0"
+            && let Some(tt_cmap) = self.truetype_cmap()
+        {
+            // Symbolic TrueType fonts index glyphs by content byte through a
+            // (3,0)/(1,0) symbol cmap, so the byte is not the GID. Resolve
+            // byte→GID first; fall back to byte-as-GID when no symbol cmap. ~keep
+            let gid = tt_cmap.code_to_gid(char_code as u16).unwrap_or(char_code as u16);
+            if let Some(unicode_char) = tt_cmap.get_unicode(gid) {
+                return Some(unicode_char.to_string());
+            }
+        }
+
+        // ==================================================================================
+        // PRIORITY 5: Fallback - No Mapping Found
+        // ==================================================================================
+        // If we reach here, the character is either:
+        // - A control character (0x00-0x1F, 0x7F-0x9F) - intentionally omitted
+        // - A character code outside all known encodings
+        // - From a malformed PDF missing encoding information
+        //
+        // Control characters don't have visible representations, so returning None
+        // (which becomes empty string) is more appropriate than returning � (U+FFFD). ~keep
+        tracing::trace!(
+            "No Unicode mapping for font '{}' code=0x{:02X} (symbolic={}, encoding={:?}) - likely control char",
+            self.base_font,
+            char_code,
+            self.is_symbolic(),
+            self.encoding
+        );
+
+        // ==================================================================================
+        // PRIORITY 6: Unicode Ligature Fallback
+        // ==================================================================================
+        // If no encoding mapping was found and the raw character code falls
+        // in the Unicode ligature block (U+FB00-U+FB06), decompose into the
+        // component letters. This is a pure-fallback codepath — when no
+        // font data identifies the glyph, standard ligature decomposition
+        // is the safest recovery. LaTeX and scientific PDF producers emit
+        // these codes directly. ~keep
+        let ligature_components = match char_code {
+            0xFB00 => Some("ff"),
+            0xFB01 => Some("fi"),
+            0xFB02 => Some("fl"),
+            0xFB03 => Some("ffi"),
+            0xFB04 => Some("ffl"),
+            0xFB05 | 0xFB06 => Some("st"),
+            _ => None,
+        };
+        if let Some(s) = ligature_components {
+            return Some(s.to_string());
+        }
+
+        unmapped_minus::recover(self, char_code).map(|minus| minus.to_string())
+    }
+
+    /// Priority 1: the mapping of the `/ToUnicode` CMap.
+    fn to_unicode_mapping(&self, char_code: u32) -> Option<String> {
         // PRIORITY 1: ToUnicode CMap (PDF Spec Section 9.10.2, Method 1)
         // ==================================================================================
         //
@@ -4908,6 +4546,11 @@ impl FontInfo {
             );
         }
 
+        None
+    }
+
+    /// Priority 2: the Identity, UCS-2 and UTF-16 predefined CMaps of a Type0 font.
+    fn identity_cid_mapping(&self, char_code: u32) -> Option<String> {
         // ==================================================================================
         // PRIORITY 2: Predefined CMaps (PDF Spec Section 9.7.5.2)
         // ==================================================================================
@@ -5018,6 +4661,11 @@ impl FontInfo {
             }
         }
 
+        None
+    }
+
+    /// Priorities 2a and 2b: the RKSJ, legacy byte-encoding and CID predefined CMaps of a Type0 font.
+    fn predefined_cmap_mapping(&self, char_code: u32) -> Option<String> {
         // ==================================================================================
         // PRIORITY 2a: Shift-JIS (RKSJ) direct decoding
         // ==================================================================================
@@ -5077,6 +4725,11 @@ impl FontInfo {
             }
         }
 
+        None
+    }
+
+    /// The built-in encoding of a symbolic Symbol or ZapfDingbats font.
+    fn symbolic_font_mapping(&self, char_code: u32) -> Option<String> {
         // ==================================================================================
         // PRIORITY 2: Predefined Encodings (PDF Spec Section 9.10.2, Method 2)
         // ==================================================================================
@@ -5127,387 +4780,309 @@ impl FontInfo {
             // (though spec says to ignore /Encoding, some PDFs may still work with it) ~keep
         }
 
-        // ==================================================================================
-        // PRIORITY 3: Font's /Encoding Entry (PDF Spec Section 9.10.2, Method 3)
-        // ==================================================================================
-        // For non-symbolic fonts, use the /Encoding entry which can be:
-        // - A predefined encoding name (e.g., WinAnsiEncoding, MacRomanEncoding)
-        // - A custom encoding dictionary with /BaseEncoding and /Differences array
-        //
-        // The /Differences array allows overriding specific character codes with custom
-        // glyph names, which are then mapped to Unicode via the Adobe Glyph List (AGL). ~keep
-        match &self.encoding {
-            Encoding::Standard(name) => {
-                if name == "Identity-H" || name == "Identity-V" {
-                    // NOTE: Type0 fonts with Identity-H/V are handled at Priority 2 (predefined CMaps)
-                    // above, so this code path is only reached for simple fonts (Type1, TrueType).
-                    // Type0 fonts will have already returned at Priority 2 if the CID is valid Unicode.
-                    // ~keep
-                    if self.subtype == "Type0" {
-                        // Priority 2 didn't map this CID. Use CID-as-Unicode fallback. ~keep
-                        if let Some(unicode_char) = char::from_u32(char_code)
-                            && (!unicode_char.is_control() || unicode_char == ' ')
-                        {
-                            tracing::trace!(
-                                "Type0 font '{}' {} encoding Priority 3 CID-as-Unicode: CID 0x{:04X} → '{}' (U+{:04X})",
-                                self.base_font,
-                                name,
-                                char_code,
-                                unicode_char,
-                                unicode_char as u32
-                            );
-                            return Some(unicode_char.to_string());
-                        }
-                        return Some("\u{FFFD}".to_string());
-                    }
-                    if let Some(ch) = char::from_u32(char_code) {
-                        return Some(ch.to_string());
-                    }
-                }
+        None
+    }
 
-                // For TrueType subset fonts with no /Encoding, character codes are often
-                // GIDs (glyph indices), not standard encoding values. Per PDF Spec 9.6.5.4,
-                // when no /Encoding exists and the font has a (3,1) cmap, character codes
-                // map through the cmap. Try TrueType cmap first for these fonts. ~keep
-                if (self.subtype == "TrueType" || self.subtype == "Type1")
-                    && name == "StandardEncoding"
-                    && let Some(tt_cmap) = self.truetype_cmap()
+    /// Priority 3 for a named `/Encoding`.
+    fn standard_encoding_mapping(&self, name: &str, char_code: u32) -> Option<String> {
+        if name == "Identity-H" || name == "Identity-V" {
+            // NOTE: Type0 fonts with Identity-H/V are handled at Priority 2 (predefined CMaps)
+            // above, so this code path is only reached for simple fonts (Type1, TrueType).
+            // Type0 fonts will have already returned at Priority 2 if the CID is valid Unicode.
+            // ~keep
+            if self.subtype == "Type0" {
+                // Priority 2 didn't map this CID. Use CID-as-Unicode fallback. ~keep
+                if let Some(unicode_char) = char::from_u32(char_code)
+                    && (!unicode_char.is_control() || unicode_char == ' ')
                 {
-                    let gid = tt_cmap.code_to_gid(char_code as u16).unwrap_or(char_code as u16);
-                    if let Some(unicode_char) = tt_cmap.get_unicode(gid) {
-                        return Some(unicode_char.to_string());
-                    }
-                }
-
-                if let Some(unicode) = standard_encoding_lookup(name, char_code as u8) {
-                    tracing::trace!("Standard encoding '{}': code 0x{:02X} → '{}'", name, char_code, unicode);
-                    return Some(unicode);
-                }
-            }
-            Encoding::Custom(map) => {
-                if let Some(&custom_char) = map.get(&(char_code as u8)) {
                     tracing::trace!(
-                        "Custom encoding: code 0x{:02X} → '{}' (U+{:04X})",
-                        char_code,
-                        custom_char,
-                        custom_char as u32
-                    );
-
-                    // Interception B (Item 1): glyph-name-gated punctuation
-                    // override. If the base/program encoding resolved this code to a
-                    // non-sensible symbol but the /Differences glyph name is
-                    // punctuation, the name is authoritative (ISO 32000-1 §9.6.6.1) —
-                    // return the AGL punctuation so a `/period`-named code always wins
-                    // as `.` regardless of how the resolved char came out. ~keep
-                    if is_non_sensible_symbol(&custom_char.to_string())
-                        && let Some(glyph_name) = self.diff_glyph_names.get(&(char_code as u8))
-                        && let Some(punct) = punctuation_unicode_for_glyph_name(glyph_name)
-                    {
-                        tracing::trace!(
-                            "Interception B: code 0x{:02X} resolved to non-sensible symbol '{}'; /Differences name '{}' → '{}' (font '{}')",
-                            char_code,
-                            custom_char,
-                            glyph_name,
-                            punct,
-                            self.base_font
-                        );
-                        return Some(punct.to_string());
-                    }
-
-                    // Handle ligatures (ff, fi, fl, ffi, ffl) by expanding to component characters
-                    // This is NOT in the PDF spec but improves text extraction usability ~keep
-                    if is_ligature_char(custom_char)
-                        && let Some(expanded) = expand_ligature_char(custom_char)
-                    {
-                        return Some(expanded.to_string());
-                    }
-
-                    return Some(custom_char.to_string());
-                }
-                if let Some(multi_str) = self.multi_char_map.get(&(char_code as u8)) {
-                    return Some(multi_str.clone());
-                }
-            }
-            Encoding::Identity => {
-                // CRITICAL: Identity encoding assumes char_code == Unicode.
-                // This is ONLY valid for simple fonts, NOT Type0/CID fonts.
-                // Per PDF Spec ISO 32000-1:2008 Section 9.7.6.3:
-                // "Type0 fonts REQUIRE ToUnicode CMaps for proper character mapping" ~keep
-
-                if self.subtype == "Type0" {
-                    // Type0 fonts: character codes are CID (glyph indices), NOT Unicode
-                    // Per PDF Spec ISO 32000-1:2008 Section 9.7.4.2, when no ToUnicode CMap exists,
-                    // conforming readers SHALL use the TrueType font's internal "cmap" table as fallback.
-                    // This requires translating CID → GID via the CIDToGIDMap, then looking up Unicode.
-                    // ~keep
-
-                    if let Some(tt_cmap) = self.truetype_cmap() {
-                        // Translate CID → GID using the CIDToGIDMap
-                        // Note: CIDToGIDMap only works with u16 CIDs (2-byte codes)
-                        // For CIDs > 0xFFFF, we skip CIDToGIDMap and use char_code as GID if it fits in u16
-                        // ~keep
-                        if char_code > 0xFFFF {
-                            tracing::trace!(
-                                "CID 0x{:X} in font '{}' is too large (> 0xFFFF) for CIDToGIDMap - skipping TrueType cmap",
-                                char_code,
-                                self.base_font
-                            );
-                            return None;
-                        }
-                        let gid = if let Some(ref cid_to_gid) = self.cid_to_gid_map {
-                            cid_to_gid.get_gid(char_code as u16)
-                        } else {
-                            char_code as u16
-                        };
-
-                        if let Some(unicode_char) = tt_cmap.get_unicode(gid) {
-                            tracing::trace!(
-                                "TrueType cmap fallback SUCCESS: font='{}' CID=0x{:04X} (GID={}) → '{}' (U+{:04X})",
-                                self.base_font,
-                                char_code,
-                                gid,
-                                unicode_char,
-                                unicode_char as u32
-                            );
-                            return Some(unicode_char.to_string());
-                        } else {
-                            tracing::trace!(
-                                "TrueType cmap: GID {} not found in font '{}' (CID 0x{:04X} mapped via {})",
-                                gid,
-                                self.base_font,
-                                char_code,
-                                if self.cid_to_gid_map.is_some() {
-                                    "explicit CIDToGIDMap"
-                                } else {
-                                    "Identity mapping"
-                                }
-                            );
-                        }
-
-                        // ==========================================================================
-                        // PRIORITY 3c: embedded post/charset glyph name → AGL+synth
-                        // ==========================================================================
-                        // Per ISO 32000-1:2008 §9.10.2 fallback chain, consult the embedded font
-                        // program's own glyph-name table when the TrueType `cmap` reverse lookup
-                        // misses. Common on PowerPoint/Acrobat-exported Type0 Identity-H subset
-                        // fonts that strip the Unicode `cmap` but keep `post` Format 2 names —
-                        // bullets and `fi`/`fl` ligatures only recover via this path. Mirrors
-                        // pdf.js / MuPDF / PDFBox 3.x behaviour. The earlier `gid_to_standard_
-                        // glyph_name` (P5) only knows hardcoded ASCII-range GID → name; the post
-                        // table is the font's own authoritative source. ~keep
-                        if let Some(glyph_name) = self.embedded_glyph_name(gid) {
-                            if let Some(unicode) = super::character_mapper::glyph_name_to_unicode(glyph_name) {
-                                tracing::trace!(
-                                    "Priority 3c (embedded post glyph name): font='{}' CID=0x{:04X} (GID={}) → '{}' → '{}'",
-                                    self.base_font,
-                                    char_code,
-                                    gid,
-                                    glyph_name,
-                                    unicode,
-                                );
-                                return Some(unicode);
-                            } else {
-                                tracing::trace!(
-                                    "Priority 3c: font='{}' GID={} → name='{}' but AGL/synth lookup failed",
-                                    self.base_font,
-                                    gid,
-                                    glyph_name,
-                                );
-                            }
-                        }
-                    }
-
-                    // PRIORITY 3d: a ligature glyph with no /ToUnicode entry and no usable glyph name
-                    // takes the letters of its GSUB components (GH#2664). ~keep
-                    if let Some(letters) = self.gsub_ligature_letters(char_code) {
-                        tracing::trace!(
-                            "Priority 3d (GSUB ligature components): font='{}' CID=0x{:04X} → '{}'",
-                            self.base_font,
-                            char_code,
-                            letters,
-                        );
-                        return Some(letters);
-                    }
-
-                    // ==================================================================================
-                    // PRIORITY 5: Adobe Glyph List Fallback (Phase 1.2)
-                    // ==================================================================================
-                    // When TrueType cmap fails (or is not available), try Adobe Glyph List fallback.
-                    // This handles Type0 fonts with standard glyph names (e.g., Aptos, LMRoman)
-                    // that don't have ToUnicode CMaps or embedded TrueType fonts.
-                    //
-                    // Process: CID → GID (via CIDToGIDMap) → Glyph Name → Unicode (via AGL)
-                    //
-                    // IMPORTANT: Only apply AGL fallback if a CIDToGIDMap is explicitly defined
-                    // (even if it's Identity). This distinguishes between:
-                    // - Type0 fonts with proper CIDToGIDMap (may have standard glyphs)
-                    // - Malformed Type0 fonts without CIDToGIDMap (unlikely to work)
-                    //
-                    // Per PDF Spec ISO 32000-1:2008 Section 9.10.2:
-                    // "If a ToUnicode CMap is not available, conforming readers may fall back
-                    // to predefined encodings and glyph name lookup." ~keep
-
-                    // A present-but-empty /ToUnicode (0 bfchar/bfrange) maps nothing, so it
-                    // counts as absent — otherwise an Identity-ordered font with an empty CMap
-                    // would suppress the fallbacks below and drop all its text. ~keep
-                    let has_usable_tounicode = self
-                        .to_unicode
-                        .as_ref()
-                        .and_then(|c| c.get())
-                        .is_some_and(|cmap| !cmap.is_empty());
-                    let is_identity_ordered = self
-                        .cid_system_info
-                        .as_ref()
-                        .map(|info| info.ordering == "Identity")
-                        .unwrap_or(false);
-
-                    // The GID→AGL fallback below is a numeric *guess*: it reads the GID as a
-                    // codepoint via the standard glyph-name table → AGL. It is meaningless for
-                    // Identity-ordered subset fonts, whose GIDs are arbitrary — a remapped GID
-                    // lands on an unrelated punctuation name (e.g. "Justin" → "J)'(i#") and would
-                    // shadow the CID-as-Unicode mapping below — so it is skipped there. With a
-                    // usable /ToUnicode present a code reaching here is genuinely unmapped, so the
-                    // guess is suppressed entirely — prefer U+FFFD so the gap is detectable.
-                    // ~keep
-                    if !has_usable_tounicode
-                        && !is_identity_ordered
-                        && let Some(ref cid_to_gid) = self.cid_to_gid_map
-                    {
-                        if char_code > 0xFFFF {
-                            tracing::trace!(
-                                "CID 0x{:X} in font '{}' is too large (> 0xFFFF) for CIDToGIDMap AGL fallback - skipping",
-                                char_code,
-                                self.base_font
-                            );
-                            // Fall through to continue fallback attempts ~keep
-                        } else {
-                            let gid = cid_to_gid.get_gid(char_code as u16);
-
-                            if let Some(glyph_name) = Self::gid_to_standard_glyph_name(gid)
-                                && let Some(&unicode_char) = ADOBE_GLYPH_LIST.get(glyph_name)
-                            {
-                                tracing::trace!(
-                                    "Adobe Glyph List fallback SUCCESS: font='{}' CID=0x{:04X} (GID={}) → glyph '{}' → '{}' (U+{:04X})",
-                                    self.base_font,
-                                    char_code,
-                                    gid,
-                                    glyph_name,
-                                    unicode_char,
-                                    unicode_char as u32
-                                );
-                                return Some(unicode_char.to_string());
-                            }
-                        }
-                    }
-
-                    // CID-as-Unicode fallback: many producers assign CID == Unicode codepoint.
-                    // Used when there is no usable /ToUnicode, and — for Identity-ordered fonts —
-                    // also for uncovered whitespace (CID 0x20 → space, which producers routinely
-                    // omit and is reliably U+0020; dropping it would wreck word boundaries). Any
-                    // other uncovered CID in a font that *has* a /ToUnicode has no codepoint we can
-                    // trust (e.g. a ligature subset slot), so it decodes to U+FFFD instead of a
-                    // plausible-but-wrong, per-file-varying guess. ~keep
-                    let identity_whitespace = is_identity_ordered && char_code == 0x20;
-                    if (!has_usable_tounicode || identity_whitespace)
-                        && let Some(unicode_char) = char::from_u32(char_code)
-                        && (!unicode_char.is_control() || unicode_char == ' ')
-                    {
-                        tracing::trace!(
-                            "Type0 font '{}' Identity encoding CID-as-Unicode fallback: CID 0x{:04X} → '{}' (U+{:04X})",
-                            self.base_font,
-                            char_code,
-                            unicode_char,
-                            unicode_char as u32
-                        );
-                        return Some(unicode_char.to_string());
-                    }
-                    // Semantically a WARN ("glyph could not be mapped"), but this
-                    // is the terminal branch of the per-character decode cascade
-                    // (memoized per distinct char code, not per font) — a CJK
-                    // document can hit this for thousands of CIDs, so WARN would
-                    // flood the consumer. ~keep
-                    tracing::trace!(
-                        "Type0 font '{}' using Identity encoding: CID 0x{:04X} could not be mapped to Unicode. \
-                         Embedded font: {} bytes.",
+                        "Type0 font '{}' {} encoding Priority 3 CID-as-Unicode: CID 0x{:04X} → '{}' (U+{:04X})",
                         self.base_font,
+                        name,
                         char_code,
-                        self.embedded_font_data.as_ref().map(|d| d.len()).unwrap_or(0)
+                        unicode_char,
+                        unicode_char as u32
                     );
-                    return Some("\u{FFFD}".to_string());
+                    return Some(unicode_char.to_string());
                 }
-
-                if let Some(ch) = char::from_u32(char_code) {
-                    tracing::trace!(
-                        "Identity encoding (simple font '{}'): code 0x{:02X} → '{}' (U+{:04X})",
-                        self.base_font,
-                        char_code,
-                        ch,
-                        ch as u32
-                    );
-                    return Some(ch.to_string());
-                }
+                return Some("\u{FFFD}".to_string());
+            }
+            if let Some(ch) = char::from_u32(char_code) {
+                return Some(ch.to_string());
             }
         }
 
-        // ==================================================================================
-        // PRIORITY 4: TrueType cmap fallback for simple fonts
-        // ==================================================================================
-        // When all encoding-based lookups fail, try the embedded TrueType cmap as a last
-        // resort. For subset fonts, character codes may be GIDs that the encoding table
-        // doesn't cover. The cmap provides GID → Unicode mapping. ~keep
-        if self.subtype != "Type0"
+        // For TrueType subset fonts with no /Encoding, character codes are often
+        // GIDs (glyph indices), not standard encoding values. Per PDF Spec 9.6.5.4,
+        // when no /Encoding exists and the font has a (3,1) cmap, character codes
+        // map through the cmap. Try TrueType cmap first for these fonts. ~keep
+        if (self.subtype == "TrueType" || self.subtype == "Type1")
+            && name == "StandardEncoding"
             && let Some(tt_cmap) = self.truetype_cmap()
         {
-            // Symbolic TrueType fonts index glyphs by content byte through a
-            // (3,0)/(1,0) symbol cmap, so the byte is not the GID. Resolve
-            // byte→GID first; fall back to byte-as-GID when no symbol cmap. ~keep
             let gid = tt_cmap.code_to_gid(char_code as u16).unwrap_or(char_code as u16);
             if let Some(unicode_char) = tt_cmap.get_unicode(gid) {
                 return Some(unicode_char.to_string());
             }
         }
 
-        // ==================================================================================
-        // PRIORITY 5: Fallback - No Mapping Found
-        // ==================================================================================
-        // If we reach here, the character is either:
-        // - A control character (0x00-0x1F, 0x7F-0x9F) - intentionally omitted
-        // - A character code outside all known encodings
-        // - From a malformed PDF missing encoding information
-        //
-        // Control characters don't have visible representations, so returning None
-        // (which becomes empty string) is more appropriate than returning � (U+FFFD). ~keep
-        tracing::trace!(
-            "No Unicode mapping for font '{}' code=0x{:02X} (symbolic={}, encoding={:?}) - likely control char",
-            self.base_font,
-            char_code,
-            self.is_symbolic(),
-            self.encoding
-        );
-
-        // ==================================================================================
-        // PRIORITY 6: Unicode Ligature Fallback
-        // ==================================================================================
-        // If no encoding mapping was found and the raw character code falls
-        // in the Unicode ligature block (U+FB00-U+FB06), decompose into the
-        // component letters. This is a pure-fallback codepath — when no
-        // font data identifies the glyph, standard ligature decomposition
-        // is the safest recovery. LaTeX and scientific PDF producers emit
-        // these codes directly. ~keep
-        let ligature_components = match char_code {
-            0xFB00 => Some("ff"),
-            0xFB01 => Some("fi"),
-            0xFB02 => Some("fl"),
-            0xFB03 => Some("ffi"),
-            0xFB04 => Some("ffl"),
-            0xFB05 | 0xFB06 => Some("st"),
-            _ => None,
-        };
-        if let Some(s) = ligature_components {
-            return Some(s.to_string());
+        if let Some(unicode) = standard_encoding_lookup(name, char_code as u8) {
+            tracing::trace!("Standard encoding '{}': code 0x{:02X} → '{}'", name, char_code, unicode);
+            return Some(unicode);
         }
 
-        unmapped_minus::recover(self, char_code).map(|minus| minus.to_string())
+        None
+    }
+
+    /// Priority 3 for an `/Encoding` dictionary.
+    fn custom_encoding_mapping(&self, map: &HashMap<u8, char>, char_code: u32) -> Option<String> {
+        if let Some(&custom_char) = map.get(&(char_code as u8)) {
+            tracing::trace!(
+                "Custom encoding: code 0x{:02X} → '{}' (U+{:04X})",
+                char_code,
+                custom_char,
+                custom_char as u32
+            );
+
+            // Interception B (Item 1): glyph-name-gated punctuation
+            // override. If the base/program encoding resolved this code to a
+            // non-sensible symbol but the /Differences glyph name is
+            // punctuation, the name is authoritative (ISO 32000-1 §9.6.6.1) —
+            // return the AGL punctuation so a `/period`-named code always wins
+            // as `.` regardless of how the resolved char came out. ~keep
+            if is_non_sensible_symbol(&custom_char.to_string())
+                && let Some(glyph_name) = self.diff_glyph_names.get(&(char_code as u8))
+                && let Some(punct) = punctuation_unicode_for_glyph_name(glyph_name)
+            {
+                tracing::trace!(
+                    "Interception B: code 0x{:02X} resolved to non-sensible symbol '{}'; /Differences name '{}' → '{}' (font '{}')",
+                    char_code,
+                    custom_char,
+                    glyph_name,
+                    punct,
+                    self.base_font
+                );
+                return Some(punct.to_string());
+            }
+
+            // Handle ligatures (ff, fi, fl, ffi, ffl) by expanding to component characters
+            // This is NOT in the PDF spec but improves text extraction usability ~keep
+            if is_ligature_char(custom_char)
+                && let Some(expanded) = expand_ligature_char(custom_char)
+            {
+                return Some(expanded.to_string());
+            }
+
+            return Some(custom_char.to_string());
+        }
+        if let Some(multi_str) = self.multi_char_map.get(&(char_code as u8)) {
+            return Some(multi_str.clone());
+        }
+
+        None
+    }
+
+    /// Priority 3 onwards for a Type0 font with Identity encoding. Its answer is final.
+    fn identity_type0_mapping(&self, char_code: u32) -> Option<String> {
+        // Type0 fonts: character codes are CID (glyph indices), NOT Unicode
+        // Per PDF Spec ISO 32000-1:2008 Section 9.7.4.2, when no ToUnicode CMap exists,
+        // conforming readers SHALL use the TrueType font's internal "cmap" table as fallback.
+        // This requires translating CID → GID via the CIDToGIDMap, then looking up Unicode.
+        // ~keep
+
+        if let Some(tt_cmap) = self.truetype_cmap() {
+            // Translate CID → GID using the CIDToGIDMap
+            // Note: CIDToGIDMap only works with u16 CIDs (2-byte codes)
+            // For CIDs > 0xFFFF, we skip CIDToGIDMap and use char_code as GID if it fits in u16
+            // ~keep
+            if char_code > 0xFFFF {
+                tracing::trace!(
+                    "CID 0x{:X} in font '{}' is too large (> 0xFFFF) for CIDToGIDMap - skipping TrueType cmap",
+                    char_code,
+                    self.base_font
+                );
+                return None;
+            }
+            let gid = if let Some(ref cid_to_gid) = self.cid_to_gid_map {
+                cid_to_gid.get_gid(char_code as u16)
+            } else {
+                char_code as u16
+            };
+
+            if let Some(unicode_char) = tt_cmap.get_unicode(gid) {
+                tracing::trace!(
+                    "TrueType cmap fallback SUCCESS: font='{}' CID=0x{:04X} (GID={}) → '{}' (U+{:04X})",
+                    self.base_font,
+                    char_code,
+                    gid,
+                    unicode_char,
+                    unicode_char as u32
+                );
+                return Some(unicode_char.to_string());
+            } else {
+                tracing::trace!(
+                    "TrueType cmap: GID {} not found in font '{}' (CID 0x{:04X} mapped via {})",
+                    gid,
+                    self.base_font,
+                    char_code,
+                    if self.cid_to_gid_map.is_some() {
+                        "explicit CIDToGIDMap"
+                    } else {
+                        "Identity mapping"
+                    }
+                );
+            }
+
+            // ==========================================================================
+            // PRIORITY 3c: embedded post/charset glyph name → AGL+synth
+            // ==========================================================================
+            // Per ISO 32000-1:2008 §9.10.2 fallback chain, consult the embedded font
+            // program's own glyph-name table when the TrueType `cmap` reverse lookup
+            // misses. Common on PowerPoint/Acrobat-exported Type0 Identity-H subset
+            // fonts that strip the Unicode `cmap` but keep `post` Format 2 names —
+            // bullets and `fi`/`fl` ligatures only recover via this path. Mirrors
+            // pdf.js / MuPDF / PDFBox 3.x behaviour. The earlier `gid_to_standard_
+            // glyph_name` (P5) only knows hardcoded ASCII-range GID → name; the post
+            // table is the font's own authoritative source. ~keep
+            if let Some(glyph_name) = self.embedded_glyph_name(gid) {
+                if let Some(unicode) = super::character_mapper::glyph_name_to_unicode(glyph_name) {
+                    tracing::trace!(
+                        "Priority 3c (embedded post glyph name): font='{}' CID=0x{:04X} (GID={}) → '{}' → '{}'",
+                        self.base_font,
+                        char_code,
+                        gid,
+                        glyph_name,
+                        unicode,
+                    );
+                    return Some(unicode);
+                } else {
+                    tracing::trace!(
+                        "Priority 3c: font='{}' GID={} → name='{}' but AGL/synth lookup failed",
+                        self.base_font,
+                        gid,
+                        glyph_name,
+                    );
+                }
+            }
+        }
+
+        // PRIORITY 3d: a ligature glyph with no /ToUnicode entry and no usable glyph name
+        // takes the letters of its GSUB components (GH#2664). ~keep
+        if let Some(letters) = self.gsub_ligature_letters(char_code) {
+            tracing::trace!(
+                "Priority 3d (GSUB ligature components): font='{}' CID=0x{:04X} → '{}'",
+                self.base_font,
+                char_code,
+                letters,
+            );
+            return Some(letters);
+        }
+
+        // ==================================================================================
+        // PRIORITY 5: Adobe Glyph List Fallback (Phase 1.2)
+        // ==================================================================================
+        // When TrueType cmap fails (or is not available), try Adobe Glyph List fallback.
+        // This handles Type0 fonts with standard glyph names (e.g., Aptos, LMRoman)
+        // that don't have ToUnicode CMaps or embedded TrueType fonts.
+        //
+        // Process: CID → GID (via CIDToGIDMap) → Glyph Name → Unicode (via AGL)
+        //
+        // IMPORTANT: Only apply AGL fallback if a CIDToGIDMap is explicitly defined
+        // (even if it's Identity). This distinguishes between:
+        // - Type0 fonts with proper CIDToGIDMap (may have standard glyphs)
+        // - Malformed Type0 fonts without CIDToGIDMap (unlikely to work)
+        //
+        // Per PDF Spec ISO 32000-1:2008 Section 9.10.2:
+        // "If a ToUnicode CMap is not available, conforming readers may fall back
+        // to predefined encodings and glyph name lookup." ~keep
+
+        // A present-but-empty /ToUnicode (0 bfchar/bfrange) maps nothing, so it
+        // counts as absent — otherwise an Identity-ordered font with an empty CMap
+        // would suppress the fallbacks below and drop all its text. ~keep
+        let has_usable_tounicode = self
+            .to_unicode
+            .as_ref()
+            .and_then(|c| c.get())
+            .is_some_and(|cmap| !cmap.is_empty());
+        let is_identity_ordered = self
+            .cid_system_info
+            .as_ref()
+            .map(|info| info.ordering == "Identity")
+            .unwrap_or(false);
+
+        // The GID→AGL fallback below is a numeric *guess*: it reads the GID as a
+        // codepoint via the standard glyph-name table → AGL. It is meaningless for
+        // Identity-ordered subset fonts, whose GIDs are arbitrary — a remapped GID
+        // lands on an unrelated punctuation name (e.g. "Justin" → "J)'(i#") and would
+        // shadow the CID-as-Unicode mapping below — so it is skipped there. With a
+        // usable /ToUnicode present a code reaching here is genuinely unmapped, so the
+        // guess is suppressed entirely — prefer U+FFFD so the gap is detectable.
+        // ~keep
+        if !has_usable_tounicode
+            && !is_identity_ordered
+            && let Some(ref cid_to_gid) = self.cid_to_gid_map
+        {
+            if char_code > 0xFFFF {
+                tracing::trace!(
+                    "CID 0x{:X} in font '{}' is too large (> 0xFFFF) for CIDToGIDMap AGL fallback - skipping",
+                    char_code,
+                    self.base_font
+                );
+                // Fall through to continue fallback attempts ~keep
+            } else {
+                let gid = cid_to_gid.get_gid(char_code as u16);
+
+                if let Some(glyph_name) = Self::gid_to_standard_glyph_name(gid)
+                    && let Some(&unicode_char) = ADOBE_GLYPH_LIST.get(glyph_name)
+                {
+                    tracing::trace!(
+                        "Adobe Glyph List fallback SUCCESS: font='{}' CID=0x{:04X} (GID={}) → glyph '{}' → '{}' (U+{:04X})",
+                        self.base_font,
+                        char_code,
+                        gid,
+                        glyph_name,
+                        unicode_char,
+                        unicode_char as u32
+                    );
+                    return Some(unicode_char.to_string());
+                }
+            }
+        }
+
+        // CID-as-Unicode fallback: many producers assign CID == Unicode codepoint.
+        // Used when there is no usable /ToUnicode, and — for Identity-ordered fonts —
+        // also for uncovered whitespace (CID 0x20 → space, which producers routinely
+        // omit and is reliably U+0020; dropping it would wreck word boundaries). Any
+        // other uncovered CID in a font that *has* a /ToUnicode has no codepoint we can
+        // trust (e.g. a ligature subset slot), so it decodes to U+FFFD instead of a
+        // plausible-but-wrong, per-file-varying guess. ~keep
+        let identity_whitespace = is_identity_ordered && char_code == 0x20;
+        if (!has_usable_tounicode || identity_whitespace)
+            && let Some(unicode_char) = char::from_u32(char_code)
+            && (!unicode_char.is_control() || unicode_char == ' ')
+        {
+            tracing::trace!(
+                "Type0 font '{}' Identity encoding CID-as-Unicode fallback: CID 0x{:04X} → '{}' (U+{:04X})",
+                self.base_font,
+                char_code,
+                unicode_char,
+                unicode_char as u32
+            );
+            return Some(unicode_char.to_string());
+        }
+        // Semantically a WARN ("glyph could not be mapped"), but this
+        // is the terminal branch of the per-character decode cascade
+        // (memoized per distinct char code, not per font) — a CJK
+        // document can hit this for thousands of CIDs, so WARN would
+        // flood the consumer. ~keep
+        tracing::trace!(
+            "Type0 font '{}' using Identity encoding: CID 0x{:04X} could not be mapped to Unicode. \
+             Embedded font: {} bytes.",
+            self.base_font,
+            char_code,
+            self.embedded_font_data.as_ref().map(|d| d.len()).unwrap_or(0)
+        );
+        Some("\u{FFFD}".to_string())
     }
 
     /// Determine the font weight using a comprehensive cascade of PDF spec methods.
@@ -5864,6 +5439,573 @@ impl FontInfo {
     pub fn has_custom_encoding(&self) -> bool {
         matches!(self.encoding, Encoding::Custom(_))
     }
+}
+
+/// The Times-BoldItalic advance of `code`, from the Adobe Core 14 AFM metrics.
+fn times_bold_italic_width(code: u8) -> Option<f32> {
+    Some(match code {
+        32 => 250.0,
+        33 => 389.0,
+        34 => 555.0,
+        35 => 500.0,
+        36 => 500.0,
+        37 => 833.0,
+        38 => 778.0,
+        39 => 333.0,
+        40 => 333.0,
+        41 => 333.0,
+        42 => 500.0,
+        43 => 570.0,
+        44 => 250.0,
+        45 => 333.0,
+        46 => 250.0,
+        47 => 278.0,
+        48..=57 => 500.0,
+        58 => 333.0,
+        59 => 333.0,
+        60 => 570.0,
+        61 => 570.0,
+        62 => 570.0,
+        63 => 500.0,
+        64 => 832.0,
+        65 => 667.0,
+        66 => 667.0,
+        67 => 667.0,
+        68 => 722.0,
+        69 => 667.0,
+        70 => 667.0,
+        71 => 722.0,
+        72 => 778.0,
+        73 => 389.0,
+        74 => 500.0,
+        75 => 667.0,
+        76 => 611.0,
+        77 => 889.0,
+        78 => 722.0,
+        79 => 722.0,
+        80 => 611.0,
+        81 => 722.0,
+        82 => 667.0,
+        83 => 556.0,
+        84 => 611.0,
+        85 => 722.0,
+        86 => 667.0,
+        87 => 889.0,
+        88 => 667.0,
+        89 => 611.0,
+        90 => 611.0,
+        91 => 333.0,
+        92 => 278.0,
+        93 => 333.0,
+        94 => 570.0,
+        95 => 500.0,
+        96 => 333.0,
+        97 => 500.0,
+        98 => 500.0,
+        99 => 444.0,
+        100 => 500.0,
+        101 => 444.0,
+        102 => 333.0,
+        103 => 500.0,
+        104 => 556.0,
+        105 => 278.0,
+        106 => 278.0,
+        107 => 500.0,
+        108 => 278.0,
+        109 => 778.0,
+        110 => 556.0,
+        111 => 500.0,
+        112 => 500.0,
+        113 => 500.0,
+        114 => 389.0,
+        115 => 389.0,
+        116 => 278.0,
+        117 => 556.0,
+        118 => 444.0,
+        119 => 667.0,
+        120 => 500.0,
+        121 => 444.0,
+        122 => 389.0,
+        123 => 348.0,
+        124 => 220.0,
+        125 => 348.0,
+        126 => 570.0,
+        _ => return None,
+    })
+}
+
+/// The Times-Bold advance of `code`, from the Adobe Core 14 AFM metrics.
+fn times_bold_width(code: u8) -> Option<f32> {
+    Some(match code {
+        32 => 250.0,
+        33 => 333.0,
+        34 => 555.0,
+        35 => 500.0,
+        36 => 500.0,
+        37 => 1000.0,
+        38 => 833.0,
+        39 => 333.0,
+        40 => 333.0,
+        41 => 333.0,
+        42 => 500.0,
+        43 => 570.0,
+        44 => 250.0,
+        45 => 333.0,
+        46 => 250.0,
+        47 => 278.0,
+        48..=57 => 500.0,
+        58 => 333.0,
+        59 => 333.0,
+        60 => 570.0,
+        61 => 570.0,
+        62 => 570.0,
+        63 => 500.0,
+        64 => 930.0,
+        65 => 722.0,
+        66 => 667.0,
+        67 => 722.0,
+        68 => 722.0,
+        69 => 667.0,
+        70 => 611.0,
+        71 => 778.0,
+        72 => 778.0,
+        73 => 389.0,
+        74 => 500.0,
+        75 => 778.0,
+        76 => 667.0,
+        77 => 944.0,
+        78 => 722.0,
+        79 => 778.0,
+        80 => 611.0,
+        81 => 778.0,
+        82 => 722.0,
+        83 => 556.0,
+        84 => 667.0,
+        85 => 722.0,
+        86 => 722.0,
+        87 => 1000.0,
+        88 => 722.0,
+        89 => 722.0,
+        90 => 667.0,
+        91 => 333.0,
+        92 => 278.0,
+        93 => 333.0,
+        94 => 581.0,
+        95 => 500.0,
+        96 => 333.0,
+        97 => 500.0,
+        98 => 556.0,
+        99 => 444.0,
+        100 => 556.0,
+        101 => 444.0,
+        102 => 333.0,
+        103 => 500.0,
+        104 => 556.0,
+        105 => 278.0,
+        106 => 333.0,
+        107 => 556.0,
+        108 => 278.0,
+        109 => 833.0,
+        110 => 556.0,
+        111 => 500.0,
+        112 => 556.0,
+        113 => 556.0,
+        114 => 444.0,
+        115 => 389.0,
+        116 => 333.0,
+        117 => 556.0,
+        118 => 500.0,
+        119 => 722.0,
+        120 => 500.0,
+        121 => 500.0,
+        122 => 444.0,
+        123 => 394.0,
+        124 => 220.0,
+        125 => 394.0,
+        126 => 520.0,
+        _ => return None,
+    })
+}
+
+/// The Times-Italic advance of `code`, from the Adobe Core 14 AFM metrics.
+fn times_italic_width(code: u8) -> Option<f32> {
+    Some(match code {
+        32 => 250.0,
+        33 => 333.0,
+        34 => 420.0,
+        35 => 500.0,
+        36 => 500.0,
+        37 => 833.0,
+        38 => 778.0,
+        39 => 333.0,
+        40 => 333.0,
+        41 => 333.0,
+        42 => 500.0,
+        43 => 675.0,
+        44 => 250.0,
+        45 => 333.0,
+        46 => 250.0,
+        47 => 278.0,
+        48..=57 => 500.0,
+        58 => 333.0,
+        59 => 333.0,
+        60 => 675.0,
+        61 => 675.0,
+        62 => 675.0,
+        63 => 500.0,
+        64 => 920.0,
+        65 => 611.0,
+        66 => 611.0,
+        67 => 667.0,
+        68 => 722.0,
+        69 => 611.0,
+        70 => 611.0,
+        71 => 722.0,
+        72 => 722.0,
+        73 => 333.0,
+        74 => 444.0,
+        75 => 667.0,
+        76 => 556.0,
+        77 => 833.0,
+        78 => 667.0,
+        79 => 722.0,
+        80 => 611.0,
+        81 => 722.0,
+        82 => 611.0,
+        83 => 500.0,
+        84 => 556.0,
+        85 => 722.0,
+        86 => 611.0,
+        87 => 833.0,
+        88 => 611.0,
+        89 => 556.0,
+        90 => 556.0,
+        91 => 389.0,
+        92 => 278.0,
+        93 => 389.0,
+        94 => 422.0,
+        95 => 500.0,
+        96 => 333.0,
+        97 => 500.0,
+        98 => 500.0,
+        99 => 444.0,
+        100 => 500.0,
+        101 => 444.0,
+        102 => 278.0,
+        103 => 500.0,
+        104 => 500.0,
+        105 => 278.0,
+        106 => 278.0,
+        107 => 444.0,
+        108 => 278.0,
+        109 => 722.0,
+        110 => 500.0,
+        111 => 500.0,
+        112 => 500.0,
+        113 => 500.0,
+        114 => 389.0,
+        115 => 389.0,
+        116 => 278.0,
+        117 => 500.0,
+        118 => 444.0,
+        119 => 667.0,
+        120 => 444.0,
+        121 => 444.0,
+        122 => 389.0,
+        123 => 400.0,
+        124 => 275.0,
+        125 => 400.0,
+        126 => 541.0,
+        _ => return None,
+    })
+}
+
+/// The Times-Roman advance of `code`, from the Adobe Core 14 AFM metrics.
+fn times_roman_width(code: u8) -> Option<f32> {
+    Some(match code {
+        32 => 250.0,
+        33 => 333.0,
+        34 => 408.0,
+        35 => 500.0,
+        36 => 500.0,
+        37 => 833.0,
+        38 => 778.0,
+        39 => 333.0,
+        40 => 333.0,
+        41 => 333.0,
+        42 => 500.0,
+        43 => 564.0,
+        44 => 250.0,
+        45 => 333.0,
+        46 => 250.0,
+        47 => 278.0,
+        48 => 500.0,
+        49 => 500.0,
+        50 => 500.0,
+        51 => 500.0,
+        52 => 500.0,
+        53 => 500.0,
+        54 => 500.0,
+        55 => 500.0,
+        56 => 500.0,
+        57 => 500.0,
+        58 => 278.0,
+        59 => 278.0,
+        60 => 564.0,
+        61 => 564.0,
+        62 => 564.0,
+        63 => 444.0,
+        64 => 921.0,
+        65 => 722.0,
+        66 => 667.0,
+        67 => 667.0,
+        68 => 722.0,
+        69 => 611.0,
+        70 => 556.0,
+        71 => 722.0,
+        72 => 722.0,
+        73 => 333.0,
+        74 => 389.0,
+        75 => 722.0,
+        76 => 611.0,
+        77 => 889.0,
+        78 => 722.0,
+        79 => 722.0,
+        80 => 556.0,
+        81 => 722.0,
+        82 => 667.0,
+        83 => 556.0,
+        84 => 611.0,
+        85 => 722.0,
+        86 => 722.0,
+        87 => 944.0,
+        88 => 722.0,
+        89 => 722.0,
+        90 => 611.0,
+        91 => 333.0,
+        92 => 278.0,
+        93 => 333.0,
+        94 => 469.0,
+        95 => 500.0,
+        96 => 333.0,
+        97 => 444.0,
+        98 => 500.0,
+        99 => 444.0,
+        100 => 500.0,
+        101 => 444.0,
+        102 => 333.0,
+        103 => 500.0,
+        104 => 500.0,
+        105 => 278.0,
+        106 => 278.0,
+        107 => 500.0,
+        108 => 278.0,
+        109 => 778.0,
+        110 => 500.0,
+        111 => 500.0,
+        112 => 500.0,
+        113 => 500.0,
+        114 => 333.0,
+        115 => 389.0,
+        116 => 278.0,
+        117 => 500.0,
+        118 => 500.0,
+        119 => 722.0,
+        120 => 500.0,
+        121 => 500.0,
+        122 => 444.0,
+        123 => 480.0,
+        124 => 200.0,
+        125 => 480.0,
+        126 => 541.0,
+        _ => return None,
+    })
+}
+
+/// The Helvetica-Bold and Helvetica-BoldOblique advance of `code`, from the Adobe Core 14 AFM metrics.
+fn helvetica_bold_width(code: u8) -> Option<f32> {
+    Some(match code {
+        32 => 278.0,
+        33 => 333.0,
+        34 => 474.0,
+        35 => 556.0,
+        36 => 556.0,
+        37 => 889.0,
+        38 => 722.0,
+        39 => 278.0,
+        40 => 333.0,
+        41 => 333.0,
+        42 => 389.0,
+        43 => 584.0,
+        44 => 278.0,
+        45 => 333.0,
+        46 => 278.0,
+        47 => 278.0,
+        48..=57 => 556.0,
+        58 => 333.0,
+        59 => 333.0,
+        60 => 584.0,
+        61 => 584.0,
+        62 => 584.0,
+        63 => 611.0,
+        64 => 975.0,
+        65 => 722.0,
+        66 => 722.0,
+        67 => 722.0,
+        68 => 722.0,
+        69 => 667.0,
+        70 => 611.0,
+        71 => 778.0,
+        72 => 722.0,
+        73 => 278.0,
+        74 => 556.0,
+        75 => 722.0,
+        76 => 611.0,
+        77 => 833.0,
+        78 => 722.0,
+        79 => 778.0,
+        80 => 667.0,
+        81 => 778.0,
+        82 => 722.0,
+        83 => 667.0,
+        84 => 611.0,
+        85 => 722.0,
+        86 => 667.0,
+        87 => 944.0,
+        88 => 667.0,
+        89 => 667.0,
+        90 => 611.0,
+        91 => 333.0,
+        92 => 278.0,
+        93 => 333.0,
+        94 => 584.0,
+        95 => 556.0,
+        96 => 278.0,
+        97 => 556.0,
+        98 => 611.0,
+        99 => 556.0,
+        100 => 611.0,
+        101 => 556.0,
+        102 => 333.0,
+        103 => 611.0,
+        104 => 611.0,
+        105 => 278.0,
+        106 => 278.0,
+        107 => 556.0,
+        108 => 278.0,
+        109 => 889.0,
+        110 => 611.0,
+        111 => 611.0,
+        112 => 611.0,
+        113 => 611.0,
+        114 => 389.0,
+        115 => 556.0,
+        116 => 333.0,
+        117 => 611.0,
+        118 => 556.0,
+        119 => 778.0,
+        120 => 556.0,
+        121 => 556.0,
+        122 => 500.0,
+        123 => 389.0,
+        124 => 280.0,
+        125 => 389.0,
+        126 => 584.0,
+        _ => return None,
+    })
+}
+
+/// The Helvetica and Helvetica-Oblique advance of `code`, from the Adobe Core 14 AFM metrics.
+fn helvetica_width(code: u8) -> Option<f32> {
+    Some(match code {
+        32 => 278.0,
+        33 => 278.0,
+        34 => 355.0,
+        35 => 556.0,
+        36 => 556.0,
+        37 => 889.0,
+        38 => 667.0,
+        39 => 222.0,
+        40 => 333.0,
+        41 => 333.0,
+        42 => 389.0,
+        43 => 584.0,
+        44 => 278.0,
+        45 => 333.0,
+        46 => 278.0,
+        47 => 278.0,
+        48..=57 => 556.0,
+        58 => 278.0,
+        59 => 278.0,
+        60 => 584.0,
+        61 => 584.0,
+        62 => 584.0,
+        63 => 556.0,
+        64 => 1015.0,
+        65 => 667.0,
+        66 => 667.0,
+        67 => 722.0,
+        68 => 722.0,
+        69 => 667.0,
+        70 => 611.0,
+        71 => 778.0,
+        72 => 722.0,
+        73 => 278.0,
+        74 => 500.0,
+        75 => 667.0,
+        76 => 556.0,
+        77 => 833.0,
+        78 => 722.0,
+        79 => 778.0,
+        80 => 667.0,
+        81 => 778.0,
+        82 => 722.0,
+        83 => 667.0,
+        84 => 611.0,
+        85 => 722.0,
+        86 => 667.0,
+        87 => 944.0,
+        88 => 667.0,
+        89 => 667.0,
+        90 => 611.0,
+        91 => 278.0,
+        92 => 278.0,
+        93 => 278.0,
+        94 => 469.0,
+        95 => 556.0,
+        96 => 222.0,
+        97 => 556.0,
+        98 => 556.0,
+        99 => 500.0,
+        100 => 556.0,
+        101 => 556.0,
+        102 => 278.0,
+        103 => 556.0,
+        104 => 556.0,
+        105 => 222.0,
+        106 => 222.0,
+        107 => 500.0,
+        108 => 222.0,
+        109 => 833.0,
+        110 => 556.0,
+        111 => 556.0,
+        112 => 556.0,
+        113 => 556.0,
+        114 => 333.0,
+        115 => 500.0,
+        116 => 278.0,
+        117 => 556.0,
+        118 => 500.0,
+        119 => 722.0,
+        120 => 500.0,
+        121 => 500.0,
+        122 => 500.0,
+        123 => 334.0,
+        124 => 260.0,
+        125 => 334.0,
+        126 => 584.0,
+        _ => return None,
+    })
 }
 
 /// Map a PDF glyph name to a Unicode character.

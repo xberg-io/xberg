@@ -293,10 +293,6 @@ fn stop_each<R: NamedRegistry>(entries: Vec<(String, R::Entry)>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::core::config::{ExtractInput, ExtractionConfig, OcrConfig};
-    use crate::plugins::registry::test_support::{
-        EmbeddingRegistryGuard, PostProcessorRegistryGuard, RendererRegistryGuard, RerankerRegistryGuard,
-        TokenizerRegistryGuard,
-    };
     use crate::plugins::registry::{EmbeddingBackendRegistry, RerankerBackendRegistry, TokenizerBackendRegistry};
     use crate::plugins::{
         DocumentExtractor, EmbeddingBackend, OcrBackend, OcrBackendType, Plugin, PostProcessor, ProcessingStage,
@@ -658,8 +654,8 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn post_processor_functions_allow_a_plugin_to_use_the_registry() {
-        let _guard = PostProcessorRegistryGuard::acquire();
         assert_module_lifecycle(
             "Post-processor",
             "reentrancy-post-processor",
@@ -685,7 +681,6 @@ mod tests {
 
     #[test]
     fn renderer_functions_allow_a_plugin_to_use_the_registry() {
-        let _guard = RendererRegistryGuard::acquire();
         assert_module_lifecycle(
             "Renderer",
             "reentrancy-renderer",
@@ -698,7 +693,6 @@ mod tests {
 
     #[test]
     fn embedding_backend_functions_allow_a_plugin_to_use_the_registry() {
-        let _guard = EmbeddingRegistryGuard::acquire();
         assert_module_lifecycle(
             "Embedding backend",
             "reentrancy-embedding",
@@ -711,7 +705,6 @@ mod tests {
 
     #[test]
     fn reranker_backend_functions_allow_a_plugin_to_use_the_registry() {
-        let _guard = RerankerRegistryGuard::acquire();
         assert_module_lifecycle(
             "Reranker backend",
             "reentrancy-reranker",
@@ -724,7 +717,6 @@ mod tests {
 
     #[test]
     fn tokenizer_backend_functions_allow_a_plugin_to_use_the_registry() {
-        let _guard = TokenizerRegistryGuard::acquire();
         assert_module_lifecycle(
             "Tokenizer backend",
             "reentrancy-tokenizer",

@@ -3,20 +3,6 @@
 //! Mirrors the API of `DocumentStructureBuilder`
 //! but outputs the flat `InternalDocument` representation
 //! instead of a tree-based `DocumentStructure`.
-//!
-//! # Example
-//!
-//! ```rust
-//! use xberg::types::internal_builder::InternalDocumentBuilder;
-//!
-//! let mut b = InternalDocumentBuilder::new("markdown");
-//! b.push_heading(1, "Introduction", None, None);
-//! b.push_paragraph("First paragraph.", vec![], None, None);
-//! b.push_heading(2, "Details", None, None);
-//! b.push_paragraph("Sub-section content.", vec![], None, None);
-//! let doc = b.build();
-//! assert_eq!(doc.elements.len(), 4);
-//! ```
 
 use ahash::{AHashMap, AHashSet};
 

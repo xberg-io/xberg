@@ -406,8 +406,14 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
         doc.mime_type = result.mime_type.into_owned();
         doc.metadata = result.metadata;
         let legacy = super::coordinate_frame::legacy_coordinate_frames(&doc.metadata);
-        doc.pdf_page_coordinate_frames = result.pdf_page_coordinate_frames.unwrap_or_else(|| legacy.1.clone());
-        doc.ocr_page_coordinate_frames = result.ocr_page_coordinate_frames.unwrap_or(legacy.0);
+        doc.pdf_page_coordinate_frames = result.pdf_page_coordinate_frames;
+        if doc.pdf_page_coordinate_frames.is_empty() {
+            doc.pdf_page_coordinate_frames = legacy.1;
+        }
+        doc.ocr_page_coordinate_frames = result.ocr_page_coordinate_frames;
+        if doc.ocr_page_coordinate_frames.is_empty() {
+            doc.ocr_page_coordinate_frames = legacy.0;
+        }
         super::coordinate_frame::dual_write_coordinate_frames(
             &mut doc.metadata,
             &doc.ocr_page_coordinate_frames,

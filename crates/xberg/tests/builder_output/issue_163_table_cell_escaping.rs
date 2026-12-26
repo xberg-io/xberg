@@ -8,7 +8,7 @@
 //! line break into `<br>`.
 //!
 //! Run with:
-//!   cargo test -p xberg --test issue_163_table_cell_escaping
+//!   cargo test -p xberg --lib builder_output_tests::issue_163_table_cell_escaping
 //! (no `--features` needed: the builder and the renderer are both ungated)
 
 use xberg::types::internal_builder::InternalDocumentBuilder;

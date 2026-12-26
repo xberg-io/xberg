@@ -1432,11 +1432,9 @@ impl<'a> RedactionPass<'a> {
         }
 
         self.surface = Some("page_classifications");
-        if let Some(pages) = doc.page_classifications.as_mut() {
-            for page in pages.iter_mut() {
-                for label in page.labels.iter_mut() {
-                    self.redact_in_place(&mut label.label);
-                }
+        for page in &mut doc.page_classifications {
+            for label in page.labels.iter_mut() {
+                self.redact_in_place(&mut label.label);
             }
         }
 
@@ -1637,7 +1635,7 @@ impl<'a> RedactionPass<'a> {
                     self.redact_optional(&mut path.layer);
                 }
             }
-            for viewport in page.viewports.iter_mut().flatten() {
+            for viewport in &mut page.viewports {
                 self.redact_optional(&mut viewport.name);
                 self.redact_measure(viewport.measure.as_mut());
             }
@@ -1756,7 +1754,7 @@ impl<'a> RedactionPass<'a> {
                 self.redact_optional(&mut image.caption);
                 self.redact_optional(&mut image.description);
                 self.redact_optional(&mut image.source_path);
-                for code in image.qr_codes.iter_mut().flatten() {
+                for code in &mut image.qr_codes {
                     self.redact_in_place(&mut code.payload);
                 }
                 if let Some(ocr_doc) = image.ocr_result.as_mut()
@@ -1812,10 +1810,8 @@ impl<'a> RedactionPass<'a> {
         }
 
         self.surface = Some("extracted_keywords");
-        if let Some(keywords) = doc.extracted_keywords.as_mut() {
-            for keyword in keywords.iter_mut() {
-                self.redact_in_place(&mut keyword.text);
-            }
+        for keyword in &mut doc.extracted_keywords {
+            self.redact_in_place(&mut keyword.text);
         }
     }
 
@@ -3442,14 +3438,14 @@ mod tests {
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank: None,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: Some(format!("Text layer with {email}.")),
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             }]),
             ..Default::default()
         };
@@ -3501,14 +3497,14 @@ mod tests {
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank: None,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             }]),
             uris: Some(vec![ExtractedUri {
                 url: format!("mailto:{email}"),
@@ -3730,14 +3726,14 @@ mod tests {
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank: None,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             }]),
             ..Default::default()
         };

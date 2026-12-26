@@ -3,13 +3,10 @@
 //! These tests extract representative documents to Markdown and validate the
 //! output with `rumdl` (a Markdown linter). If `rumdl` is not installed the
 //! tests skip gracefully.
-//!
-//! Usage:
-//!   cargo test -p xberg --test markdown_lint_quality -- --nocapture
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 
-mod helpers;
+use super::helpers;
 
 use xberg::core::config::OutputFormat;
 use xberg::extraction::derive::derive_extraction_result;
@@ -191,7 +188,7 @@ fn test_minimal_document_markdown_passes_rumdl() {
 #[cfg(feature = "office")]
 #[test]
 fn test_file_extraction_markdown_passes_rumdl() {
-    use helpers::{get_test_file_path, skip_if_missing, test_documents_available};
+    use super::helpers::{get_test_file_path, skip_if_missing, test_documents_available};
     use xberg::core::config::ExtractionConfig;
 
     if !rumdl_available() {

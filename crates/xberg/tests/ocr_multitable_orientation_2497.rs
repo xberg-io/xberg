@@ -68,7 +68,7 @@ fn in_pinned_child(case: &str) -> bool {
     fs::write(tessdata.join("eng.traineddata"), english).unwrap();
     for format in ["plain", "default"] {
         let output = Command::new(env::current_exe().unwrap())
-            .args(["--exact", case, "--nocapture"])
+            .args(["--exact", case, "--include-ignored", "--nocapture"])
             .env(FORMAT, format)
             .env(CHILD, case)
             .env("HF_HOME", temp.path())
@@ -199,6 +199,7 @@ fn assert_detached_upright_structure(document: &ExtractedDocument) {
 }
 
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover_its_output() {
     if !in_pinned_child(CASE) {
         return;
@@ -274,6 +275,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
 }
 
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn implicit_sideways_heading_recovers_exact_source_and_table_bounds() {
     if !in_pinned_child("implicit_sideways_heading_recovers_exact_source_and_table_bounds") {
         return;
@@ -406,6 +408,7 @@ fn scrambled_page(source: &[u8]) -> Vec<u8> {
 }
 
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn implicit_rotation_keeps_a_noise_read_when_no_tables_are_recovered() {
     if !in_pinned_child(NOISE_CASE) {
         return;
@@ -437,6 +440,7 @@ async fn implicit_rotation_keeps_a_noise_read_when_no_tables_are_recovered() {
 /// Each page holds two tables and the number 482, which stands upright on the turned page: a turned read of
 /// the tables cannot read it, and the read of the page as it lies does.
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_tables() {
     if !in_pinned_child("a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_tables") {
         return;

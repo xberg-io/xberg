@@ -95,6 +95,7 @@ use crate::ocr::preprocessing::should_invert_for_polarity;
 use crate::ocr::table::has_table_grid;
 #[cfg(feature = "pdf")]
 use crate::ocr::table::post_process_table;
+use crate::ocr::table::{RegionCells, accept_region_cells};
 use crate::ocr::table::{
     TableWords, extract_table_words_from_tsv, orient_table_for_reading_order, reconstruct_table_with_columns,
     shading_mark_keep_mask, should_adopt_table_rebuild, table_to_markdown,
@@ -1872,32 +1873,38 @@ impl OcrRequest<'_> {
             return outcome;
         };
 
-        #[cfg(feature = "pdf")]
-        let grid = self.prove_region_grid(table, &region, detection, single_region);
-        #[cfg(not(feature = "pdf"))]
-        let grid = RegionGrid {
-            cells: Some(table),
-            claims_page: false,
-        };
-        let Some(cleaned) = grid.cells else {
-            return outcome;
-        };
-        if !has_table_grid(&cleaned) {
-            tracing::debug!(
-                target: "xberg::ocr::tables",
-                region_index,
-                "OCR table region has no row or column that relates two cells; keeping it as text"
-            );
-            if (detection.dictionary_filtered_line_count > 0 && detection.hocr_for_tables.is_some())
-                || detection.merged_first_filtered
-            {
-                outcome.rejected_boxes = Some(region.read_boxes);
+        let mut claims_page = false;
+        let verdict = accept_region_cells(table, |table| {
+            #[cfg(feature = "pdf")]
+            let grid = self.prove_region_grid(table, &region, detection, single_region);
+            #[cfg(not(feature = "pdf"))]
+            let grid = RegionGrid {
+                cells: Some(table),
+                claims_page: false,
+            };
+            claims_page = grid.claims_page;
+            grid.cells
+        });
+        let cleaned = match verdict {
+            RegionCells::Table(cells) => cells,
+            RegionCells::Empty | RegionCells::Unproven => return outcome,
+            RegionCells::NoGrid => {
+                tracing::debug!(
+                    target: "xberg::ocr::tables",
+                    region_index,
+                    "OCR table region has no row or column that relates two cells; keeping it as text"
+                );
+                if (detection.dictionary_filtered_line_count > 0 && detection.hocr_for_tables.is_some())
+                    || detection.merged_first_filtered
+                {
+                    outcome.rejected_boxes = Some(region.read_boxes);
+                }
+                return outcome;
             }
-            return outcome;
-        }
+        };
 
         let markdown_table = table_to_markdown(&cleaned);
-        outcome.claims_page = grid.claims_page;
+        outcome.claims_page = claims_page;
         outcome.table = Some(OcrTable {
             cells: cleaned,
             markdown: markdown_table,

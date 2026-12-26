@@ -23,17 +23,17 @@ Styled and unstyled HTML come from the same renderer. Styling adds the classes, 
 
 These classes moved to another element:
 
-| Class                     | 1.x            | 2.0                                  |
-| ------------------------- | -------------- | ------------------------------------ |
-| `kb-figcaption`           | `<figcaption>` | `<p>`                                |
-| `kb-figure`               | `<figure>`     | `<p>`                                |
-| `kb-slide`                | `<section>`    | the `<hr>` that starts a slide       |
-| `kb-formula` (+`kb-math`) | `<div>`        | `<span>`                             |
-| `kb-admonition`           | `<aside>`      | `<div>` or `<blockquote>`            |
-| `kb-footnote`             | `<aside>`      | `<li>`                               |
-| `kb-comment`              | `<aside>`      | `<li>`                               |
-| `kb-citation`             | `<cite>`       | `<li>`                               |
-| `kb-dt`, `kb-dd`          | `<dt>`, `<dd>` | `<p>`                                |
+| Class                     | 1.x            | 2.0                            |
+| ------------------------- | -------------- | ------------------------------ |
+| `kb-figcaption`           | `<figcaption>` | `<p>`                          |
+| `kb-figure`               | `<figure>`     | `<p>`                          |
+| `kb-slide`                | `<section>`    | the `<hr>` that starts a slide |
+| `kb-formula` (+`kb-math`) | `<div>`        | `<span>`                       |
+| `kb-admonition`           | `<aside>`      | `<div>` or `<blockquote>`      |
+| `kb-footnote`             | `<aside>`      | `<li>`                         |
+| `kb-comment`              | `<aside>`      | `<li>`                         |
+| `kb-citation`             | `<cite>`       | `<li>`                         |
+| `kb-dt`, `kb-dd`          | `<dt>`, `<dd>` | `<p>`                          |
 
 A footnote's anchor id changed from `fn-<source anchor>` to `fn-<number>`, and references link to the new id.
 

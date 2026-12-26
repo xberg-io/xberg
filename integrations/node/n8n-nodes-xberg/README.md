@@ -60,24 +60,24 @@ holds the seed `url` and the discovered `urls` array.
 
 ### Extract parameters
 
-| Parameter | Description |
-| --- | --- |
-| Input Source | `Binary Data` (a binary property on the item) or `URL or Path`. |
-| Input Binary Field | Binary property holding the document (default `data`). Binary source only. |
-| URL or Path | HTTP(S) URL or local filesystem path. URL source only. |
-| Output Format | `markdown`, `plain`, `html`, `djot`, `json`, or `structured`. |
-| Enable OCR | Run OCR on images and scanned PDF pages (default on). |
-| Force OCR | OCR every page even when a text layer exists. |
-| OCR Languages | Comma-separated ISO 639-2 codes, e.g. `eng,deu`. |
-| Enable Chunking | Split the content into overlapping chunks for RAG pipelines. |
-| Chunk Size / Chunk Overlap | Max characters per chunk and overlap between chunks. |
-| Extract Images | Attach each embedded image as a binary property (`image_0`, ...) and list them under `images`. |
-| Enable Quality Processing | Clean up extracted text with post-processing. |
-| Include Metadata | Attach document metadata (title, author, dates). |
-| Include Tables | Attach structured table data. |
-| Include Chunks | Attach the generated chunks (requires Enable Chunking). |
-| Output Content Field | JSON field to write the extracted text into (default `text`). |
-| Return As Binary | Also attach the extracted content as a binary property. |
+| Parameter                  | Description                                                                                    |
+| -------------------------- | ---------------------------------------------------------------------------------------------- |
+| Input Source               | `Binary Data` (a binary property on the item) or `URL or Path`.                                |
+| Input Binary Field         | Binary property holding the document (default `data`). Binary source only.                     |
+| URL or Path                | HTTP(S) URL or local filesystem path. URL source only.                                         |
+| Output Format              | `markdown`, `plain`, `html`, `djot`, `json`, or `structured`.                                  |
+| Enable OCR                 | Run OCR on images and scanned PDF pages (default on).                                          |
+| Force OCR                  | OCR every page even when a text layer exists.                                                  |
+| OCR Languages              | Comma-separated ISO 639-2 codes, e.g. `eng,deu`.                                               |
+| Enable Chunking            | Split the content into overlapping chunks for RAG pipelines.                                   |
+| Chunk Size / Chunk Overlap | Max characters per chunk and overlap between chunks.                                           |
+| Extract Images             | Attach each embedded image as a binary property (`image_0`, ...) and list them under `images`. |
+| Enable Quality Processing  | Clean up extracted text with post-processing.                                                  |
+| Include Metadata           | Attach document metadata (title, author, dates).                                               |
+| Include Tables             | Attach structured table data.                                                                  |
+| Include Chunks             | Attach the generated chunks (requires Enable Chunking).                                        |
+| Output Content Field       | JSON field to write the extracted text into (default `text`).                                  |
+| Return As Binary           | Also attach the extracted content as a binary property.                                        |
 
 ### Output
 

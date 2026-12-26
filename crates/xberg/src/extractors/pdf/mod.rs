@@ -2344,15 +2344,6 @@ fn bbox_overlap_ratio(a: &crate::types::BoundingBox, b: &crate::types::BoundingB
     }
 }
 
-/// Intersection over union. Breaks ties between overlaps of 1.0, where one
-/// box sits inside several others.
-#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-fn bbox_iou(a: &crate::types::BoundingBox, b: &crate::types::BoundingBox) -> f64 {
-    let intersection = bbox_intersection_area(a, b);
-    let union = bbox_area(a) + bbox_area(b) - intersection;
-    if union <= 0.0 { 0.0 } else { intersection / union }
-}
-
 /// A detection must cover a slot's box (or vice versa) by at least this
 /// fraction of the smaller area to pair with it geometrically.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
@@ -2430,7 +2421,13 @@ fn assign_formula_slots(
             let Some(slot) = slot else { continue };
             let overlap = bbox_overlap_ratio(region, slot);
             if overlap >= FORMULA_PAIR_MIN_OVERLAP {
-                candidates.push((region_idx, slot_idx, overlap, bbox_iou(region, slot)));
+                // Breaks ties between overlaps of 1.0, where one box sits inside several others. ~keep
+                let iou = crate::layout::types::iou_from_areas(
+                    bbox_intersection_area(region, slot),
+                    bbox_area(region),
+                    bbox_area(slot),
+                );
+                candidates.push((region_idx, slot_idx, overlap, iou));
             }
         }
     }

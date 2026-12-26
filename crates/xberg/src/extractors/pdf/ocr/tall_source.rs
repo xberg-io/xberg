@@ -283,8 +283,17 @@ pub(super) async fn probe_anchored_occurrences(
         return Ok(());
     };
     use crate::core::config::OutputFormat;
-    // Plain output takes every recovered word; a format with structure takes headings only. ~keep
-    let heading_only = config.output_format != OutputFormat::Plain;
+    // Word edits reach plain output on its final text, and Markdown, HTML, Djot and DocTags on the
+    // element that holds the word. No other format applies an element edit, so it takes headings only.
+    // A line inserted between two paragraphs and two side panels put in reading order are written on
+    // the final plain text alone: a new element moves the index of each element that a relationship
+    // names, and the order proof reads the rendered paragraph seams. ~keep
+    let plain = config.output_format == OutputFormat::Plain;
+    let heading_only = !(plain
+        || matches!(
+            config.output_format,
+            OutputFormat::Markdown | OutputFormat::Html | OutputFormat::Djot | OutputFormat::DocTags
+        ));
     if selected.raw_ocr_source_frame.is_some()
         || !config.plugins().ocr().read().is_builtin_tesseract(backend)
         || !ocr.preprocessing.as_ref().is_some_and(|p| !p.deskew)
@@ -325,7 +334,7 @@ pub(super) async fn probe_anchored_occurrences(
         region_probe::scan_selected_inventory(&attempt, &source, backend, ocr, selected, (read, budget), heading_only)
             .await?
     };
-    if heading_only {
+    if !plain {
         tracing::trace!(
             edits = edits.as_ref().map_or(0, Vec::len),
             public_structure = selected.document.is_some(),
@@ -334,7 +343,7 @@ pub(super) async fn probe_anchored_occurrences(
         );
     }
     if !collapsed_only
-        && !heading_only
+        && plain
         && edits.is_none()
         && let Some(insertion) =
             region_probe::scan_owned_gap(&attempt, &source, backend, ocr, selected, read, budget).await?
@@ -352,7 +361,7 @@ pub(super) async fn probe_anchored_occurrences(
             owner.insertion = Some(insertion);
         }
     }
-    if !heading_only
+    if plain
         && let Some([first, last]) = edits.as_deref()
         && selected.tables.is_empty()
         && selected.formulas.is_empty()

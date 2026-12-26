@@ -10,35 +10,35 @@ Which sources apply, and in what order, depends on the entry point. In each tabl
 
 ### CLI `extract` and `batch`
 
-| Order | Source |
-| --- | --- |
-| 1 | Built-in defaults |
-| 2 | Config file (`--config`, otherwise the discovered `xberg.{toml,yaml,yml,json}`) |
-| 3 | Inline JSON (`--config-json`, or `--config-json-base64` when `--config-json` is absent) |
-| 4 | `XBERG_OCR_TESSDATA_MODEL` |
-| 5 | CLI flags |
+| Order | Source                                                                                  |
+| ----- | --------------------------------------------------------------------------------------- |
+| 1     | Built-in defaults                                                                       |
+| 2     | Config file (`--config`, otherwise the discovered `xberg.{toml,yaml,yml,json}`)         |
+| 3     | Inline JSON (`--config-json`, or `--config-json-base64` when `--config-json` is absent) |
+| 4     | `XBERG_OCR_TESSDATA_MODEL`                                                              |
+| 5     | CLI flags                                                                               |
 
 No other variable changes the extraction config here, with one exception: `XBERG_LLM_API_KEY` fills an `api_key` that
 the sources above leave unset, and the content of the `--api-key-file` file takes its place when given.
 
 ### `serve` and `mcp` startup
 
-| Order | Extraction config | Server settings (`serve`) | MCP HTTP address |
-| --- | --- | --- | --- |
-| 1 | Built-in defaults | Built-in defaults | Built-in defaults |
-| 2 | Config file (`--config`, otherwise discovered) | Config file given with `--config` | |
-| 3 | `XBERG_*` variables listed under [Extraction Configuration](#extraction-configuration) and [LLM Integration](#llm-integration) | `XBERG_*` server variables | |
-| 4 | | `--host`, `--port` | `--host`, `--port` |
+| Order | Extraction config                                                                                                              | Server settings (`serve`)         | MCP HTTP address   |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- | ------------------ |
+| 1     | Built-in defaults                                                                                                              | Built-in defaults                 | Built-in defaults  |
+| 2     | Config file (`--config`, otherwise discovered)                                                                                 | Config file given with `--config` |                    |
+| 3     | `XBERG_*` variables listed under [Extraction Configuration](#extraction-configuration) and [LLM Integration](#llm-integration) | `XBERG_*` server variables        |                    |
+| 4     |                                                                                                                                | `--host`, `--port`                | `--host`, `--port` |
 
 `XBERG_HOST` and `XBERG_PORT` do not apply to `mcp`.
 
 ### REST and MCP requests
 
-| Order | Source |
-| --- | --- |
-| 1 | The server's extraction config, as resolved at startup |
-| 2 | The request's `config` |
-| 3 | The per-input `config` |
+| Order | Source                                                 |
+| ----- | ------------------------------------------------------ |
+| 1     | The server's extraction config, as resolved at startup |
+| 2     | The request's `config`                                 |
+| 3     | The per-input `config`                                 |
 
 Request and per-input JSON is merged recursively into the config below it, as a
 [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7386); see
@@ -364,15 +364,15 @@ A variable sets a value in the loaded configuration and never creates a section.
 ignored with a warning that names both; an invalid value is still an error. The resulting configuration is validated as a
 whole.
 
-| Variables | Section the configuration must have |
-| --- | --- |
-| `XBERG_OCR_LANGUAGE`, `XBERG_OCR_BACKEND`, `XBERG_OCR_MODEL_VERSION`, `XBERG_OCR_MODEL_TIER`, `XBERG_VLM_OCR_MODEL` | `ocr` |
-| `XBERG_CHUNKING_MAX_SIZE`, `XBERG_CHUNKING_OVERLAP`, `XBERG_CHUNKING_TOKENIZER` | `chunking` |
-| `XBERG_VLM_EMBEDDING_MODEL`, `XBERG_EMBEDDING_PLUGIN_NAME` | `chunking.embedding` |
-| `XBERG_TOKEN_REDUCTION_MODE` | `token_reduction` |
-| `XBERG_LLM_MODEL` | `structured_extraction` |
-| `XBERG_LLM_API_KEY`, `XBERG_LLM_BASE_URL` | `structured_extraction` or `ocr.vlm_config` |
-| `XBERG_CSV_DELIMITER`, `XBERG_CSV_COMMENT_PREFIXES` | `csv` |
+| Variables                                                                                                           | Section the configuration must have         |
+| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `XBERG_OCR_LANGUAGE`, `XBERG_OCR_BACKEND`, `XBERG_OCR_MODEL_VERSION`, `XBERG_OCR_MODEL_TIER`, `XBERG_VLM_OCR_MODEL` | `ocr`                                       |
+| `XBERG_CHUNKING_MAX_SIZE`, `XBERG_CHUNKING_OVERLAP`, `XBERG_CHUNKING_TOKENIZER`                                     | `chunking`                                  |
+| `XBERG_VLM_EMBEDDING_MODEL`, `XBERG_EMBEDDING_PLUGIN_NAME`                                                          | `chunking.embedding`                        |
+| `XBERG_TOKEN_REDUCTION_MODE`                                                                                        | `token_reduction`                           |
+| `XBERG_LLM_MODEL`                                                                                                   | `structured_extraction`                     |
+| `XBERG_LLM_API_KEY`, `XBERG_LLM_BASE_URL`                                                                           | `structured_extraction` or `ocr.vlm_config` |
+| `XBERG_CSV_DELIMITER`, `XBERG_CSV_COMMENT_PREFIXES`                                                                 | `csv`                                       |
 
 `XBERG_OCR_TESSDATA_MODEL`, `XBERG_CACHE_ENABLED`, `XBERG_OUTPUT_FORMAT`, `XBERG_DISABLE_OCR` and `XBERG_STRICT_PARSE`
 always apply.
@@ -981,14 +981,14 @@ export XBERG_EMBEDDING_PLUGIN_NAME=my-embedder
 
 **Note**: Mutually exclusive with `XBERG_VLM_EMBEDDING_MODEL` — setting both is rejected. Must not be empty.
 
-| Variable                        | Description                                        | Example                         |
-| ------------------------------- | -------------------------------------------------- | ------------------------------- |
-| `XBERG_LLM_MODEL`           | Default LLM model for structured extraction        | `openai/gpt-4o-mini`            |
-| `XBERG_LLM_API_KEY`         | Xberg-wide API key for LLM stages (see above for which stages each command reaches)| `sk-...`                        |
-| `XBERG_LLM_BASE_URL`        | Custom base URL for structured extraction provider | `https://api.example.com`       |
-| `XBERG_VLM_OCR_MODEL`       | VLM model for vision-based OCR                     | `openai/gpt-4o`                 |
-| `XBERG_VLM_EMBEDDING_MODEL` | LLM model for provider-hosted embeddings           | `openai/text-embedding-3-small` |
-| `XBERG_EMBEDDING_PLUGIN_NAME` | Registered in-process embedding backend name     | `my-embedder`                   |
+| Variable                      | Description                                                                         | Example                         |
+| ----------------------------- | ----------------------------------------------------------------------------------- | ------------------------------- |
+| `XBERG_LLM_MODEL`             | Default LLM model for structured extraction                                         | `openai/gpt-4o-mini`            |
+| `XBERG_LLM_API_KEY`           | Xberg-wide API key for LLM stages (see above for which stages each command reaches) | `sk-...`                        |
+| `XBERG_LLM_BASE_URL`          | Custom base URL for structured extraction provider                                  | `https://api.example.com`       |
+| `XBERG_VLM_OCR_MODEL`         | VLM model for vision-based OCR                                                      | `openai/gpt-4o`                 |
+| `XBERG_VLM_EMBEDDING_MODEL`   | LLM model for provider-hosted embeddings                                            | `openai/text-embedding-3-small` |
+| `XBERG_EMBEDDING_PLUGIN_NAME` | Registered in-process embedding backend name                                        | `my-embedder`                   |
 
 ---
 

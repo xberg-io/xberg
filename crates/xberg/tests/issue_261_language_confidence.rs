@@ -71,9 +71,7 @@ async fn mixed_language_document_reports_exact_proportions_and_ordering() {
         .await
         .expect("extraction failed");
 
-    let details = result
-        .detected_language_confidences
-        .expect("detected_language_confidences must be populated");
+    let details = result.detected_language_confidences;
     assert_eq!(details.len(), 2, "expected exactly two languages, got: {details:?}");
 
     // Dominance ordering: English (19/20 chunks) must sort before Chinese (1/20 chunks).
@@ -151,9 +149,7 @@ async fn single_language_extraction_reports_one_confidence_per_detected_language
         .await
         .expect("extraction failed");
 
-    let details = result
-        .detected_language_confidences
-        .expect("detected_language_confidences must be populated");
+    let details = result.detected_language_confidences;
     assert_eq!(result.detected_languages, Some(vec!["eng".to_string()]));
     assert_eq!(details.len(), 1, "{details:?}");
     assert_eq!(details[0].language, "eng");
@@ -170,5 +166,5 @@ async fn extraction_without_language_detection_reports_no_languages() {
         .expect("extraction failed");
 
     assert_eq!(result.detected_languages, None);
-    assert_eq!(result.detected_language_confidences, None);
+    assert!(result.detected_language_confidences.is_empty());
 }

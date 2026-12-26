@@ -146,7 +146,7 @@ fn qr_config(format: OutputFormat, redact: bool) -> ExtractionConfig {
 fn payload(doc: &ExtractedDocument) -> &str {
     let images = doc.images.as_ref().expect("actual embedded image");
     assert_eq!(images.len(), 1);
-    let codes = images[0].qr_codes.as_ref().expect("actual QR detection");
+    let codes = &images[0].qr_codes;
     assert_eq!(codes.len(), 1);
     assert_eq!(codes[0].confidence, Some(1.0));
     assert!(codes[0].bbox.is_some());

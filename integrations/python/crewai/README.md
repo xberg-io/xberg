@@ -19,10 +19,10 @@ Requires Python 3.11+.
 
 ## Tools
 
-| Tool                       | Input        | Returns                                                        |
-| -------------------------- | ------------ | ------------------------------------------------------------- |
-| `XbergExtractTool`         | `file_path`  | Extracted text, plus any requested rich results.              |
-| `XbergExtractBatchTool`    | `file_paths` | One section per document via `extract_batch`, then errors.    |
+| Tool                       | Input        | Returns                                                      |
+| -------------------------- | ------------ | ------------------------------------------------------------ |
+| `XbergExtractTool`         | `file_path`  | Extracted text, plus any requested rich results.             |
+| `XbergExtractBatchTool`    | `file_paths` | One section per document via `extract_batch`, then errors.   |
 | `XbergExtractMetadataTool` | `file_path`  | Title, authors, dates, page/table/image counts, format info. |
 
 ## Use

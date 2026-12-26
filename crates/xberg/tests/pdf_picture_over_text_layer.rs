@@ -807,7 +807,9 @@ async fn a_request_that_chooses_pages_prints_each_line_once() {
             strategy: SplitStrategy::PageRanges(vec![2..=2, 1..=2]),
             extraction: config.clone(),
         };
-        let segments = xberg::split_and_extract(&bytes, &split).await.expect("the pages split");
+        let segments = xberg::split_and_extract(&bytes, &split, &Default::default())
+            .await
+            .expect("the pages split");
         printed.push(("page 2 alone", segments[0].document.content.clone(), LOWER.to_vec()));
         printed.push((
             "pages 1 to 2",

@@ -86,7 +86,7 @@ async fn batch_preserves_input_order_for_shared_urls() {
     ];
 
     let output = Engine::new_default()
-        .extract_batch(inputs, &url_config(UrlExtractionMode::Document))
+        .extract_batch(inputs, &url_config(UrlExtractionMode::Document), &Default::default())
         .await
         .expect("shared-URL batch must succeed");
 
@@ -122,7 +122,7 @@ async fn batch_maps_duplicate_urls_to_correct_indices() {
     ];
 
     let output = Engine::new_default()
-        .extract_batch(inputs, &url_config(UrlExtractionMode::Document))
+        .extract_batch(inputs, &url_config(UrlExtractionMode::Document), &Default::default())
         .await
         .expect("duplicate-URL batch must succeed");
 
@@ -160,7 +160,7 @@ async fn batch_isolates_a_single_failing_url() {
     ];
 
     let output = Engine::new_default()
-        .extract_batch(inputs, &url_config(UrlExtractionMode::Document))
+        .extract_batch(inputs, &url_config(UrlExtractionMode::Document), &Default::default())
         .await
         .expect("batch with one failing URL must still succeed as a whole");
 
@@ -193,7 +193,7 @@ async fn batch_conversion_timeout_governs_shared_url_results() {
     config.extraction_timeout_secs = 30;
 
     let output = Engine::new_default()
-        .extract_batch(vec![ExtractInput::from_uri(url.clone())], &config)
+        .extract_batch(vec![ExtractInput::from_uri(url.clone())], &config, &Default::default())
         .await
         .expect("shared-URL batch with generous timeout must succeed");
 
@@ -220,7 +220,7 @@ async fn batch_mixing_bytes_and_urls_keeps_input_slots() {
     ];
 
     let output = Engine::new_default()
-        .extract_batch(inputs, &url_config(UrlExtractionMode::Document))
+        .extract_batch(inputs, &url_config(UrlExtractionMode::Document), &Default::default())
         .await
         .expect("mixed batch must succeed");
 

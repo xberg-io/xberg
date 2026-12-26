@@ -64,12 +64,12 @@ A `FileSystemResource` is read directly by Xberg; other resource types are read 
 
 The reader picks the highest-granularity output available, in priority order.
 
-|         | Produces | Best for |
-| ------- | -------- | -------- |
-| Chunks  | One `Document` per chunk, with `heading_path`, page range, and token count | RAG and semantic search |
-| Elements | One `Document` per structural element, with type and bounding box | Layout-aware processing |
-| Pages   | One `Document` per page | Page-level retrieval |
-| Whole   | A single `Document` | Keyword search over full text |
+|          | Produces                                                                   | Best for                      |
+| -------- | -------------------------------------------------------------------------- | ----------------------------- |
+| Chunks   | One `Document` per chunk, with `heading_path`, page range, and token count | RAG and semantic search       |
+| Elements | One `Document` per structural element, with type and bounding box          | Layout-aware processing       |
+| Pages    | One `Document` per page                                                    | Page-level retrieval          |
+| Whole    | A single `Document`                                                        | Keyword search over full text |
 
 Chunks are only produced when chunking is enabled in `ExtractionConfig`; otherwise the reader falls back to elements, pages, then the whole document.
 

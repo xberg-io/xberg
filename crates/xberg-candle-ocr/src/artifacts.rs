@@ -14,7 +14,10 @@ pub struct ArtifactRequest<'a> {
     pub sha256: &'a str,
 }
 
+/// Why a file could not be resolved. The engine reports its message.
+pub type ResolveError = Box<dyn std::error::Error + Send + Sync>;
+
 /// Returns the local path of a file whose bytes match [`ArtifactRequest::sha256`], or why it cannot.
 ///
 /// The engine memory-maps the weights without hashing them again.
-pub type ResolveArtifact<'r> = dyn Fn(&ArtifactRequest<'_>) -> Result<PathBuf, String> + 'r;
+pub type ResolveArtifact<'r> = dyn Fn(&ArtifactRequest<'_>) -> Result<PathBuf, ResolveError> + 'r;

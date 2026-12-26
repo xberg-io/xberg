@@ -102,10 +102,7 @@ fn chunk_tokenizer_family(config: &ExtractionConfig) -> Family<'_> {
     if let Some(crate::core::config::ChunkSizing::Tokenizer { model, .. }) =
         config.chunking.as_ref().map(|chunking| &chunking.sizing)
     {
-        let registered = crate::plugins::registry::get_tokenizer_backend_registry()
-            .read()
-            .lookup(model)
-            .is_some();
+        let registered = config.plugins().tokenizer().read().lookup(model).is_some();
         let models = (!registered).then_some(Model::ChunkTokenizer(model));
         return family("models.chunk_tokenizer", true, models.into_iter().collect());
     }
@@ -394,6 +391,47 @@ mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    struct SetTokenizer;
+
+    #[cfg(feature = "chunking-tokenizers")]
+    impl crate::plugins::Plugin for SetTokenizer {
+        fn name(&self) -> &str {
+            "set-only-tokenizer"
+        }
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    impl crate::plugins::TokenizerBackend for SetTokenizer {
+        fn count_tokens(&self, text: &str) -> usize {
+            text.len()
+        }
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    #[test]
+    fn a_tokenizer_of_the_configured_plugin_set_downloads_no_model() {
+        let plugins = crate::plugins::set::PluginSet::isolated();
+        plugins
+            .register_tokenizer_backend(std::sync::Arc::new(SetTokenizer))
+            .unwrap();
+        let config = ExtractionConfig {
+            chunking: Some(crate::core::config::ChunkingConfig {
+                sizing: crate::core::config::ChunkSizing::Tokenizer {
+                    model: "set-only-tokenizer".to_string(),
+                    cache_dir: None,
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .with_plugin_set(plugins);
+
+        let family = chunk_tokenizer_family(&config);
+
+        assert_eq!((family.configured, family.models.len()), (true, 0));
     }
 
     #[test]
