@@ -19,10 +19,11 @@ use super::classify::effective_text as paragraph_text_raw;
 use super::classify::is_body_size_bold_heading_candidate;
 use super::classify::{
     body_size_bold_signal_text, classify_formula_paragraphs, classify_paragraphs, demote_heading_runs,
-    demote_structure_annotation_headings, demote_unnumbered_subsections, is_body_size_bold_signal,
-    is_numbered_section_heading, level_numbered_headings_by_depth, level_outline_enumerated_headings, mark_arxiv_noise,
-    mark_cross_page_repeating_short_text, mark_cross_page_repeating_text, reads_as_body_size_bold_heading,
-    reads_as_short_section_title, reads_vertically, refine_heading_hierarchy,
+    demote_running_text_size_headings, demote_structure_annotation_headings, demote_unnumbered_subsections,
+    is_body_size_bold_signal, is_numbered_section_heading, level_numbered_headings_by_depth,
+    level_outline_enumerated_headings, mark_arxiv_noise, mark_cross_page_repeating_short_text,
+    mark_cross_page_repeating_text, reads_as_body_size_bold_heading, reads_as_short_section_title, reads_vertically,
+    refine_heading_hierarchy,
 };
 use super::constants::{
     FULL_LINE_FRACTION, MAX_HEADING_WORD_COUNT, MIN_BLOCKS_FOR_FONT_HEADING, MIN_HEADING_FONT_GAP,
@@ -5997,7 +5998,7 @@ fn table_page_workers(page_count: usize, session_thread_budget: usize, pool_capa
     table_page_workers_for(
         page_count,
         session_thread_budget,
-        crate::ort_discovery::shared_thread_pool_size(),
+        crate::inference::discovery::shared_thread_pool_size(),
         pool_capacity,
     )
 }
@@ -7008,6 +7009,12 @@ fn build_document_structure_with_native(
     }
     compact_final_heading_hierarchy(&mut all_page_paragraphs);
     promote_repeated_body_size_bold_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
+    // Tagged and outline headings are the author's own, and OCR font sizes are estimates. After the bold pass,
+    // which counts the headings the document has: demoted lines must not turn bold table cells into its only
+    // headings. ~keep
+    if !used_structure_tree && !ocr_text && outline_entries.is_empty() {
+        demote_running_text_size_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
+    }
     if !used_structure_tree {
         level_numbered_headings_by_depth(&mut all_page_paragraphs);
         level_outline_enumerated_headings(&mut all_page_paragraphs, bold_heading_body_font_size);

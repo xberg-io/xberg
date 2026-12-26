@@ -8,11 +8,11 @@ Complete API reference for the Xberg document extraction library in Rust. Xberg 
 cargo add xberg
 ```
 
-The crate version is `2.0.0`. Add it to `Cargo.toml`:
+The crate version is `2.0.0-rc.1`. Add it to `Cargo.toml`:
 
 ```toml
 [dependencies]
-xberg = { version = "2.0.0", features = ["full"] }
+xberg = { version = "2.0.0-rc.1", features = ["full"] }
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -418,4 +418,4 @@ pub type Result<T> = std::result::Result<T, XbergError>;
 
 ## Version
 
-This reference targets Xberg `2.0.0`.
+This reference targets Xberg `2.0.0-rc.1`.

@@ -1023,7 +1023,7 @@ fn no_ocr_rich_assets_besides_tables(doc: &crate::types::internal::InternalDocum
         && doc.children.is_none()
         && doc.annotations.is_none()
         && doc.prebuilt_pages.is_none()
-        && doc.pre_rendered_content.is_none()
+        && doc.supplied_content.is_none()
         && doc.revisions.is_none()
         && doc.llm_usage.is_none()
         && doc.processing_warnings.is_empty()

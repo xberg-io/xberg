@@ -27,13 +27,12 @@ defmodule E2e.RawBinaryTest do
     assert_non_utf8_text(content)
   end
 
-  test "extracts mixed typed byte inputs through both batch wrappers" do
+  test "extracts mixed typed byte inputs through both batch forms" do
     inputs = [input(@text), input(arbitrary_bytes())]
-    with_options = Enum.map(inputs, &%Xberg.ExtractInputWithOptions{input: &1})
 
     for result <- [
           Xberg.extract_batch(inputs: inputs),
-          Xberg.extract_batch_with_input_options(inputs: with_options)
+          Xberg.extract_batch_json(Jason.encode!(inputs))
         ] do
       assert {:ok, %{results: [%{content: @markdown}, %{content: content}]}} = result
       assert_non_utf8_text(content)

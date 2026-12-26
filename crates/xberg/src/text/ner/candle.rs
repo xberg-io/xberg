@@ -14,7 +14,7 @@ use xberg_gliner::candle::{Gliner2Candle, GlinerCandleError};
 use crate::Result;
 use crate::cancellation::CancellationToken;
 #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
-use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
+use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::text::ner::offsets::detect_windowed;
 use crate::text::ner::{NerBackend, offsets};
 use crate::types::entity::{Entity, EntityCategory};

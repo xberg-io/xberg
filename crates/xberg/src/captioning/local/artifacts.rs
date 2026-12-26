@@ -87,9 +87,10 @@ fn verify(file: &LocalCaptioningFile, bytes: &[u8]) -> crate::Result<()> {
 }
 
 fn cached_path(config: &LocalCaptioningConfig, file: &LocalCaptioningFile) -> crate::Result<PathBuf> {
-    let client = crate::model_download::hf_client(config.cache_directory.as_deref().map(Path::new)).map_err(invalid)?;
+    let client =
+        crate::models::download::hf_client(config.cache_directory.as_deref().map(Path::new)).map_err(invalid)?;
     let model = &config.model;
-    let path = crate::model_download::hf_cached_revision_with_client(
+    let path = crate::models::download::hf_cached_revision_with_client(
         &client,
         &model.repository,
         &file.path,
@@ -211,7 +212,7 @@ pub(super) fn stage(config: &LocalCaptioningConfig, control: &WorkerControl) -> 
     let model = &config.model;
     for file in &model.files {
         control.check()?;
-        let path = crate::model_download::hf_resolve_file_with_progress(
+        let path = crate::models::download::hf_resolve_file_with_progress(
             &model.repository,
             &file.path,
             Some(&model.revision),

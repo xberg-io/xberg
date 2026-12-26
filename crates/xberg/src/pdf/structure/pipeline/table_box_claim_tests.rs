@@ -63,3 +63,19 @@ fn a_run_with_no_width_and_no_letters_or_digits_is_kept_inside_the_table_box() {
     printed.width = 5.0;
     assert_eq!(kept(printed), 0, "a marker with a width");
 }
+
+#[test]
+fn a_fraction_cell_holds_its_numbers_as_words_and_the_formula_rebuilt_from_them() {
+    let bbox = crate::types::BoundingBox {
+        x0: 10.0,
+        y0: 0.0,
+        x1: 100.0,
+        y1: 100.0,
+    };
+    let covering = TableCoverage::from_rows(bbox, [vec!["TDCCCS-E4", "\u{2212}5/8", "4"]]);
+    assert_eq!(covering.word_counts.get("5"), Some(&1));
+    assert_eq!(covering.word_counts.get("8"), Some(&1));
+    assert_eq!(covering.word_counts.get("5/8"), Some(&1));
+    assert!(covering.carries_spelled_formula(&tex_as_cell_text("$$-\\frac{5}{8}$$", false).replace('$', " ")));
+    assert!(!covering.carries_spelled_formula(&tex_as_cell_text("$$-\\frac{5}{9}$$", false).replace('$', " ")));
+}

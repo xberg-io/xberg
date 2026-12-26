@@ -8,7 +8,7 @@
 //! Hugging Face download layer, so the preference travels with the request rather than being read
 //! back out of a global.
 //!
-//! Kept in the config module (not `crate::model_download`) so it compiles on every target,
+//! Kept in the config module (not `crate::models::download`) so it compiles on every target,
 //! including `wasm32`, where no Hugging Face client exists.
 
 /// Whether a single model download renders progress while it transfers.

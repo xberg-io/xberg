@@ -264,3 +264,21 @@ def test_every_skill_doc_target_holds_a_pin() -> None:
     for rel in sync.SKILL_DOC_TARGETS:
         text = (sync.ROOT / rel).read_text(encoding="utf-8")
         assert any(pattern.search(text) for pattern in sync.SKILL_PIN_PATTERNS), rel
+
+
+def test_vendored_crate_pins_move_with_a_prerelease() -> None:
+    """Cargo refuses `2.0.0-rc.1` for a pin on `2.0.0`, so every pin of the crate has to name it."""
+    import tomllib
+
+    import scripts.sync_integration_versions as sync
+
+    _, updated = transform(sync.CORE_MANIFEST, True, False, "9.8.7-rc.6", "9.8.7rc6")
+
+    targets = tomllib.loads(updated)["target"].values()
+    pins = [
+        target["dependencies"]["xberg-model2vec"]["version"]
+        for target in targets
+        if "xberg-model2vec" in target["dependencies"]
+    ]
+    assert pins == ["9.8.7-rc.6", "9.8.7-rc.6"]
+    assert updated.count("9.8.7-rc.6") == 2

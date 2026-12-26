@@ -7,17 +7,51 @@ use std::borrow::Borrow;
 
 /// What a walk does at a `Q` that no `q` of its stream matches.
 pub(crate) enum UnmatchedRestore {
-    /// The state stays as it is.
+    /// The walk goes on. The state stays as it is unless it keeps its own stack (see
+    /// [`WalkState::restore_unmatched`]).
     Ignore,
     /// The walk stops before the visitor sees the `Q`.
     Stop,
+}
+
+/// A state a [`ContentWalk`] saves at `q` and restores at `Q`. Every `Clone` type saves itself whole.
+///
+/// The walk keeps one [`Self::Saved`] for each open `q` and has no depth limit of its own. A state
+/// that bounds what it keeps does so here: one holding a
+/// [`GraphicsStateStack`](crate::content::GraphicsStateStack) saves through it, so the levels past
+/// that stack's cap share one working state, which a `Q` among them leaves as it is, and the state
+/// saved at the cap comes back with the `Q` that returns to it.
+pub(crate) trait WalkState {
+    /// What one `q` keeps.
+    type Saved;
+
+    fn save(&mut self) -> Self::Saved;
+
+    /// Takes back what the matching [`Self::save`] returned.
+    fn restore(&mut self, saved: Self::Saved);
+
+    /// A `Q` that no `q` of this walk matches, under [`UnmatchedRestore::Ignore`]. Only a state whose
+    /// own stack outlives the walk has anything to take back.
+    fn restore_unmatched(&mut self) {}
+}
+
+impl<T: Clone> WalkState for T {
+    type Saved = T;
+
+    fn save(&mut self) -> T {
+        self.clone()
+    }
+
+    fn restore(&mut self, saved: T) {
+        *self = saved;
+    }
 }
 
 /// A reader of one content stream. `O` is how it takes each operator: owned, or borrowed from a
 /// parsed stream that is read again later.
 pub(crate) trait ContentVisitor<O = Operator> {
     /// The part of the graphics state that `q` saves and `Q` restores.
-    type State: Clone;
+    type State: WalkState;
     const UNMATCHED_RESTORE: UnmatchedRestore;
 
     /// Reads `operator`; a `q` or `Q` has already been applied to `state`. `depth` is the number of
@@ -26,12 +60,12 @@ pub(crate) trait ContentVisitor<O = Operator> {
 }
 
 /// The graphics state of one content stream and the states its `q` operators saved.
-pub(crate) struct ContentWalk<S> {
+pub(crate) struct ContentWalk<S: WalkState> {
     pub(crate) state: S,
-    saved: Vec<S>,
+    saved: Vec<S::Saved>,
 }
 
-impl<S: Clone> ContentWalk<S> {
+impl<S: WalkState> ContentWalk<S> {
     pub(crate) fn new(state: S) -> Self {
         Self {
             state,
@@ -46,11 +80,14 @@ impl<S: Clone> ContentWalk<S> {
         V: ContentVisitor<O, State = S>,
     {
         match operator.borrow() {
-            Operator::SaveState => self.saved.push(self.state.clone()),
+            Operator::SaveState => {
+                let saved = self.state.save();
+                self.saved.push(saved);
+            }
             Operator::RestoreState => match self.saved.pop() {
-                Some(saved) => self.state = saved,
+                Some(saved) => self.state.restore(saved),
                 None if matches!(V::UNMATCHED_RESTORE, UnmatchedRestore::Stop) => return false,
-                None => {}
+                None => self.state.restore_unmatched(),
             },
             _ => {}
         }

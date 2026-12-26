@@ -463,7 +463,7 @@ fn internal_edits(
     edits: &[RowEdit<'_>],
     frame: &Frame,
 ) -> Option<Vec<SpanEdit>> {
-    if !document.tables.is_empty() || document.pre_rendered_content.is_some() || document.prebuilt_pages.is_some() {
+    if !document.tables.is_empty() || document.supplied_content.is_some() || document.prebuilt_pages.is_some() {
         return None;
     }
     // Each row is looked up in the text the rows before it leave behind.

@@ -12,10 +12,6 @@ use xberg::types::internal::{ElementKind, InternalDocument};
 use zip::write::FileOptions;
 
 fn content(document: &InternalDocument) -> String {
-    if let Some(content) = &document.pre_rendered_content {
-        return content.clone();
-    }
-
     document
         .elements
         .iter()
@@ -37,6 +33,13 @@ fn content(document: &InternalDocument) -> String {
         .filter(|text| !text.trim().is_empty())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The Markdown that extraction writes for `document`.
+fn markdown(document: &InternalDocument) -> String {
+    xberg::extraction::derive::derive_extraction_result(document.clone(), false, OutputFormat::Markdown)
+        .formatted_content
+        .expect("Markdown output has formatted content")
 }
 
 fn start_epub_writer(cursor: &mut Cursor<Vec<u8>>) -> zip::ZipWriter<&mut Cursor<Vec<u8>>> {
@@ -427,29 +430,29 @@ async fn test_epub3_excludes_navigation_but_keeps_non_linear_spine_content() {
         result.processing_warnings
     );
     assert!(
-        !content(&result).contains("?xml version"),
+        !markdown(&result).contains("?xml version"),
         "XML declarations should not leak into Markdown output:\n{}",
-        content(&result)
+        markdown(&result)
     );
     assert!(
-        !content(&result).contains("Table of Contents"),
+        !markdown(&result).contains("Table of Contents"),
         "Navigation documents should not be rendered as body content:\n{}",
-        content(&result)
+        markdown(&result)
     );
     assert!(
-        content(&result).contains("Reading note outside navigation."),
+        markdown(&result).contains("Reading note outside navigation."),
         "Expected prose outside specialized nav content to be preserved:\n{}",
-        content(&result)
+        markdown(&result)
     );
-    assert!(content(&result).contains("# Intro"), "Expected intro heading");
-    assert!(content(&result).contains("# Chapter One"), "Expected chapter heading");
+    assert!(markdown(&result).contains("# Intro"), "Expected intro heading");
+    assert!(markdown(&result).contains("# Chapter One"), "Expected chapter heading");
     assert!(
-        content(&result).contains("# Appendix"),
+        markdown(&result).contains("# Appendix"),
         "Non-linear spine content should still be extracted:\n{}",
-        content(&result)
+        markdown(&result)
     );
     assert!(
-        content(&result).contains("Auxiliary back matter."),
+        markdown(&result).contains("Auxiliary back matter."),
         "Expected non-linear appendix text in extracted content"
     );
 }
@@ -591,12 +594,12 @@ async fn test_epub_manifest_fallback_resolves_renderable_body_document() {
         result.processing_warnings
     );
     assert!(
-        content(&result).contains("# Fallback Chapter"),
+        markdown(&result).contains("# Fallback Chapter"),
         "Expected heading from fallback XHTML document:\n{}",
-        content(&result)
+        markdown(&result)
     );
     assert!(
-        content(&result).contains("Resolved through manifest fallback."),
+        markdown(&result).contains("Resolved through manifest fallback."),
         "Expected body text from fallback XHTML document"
     );
 }

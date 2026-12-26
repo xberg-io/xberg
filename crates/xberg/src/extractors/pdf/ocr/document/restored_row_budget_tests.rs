@@ -114,7 +114,13 @@ fn a_native_number_that_the_ocr_text_holds_with_its_sign_writes_nothing() {
         ("Net 100 \u{2212} 20", "Net 100 - 20"),
         ("Loss (100)", "Loss 100)"),
         ("Loss ( 100 )", "Loss (100)"),
-        ("pages 10 12", "pages 10 - 12"),
+        ("Total \u{2014} 100", "Total - 100"),
+        ("Limit < 5", "Limit < 5"),
+        ("Share 40 %", "Share 40 %"),
+        ("Fee 100 $", "Fee 100 $"),
+        ("Total [500]", "Total [500"),
+        ("Fee 100", "Fee ~ 100"),
+        ("| 5 | < 6 |", "5 < 6"),
     ] {
         let first = layer(row);
         let (flat, _) = restore(ocr, &first);
@@ -131,10 +137,39 @@ fn an_ocr_line_that_lost_the_sign_of_a_native_amount_is_replaced_by_the_row() {
         ("Loss (100)", "Loss 100"),
         ("Total (.5).", "Total .5"),
         ("pages 10 - 12", "pages 10 12"),
+        ("Sum 100 + 20", "Sum 100 20"),
+        ("Limit < 5", "Limit 5"),
+        ("Limit \u{2265} 5", "Limit 5"),
+        ("Fee $ 100", "Fee 100"),
+        ("Fee 100 \u{20ac} net", "Fee 100 net"),
+        ("Share 40 %", "Share 40"),
+        ("Total [500]", "Total 500"),
+        ("Total [ 500 ]", "Total 500"),
     ] {
         let (flat, elements) = restore(&format!("{ocr}\nother text"), &layer(row));
         assert_eq!(flat, format!("{row}\n\nother text"));
         assert_eq!(elements, [row, "other text"]);
+    }
+}
+
+/// Neither text is known to be right, so the page holds both.
+#[test]
+fn a_native_row_and_an_ocr_line_with_different_signs_are_both_written() {
+    for (row, ocr) in [
+        ("Net 100 - 20", "Net 100 + 20"),
+        ("Net 100 20", "Net 100 - 20"),
+        ("pages 10 12", "pages 10 - 12"),
+        ("Loss 100", "Loss (100)"),
+        ("Loss (100)", "Loss [100]"),
+        ("Limit < 5", "Limit > 5"),
+        ("Limit 5", "Limit < 5"),
+        ("Fee $ 100", "Fee \u{20ac} 100"),
+        ("Total \u{2014} 100", "Total 100"),
+    ] {
+        let first = layer(row);
+        let (flat, _) = restore(ocr, &first);
+        assert_eq!(flat, format!("{row}\n\n{ocr}"));
+        assert_eq!(restore_flat(ocr, &first), flat);
     }
 }
 

@@ -13,8 +13,8 @@ const MAX_CONCURRENT_REQUESTS: usize = 1;
 
 struct ClassifierState {
     config: LocalClassificationConfig,
-    pool: crate::model_cache::ModelCache<PreparedModel>,
-    prepared_options: Mutex<Option<crate::ort_options::OrtSessionOptions>>,
+    pool: crate::models::cache::ModelCache<PreparedModel>,
+    prepared_options: Mutex<Option<crate::inference::options::OrtSessionOptions>>,
     semaphore: Arc<tokio::sync::Semaphore>,
 }
 
@@ -35,7 +35,7 @@ impl LocalTextClassifier {
         Ok(Self {
             state: Arc::new(ClassifierState {
                 config,
-                pool: crate::model_cache::ModelCache::with_capacity(MAX_CONCURRENT_REQUESTS),
+                pool: crate::models::cache::ModelCache::with_capacity(MAX_CONCURRENT_REQUESTS),
                 prepared_options: Mutex::new(None),
                 semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             }),
@@ -96,12 +96,12 @@ impl LocalTextClassifier {
             };
             control.check()?;
             validate_cpu_runtime()?;
-            let session_options = crate::ort_options::ort_session_options();
+            let session_options = crate::inference::options::ort_session_options();
             let identity = model_identity(&state.config);
             let model = state.pool.take_or_create_matching(
                 |model| model.identity == identity && model.session_options == session_options,
                 || load_model(&state.config, &control),
-                crate::model_cache::wait_timeout_error,
+                crate::models::cache::wait_timeout_error,
             )?;
             control.check()?;
             let info = model.info.clone();
@@ -198,7 +198,7 @@ fn classify_admitted(
 ) -> crate::Result<LocalClassificationResult> {
     control.check()?;
     validate_cpu_runtime()?;
-    let session_options = crate::ort_options::ort_session_options();
+    let session_options = crate::inference::options::ort_session_options();
     let prepared = state
         .prepared_options
         .lock()
@@ -212,7 +212,7 @@ fn classify_admitted(
     let mut model = state.pool.take_or_create_matching(
         |model| model.identity == identity && model.session_options == session_options,
         || Err(invalid("Local NLI session is not cached; explicitly prepare again")),
-        crate::model_cache::wait_timeout_error,
+        crate::models::cache::wait_timeout_error,
     )?;
     control.check()?;
     super::execution::classify_prepared(&mut model, &state.config, text, labels, control)

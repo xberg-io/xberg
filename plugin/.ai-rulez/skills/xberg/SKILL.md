@@ -51,7 +51,7 @@ cargo add xberg
 ```toml
 # Cargo.toml
 [dependencies]
-xberg = { version = "2.0.0", features = ["full"] }
+xberg = { version = "2.0.0-rc.1", features = ["full"] }
 tokio = { version = "1", features = ["full"] }
 # feature flags: pdf, ocr, chunking, embeddings, language-detection, keywords, api, mcp
 #                (or "formats" / "full" aggregates); tokio-runtime is on by default

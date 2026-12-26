@@ -575,7 +575,7 @@ async fn recover(
 }
 
 fn preserves_markdown_page(document: &InternalDocument) -> bool {
-    document.pre_rendered_content.is_none()
+    document.supplied_content.is_none()
         && document.annotations.as_ref().is_none_or(Vec::is_empty)
         && document.images.is_empty()
         && document.elements.iter().all(|element| {

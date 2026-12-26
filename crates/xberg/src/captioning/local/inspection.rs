@@ -111,13 +111,13 @@ impl LocalCaptioningArtifactReport {
 
     /// Report for a caller-pinned descriptor.
     pub fn for_model(model: &LocalCaptioningModel, cache_directory: Option<&str>) -> crate::Result<Self> {
-        let client = crate::model_download::hf_client(cache_directory.map(Path::new)).map_err(invalid)?;
+        let client = crate::models::download::hf_client(cache_directory.map(Path::new)).map_err(invalid)?;
         let mut artifacts = Vec::with_capacity(model.files.len());
         let mut total_bytes = 0u64;
         let mut staged_bytes = 0u64;
         for file in &model.files {
             total_bytes = total_bytes.saturating_add(file.size_bytes);
-            let state = match crate::model_download::hf_cached_revision_with_client(
+            let state = match crate::models::download::hf_cached_revision_with_client(
                 &client,
                 &model.repository,
                 &file.path,

@@ -128,7 +128,7 @@ fn rule_orientation(path: &xberg_native_pdf::elements::PathContent) -> Option<Ru
 /// A filled, unstroked rectangle: the bar a producer paints in place of a
 /// stroked rule. Requires the rectangle op or a four-corner closed path so a
 /// text-shaped or glyph-shaped fill cannot be mistaken for one. ~keep
-fn painted_rule_bar(path: &xberg_native_pdf::elements::PathContent) -> bool {
+pub(crate) fn painted_rule_bar(path: &xberg_native_pdf::elements::PathContent) -> bool {
     use xberg_native_pdf::elements::PathOperation;
     if !path.has_fill() || path.has_stroke() {
         return false;

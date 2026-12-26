@@ -283,6 +283,67 @@ fn should_match_each_table_against_the_text_of_its_own_read() {
     }
 }
 
+#[test]
+fn should_print_the_native_table_of_the_one_page_of_a_mixed_document_that_ocr_read() {
+    use crate::core::config::OutputFormat;
+
+    for output_format in [OutputFormat::Markdown, OutputFormat::Plain] {
+        let mut doc = InternalDocument::new("pdf");
+        for (page, text) in [(1, "native words"), (2, WORDS)] {
+            doc.push_element(InternalElement::text(ElementKind::Paragraph, text, 0).with_page(page));
+        }
+        doc.elements[0].source = Some(ElementSource::Native);
+        doc.elements[1].source = Some(ElementSource::Ocr);
+        doc.push_table(crate::types::Table {
+            cells: vec![WORDS.split(' ').map(str::to_string).collect()],
+            page_number: 2,
+            ..Default::default()
+        });
+        let mut selected = SelectedDocument {
+            doc,
+            is_structured: true,
+            origin: PdfDocumentOrigin::Mixed,
+            backend_metadata: Default::default(),
+        };
+        let routing = OcrRoutingState {
+            results_map: Some(ahash::AHashMap::from([(2, WORDS.to_string())])),
+            ..Default::default()
+        };
+
+        attach_unrepresented_content(
+            &mut selected,
+            Vec::new(),
+            Vec::new(),
+            &Default::default(),
+            &ExtractionConfig {
+                output_format: output_format.clone(),
+                ..Default::default()
+            },
+            &OcrTables {
+                every_table: false,
+                pages: Default::default(),
+                source: ElementSource::Ocr,
+            },
+            &routing,
+        );
+
+        let printed: Vec<_> = selected
+            .doc
+            .elements
+            .iter()
+            .map(|element| (element.kind, element.text.as_str(), element.page))
+            .collect();
+        assert_eq!(
+            printed,
+            [
+                (ElementKind::Paragraph, "native words", Some(1)),
+                (ElementKind::Table { table_index: 0 }, "", Some(2)),
+            ],
+            "{output_format:?}"
+        );
+    }
+}
+
 /// The sources of the elements that hold text, with the text.
 fn sourced_text(doc: &InternalDocument) -> Vec<(&str, Option<ElementSource>)> {
     doc.elements

@@ -45,11 +45,13 @@ mod table_replacement;
 use representation::inject_unrepresented_form_field_elements;
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 pub(super) use representation::take_if_represented;
-#[cfg(all(test, feature = "liter-llm", feature = "layout-detection"))]
+#[cfg(any(
+    feature = "ocr",
+    feature = "ocr-pipeline",
+    all(test, feature = "liter-llm", feature = "layout-detection")
+))]
 pub(super) use representation::token_multiset;
 pub(super) use representation::{attach_unrepresented_tables, inject_unrepresented_table_elements};
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-pub(super) use representation::{element_token_buckets, table_is_represented};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use table_replacement::merge_structured_pages_replacing_tables;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -780,15 +782,25 @@ fn attach_unrepresented_content(
     let table_source = |table: &crate::types::Table| ocr_tables.source_of(table.page_number);
     #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
     let table_source = |_: &crate::types::Table| ElementSource::Native;
-    inject_unrepresented_table_elements(doc, allow_table_injection, table_source);
+    // Before the injection, which appends at the end and leaves the read's lines of the table in place. ~keep
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    if routing.reads_every_page
-        && selected.origin == PdfDocumentOrigin::Mixed
-        && config.output_format != crate::core::config::OutputFormat::Plain
-        && let Some(read_pages) = routing.results_map.as_ref()
-    {
-        super::read_page_tables::print_tables_of_read_pages(doc, read_pages);
-    }
+    let withheld = match selected.origin {
+        // Plain text has no table structure, so an element would only repeat the lines of the read. ~keep
+        _ if config.output_format == crate::core::config::OutputFormat::Plain => ahash::AHashSet::new(),
+        PdfDocumentOrigin::Mixed => match routing.results_map.as_ref() {
+            Some(read_pages) => super::read_page_tables::print_tables_of_read_pages(doc, &|page| {
+                read_pages.get(&page).is_some_and(|text| !text.trim().is_empty())
+            }),
+            None => ahash::AHashSet::new(),
+        },
+        PdfDocumentOrigin::Ocr if !ocr_tables.every_table => {
+            super::read_page_tables::print_tables_of_read_pages(doc, &|page| page > 0)
+        }
+        PdfDocumentOrigin::Ocr | PdfDocumentOrigin::Native => ahash::AHashSet::new(),
+    };
+    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    let withheld = ahash::AHashSet::new();
+    inject_unrepresented_table_elements(doc, allow_table_injection, &withheld, table_source);
 }
 
 /// Attaches images, page rasters, annotations, links, embedded files, pages, OCR elements, formulas

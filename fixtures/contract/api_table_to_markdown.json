@@ -1,0 +1,39 @@
+{
+	"id": "api_table_to_markdown",
+	"category": "contract",
+	"description": "table_to_markdown renders a pipe table and escapes a pipe inside a cell",
+	"docs": {
+		"topic": "contract",
+		"title": "Render a table as Markdown",
+		"description": "table_to_markdown renders a pipe table and escapes a pipe inside a cell",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"contract",
+		"api",
+		"table"
+	],
+	"call": "table_to_markdown",
+	"input": {
+		"table": {
+			"cells": [
+				[
+					"Item",
+					"Qty"
+				],
+				[
+					"Apple|Pear",
+					"3"
+				]
+			],
+			"page_number": 1,
+			"has_header": true
+		}
+	},
+	"assertions": [
+		{
+			"type": "equals",
+			"value": "| Item | Qty |\n| --- | --- |\n| Apple\\|Pear | 3 |\n"
+		}
+	]
+}

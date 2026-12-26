@@ -172,7 +172,7 @@ fn model_files(model: WhisperModel) -> Vec<(&'static str, &'static str)> {
 #[cfg(feature = "transcription")]
 pub(crate) fn pinned_sha256(model: WhisperModel, remote_path: &str) -> Option<String> {
     let listed_as = format!("{}/{remote_path}", hf_repo(model));
-    crate::model_download::parse_sha256_manifest(WHISPER_SHA256_MANIFEST)
+    crate::models::download::parse_sha256_manifest(WHISPER_SHA256_MANIFEST)
         .ok()?
         .into_iter()
         .find_map(|(path, sha256)| (path == listed_as).then_some(sha256))
@@ -185,9 +185,9 @@ pub(crate) fn remote_paths(model: WhisperModel) -> impl Iterator<Item = &'static
 }
 
 #[cfg(feature = "transcription")]
-fn download_error(error: crate::model_download::ModelDownloadError) -> WhisperModelError {
+fn download_error(error: crate::models::download::ModelDownloadError) -> WhisperModelError {
     match error {
-        crate::model_download::ModelDownloadError::Checksum(_) => WhisperModelError::HashMismatch(error.to_string()),
+        crate::models::download::ModelDownloadError::Checksum(_) => WhisperModelError::HashMismatch(error.to_string()),
         _ => WhisperModelError::Download(error.to_string()),
     }
 }
@@ -230,7 +230,7 @@ pub fn ensure_whisper_model(
             })
             .transpose()?;
         let path = if allow_network {
-            match crate::model_download::hf_resolve_file(
+            match crate::models::download::hf_resolve_file(
                 hf_repo(model),
                 remote_path,
                 Some(revision),
@@ -240,9 +240,9 @@ pub fn ensure_whisper_model(
                 Ok(path) => path,
                 Err(error) => {
                     // Offline mode refuses to replace a wrong cached file; report the mismatch, not the refusal.
-                    if matches!(error, crate::model_download::ModelDownloadError::Offline(_))
+                    if matches!(error, crate::models::download::ModelDownloadError::Offline(_))
                         && let Some(expected) = expected.as_deref()
-                        && let Some(cached) = crate::model_download::hf_cached_file(
+                        && let Some(cached) = crate::models::download::hf_cached_file(
                             hf_repo(model),
                             remote_path,
                             Some(revision),
@@ -250,17 +250,18 @@ pub fn ensure_whisper_model(
                         )
                         .map_err(download_error)?
                     {
-                        crate::model_download::verify_sha256(&cached, expected, remote_path).map_err(download_error)?;
+                        crate::models::download::verify_sha256(&cached, expected, remote_path)
+                            .map_err(download_error)?;
                     }
                     return Err(download_error(error));
                 }
             }
         } else {
-            let path = crate::model_download::hf_cached_file(hf_repo(model), remote_path, Some(revision), cache_dir)
+            let path = crate::models::download::hf_cached_file(hf_repo(model), remote_path, Some(revision), cache_dir)
                 .map_err(download_error)?
                 .ok_or_else(|| WhisperModelError::ModelMissing(format!("{}@{revision}", hf_repo(model))))?;
             if let Some(expected) = expected {
-                crate::model_download::verify_sha256(&path, &expected, remote_path).map_err(download_error)?;
+                crate::models::download::verify_sha256(&path, &expected, remote_path).map_err(download_error)?;
             }
             path
         };
@@ -474,7 +475,7 @@ mod tests {
         .flat_map(|model| remote_paths(model).map(move |path| format!("{}/{path}", hf_repo(model))))
         .collect();
         expected.sort();
-        let mut listed: Vec<String> = crate::model_download::parse_sha256_manifest(WHISPER_SHA256_MANIFEST)
+        let mut listed: Vec<String> = crate::models::download::parse_sha256_manifest(WHISPER_SHA256_MANIFEST)
             .expect("the manifest parses")
             .into_iter()
             .map(|(path, _)| path)

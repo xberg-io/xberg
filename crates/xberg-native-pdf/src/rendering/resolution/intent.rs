@@ -172,7 +172,7 @@ pub(crate) enum LogicalColor<'a> {
         /// overwhelmingly common case (≤8 inks); the spec doesn't impose
         /// an upper bound on `DeviceN` colorants but real-world packaging
         /// files top out around 8-10.
-        components: SmallVec<[f32; 8]>,
+        components: SmallVec<f32, 8>,
     },
 }
 
@@ -204,7 +204,6 @@ pub(crate) struct PaintIntent<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smallvec::smallvec;
 
     #[test]
     fn device_gray_round_trip() {
@@ -236,11 +235,11 @@ mod tests {
 
     #[test]
     fn logical_color_spaced_holds_components_inline() {
-        // SmallVec<[f32; 8]> must keep ≤8 components inline (no heap
+        // SmallVec<f32, 8> must keep ≤8 components inline (no heap
         // allocation). DeviceN colorant counts in real PDFs top out around
         // 8; this lets the hot path stay alloc-free. ~keep
         let space = Object::Name("DeviceCMYK".to_string());
-        let comps: SmallVec<[f32; 8]> = smallvec![0.1, 0.2, 0.3, 0.4];
+        let comps: SmallVec<f32, 8> = SmallVec::from([0.1, 0.2, 0.3, 0.4]);
         let lc = LogicalColor::Spaced {
             space: &space,
             components: comps,

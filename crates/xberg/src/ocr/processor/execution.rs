@@ -107,11 +107,13 @@ use crate::ocr::table::{
 #[cfg(test)]
 use crate::ocr::types::BatchItemResult;
 use crate::ocr::types::TesseractConfig;
+#[cfg(any(feature = "pdf", test))]
+use crate::types::OcrTableBoundingBox;
 use crate::types::formats::RetainedHocrRead;
 #[cfg(test)]
 use crate::types::internal::ElementKind;
 use crate::types::internal::InternalDocument;
-use crate::types::{OcrExtractionResult, OcrTable, OcrTableBoundingBox};
+use crate::types::{OcrExtractionResult, OcrTable};
 use std::collections::HashMap;
 use std::env;
 use std::sync::Arc;

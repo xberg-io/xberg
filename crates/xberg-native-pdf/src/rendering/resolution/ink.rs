@@ -112,7 +112,6 @@ impl InkRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smallvec::smallvec;
 
     use super::super::resolved::ParticipatingChannel;
 
@@ -134,24 +133,24 @@ mod tests {
         OverprintPlan {
             enabled,
             mode,
-            participating: smallvec![
+            participating: smallvec::SmallVec::from([
                 ParticipatingChannel {
                     ink: InkName::new("Cyan"),
-                    value: 0.5
+                    value: 0.5,
                 },
                 ParticipatingChannel {
                     ink: InkName::new("Magenta"),
-                    value: 0.25
+                    value: 0.25,
                 },
                 ParticipatingChannel {
                     ink: InkName::new("Yellow"),
-                    value: 0.0
+                    value: 0.0,
                 },
                 ParticipatingChannel {
                     ink: InkName::new("Black"),
-                    value: 0.1
+                    value: 0.1,
                 },
-            ],
+            ]),
             selector: InkSelector::Listed,
             all_tint: 0.0,
             spot_source: None,
@@ -235,7 +234,7 @@ mod tests {
         let plan = OverprintPlan {
             enabled: true,
             mode: 0,
-            participating: smallvec![],
+            participating: smallvec::SmallVec::new(),
             selector: InkSelector::Listed,
             all_tint: 0.0,
             spot_source: None,
@@ -270,7 +269,7 @@ mod tests {
         let plan = OverprintPlan {
             enabled: false,
             mode: 0,
-            participating: smallvec![],
+            participating: smallvec::SmallVec::new(),
             selector: InkSelector::All,
             all_tint: 0.6,
             spot_source: None,
@@ -297,7 +296,7 @@ mod tests {
         let plan = OverprintPlan {
             enabled: true,
             mode: 1,
-            participating: smallvec![],
+            participating: smallvec::SmallVec::new(),
             selector: InkSelector::All,
             all_tint: 1.0,
             spot_source: None,
@@ -328,7 +327,7 @@ mod tests {
         let plan = OverprintPlan {
             enabled: false,
             mode: 0,
-            participating: smallvec![],
+            participating: smallvec::SmallVec::new(),
             selector: InkSelector::None,
             all_tint: 0.0,
             spot_source: None,
@@ -352,7 +351,7 @@ mod tests {
         let plan = OverprintPlan {
             enabled: false,
             mode: 0,
-            participating: smallvec![
+            participating: smallvec::SmallVec::from([
                 ParticipatingChannel {
                     ink: InkName::new("None"),
                     value: 0.5,
@@ -361,17 +360,17 @@ mod tests {
                     ink: InkName::new("PANTONE 185 C"),
                     value: 0.75,
                 },
-            ],
+            ]),
             selector: InkSelector::Listed,
             all_tint: 0.0,
             spot_source: None,
             alt_cmyk_fallback: None,
         };
         let color = ResolvedColor::PerChannel {
-            channels: Box::new(smallvec![
+            channels: Box::new(smallvec::SmallVec::from([
                 (InkName::new("None"), 0.5),
                 (InkName::new("PANTONE 185 C"), 0.75),
-            ]),
+            ])),
             a: 1.0,
         };
         let router = InkRouter::new();
@@ -388,26 +387,26 @@ mod tests {
         let plan = OverprintPlan {
             enabled: false,
             mode: 0,
-            participating: smallvec![
+            participating: smallvec::SmallVec::from([
                 ParticipatingChannel {
                     ink: InkName::new("PANTONE 185 C"),
-                    value: 0.75
+                    value: 0.75,
                 },
                 ParticipatingChannel {
                     ink: InkName::new("Dieline"),
-                    value: 0.1
+                    value: 0.1,
                 },
-            ],
+            ]),
             selector: InkSelector::Listed,
             all_tint: 0.0,
             spot_source: None,
             alt_cmyk_fallback: None,
         };
         let color = ResolvedColor::PerChannel {
-            channels: Box::new(smallvec![
+            channels: Box::new(smallvec::SmallVec::from([
                 (InkName::new("PANTONE 185 C"), 0.75),
                 (InkName::new("Dieline"), 0.1),
-            ]),
+            ])),
             a: 1.0,
         };
         let action = InkRouter::new().route(&gs, &InkName::new("Dieline"), &color, &plan);

@@ -1343,7 +1343,28 @@ fn extract_final_spans_from_page_with_primes(
     let spans = math
         .and_then(|delimiters| super::math_latex::rewrite_math_spans_with(&page_text_data.spans, delimiters))
         .unwrap_or(page_text_data.spans);
+    let spans = if script_geometry.marks_table_scripts() {
+        with_drawn_fractions_joined(doc, page_index, spans)
+    } else {
+        spans
+    };
     Ok(rejoin_inline_scripts_inner(spans, script_geometry))
+}
+
+/// A table cell holds a drawn fraction as `a/b`; this runs before script rejoining, which would
+/// fold a numerator into the sign beside it.
+fn with_drawn_fractions_joined(
+    doc: &NativeDocument,
+    page_index: usize,
+    mut spans: Vec<xberg_native_pdf::layout::TextSpan>,
+) -> Vec<xberg_native_pdf::layout::TextSpan> {
+    use super::table::fractions::{fraction_bars, join_drawn_fractions};
+
+    let baselines = super::math_latex::RawBaselines::new(&doc.doc.flattened_script_baselines(page_index));
+    join_drawn_fractions(&mut spans, &baselines, || {
+        fraction_bars(&doc.doc.extract_paths(page_index).unwrap_or_default())
+    });
+    spans
 }
 
 /// ~keep A prime is a witness only on a span that no artifact tag covers. The reading-order passes read a tag typed

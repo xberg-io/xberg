@@ -91,7 +91,7 @@ fn uses_onnxruntime(config: &ExtractionConfig) -> bool {
 
 #[cfg(ort_dynamic_discovery)]
 pub(super) fn bind_onnxruntime() -> Binding {
-    Some(crate::ort_discovery::preload_ort_runtime().map_err(|error| error.to_string()))
+    Some(crate::inference::discovery::preload_ort_runtime().map_err(|error| error.to_string()))
 }
 
 #[cfg(all(not(ort_dynamic_discovery), feature = "ort-bundled"))]

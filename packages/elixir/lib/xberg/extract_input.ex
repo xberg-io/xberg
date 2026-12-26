@@ -8,7 +8,9 @@ defmodule Xberg.ExtractInput do
           uri: String.t() | nil,
           mime_type: String.t() | nil,
           filename: String.t() | nil,
-          config: Xberg.FileExtractionConfig.t() | nil
+          config: Xberg.FileExtractionConfig.t() | nil,
+          use_layout_for_markdown: boolean() | nil,
+          pdf_page_limit: pos_integer() | nil
         }
 
   defstruct kind: :uri,
@@ -16,7 +18,9 @@ defmodule Xberg.ExtractInput do
             uri: nil,
             mime_type: nil,
             filename: nil,
-            config: nil
+            config: nil,
+            use_layout_for_markdown: nil,
+            pdf_page_limit: nil
 
   defimpl Jason.Encoder do
     @doc false

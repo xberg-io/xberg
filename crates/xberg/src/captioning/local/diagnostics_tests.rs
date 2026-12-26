@@ -287,8 +287,8 @@ fn read_text_encoder(model: &LocalCaptioningModel) -> Vec<u8> {
         .as_deref()
         .expect("Florence-2 pins a text encoder");
     let pin = model.files.iter().find(|file| file.path == path).unwrap();
-    let client = crate::model_download::hf_client(None).unwrap();
-    let cached = crate::model_download::hf_cached_revision_with_client(
+    let client = crate::models::download::hf_client(None).unwrap();
+    let cached = crate::models::download::hf_cached_revision_with_client(
         &client,
         &model.repository,
         &pin.path,

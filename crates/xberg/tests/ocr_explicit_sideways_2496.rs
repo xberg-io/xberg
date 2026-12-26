@@ -385,11 +385,11 @@ fn no_osd_config(models: &std::path::Path, auto_rotate: Option<bool>) -> Extract
 }
 
 fn cacheable_orientation_ocr(models: &std::path::Path) -> OcrConfig {
-    // Use the pinned English pack under its ISO 639-1 code. The default "eng" enables
+    // Use the pinned English pack under a model name of its own. "eng" and its aliases enable
     // supplemental script retries that can bypass the outer cache using system packs. ~keep
-    seed_english_as(models, "en");
+    seed_english_as(models, "eng_pinned");
     OcrConfig {
-        language: vec!["en".into()],
+        language: vec!["eng_pinned".into()],
         tessdata_path: Some(models.into()),
         quality_thresholds: Some(keep_every_line()),
         ..Default::default()
@@ -939,7 +939,7 @@ fn read_engine(
 }
 
 fn private_tessdata(root: &std::path::Path) -> std::path::PathBuf {
-    assert_eq!(xberg_tesseract::TesseractAPI::version(), "5.5.5");
+    assert_eq!(xberg_tesseract::TesseractAPI::version(), "5.5.6");
     let tessdata = root.join("tessdata");
     seed_english(&tessdata);
     std::fs::write(tessdata.join("osd.traineddata"), osd_model()).unwrap();

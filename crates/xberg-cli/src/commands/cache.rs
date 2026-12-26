@@ -79,8 +79,8 @@ pub fn parse_nonempty_cache_dir(value: &str) -> std::result::Result<PathBuf, Str
     reason = "the sealed file count is the command's stdout result"
 )]
 pub fn seal_model_store_command(root: PathBuf, format: WireFormat) -> Result<()> {
-    let files = xberg::model_store::seal_model_store(&root).context("Failed to seal the model store")?;
-    let manifest = root.join(xberg::model_store::MANIFEST_NAME);
+    let files = xberg::models::store::seal_model_store(&root).context("Failed to seal the model store")?;
+    let manifest = root.join(xberg::models::store::MANIFEST_NAME);
     match format {
         WireFormat::Text => println!("Sealed {files} files into {}", manifest.display()),
         WireFormat::Json => println!("{}", json!({ "manifest": manifest, "files": files })),

@@ -371,6 +371,9 @@ fn build_docbook_internal_document(
                 if is_metadata_element(tag) {
                     metadata_depth += 1;
                 }
+                if tag == "manvolnum" && metadata_depth == 0 {
+                    loose.push('(');
+                }
 
                 match tag {
                     "info" | "articleinfo" | "bookinfo" | "chapterinfo" => {
@@ -554,6 +557,9 @@ fn build_docbook_internal_document(
 
                 if !is_inline(tag) {
                     flush_loose_text(&mut builder, &mut loose);
+                }
+                if tag == "manvolnum" && metadata_depth == 0 {
+                    loose.push(')');
                 }
                 if is_metadata_element(tag) {
                     metadata_depth = metadata_depth.saturating_sub(1);
@@ -857,6 +863,9 @@ fn extract_para_with_annotations(
                 if !is_inline(tag) {
                     push_collapsed(&mut text, " ");
                 }
+                if tag == "manvolnum" {
+                    text.push('(');
+                }
 
                 match tag {
                     // A paragraph carries its equations inline. The formula
@@ -949,6 +958,9 @@ fn extract_para_with_annotations(
                 if !is_inline_name(e.name().as_ref()) {
                     push_collapsed(&mut text, " ");
                 }
+                if is_manual_volume(e.name().as_ref()) {
+                    text.push(')');
+                }
 
                 if let Some(&(kind, open_depth, start, ref href)) = inline_stack.last()
                     && open_depth == depth
@@ -1034,12 +1046,8 @@ fn extract_para_with_annotations(
             Ok(Event::CData(t)) => {
                 let decoded_str = t.as_ref();
                 budget.check_entity(decoded_str)?;
-                let trimmed = decoded_str.trim();
-                if !trimmed.is_empty() {
-                    budget.account_text(trimmed.len())?;
-                    push_collapsed(&mut text, " ");
-                    text.push_str(trimmed);
-                }
+                budget.account_text(decoded_str.trim().len())?;
+                push_collapsed(&mut text, decoded_str);
             }
             Ok(Event::Eof) => break,
             Err(e) => {
@@ -1065,6 +1073,11 @@ fn extract_verbatim_text(reader: &mut EntityReader<'_>, budget: &mut SecurityBud
 
 fn is_inline(tag: &str) -> bool {
     INLINE_ELEMENTS.contains(&tag)
+}
+
+/// Whether the element is the section number of a manual page, which prints in brackets: `ls(1)`.
+fn is_manual_volume(name: &str) -> bool {
+    strip_namespace(&crate::utils::xml_tag_name(name)) == "manvolnum"
 }
 
 /// [`is_inline`] of a tag name as written, with its namespace prefix.
@@ -1107,6 +1120,9 @@ fn extract_text_parts(
                 if !verbatim && !is_inline_name(e.name().as_ref()) {
                     push_collapsed(if in_title { &mut title } else { &mut text }, " ");
                 }
+                if is_manual_volume(e.name().as_ref()) {
+                    if in_title { &mut title } else { &mut text }.push('(');
+                }
             }
             Ok(Event::Empty(e)) if !verbatim && !is_inline_name(e.name().as_ref()) => {
                 push_collapsed(if in_title { &mut title } else { &mut text }, " ");
@@ -1119,6 +1135,9 @@ fn extract_text_parts(
                 }
                 if !verbatim && !is_inline_name(e.name().as_ref()) {
                     push_collapsed(if in_title { &mut title } else { &mut text }, " ");
+                }
+                if is_manual_volume(e.name().as_ref()) {
+                    if in_title { &mut title } else { &mut text }.push(')');
                 }
                 depth -= 1;
                 if depth == 0 {
@@ -1146,8 +1165,7 @@ fn extract_text_parts(
                     if verbatim {
                         text.push_str(decoded_str);
                     } else {
-                        push_collapsed(text, " ");
-                        text.push_str(trimmed);
+                        push_collapsed(text, decoded_str);
                     }
                 }
             }
@@ -1726,6 +1744,37 @@ mod tests {
         assert_eq!(texts, ["H2O is unwet (x).", "ab c"]);
         let subscript = &document.elements[0].annotations[0];
         assert_eq!((subscript.start, subscript.end), (1, 2));
+    }
+
+    #[test]
+    fn should_print_the_volume_of_a_manual_page_in_brackets() {
+        let page = "<citerefentry><refentrytitle>nix.conf</refentrytitle><manvolnum>5</manvolnum></citerefentry>";
+        let docbook = format!(
+            "<article><title>About {page}</title><para>See {page}.</para><screen>{page}</screen>\
+            <refnamediv><refpurpose>like {page}</refpurpose></refnamediv></article>"
+        );
+        let mut budget = SecurityBudget::with_defaults();
+        let document = build_docbook_internal_document(&docbook, true, &mut budget).expect("parse");
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "About nix.conf(5)",
+                "See nix.conf(5).",
+                "nix.conf(5)",
+                "like nix.conf(5)"
+            ]
+        );
+    }
+
+    #[test]
+    fn should_print_character_data_like_the_text_it_stands_for() {
+        let page = "nix.conf<manvolnum><![CDATA[5]]></manvolnum>";
+        let docbook = format!("<article><title>{page}</title><para>See {page} and <![CDATA[a < b]]>.</para></article>");
+        let mut budget = SecurityBudget::with_defaults();
+        let document = build_docbook_internal_document(&docbook, true, &mut budget).expect("parse");
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, ["nix.conf(5)", "See nix.conf(5) and a < b."]);
     }
 
     #[test]

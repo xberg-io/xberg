@@ -836,7 +836,7 @@ fn should_add_a_table_whose_values_the_text_writes_as_inline_math() {
         ..Default::default()
     });
 
-    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, true, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     let added = doc.elements.get(1).map(|element| &element.kind);
     assert!(
@@ -870,7 +870,7 @@ fn table_elements_added(
         ..Default::default()
     });
 
-    inject_unrepresented_table_elements(&mut doc, true, |_| table_source);
+    inject_unrepresented_table_elements(&mut doc, true, &ahash::AHashSet::new(), |_| table_source);
 
     doc.elements
         .iter()
@@ -1886,7 +1886,7 @@ fn should_preserve_tables_without_injecting_text_when_plain_mixed_skips_structur
 
     let tables = accepted_mixed_ocr_tables(&structured_pages);
     attach_unrepresented_tables(&mut plain, tables);
-    inject_unrepresented_table_elements(&mut plain, false, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut plain, false, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     assert_eq!(plain.tables.len(), 1);
     assert_eq!(plain.tables[0].page_number, 2);
@@ -3981,7 +3981,7 @@ fn flat_plain_text_retains_table_asset_without_duplicate_rendering() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, false, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, false, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     assert_eq!(doc.tables.len(), 1, "table assets must remain available to callers");
     assert!(
@@ -4008,7 +4008,7 @@ fn table_element_injection_remains_available_for_structured_output() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, true, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     assert_eq!(doc.tables.len(), 1);
     assert_eq!(
@@ -4049,7 +4049,7 @@ fn structured_output_skips_tables_already_present_in_the_element_stream() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, true, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     assert_eq!(doc.tables.len(), 1, "table assets must remain available to callers");
     assert!(
@@ -4080,7 +4080,7 @@ fn structured_output_still_injects_tables_missing_from_the_element_stream() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, true, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     assert_eq!(
         doc.elements
@@ -4106,7 +4106,7 @@ fn short_tables_are_injected_even_when_their_tokens_appear_in_the_text() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, true, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     assert_eq!(
         doc.elements
@@ -4315,7 +4315,7 @@ fn mixed_origin_replaces_only_targeted_structured_page() {
     assert!(doc.elements.iter().any(|element| element.text == "OCR page two"));
     assert!(!doc.elements.iter().any(|element| element.text == "stale page two"));
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, false, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, false, &ahash::AHashSet::new(), |_| ElementSource::Native);
     assert_eq!(doc.tables.len(), 1, "structured table data must remain available");
     assert!(
         !doc.elements
@@ -4415,7 +4415,9 @@ fn full_ocr_structured_without_ocr_tables_injects_native_fallback_once() {
     let allow_injection = !structured || (origin == PdfDocumentOrigin::Ocr && doc.tables.is_empty());
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, allow_injection, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, allow_injection, &ahash::AHashSet::new(), |_| {
+        ElementSource::Native
+    });
 
     assert_eq!(doc.tables.len(), 1);
     assert_eq!(
@@ -12504,7 +12506,7 @@ mod formula_provider_and_warnings {
         }
         Some(Err(format!(
             "stub {} load failed",
-            crate::ort_discovery::provider_name(&provider)
+            crate::inference::discovery::provider_name(&provider)
         )))
     }
 

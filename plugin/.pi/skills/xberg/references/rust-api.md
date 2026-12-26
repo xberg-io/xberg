@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11
-Source-Hash: blake3:8786ae7639eb36e734a4b8e9b800d1af51e02d2bddbbfd0491c84495abd481a7
+Content-Hash: blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f
+Source-Hash: blake3:9130668e69ea2e55d7beac650df7bb82662cf4a556ecf448b459bec5a0a779f0
 Schema-Version: v1
 -->
 
@@ -15,11 +15,11 @@ Complete API reference for the Xberg document extraction library in Rust. Xberg 
 cargo add xberg
 ```
 
-The crate version is `2.0.0`. Add it to `Cargo.toml`:
+The crate version is `2.0.0-rc.1`. Add it to `Cargo.toml`:
 
 ```toml
 [dependencies]
-xberg = { version = "2.0.0", features = ["full"] }
+xberg = { version = "2.0.0-rc.1", features = ["full"] }
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -425,4 +425,4 @@ pub type Result<T> = std::result::Result<T, XbergError>;
 
 ## Version
 
-This reference targets Xberg `2.0.0`.
+This reference targets Xberg `2.0.0-rc.1`.

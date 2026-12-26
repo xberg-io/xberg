@@ -2909,7 +2909,7 @@ fn skip_angle_object_for_et_scan(strings: &mut StringEnds, start: usize) -> usiz
 ///
 /// Returns the remaining input and the parsed operator.
 ///
-/// Uses `SmallVec<[Object; 6]>` for the operand buffer to avoid heap
+/// Uses `SmallVec<Object, 6>` for the operand buffer to avoid heap
 /// allocation for the common case (most PDF operators have 0-6 operands).
 /// Only spills to the heap for rare operators with more than 6 operands.
 fn parse_operator_with_operands<'a>(strings: &mut StringEnds<'_>, input: &'a [u8]) -> IResult<&'a [u8], Operator> {
@@ -2917,7 +2917,7 @@ fn parse_operator_with_operands<'a>(strings: &mut StringEnds<'_>, input: &'a [u8
 }
 
 fn parse_operator<'a>(strings: &mut StringEnds<'_>, input: &'a [u8], strict: bool) -> IResult<&'a [u8], Operator> {
-    let mut operands: SmallVec<[Object; 6]> = SmallVec::new();
+    let mut operands: SmallVec<Object, 6> = SmallVec::new();
     let mut remaining = input;
 
     loop {
@@ -3069,10 +3069,10 @@ pub(super) fn fixed_arity(name: &str) -> Option<usize> {
 /// This function converts the raw operator name and operands into a strongly-typed
 /// Operator enum variant. It handles type conversions and validates operand counts.
 ///
-/// Accepts `SmallVec<[Object; 6]>` to avoid heap allocation for the common case
+/// Accepts `SmallVec<Object, 6>` to avoid heap allocation for the common case
 /// (most PDF operators have 0-6 operands). The operands are consumed and dropped
 /// after extraction.
-fn build_operator(name: &str, mut operands: SmallVec<[Object; 6]>) -> Operator {
+fn build_operator(name: &str, mut operands: SmallVec<Object, 6>) -> Operator {
     // Trim to the operator's own operands before any builder reads them by
     // index. A shorter operand list is left alone so a truncated operator
     // keeps its existing defaults. ~keep

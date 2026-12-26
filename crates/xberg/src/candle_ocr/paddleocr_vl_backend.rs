@@ -37,8 +37,8 @@ use crate::candle_ocr::config::{
     PaddleOcrVlBackendOptions, PaddleOcrVlTaskKind, parse_backend_options, validate_optional_non_empty,
 };
 use crate::core::config::OcrConfig;
-use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
+use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
 use xberg_candle_ocr::DevicePreference;
@@ -578,7 +578,7 @@ mod tests {
             );
 
             let fetched = fake_hub::take(cache.path());
-            let expected: Vec<fake_hub::Fetch> = crate::model_download::parse_sha256_manifest(manifest)
+            let expected: Vec<fake_hub::Fetch> = crate::models::download::parse_sha256_manifest(manifest)
                 .unwrap()
                 .into_iter()
                 .map(|(file, sha256)| fake_hub::Fetch {

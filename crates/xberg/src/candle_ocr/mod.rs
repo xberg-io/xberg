@@ -47,7 +47,7 @@ fn hub_files_cached(
     cache_dir: Option<&std::path::Path>,
 ) -> std::result::Result<bool, String> {
     for (repo_id, revision, filename) in files {
-        let cached = crate::model_download::hf_files_cached(repo_id, &[*filename], Some(revision), cache_dir)
+        let cached = crate::models::download::hf_files_cached(repo_id, &[*filename], Some(revision), cache_dir)
             .map_err(|error| error.to_string())?;
         if !cached {
             return Ok(false);
