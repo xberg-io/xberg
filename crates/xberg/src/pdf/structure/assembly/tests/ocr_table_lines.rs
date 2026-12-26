@@ -123,6 +123,19 @@ fn duty_block() -> PdfParagraph {
     block(&["Name Hours Shift", "worked", "Ada 38 early", NOTE])
 }
 
+/// The place of a word of the read, `length` bytes long, that stands at `destination` in a text.
+fn source_span(occurrence: usize, length: usize, destination: usize) -> crate::types::internal::OcrSourceSpan {
+    crate::types::internal::OcrSourceSpan {
+        owner: InternalElement::text(ElementKind::Paragraph, "Ada", 0).id,
+        occurrence,
+        replacement: None,
+        insertion: None,
+        panel_order: None,
+        source: 0..length,
+        destination,
+    }
+}
+
 #[test]
 fn both_lines_of_a_two_line_title_cell_leave() {
     assert_eq!(
@@ -204,6 +217,129 @@ fn a_block_or_a_table_that_a_later_step_changed_keeps_its_lines() {
     assert_eq!(text(&same), NOTE);
 }
 
+/// The assembly decided with every table of the page, so one changed table of two keeps the lines.
+#[test]
+fn one_changed_table_of_two_keeps_the_lines() {
+    let tables = [
+        table(DUTY, DUTY_LINES, &[NOTE]),
+        table(&[&["Pump", "7"], &["Valve", "9"]], &["Pump 7", "Valve 9"], &[NOTE]),
+    ];
+    let untouched = assemble_until_the_result(vec![duty_block()], &tables, None);
+    let text = |mut document: InternalDocument| {
+        crate::extraction::derive::take_out_table_lines(&mut document);
+        let mut elements = document.elements.into_iter();
+        let block = elements.find(|element| !matches!(element.kind, ElementKind::Table { .. }));
+        block.expect("the page has a block").text
+    };
+    assert_eq!(text(untouched.clone()), NOTE);
+    assert_eq!(untouched.tables.len(), 2);
+    for changed in 0..2 {
+        let mut document = untouched.clone();
+        document.tables[changed].cells[1][1] = "83".to_string();
+        let printed = text(document);
+        assert!(
+            printed.contains("Ada 38 early"),
+            "table {changed} changed, but the lines left: {printed}"
+        );
+    }
+}
+
+/// The rule asks only the tables with a read. A later change of another table says nothing about the lines.
+#[test]
+fn a_changed_table_without_a_read_does_not_keep_the_lines() {
+    let mut other = table(&[&["Pump", "7"], &["Valve", "9"]], &[], &[]);
+    other.ocr_read = TableOcrRead::default();
+    let tables = [table(DUTY, DUTY_LINES, &[NOTE]), other];
+    let mut document = assemble_until_the_result(vec![duty_block()], &tables, None);
+    assert_eq!(document.tables.len(), 2);
+    document.tables[1].cells[1][1] = "83".to_string();
+    crate::extraction::derive::take_out_table_lines(&mut document);
+    let mut elements = document.elements.iter();
+    let block = elements.find(|element| !matches!(element.kind, ElementKind::Table { .. }));
+    assert_eq!(block.expect("the page has a block").text, NOTE);
+}
+
+/// A line that ends hard cuts its block into several elements. The block keeps its lines: the lines
+/// left stand in the later elements already, so they would print twice.
+#[test]
+fn a_block_that_a_line_end_cuts_in_two_prints_each_line_once() {
+    let page = |hard: Option<usize>| {
+        let mut paragraph = duty_block();
+        if let Some(line) = hard {
+            paragraph.lines[line].end = crate::pdf::structure::types::LineEnd::Hard;
+        }
+        text_beside(vec![paragraph], &[table(DUTY, DUTY_LINES, &[NOTE])])
+    };
+    assert_eq!(page(None), NOTE);
+    let all = format!("{} {NOTE}", DUTY_LINES.join(" "));
+    for hard in 0..DUTY_LINES.len() {
+        assert_eq!(page(Some(hard)), all, "line {hard} ends hard");
+    }
+}
+
+/// The marks and the box of a block describe the lines left, not the lines that a table prints.
+#[test]
+fn a_block_that_loses_lines_gets_the_marks_the_box_and_the_word_places_of_the_lines_left() {
+    let mut paragraph = duty_block();
+    paragraph.text = "Name Hours Shift\nworked\nAda 38 early\nPosted at the lock house door".to_string();
+    paragraph.is_bold = true;
+    let posted = paragraph.text.find("Posted").expect("the word is there");
+    paragraph.ocr_source_spans = vec![source_span(0, "Posted".len(), posted)];
+    let tables = [table(DUTY, DUTY_LINES, &[NOTE])];
+    let (kept, _) = checked(std::slice::from_ref(&paragraph), &tables, HashSet::new());
+    let left = kept.expect("the block has lines of the table")[0].block_bbox;
+    let (x0, y0, x1, y1) = left.expect("the line left has a box");
+
+    let document = assemble(vec![paragraph], &tables, None);
+    let mut elements = document.elements.iter();
+    let block = elements.find(|element| !matches!(element.kind, ElementKind::Table { .. }));
+    let block = block.expect("the page has a block");
+    assert_eq!(block.text, NOTE);
+    let marks: Vec<_> = block.annotations.iter().map(|mark| (mark.start, mark.end)).collect();
+    assert_eq!(marks, [(0, NOTE.len() as u32)]);
+    assert_eq!(block.ocr_source_spans, [source_span(0, "Posted".len(), 0)]);
+    let printed = block.bbox.expect("the block has a box");
+    assert_eq!(
+        [printed.x0, printed.y0, printed.x1, printed.y1],
+        [x0, y0, x1, y1].map(f64::from)
+    );
+}
+
+#[test]
+fn the_relationships_follow_the_elements_when_a_block_goes() {
+    use crate::types::document_structure::RelationshipKind;
+    use crate::types::internal::{Relationship, RelationshipTarget};
+    let page = vec![block(DUTY_LINES), block(&[NOTE])];
+    let mut document = assemble_until_the_result(page, &[table(DUTY, DUTY_LINES, &[NOTE])], None);
+    let at = |document: &InternalDocument, is_it: &dyn Fn(&InternalElement) -> bool| {
+        let found = document.elements.iter().position(is_it);
+        found.expect("the page has the block") as u32
+    };
+    let goes = |element: &InternalElement| {
+        let note = element.without_table_lines.as_ref();
+        note.is_some_and(|note| note.rest.is_none())
+    };
+    let is_note = |element: &InternalElement| element.text == NOTE;
+    let (gone, note) = (at(&document, &goes), at(&document, &is_note));
+    assert!(gone < note, "the block that goes stands before the note");
+    let link = |source, target| Relationship {
+        source,
+        target: RelationshipTarget::Index(target),
+        kind: RelationshipKind::InternalLink,
+    };
+    document.relationships = vec![link(note, note), link(gone, note), link(note, gone)];
+    crate::extraction::derive::take_out_table_lines(&mut document);
+    let note = at(&document, &is_note);
+    let kept: Vec<(u32, u32)> = document
+        .relationships
+        .iter()
+        .map(|relationship| match relationship.target {
+            RelationshipTarget::Index(target) => (relationship.source, target),
+            RelationshipTarget::Key(_) => unreachable!("the test makes no key"),
+        })
+        .collect();
+    assert_eq!(kept, [(note, note)]);
+}
 #[test]
 fn a_block_with_no_line_left_is_not_printed() {
     let page = vec![block(DUTY_LINES), block(&[NOTE])];
@@ -1197,16 +1333,7 @@ fn two_lines_of_the_read_join_only_at_a_hyphen() {
 fn a_block_that_loses_lines_describes_the_lines_left() {
     let mut paragraph = duty_block();
     paragraph.text = "Name Hours Shift\nworked\nAda 38 early\nPosted at the lock house door".to_string();
-    let span = |occurrence, length, destination| crate::types::internal::OcrSourceSpan {
-        owner: InternalElement::text(ElementKind::Paragraph, "Ada", 0).id,
-        occurrence,
-        replacement: None,
-        insertion: None,
-        panel_order: None,
-        source: 0..length,
-        destination,
-    };
-    paragraph.ocr_source_spans = vec![span(0, 4, 0), span(1, 6, 37)];
+    paragraph.ocr_source_spans = vec![source_span(0, 4, 0), source_span(1, 6, 37)];
     for other_text in [
         paragraph.text.replace("door", "yard"),
         format!("{} again", paragraph.text),
@@ -1223,7 +1350,7 @@ fn a_block_that_loses_lines_describes_the_lines_left() {
     let (kept, _) = checked(&[paragraph], &[table(DUTY, DUTY_LINES, &[NOTE])], HashSet::new());
     let left = &kept.expect("the block has lines of the table")[0];
     assert_eq!((left.text.as_str(), left.word_count), (NOTE, 6));
-    assert_eq!(left.ocr_source_spans, [span(1, 6, 0)]);
+    assert_eq!(left.ocr_source_spans, [source_span(1, 6, 0)]);
     let (_, bottom, _, _) = left.block_bbox.expect("the line left has a box");
     let (_, line_bottom, _, _) = positioned_line_rect(&left.lines[0]).expect("the line has a box");
     assert_eq!(bottom, line_bottom);
@@ -1237,15 +1364,7 @@ fn a_word_on_the_second_line_left_keeps_its_place() {
     let mut paragraph = block(&lines);
     paragraph.text = lines.join("\n");
     let destination = paragraph.text.find("night").expect("the word is there");
-    paragraph.ocr_source_spans = vec![crate::types::internal::OcrSourceSpan {
-        owner: InternalElement::text(ElementKind::Paragraph, "Ada", 0).id,
-        occurrence: 0,
-        replacement: None,
-        insertion: None,
-        panel_order: None,
-        source: 0..5,
-        destination,
-    }];
+    paragraph.ocr_source_spans = vec![source_span(0, 5, destination)];
     let (kept, _) = checked(
         &[paragraph],
         &[table(DUTY, DUTY_LINES, &[NOTE, second])],
@@ -1266,15 +1385,7 @@ fn a_word_that_ends_in_a_line_that_leaves_loses_its_place() {
     let mut paragraph = block(&lines);
     paragraph.text = lines.join("\n");
     let destination = paragraph.text.find("door").expect("the word is there");
-    let span = |length| crate::types::internal::OcrSourceSpan {
-        owner: InternalElement::text(ElementKind::Paragraph, "Ada", 0).id,
-        occurrence: 0,
-        replacement: None,
-        insertion: None,
-        panel_order: None,
-        source: 0..length,
-        destination,
-    };
+    let span = |length| source_span(0, length, destination);
     paragraph.ocr_source_spans = vec![span("door".len()), span("door\nName".len())];
     let (kept, _) = checked(&[paragraph], &[table(DUTY, DUTY_LINES, &[NOTE])], HashSet::new());
     let left = &kept.expect("the block has lines of the table")[0];

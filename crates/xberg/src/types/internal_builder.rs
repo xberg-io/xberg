@@ -809,7 +809,7 @@ impl InternalDocumentBuilder {
         self.doc.elements.len() as u32
     }
 
-    /// Note on an already-pushed element what it is without the lines that a table prints. `rest`
+    /// Note on an already-pushed element what it is without the lines that a table prints. `note`
     /// makes the note from the element as it stands.
     #[cfg(feature = "pdf")]
     pub(crate) fn note_without_table_lines(

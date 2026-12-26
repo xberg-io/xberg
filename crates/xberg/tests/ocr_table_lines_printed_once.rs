@@ -102,6 +102,25 @@ fn the_element_output_prints_the_table_once() {
     }
 }
 
+/// A caller that asks the PDF extractor itself gets a result that no pipeline step has seen. ~keep
+#[test]
+fn the_extractor_alone_prints_the_table_once() {
+    use xberg::plugins::DocumentExtractor;
+    let runtime = tokio::runtime::Runtime::new().expect("the runtime must start");
+    for format in FORMATS {
+        let input = xberg::ExtractInput::from_bytes(CREW.to_vec(), "application/pdf", None);
+        let config = config(format.clone());
+        let document = runtime
+            .block_on(xberg::extractors::pdf::PdfExtractor.extract(input, &config))
+            .expect("the page must be read");
+        let counts = word_counts(&document);
+        assert_eq!(document.tables.len(), 1, "{format:?}: {}", document.content);
+        for name in ["Lindqvist", "Granite", "Osprey"] {
+            assert_eq!(counts.get(name), Some(&1), "{format:?} {name}: {}", document.content);
+        }
+    }
+}
+
 /// The number below the table is too small for OCR, so it comes from the text layer. A row of the
 /// table has the same number.
 ///

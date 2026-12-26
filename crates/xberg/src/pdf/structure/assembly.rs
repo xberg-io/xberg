@@ -1405,11 +1405,12 @@ fn assemble_page_elements_with_tables(
         .map(|(index, _)| index)
         .collect();
     // The check of a whole paragraph comes first and its answer stands, so a page never prints more
-    // than with that check alone. The boxes of turned text are in another frame than the tables. ~keep
+    // than with that check alone. ~keep
+    let mut without_lines = printed_by_tables.clone();
     // The lines that a table prints stay in the page here. Each element that holds one gets a note of what
     // it is without them, and the derivation of the result takes them out. Every step between reads the
-    // page that the check of a whole paragraph alone makes. ~keep
-    let mut without_lines = printed_by_tables.clone();
+    // page that the check of a whole paragraph alone makes. The boxes of turned text are in another frame
+    // than the tables. ~keep
     let without_table_lines = turned
         .is_none()
         .then(|| {
@@ -1561,14 +1562,12 @@ fn assemble_page_elements_with_tables(
         if let Some(shorter) = without_table_lines.as_deref().map(|shorter| &shorter[para_idx]) {
             let gone = without_lines.contains(&para_idx);
             if gone || shorter.lines.len() != para.lines.len() {
-                let rest = (!gone).then(|| rest_without_table_lines(builder, shorter, page, hyphen_witnesses));
-                if gone || rest.as_ref().is_some_and(Option::is_some) {
-                    builder.note_without_table_lines(elem_idx, |element| crate::types::internal::WithoutTableLines {
-                        with_lines: element.text.clone(),
-                        rest: rest.flatten(),
-                        tables: asked_tables.clone(),
-                    });
-                }
+                let rest = (!gone).then(|| rest_without_table_lines(shorter, page, hyphen_witnesses));
+                builder.note_without_table_lines(elem_idx, |element| crate::types::internal::WithoutTableLines {
+                    with_lines: element.text.clone(),
+                    rest,
+                    tables: asked_tables.clone(),
+                });
             }
         }
         if para.is_list_item {
@@ -1936,23 +1935,22 @@ fn segment_owned_heading_spans(
 }
 
 /// The text, the marks and the box of the element that `shorter` makes: a paragraph without the lines that
-/// a table prints. `None` when it makes no element.
+/// a table prints. No line of `shorter` ends hard, so it makes one element. Only OCR text comes here, and
+/// inline math is off for it.
 fn rest_without_table_lines(
-    builder: &InternalDocumentBuilder,
     shorter: &PdfParagraph,
     page: Option<u32>,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
-) -> Option<crate::types::internal::TableLinesRest> {
+) -> crate::types::internal::TableLinesRest {
     let mut alone = InternalDocumentBuilder::new("pdf");
-    alone.set_inline_math(builder.inline_math());
     let index = push_paragraph_element(&mut alone, shorter, page, hyphen_witnesses);
-    let element = alone.build().elements.into_iter().nth(index as usize)?;
-    Some(crate::types::internal::TableLinesRest {
+    let element = alone.build().elements.swap_remove(index as usize);
+    crate::types::internal::TableLinesRest {
         text: element.text,
         annotations: element.annotations,
         bbox: element.bbox,
         ocr_source_spans: element.ocr_source_spans,
-    })
+    }
 }
 
 /// Convert a single PdfParagraph to the appropriate InternalElement and push it,

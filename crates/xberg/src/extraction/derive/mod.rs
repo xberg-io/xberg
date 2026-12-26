@@ -161,7 +161,7 @@ pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
             continue;
         };
         let holds = |cells: &Vec<Vec<String>>| doc.tables.iter().any(|table| table.cells == *cells);
-        if doc.elements[index].text != note.with_lines || note.tables.is_empty() || !note.tables.iter().all(holds) {
+        if doc.elements[index].text != note.with_lines || !note.tables.iter().all(holds) {
             continue;
         }
         let element = &mut doc.elements[index];

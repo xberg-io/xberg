@@ -5,7 +5,7 @@
 //! doubt stays: a repeated line is harmless where a lost one is not. ~keep
 
 use super::{
-    PdfParagraph, TableTokenCoverage, TokenCounts, paragraph_effective_text, paragraph_line_texts,
+    LineEnd, PdfParagraph, TableTokenCoverage, TokenCounts, paragraph_effective_text, paragraph_line_texts,
     positioned_line_rect, table_carries_every_token, table_coverage_tokens,
 };
 use crate::extraction::value_signs::{sign_of, value_signs};
@@ -32,11 +32,15 @@ pub(super) fn without_printed_lines(
             paragraph_line_texts(paragraph, &text, hyphen_witnesses)
         })
         .collect();
-    // A caption prints below the paragraph it belongs to, so both keep their lines. ~keep
+    // A caption prints below the paragraph it belongs to, so both keep their lines. A paragraph with a
+    // line that ends hard prints as several elements, and the lines left are in them already. ~keep
     let captioned: HashSet<usize> = paragraphs.iter().filter_map(|p| p.caption_for).collect();
     let mut open: Vec<PageLine> = Vec::new();
     for (index, paragraph) in paragraphs.iter().enumerate().filter(|(index, _)| !gone.contains(index)) {
-        let fixed = paragraph.caption_for.is_some() || captioned.contains(&index) || paragraph.lines.is_empty();
+        let fixed = paragraph.caption_for.is_some()
+            || captioned.contains(&index)
+            || paragraph.lines.is_empty()
+            || paragraph.lines.iter().any(|line| line.end == LineEnd::Hard);
         open.extend(texts[index].iter().enumerate().map(|(line, text)| {
             PageLine {
                 paragraph: index,
