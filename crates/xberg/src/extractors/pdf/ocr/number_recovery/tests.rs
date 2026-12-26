@@ -354,6 +354,28 @@ fn should_honor_the_actual_forced_page_number() {
     }
 }
 
+/// ADR 0014 limits the recovery to Plain and Markdown output.
+#[test]
+fn should_recover_numbers_for_plain_and_markdown_output_only() {
+    use crate::OutputFormat;
+    for (format, expected) in [
+        (OutputFormat::Plain, true),
+        (OutputFormat::Markdown, true),
+        (OutputFormat::Djot, false),
+        (OutputFormat::Html, false),
+        (OutputFormat::Json, false),
+        (OutputFormat::DocTags, false),
+        (OutputFormat::Custom("latex".into()), false),
+    ] {
+        let config = ExtractionConfig {
+            ocr: Some(Default::default()),
+            output_format: format,
+            ..Default::default()
+        };
+        assert_eq!(eligible(&config, 0), expected, "{}", config.output_format);
+    }
+}
+
 #[test]
 fn should_refuse_crops_outside_the_page_or_live_memory_budget() {
     let raster = image::DynamicImage::new_rgb8(100, 100);

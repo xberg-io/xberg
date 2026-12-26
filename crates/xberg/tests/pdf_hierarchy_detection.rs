@@ -7,9 +7,8 @@
 #![cfg(feature = "pdf")]
 
 mod helpers;
-use helpers::extract_bytes_document;
+use helpers::{extract_bytes_document, skip_if_missing};
 
-use std::path::Path;
 use xberg::HierarchicalBoundingBox;
 use xberg::core::config::{ExtractionConfig, HierarchyConfig, PageConfig, PdfConfig};
 
@@ -22,8 +21,7 @@ use xberg::core::config::{ExtractionConfig, HierarchyConfig, PageConfig, PdfConf
 async fn test_full_hierarchy_extraction() {
     let pdf_path = "../../test_documents/pdf/embedded_images_tables.pdf";
 
-    if !Path::new(pdf_path).exists() {
-        eprintln!("Test PDF not found at: {}", pdf_path);
+    if skip_if_missing("pdf/embedded_images_tables.pdf") {
         return;
     }
 
@@ -125,14 +123,11 @@ async fn test_full_hierarchy_extraction() {
 }
 
 /// Test that hierarchy extraction respects the enabled flag.
-/// Note: This test is combined with the full_hierarchy_extraction test due to Pdfium initialization constraints.
 #[tokio::test]
-#[ignore]
 async fn test_hierarchy_disabled() {
     let pdf_path = "../../test_documents/pdf/embedded_images_tables.pdf";
 
-    if !Path::new(pdf_path).exists() {
-        eprintln!("Test PDF not found at: {}", pdf_path);
+    if skip_if_missing("pdf/embedded_images_tables.pdf") {
         return;
     }
 
@@ -178,14 +173,11 @@ async fn test_hierarchy_disabled() {
 }
 
 /// Test different hierarchy configurations
-/// Note: This test is ignored due to Pdfium initialization constraints (can only initialize once).
 #[tokio::test]
-#[ignore]
 async fn test_hierarchy_with_explicit_disabled() {
     let pdf_path = "../../test_documents/pdf/embedded_images_tables.pdf";
 
-    if !Path::new(pdf_path).exists() {
-        eprintln!("Test PDF not found at: {}", pdf_path);
+    if skip_if_missing("pdf/embedded_images_tables.pdf") {
         return;
     }
 
@@ -231,14 +223,11 @@ async fn test_hierarchy_with_explicit_disabled() {
 }
 
 /// Test hierarchy extraction with different cluster configurations.
-/// Note: This test is ignored due to Pdfium initialization constraints (can only initialize once).
 #[tokio::test]
-#[ignore]
 async fn test_hierarchy_different_k_clusters() {
     let pdf_path = "../../test_documents/pdf/embedded_images_tables.pdf";
 
-    if !Path::new(pdf_path).exists() {
-        eprintln!("Test PDF not found at: {}", pdf_path);
+    if skip_if_missing("pdf/embedded_images_tables.pdf") {
         return;
     }
 

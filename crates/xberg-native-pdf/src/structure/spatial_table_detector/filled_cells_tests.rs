@@ -341,6 +341,43 @@ fn painted_spacers_keep_repeated_source_names_and_wrapped_cells_in_separate_reco
 }
 
 #[test]
+fn a_clip_through_a_trailing_blank_band_keeps_the_records_in_one_table() {
+    let (spans, mut paths) = alternating_record_bands();
+    let tracks = [(10., 40.), (50., 8.), (58., 50.), (108., 8.), (116., 40.)];
+    for (x, width) in tracks {
+        paths.push(painted_cell(x, 68., width, 10., crate::layout::Color::white()));
+    }
+    for (x, width) in tracks {
+        let mut clipped = painted_cell(x, 44., width, 24., crate::layout::Color::new(0.8, 0.93, 1.));
+        clipped.bbox = Rect::new(x, 64., width, 4.);
+        paths.push(clipped);
+    }
+    let (rows, owners) = assigned_alternating_bands(&spans, &paths);
+    let table = preserve_record_bands(&rows, &owners, &spans, &paths, &TableDetectionConfig::default()).unwrap();
+    assert_eq!(table.col_count, 5);
+    assert_eq!(table.rows.len(), 3);
+    assert!(table.rows.iter().all(|row| row.cells[0].text == "Source name"));
+}
+
+#[test]
+fn record_bands_drawn_downwards_stay_in_one_table() {
+    let (spans, mut paths) = alternating_record_bands();
+    for path in &mut paths {
+        let bounds = path.bbox;
+        path.operations = vec![crate::elements::PathOperation::Rectangle(
+            bounds.x,
+            bounds.y + bounds.height,
+            bounds.width,
+            -bounds.height,
+        )];
+    }
+    let (rows, owners) = assigned_alternating_bands(&spans, &paths);
+    let table = preserve_record_bands(&rows, &owners, &spans, &paths, &TableDetectionConfig::default()).unwrap();
+    assert_eq!(table.rows.len(), 3);
+    assert!(table.rows.iter().all(|row| row.cells[0].text == "Source name"));
+}
+
+#[test]
 fn painted_record_bands_do_not_admit_a_grid_with_too_many_empty_tracks() {
     let (mut spans, paths) = alternating_record_bands();
     assert_eq!(spans.pop().unwrap().text, "Ownership");

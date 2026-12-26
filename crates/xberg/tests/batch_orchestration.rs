@@ -10,9 +10,12 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 
 mod helpers;
-use helpers::{BytesInput, UriBatchInput, extract_bytes_documents, extract_uri_documents};
+use helpers::{BytesInput, extract_bytes_documents};
+#[cfg(any(feature = "xml", feature = "pdf"))]
+use helpers::{UriBatchInput, extract_uri_documents};
 
 use std::time::Instant;
+use xberg::ExtractedDocument;
 use xberg::core::config::ExtractionConfig;
 
 #[cfg(feature = "ocr")]
@@ -30,11 +33,23 @@ fn assert_text_content(actual: &str, expected: &str) {
     );
 }
 
+/// The batch adapter returns a failed input as a document whose content is the error text.
+fn assert_all_extracted(results: &[ExtractedDocument]) {
+    for (i, result) in results.iter().enumerate() {
+        assert!(
+            result.metadata.error.is_none(),
+            "document {i} failed to extract: {}",
+            result.content
+        );
+    }
+}
+
 /// Test that batch extraction processes documents in parallel.
 ///
 /// Validates:
 /// - Every document of a 20-file batch returns a result
-/// - Each result has content or an error
+/// - Every document extracts and has content
+#[cfg(feature = "xml")]
 #[tokio::test]
 async fn test_batch_documents_parallel_execution() {
     use helpers::get_test_file_path;
@@ -46,7 +61,7 @@ async fn test_batch_documents_parallel_execution() {
         "text/contract.txt",
         "json/sample_document.json",
         "xml/simple_note.xml",
-        "text/readme.md",
+        "markdown/readme.md",
     ];
 
     let mut paths: Vec<PathBuf> = Vec::new();
@@ -70,17 +85,16 @@ async fn test_batch_documents_parallel_execution() {
     let results = results.expect("Operation failed");
     assert_eq!(results.len(), 20, "Should process all 20 files");
 
+    assert_all_extracted(&results);
     for result in &results {
-        assert!(
-            !result.content.is_empty() || result.metadata.error.is_some(),
-            "Each result should have content or error"
-        );
+        assert!(!result.content.is_empty(), "Each result should have content");
     }
 }
 
 /// Test concurrency limiting in batch processing.
 ///
 /// Validates that batch extraction respects max_concurrent_extractions config.
+#[cfg(feature = "xml")]
 #[tokio::test]
 async fn test_batch_documents_concurrency_limiting() {
     use helpers::get_test_file_path;
@@ -94,7 +108,7 @@ async fn test_batch_documents_concurrency_limiting() {
         get_test_file_path("text/contract.txt"),
         get_test_file_path("json/sample_document.json"),
         get_test_file_path("xml/simple_note.xml"),
-        get_test_file_path("text/readme.md"),
+        get_test_file_path("markdown/readme.md"),
     ]
     .into_iter()
     .map(|path| UriBatchInput { path, config: None })
@@ -105,9 +119,11 @@ async fn test_batch_documents_concurrency_limiting() {
     assert!(results.is_ok());
     let results = results.expect("Operation failed");
     assert_eq!(results.len(), 4);
+    assert_all_extracted(&results);
 }
 
 /// Test batch extraction with CPU-bound limit (default: num_cpus * 2).
+#[cfg(feature = "xml")]
 #[tokio::test]
 async fn test_batch_documents_default_concurrency() {
     use helpers::get_test_file_path;
@@ -119,7 +135,7 @@ async fn test_batch_documents_default_concurrency() {
         paths.push(get_test_file_path("text/contract.txt"));
         paths.push(get_test_file_path("json/sample_document.json"));
         paths.push(get_test_file_path("xml/simple_note.xml"));
-        paths.push(get_test_file_path("text/readme.md"));
+        paths.push(get_test_file_path("markdown/readme.md"));
     }
     let paths = paths
         .into_iter()
@@ -132,11 +148,9 @@ async fn test_batch_documents_default_concurrency() {
     assert!(results.is_ok());
     let results = results.expect("Operation failed");
     assert_eq!(results.len(), 50);
+    assert_all_extracted(&results);
     for result in &results {
-        assert!(
-            !result.content.is_empty() || result.metadata.error.is_some(),
-            "Each result should have content or error"
-        );
+        assert!(!result.content.is_empty(), "Each result should have content");
     }
 }
 
@@ -162,6 +176,7 @@ async fn test_batch_documents_preserves_order() {
         .expect("Async operation failed");
 
     assert_eq!(results.len(), 3, "Should have 3 results");
+    assert_all_extracted(&results);
 
     assert!(!results[0].content.is_empty(), "First result should have content");
     assert!(!results[1].content.is_empty(), "Second result should have content");
@@ -242,6 +257,7 @@ async fn test_concurrent_pdf_extractions() {
     assert!(results.is_ok());
     let results = results.expect("Operation failed");
     assert_eq!(results.len(), 10);
+    assert_all_extracted(&results);
 
     println!("Processed 10 PDFs in {:?}", duration);
 }
@@ -310,6 +326,7 @@ async fn test_batch_bytes_parallel_processing() {
     assert!(results.is_ok());
     let results = results.expect("Operation failed");
     assert_eq!(results.len(), 30);
+    assert_all_extracted(&results);
 
     for (i, result) in results.iter().enumerate() {
         let expected = format!("Test content number {}", i);
@@ -431,6 +448,7 @@ async fn test_batch_memory_pressure_handling() {
     assert!(results.is_ok());
     let results = results.expect("Operation failed");
     assert_eq!(results.len(), 50);
+    assert_all_extracted(&results);
 
     println!("Processed 50 large documents with concurrency limit in {:?}", duration);
 
@@ -488,6 +506,8 @@ async fn test_batch_results_match_across_concurrency_limits() {
 
     assert_eq!(sequential.len(), 30);
     assert_eq!(parallel.len(), 30);
+    assert_all_extracted(&sequential);
+    assert_all_extracted(&parallel);
     for (i, (one, full)) in sequential.iter().zip(&parallel).enumerate() {
         assert_text_content(&one.content, &format!("Content {i}"));
         assert_eq!(
@@ -509,7 +529,7 @@ async fn test_batch_mixed_document_types() {
         get_test_file_path("text/contract.txt"),
         get_test_file_path("json/sample_document.json"),
         get_test_file_path("xml/simple_note.xml"),
-        get_test_file_path("text/readme.md"),
+        get_test_file_path("markdown/readme.md"),
     ]
     .into_iter()
     .map(|path| UriBatchInput { path, config: None })
@@ -520,6 +540,7 @@ async fn test_batch_mixed_document_types() {
     assert!(results.is_ok());
     let results = results.expect("Operation failed");
     assert_eq!(results.len(), 4);
+    assert_all_extracted(&results);
 
     for (i, result) in results.iter().enumerate() {
         assert!(
@@ -577,6 +598,7 @@ async fn test_batch_accuracy_under_load() {
         .expect("Async operation failed");
 
     assert_eq!(results.len(), 100);
+    assert_all_extracted(&results);
 
     for (i, result) in results.iter().enumerate() {
         let expected = format!("Document number {} with unique content", i);

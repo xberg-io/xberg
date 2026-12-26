@@ -8,7 +8,10 @@
 //! - Edge cases and error handling
 
 #[cfg(all(test, feature = "xml"))]
+mod helpers;
+#[cfg(all(test, feature = "xml"))]
 mod jats_extractor_tests {
+    use super::helpers::skip_if_missing;
     use std::path::PathBuf;
     use xberg::ExtractInput;
     use xberg::core::config::ExtractionConfig;
@@ -664,17 +667,18 @@ mod jats_extractor_tests {
             ..ExtractionConfig::default()
         };
 
-        let test_file = jats_fixture("sample_article.jats");
-        if test_file.exists() {
-            let mut input = ExtractInput::from_uri(test_file.to_string_lossy().into_owned());
-            input.mime_type = Some("application/x-jats+xml".to_string());
-            let doc_result = extractor.extract(input, &config).await;
-
-            assert!(doc_result.is_ok());
-            let extraction = doc_result.expect("Operation failed");
-
-            assert!(!extraction.content.is_empty());
-            assert!(extraction.metadata.subject.is_some());
+        if skip_if_missing("jats/sample_article.jats") {
+            return;
         }
+        let test_file = jats_fixture("sample_article.jats");
+        let mut input = ExtractInput::from_uri(test_file.to_string_lossy().into_owned());
+        input.mime_type = Some("application/x-jats+xml".to_string());
+        let doc_result = extractor.extract(input, &config).await;
+
+        assert!(doc_result.is_ok());
+        let extraction = doc_result.expect("Operation failed");
+
+        assert!(!extraction.content.is_empty());
+        assert!(extraction.metadata.subject.is_some());
     }
 }

@@ -626,7 +626,7 @@ fn test_ocr_quality_multi_page_consistency() {
     }
 
     if std::env::var_os("XBERG_RUN_FULL_OCR").is_none() {
-        println!("Skipping test_ocr_quality_multi_page_consistency: set XBERG_RUN_FULL_OCR=1 to enable");
+        println!("test_ocr_quality_multi_page_consistency is opt-in: set XBERG_RUN_FULL_OCR=1 to run it");
         return;
     }
 

@@ -206,6 +206,11 @@ pub(super) fn adopt_canonical_ocr_headings(doc: &mut InternalDocument) {
     }
 }
 
+/// The text of an element with its recovered OCR words written in, or `None` to keep both originals.
+///
+/// The element must hold every word edit of its page: a heading of two words, one word, or one line
+/// whose first word takes the whole reading. An annotated, anchored or list element keeps its text,
+/// because its byte offsets or markers are not checked against an edit.
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 fn canonical_heading_text(doc: &InternalDocument, index: usize) -> Option<String> {
     let element = &doc.elements[index];
@@ -216,23 +221,20 @@ fn canonical_heading_text(doc: &InternalDocument, index: usize) -> Option<String
     {
         return None;
     }
-    let pending = element.ocr_source_spans.as_slice();
-    if let [span] = pending {
-        let (expected, replacement, 1) = span.replacement.as_ref()? else {
-            return None;
+    let page_spans = || {
+        doc.elements
+            .iter()
+            .filter(|other| other.page == element.page)
+            .flat_map(|other| &other.ocr_source_spans)
+    };
+    let mut pending = Vec::new();
+    for span in &element.ocr_source_spans {
+        let Some((expected, replacement, count)) = span.replacement.as_ref() else {
+            continue;
         };
-        let end = span.destination.checked_add(span.source.len())?;
-        let page_spans = || {
-            doc.elements
-                .iter()
-                .filter(|other| other.page == element.page)
-                .flat_map(|other| &other.ocr_source_spans)
-        };
+        let end = span.destination.checked_add(expected.len())?;
         if expected.is_empty()
-            || !expected.bytes().all(|byte| byte.is_ascii_punctuation())
-            || replacement.split_whitespace().count() < 2
             || element.text.get(span.destination..end)? != expected
-            || page_spans().filter(|other| other.replacement.is_some()).count() != 1
             || page_spans()
                 .filter(|other| other.occurrence == span.occurrence && other.owner == span.owner)
                 .count()
@@ -240,52 +242,33 @@ fn canonical_heading_text(doc: &InternalDocument, index: usize) -> Option<String
         {
             return None;
         }
-        let mut text = element.text.clone();
-        text.replace_range(span.destination..end, replacement);
-        return Some(text);
+        pending.push((span, span.destination..end, replacement.as_str(), *count));
     }
-    let [first, last] = pending else {
-        return None;
-    };
-    let (first_expected, first_new, 2) = first.replacement.as_ref()? else {
-        return None;
-    };
-    let (last_expected, last_new, 2) = last.replacement.as_ref()? else {
-        return None;
-    };
-    if first.owner != last.owner
-        || first.destination.checked_add(first_expected.len())?.checked_add(1)? != last.destination
-        || element.text.get(first.destination..last.destination - 1)? != first_expected
-        || element.text.get(last.destination - 1..last.destination)? != " "
-        || element
-            .text
-            .get(last.destination..last.destination.checked_add(last_expected.len())?)?
-            != last_expected
-        || doc
-            .elements
-            .iter()
-            .filter(|other| other.page == element.page)
-            .flat_map(|other| &other.ocr_source_spans)
-            .filter(|span| span.replacement.is_some())
-            .count()
-            != 2
-        || [first, last].into_iter().any(|target| {
-            doc.elements
-                .iter()
-                .filter(|other| other.page == element.page)
-                .flat_map(|other| &other.ocr_source_spans)
-                .filter(|span| span.occurrence == target.occurrence && span.owner == target.owner)
-                .count()
-                != 1
-        })
-    {
+    let total = page_spans().filter(|span| span.replacement.is_some()).count();
+    if pending.len() != total || pending.iter().any(|edit| edit.3 != total) {
         return None;
     }
+    pending.sort_by_key(|edit| edit.1.start);
+    let owner = &pending.first()?.0.owner;
+    let adjacent = pending
+        .windows(2)
+        .all(|pair| pair[0].1.end < pair[1].1.start && element.text.get(pair[0].1.end..pair[1].1.start) == Some(" "));
+    if pending.iter().any(|edit| edit.0.owner != *owner) || !adjacent {
+        return None;
+    }
+    let range = pending.first()?.1.start..pending.last()?.1.end;
+    let replacement = match pending.as_slice() {
+        [(_, _, only, _)] if !only.is_empty() => (*only).to_owned(),
+        [(_, _, first, _), (_, _, last, _)] => format!("{first} {last}"),
+        [(_, _, first, _), rest @ ..]
+            if rest.len() > 1 && !first.is_empty() && rest.iter().all(|edit| edit.2.is_empty()) =>
+        {
+            (*first).to_owned()
+        }
+        _ => return None,
+    };
     let mut text = element.text.clone();
-    text.replace_range(
-        first.destination..last.destination + last_expected.len(),
-        &format!("{first_new} {last_new}"),
-    );
+    text.replace_range(range, &replacement);
     Some(text)
 }
 
@@ -707,6 +690,48 @@ fn ocr_edit_on_nonfinal_page_shifts_later_document_boundaries() {
     let boundaries = doc.metadata.pages.unwrap().boundaries.unwrap();
     assert_eq!((boundaries[0].byte_start, boundaries[0].byte_end), (0, 4));
     assert_eq!((boundaries[1].byte_start, boundaries[1].byte_end), (6, 10));
+}
+
+#[cfg(all(test, feature = "pdf", feature = "ocr"))]
+#[test]
+fn recovered_words_are_written_into_their_element_or_kept_as_read() {
+    use crate::types::internal::OcrSourceSpan;
+    let paragraph = |line: &str, edits: &[(usize, &str, &str)]| {
+        let mut element = InternalElement::text(ElementKind::Paragraph, line, 0).with_index(0);
+        element.page = Some(1);
+        for (occurrence, &(destination, expected, replacement)) in edits.iter().enumerate() {
+            element.ocr_source_spans.push(OcrSourceSpan {
+                owner: element.id.clone(),
+                occurrence,
+                source: 0..expected.len(),
+                destination,
+                insertion: None,
+                panel_order: None,
+                replacement: Some((expected.to_owned(), replacement.to_owned(), edits.len())),
+            });
+        }
+        let mut doc = InternalDocument::new("pdf");
+        doc.elements.push(element);
+        doc
+    };
+    for (line, edits, written) in [
+        ("the wi page", vec![(4, "wi", "View")], "the View page"),
+        (
+            "see bad bad bad here",
+            vec![(4, "bad", "good line"), (8, "bad", ""), (12, "bad", "")],
+            "see good line here",
+        ),
+        ("the wi page", vec![(4, "wi", "")], "the wi page"),
+        (
+            "a bad x bad",
+            vec![(2, "bad", "good"), (8, "bad", "word")],
+            "a bad x bad",
+        ),
+    ] {
+        let mut doc = paragraph(line, &edits);
+        adopt_canonical_ocr_headings(&mut doc);
+        assert_eq!(doc.elements[0].text, written, "{line:?}");
+    }
 }
 
 #[cfg(all(test, feature = "pdf", feature = "ocr"))]

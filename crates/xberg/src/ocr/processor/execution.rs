@@ -5,6 +5,7 @@
 
 #[path = "execution/fragmented_tables.rs"]
 mod fragmented_tables;
+mod phrase_gaps;
 
 #[path = "execution/primary_output.rs"]
 mod primary_output;
@@ -687,14 +688,23 @@ impl TableRegion {
         self.words.push(word);
     }
 
-    /// Drop the shading marks Tesseract read as words, from `words` and `read_boxes` together.
+    /// Drop the shading marks Tesseract read as words, from `words` and `read_boxes` together,
+    /// and return the dropped read boxes: the page text still prints those words, so the step that
+    /// drops the text a table holds must pass over them.
     ///
     /// The decision reads `read_boxes`, not `words`: `words` may already have been moved onto its
     /// row's line band, which pulls a mark's height towards the row median and hides it from the
     /// filter. Filtering both vectors with one mask keeps the same-index invariant `bounding_box`
     /// relies on. ~keep
-    fn drop_shading_marks(&mut self, row_threshold_ratio: f64) {
+    fn drop_shading_marks(&mut self, row_threshold_ratio: f64) -> Vec<HocrWord> {
         let keep = shading_mark_keep_mask(&self.read_boxes, row_threshold_ratio);
+        let removed = self
+            .read_boxes
+            .iter()
+            .zip(&keep)
+            .filter(|(_, keep)| !**keep)
+            .map(|(word, _)| word.clone())
+            .collect();
         debug_assert_eq!(
             self.words.len(),
             self.read_boxes.len(),
@@ -712,6 +722,7 @@ impl TableRegion {
             .filter(|(_, keep)| **keep)
             .map(|(word, _)| word)
             .collect();
+        removed
     }
 
     /// Remove the frame strokes produced by normalized shaded bands when Tesseract reads them as
@@ -1325,21 +1336,29 @@ mod hocr_occurrence_tests;
 /// hOCR before table detection runs, and `build_content_with_inline_tables` repairs only the `content`
 /// string (and is skipped for Plain/Djot output), so the element tree needs this regardless of
 /// `output_format`. ~keep
-fn filter_elements_covered_by_tables(document: &mut InternalDocument, tables: &[OcrTable], ignore_marks: bool) {
+fn filter_elements_covered_by_tables(
+    document: &mut InternalDocument,
+    tables: &[OcrTable],
+    ignore_marks: bool,
+    mark_words: &[HocrWord],
+) {
     drop_document_elements_claimed_by_tables(
         document,
         tables
             .iter()
             .filter_map(|table| Some((ocr_table_bbox(table)?, table.cells.as_slice()))),
         ignore_marks,
+        mark_words,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn publish_hocr_table_rows(
     document: &mut InternalDocument,
     tables: &mut [OcrTable],
     hocr: Option<&str>,
     tsv: Option<&str>,
+    mark_words: &[HocrWord],
     config: &TesseractConfig,
     policy: ImageOcrPolicy,
     limits: &SecurityLimits,
@@ -1356,7 +1375,7 @@ fn publish_hocr_table_rows(
         // An exact-only match cannot resolve which physical row owned the table slot.
         if let RetainedTableLeaders::Reconciled(reconciled) = leaders {
             *document = *reconciled;
-            claim_rows_left_by_proof(document, tables);
+            claim_rows_left_by_proof(document, tables, mark_words);
         }
         return;
     }
@@ -1377,23 +1396,23 @@ fn publish_hocr_table_rows(
             )
         })
         .or_else(|| {
-            reconcile_grouped_hocr_table_rows(hocr, document, tables, config.page_number, allow_dot_leader)
+            reconcile_grouped_hocr_table_rows(hocr, document, tables, mark_words, config.page_number, allow_dot_leader)
                 .map(|document| (document, Vec::new()))
         })
     });
     if let Some((reconciled, bounds)) = reconciled {
         if apply_fragmented_reconciliation(document, tables, reconciled, bounds) && leader_aware {
-            claim_rows_left_by_proof(document, tables);
+            claim_rows_left_by_proof(document, tables, mark_words);
         }
     } else {
-        filter_elements_covered_by_tables(document, tables, leader_aware);
+        filter_elements_covered_by_tables(document, tables, leader_aware, mark_words);
     }
 }
 
 /// Claim the rows a leader-aware proof could not match out of the document it returned. The proof
 /// leaves those lines deliberately, so only a row match may remove one; the table's rectangle must
 /// not claim every line its centre falls in (#2503).
-fn claim_rows_left_by_proof(document: &mut InternalDocument, tables: &[OcrTable]) {
+fn claim_rows_left_by_proof(document: &mut InternalDocument, tables: &[OcrTable], mark_words: &[HocrWord]) {
     if !document.elements.iter().any(|element| !element.text.trim().is_empty()) {
         return;
     }
@@ -1403,6 +1422,7 @@ fn claim_rows_left_by_proof(document: &mut InternalDocument, tables: &[OcrTable]
             .iter()
             .filter_map(|table| Some((ocr_table_bbox(table)?, table.cells.as_slice()))),
         true,
+        mark_words,
     );
 }
 
@@ -1420,6 +1440,7 @@ fn reconcile_grouped_hocr_table_rows(
     hocr: &str,
     document: &InternalDocument,
     tables: &[OcrTable],
+    mark_words: &[HocrWord],
     page_number: u32,
     ignore_marks: bool,
 ) -> Option<InternalDocument> {
@@ -1431,7 +1452,7 @@ fn reconcile_grouped_hocr_table_rows(
         .elements
         .iter()
         .any(|element| element.text.trim().contains('\n') && element_center_within_table(element, &bbox));
-    if !groups_table_lines || table_retains_region_words(&document.elements, &bbox, &table.cells) {
+    if !groups_table_lines || table_retains_region_words(&document.elements, &bbox, &table.cells, mark_words) {
         return None;
     }
     Some(parse_hocr_without_claimed_table_rows(
@@ -2680,11 +2701,43 @@ fn extract_elements_via_iterator(
 /// `column_positions` describing a grid that no longer existed. Both call sites must run all
 /// three steps or neither. ~keep
 fn reconstruct_cleaned_table(words: &[HocrWord], config: &TesseractConfig) -> (Vec<Vec<String>>, Vec<u32>) {
-    let (mut table, mut column_positions) =
-        reconstruct_table_with_columns(words, config.table_column_threshold, config.table_row_threshold_ratio);
-    drop_leading_caption_row(&mut table);
-    merge_disjoint_numeric_columns(&mut table, &mut column_positions, median_word_height(words));
-    (table, column_positions)
+    // A sparse-text read admits a table through its own row proof, which takes the grid of the
+    // boxes as read: a grid widened here would pass as a table without that proof. A single-block
+    // read keeps its rows as text for the same reason. ~keep
+    let keeps_boxes_as_read =
+        config.psm == TessPageSegMode::PSM_SPARSE_TEXT as u8 || config.psm == TessPageSegMode::PSM_SINGLE_BLOCK as u8;
+    let grid = |boxes: &[HocrWord]| {
+        let (mut table, mut column_positions) =
+            reconstruct_table_with_columns(boxes, config.table_column_threshold, config.table_row_threshold_ratio);
+        drop_leading_caption_row(&mut table);
+        merge_disjoint_numeric_columns(&mut table, &mut column_positions, median_word_height(words));
+        (table, column_positions)
+    };
+    let as_read = grid(words);
+    if keeps_boxes_as_read {
+        return as_read;
+    }
+    let widened = grid(&phrase_gaps::close_phrase_gaps(words));
+    // Widening can turn two columns of prose into a grid that passes as a table. It may only tidy a
+    // table the boxes as read already prove, or join the split labels of a grid whose other columns
+    // all hold values: split labels alone make such a table read as running text. ~keep
+    if phrase_gaps::labels_value_columns(&widened.0) || (proves_a_table(&as_read.0) && proves_a_table(&widened.0)) {
+        widened
+    } else {
+        as_read
+    }
+}
+
+/// Whether table detection accepts `grid`, before any proof that reads the page again.
+fn proves_a_table(grid: &[Vec<String>]) -> bool {
+    #[cfg(feature = "pdf")]
+    {
+        post_process_table(grid.to_vec(), false, false).is_some_and(|table| has_table_grid(&table))
+    }
+    #[cfg(not(feature = "pdf"))]
+    {
+        has_table_grid(grid)
+    }
 }
 
 #[cfg(test)]
@@ -2979,7 +3032,11 @@ pub(super) fn perform_ocr_source(
     let api = request.acquire_engine()?;
     let dictionary = api.word_dictionary();
 
-    let (detected_orientation, auto_rotate_unavailable) = request.orient_page(&mut image);
+    let Orientation {
+        detected: detected_orientation,
+        unavailable: auto_rotate_unavailable,
+        failed: auto_rotate_failed,
+    } = request.orient_page(&mut image);
     // An error is never cached, and the caller keeps the read it already has. ~keep
     if super::TURNED_PAGE_ONLY.try_with(|only| *only).unwrap_or(false) && !detected_orientation.is_some_and(turns_page)
     {
@@ -3063,6 +3120,7 @@ pub(super) fn perform_ocr_source(
         dimensions: (ocr_image_width, ocr_image_height),
         image_preprocessing: image.image_preprocessing,
         auto_rotate_unavailable,
+        auto_rotate_failed,
         dictionary_line_counts: (dictionary_filtered_line_count, dictionary_kept_numeral_line_count),
         retained_hocr_confidence_stats: retained_hocr_confidence_stats.as_ref(),
         mean_text_conf: recognition.mean_text_conf,
@@ -3138,7 +3196,13 @@ pub(super) fn perform_ocr_source(
     #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
     let rebuilt_merge = !detected.fully_claimed
         && merge_inputs.as_ref().is_some_and(|inputs| {
-            rebuild_merged_page(&mut page, inputs, &dictionary_filter, &detected.rejected_regions)
+            rebuild_merged_page(
+                &mut page,
+                inputs,
+                &dictionary_filter,
+                &detected.rejected_regions,
+                &detected.mark_words,
+            )
         });
     #[cfg(not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))))]
     let rebuilt_merge = false;
@@ -3149,6 +3213,7 @@ pub(super) fn perform_ocr_source(
             detected.fully_claimed,
             dictionary_filtered_line_count,
             tsv_data_for_tables,
+            &detected.mark_words,
         );
     }
     request.adopt_inline_tables(&mut page, tsv_data_for_tables);
@@ -3174,6 +3239,13 @@ pub(super) fn perform_ocr_source(
         raw_ocr_source_frame: image.raw_ocr_source_frame,
         retained_hocr_read: page.retained_hocr_read,
     })
+}
+
+/// What became of a page's `auto_rotate` request.
+struct Orientation {
+    detected: Option<(i32, f32)>,
+    unavailable: bool,
+    failed: bool,
 }
 
 /// The inputs of one `perform_ocr` call: they stay fixed for every phase of the page.
@@ -3295,8 +3367,8 @@ impl OcrRequest<'_> {
     }
 
     /// Rotate the raster to the detected orientation when `auto_rotate` is on, and report whether
-    /// a build without the `auto-rotate` feature had to skip the request.
-    fn orient_page(&self, image: &mut PreparedOcrImage) -> (Option<(i32, f32)>, bool) {
+    /// the request was skipped by a build without the `auto-rotate` feature or by a failed detection.
+    fn orient_page(&self, image: &mut PreparedOcrImage) -> Orientation {
         let config = self.config;
         #[cfg(not(auto_rotate))]
         let _ = image;
@@ -3335,7 +3407,11 @@ impl OcrRequest<'_> {
             );
         }
 
-        (detected_orientation, auto_rotate_unavailable)
+        Orientation {
+            detected: detected_orientation,
+            unavailable: auto_rotate_unavailable,
+            failed: cfg!(auto_rotate) && auto_rotate_enabled && detected_orientation.is_none(),
+        }
     }
 
     /// Preprocess the page into the Leptonica image Tesseract reads, falling back to the raw
@@ -3696,6 +3772,7 @@ impl OcrRequest<'_> {
             if let Some(read_boxes) = outcome.rejected_boxes {
                 detected.rejected_regions.push(read_boxes);
             }
+            detected.mark_words.extend(outcome.mark_words);
             detected.tables.extend(outcome.table);
         }
         if skipped_for_stop {
@@ -3745,9 +3822,9 @@ impl OcrRequest<'_> {
         #[cfg(not(feature = "pdf"))]
         let _ = single_region;
         let mut outcome = RegionOutcome::default();
-        if !self.keep_region_candidate(region_index, &mut region) {
+        let Some(mark_words) = self.keep_region_candidate(region_index, &mut region) else {
             return outcome;
-        }
+        };
         let Some(table) = self.reconstruct_region_table(region_index, &mut region, detection) else {
             return outcome;
         };
@@ -3778,6 +3855,7 @@ impl OcrRequest<'_> {
 
         let markdown_table = table_to_markdown(&cleaned);
         outcome.claims_page = grid.claims_page;
+        outcome.mark_words = mark_words;
         outcome.table = Some(OcrTable {
             cells: cleaned,
             markdown: markdown_table,
@@ -3835,8 +3913,9 @@ impl OcrRequest<'_> {
         (!table.is_empty() && !table[0].is_empty()).then_some(table)
     }
 
-    /// Apply the region's size and semantic gates, keeping only regions worth reconstructing.
-    fn keep_region_candidate(&self, region_index: usize, region: &mut TableRegion) -> bool {
+    /// Apply the region's size and semantic gates, keeping only regions worth reconstructing. A
+    /// kept region returns the words dropped from it as marks.
+    fn keep_region_candidate(&self, region_index: usize, region: &mut TableRegion) -> Option<Vec<HocrWord>> {
         let config = self.config;
         if region.words.len() < MIN_TABLE_CANDIDATE_WORDS {
             tracing::debug!(
@@ -3846,12 +3925,12 @@ impl OcrRequest<'_> {
                 min_required = MIN_TABLE_CANDIDATE_WORDS,
                 "OCR table region skipped: below MIN_TABLE_CANDIDATE_WORDS"
             );
-            return false;
+            return None;
         }
         // The minimum above counts every word Tesseract read, before shading marks are
         // dropped, so a dropped mark changes a table's cells but never whether a table is
         // attempted at all (GH#1858). ~keep
-        region.drop_shading_marks(config.table_row_threshold_ratio);
+        let mark_words = region.drop_shading_marks(config.table_row_threshold_ratio);
         if config
             .preprocessing
             .as_ref()
@@ -3866,9 +3945,9 @@ impl OcrRequest<'_> {
                 word_count = region.words.len(),
                 "OCR table region skipped: insufficient semantic content"
             );
-            return false;
+            return None;
         }
-        true
+        Some(mark_words)
     }
 
     /// Recover a blank quantity cell the first read dropped, from the engine or the source raster.
@@ -4071,6 +4150,7 @@ impl OcrRequest<'_> {
         fully_claimed: bool,
         dictionary_filtered_line_count: usize,
         tsv_data_for_tables: Option<&str>,
+        mark_words: &[HocrWord],
     ) {
         if let Some(document) = page.hocr_document.as_mut().filter(|_| fully_claimed) {
             document.elements.clear();
@@ -4082,6 +4162,7 @@ impl OcrRequest<'_> {
                 &mut page.tables,
                 hocr_for_tables.filter(|_| dictionary_filtered_line_count == 0),
                 tsv_data_for_tables,
+                mark_words,
                 self.config,
                 self.policy,
                 &self.security_limits,
@@ -4214,6 +4295,7 @@ fn rebuild_merged_page(
     inputs: &segmentation_retry::MergeInputs,
     dictionary_filter: &DictionaryLineFilter<'_>,
     rejected_regions: &[Vec<HocrWord>],
+    mark_words: &[HocrWord],
 ) -> bool {
     let table = match page.tables.as_slice() {
         [table] => ocr_table_bbox(table).map(|bbox| (bbox, &table.cells)),
@@ -4226,7 +4308,7 @@ fn rebuild_merged_page(
     let Some((text, mut document)) = segmentation_retry::rebuild_with_table(
         inputs,
         dictionary_filter,
-        table.as_ref().map(|(bbox, cells)| (bbox, cells.as_slice())),
+        table.as_ref().map(|(bbox, cells)| (bbox, cells.as_slice(), mark_words)),
         (!protected.is_empty()).then_some(&protected),
     ) else {
         return false;
@@ -4235,7 +4317,7 @@ fn rebuild_merged_page(
     // the lines that no cell holds. ~keep
     if table.is_none() {
         page.content = strip_control_characters(&text).into_owned();
-        filter_elements_covered_by_tables(&mut document, &page.tables, false);
+        filter_elements_covered_by_tables(&mut document, &page.tables, false, mark_words);
     }
     page.hocr_document = Some(document);
     true
@@ -4330,6 +4412,8 @@ struct DetectedTables {
     tables: Vec<OcrTable>,
     rejected_regions: Vec<Vec<HocrWord>>,
     fully_claimed: bool,
+    /// The words the mark filter dropped from the cells of `tables`. ~keep
+    mark_words: Vec<HocrWord>,
 }
 
 impl DetectedTables {
@@ -4338,6 +4422,7 @@ impl DetectedTables {
             tables: Vec::new(),
             rejected_regions: Vec::new(),
             fully_claimed: false,
+            mark_words: Vec::new(),
         }
     }
 }
@@ -4353,6 +4438,7 @@ struct RegionGrid {
 #[derive(Default)]
 struct RegionOutcome {
     table: Option<OcrTable>,
+    mark_words: Vec<HocrWord>,
     rejected_boxes: Option<Vec<HocrWord>>,
     claims_page: bool,
 }
@@ -4634,7 +4720,13 @@ fn process_source_resolved(
         policy,
     )?;
 
-    if config.use_cache && !crate::core::extractor::cacheability::ocr_stop_requested() {
+    // A read without its requested rotation is not stored: the model may load on the next run. ~keep
+    if config.use_cache
+        && !result
+            .metadata
+            .contains_key(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY)
+        && !crate::core::extractor::cacheability::ocr_stop_requested()
+    {
         models.if_result_current(config, || {
             let cache = cache.clone();
             let result = result.clone();
@@ -4651,7 +4743,11 @@ fn process_source_resolved(
 }
 
 fn block_outer_cache_for_retry(result: &OcrExtractionResult) {
-    if result.metadata.contains_key(script_retry::METADATA_KEY) {
+    if result.metadata.contains_key(script_retry::METADATA_KEY)
+        || result
+            .metadata
+            .contains_key(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY)
+    {
         crate::core::extractor::cacheability::block_outer_result_publication();
     }
 }
@@ -5833,8 +5929,9 @@ mod tests {
             words: at_minimum.clone(),
             read_boxes: at_minimum,
         };
-        region.drop_shading_marks(0.5);
+        let removed = region.drop_shading_marks(0.5);
 
+        assert_eq!(removed.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(), ["="]);
         assert_eq!(region.words.len(), MIN_TABLE_CANDIDATE_WORDS - 1, "the mark is dropped");
         assert_eq!(
             region.read_boxes.len(),
@@ -6508,7 +6605,7 @@ mod tests {
         ];
         let tables = vec![table_at_with_cells(0, 40, 100, 140, cells_of("Apple 50 10 00"))];
 
-        filter_elements_covered_by_tables(&mut document, &tables, false);
+        filter_elements_covered_by_tables(&mut document, &tables, false, &[]);
 
         assert_eq!(
             document.elements.len(),
@@ -6520,6 +6617,31 @@ mod tests {
             !document.ocr_text_claimed_by_tables,
             "the page keeps text outside the table"
         );
+    }
+
+    /// `sess` was read off a ruled line, so no cell holds it, but its line still prints it. The
+    /// table holds every other word of that line and must take the line off the page.
+    #[test]
+    fn a_word_dropped_from_the_cells_as_a_mark_does_not_keep_its_line_beside_the_table() {
+        let line = "Military retirement 21,545 sess";
+        let tables = vec![table_at_with_cells(
+            0,
+            0,
+            600,
+            100,
+            vec![vec!["Military retirement".to_string(), "21,545".to_string()]],
+        )];
+        let mark = crate::table_core::HocrWord {
+            confidence: 20.0,
+            ..word_at(300, 60, 172, 2, "sess")
+        };
+
+        let mut document = InternalDocument::new("pdf");
+        document.elements = vec![paragraph_with_bbox(line, 10.0, 20.0, 590.0, 70.0)];
+        filter_elements_covered_by_tables(&mut document, &tables, false, std::slice::from_ref(&mark));
+
+        assert!(document.elements.is_empty(), "the row is printed twice");
+        assert!(document.ocr_text_claimed_by_tables);
     }
 
     #[test]
@@ -8023,7 +8145,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let cache = OcrCache::new(Some(dir.path().to_path_buf())).unwrap();
         let pool = TesseractApiPool::new();
-        let image = include_bytes!("../../../tests/fixtures/ocr_dot_leader_2503/20.png");
+        let image = include_bytes!("../../../tests/fixtures/ocr_dot_leader_2503/14px_seed3.png");
         let config = TesseractConfig {
             psm: crate::ocr::types::PSMMode::SingleBlock as u8,
             use_cache: true,
@@ -8042,7 +8164,7 @@ mod tests {
         };
         let default_cold = extract(ImageOcrPolicy::Default);
         let standalone_cold = extract(ImageOcrPolicy::StandaloneDotLeaderRows);
-        let duplicate = "Signal timing .......... 64 389,542 143.92";
+        let duplicate = "Field lights ............ 54 547,599 608.29";
         let duplicate_in_document = |result: &OcrExtractionResult| {
             result
                 .internal_document
@@ -8064,7 +8186,7 @@ mod tests {
     }
 
     #[test]
-    fn a_symbol_dot_leader_row_is_claimed_only_under_the_standalone_leader_policy() {
+    fn a_symbol_dot_leader_row_the_table_holds_is_printed_once() {
         let dir = tempdir().unwrap();
         let cache = OcrCache::new(Some(dir.path().to_path_buf())).unwrap();
         let pool = TesseractApiPool::new();
@@ -8085,6 +8207,10 @@ mod tests {
             )
             .unwrap();
             assert_eq!(result.tables.len(), 1, "the table holds the rows");
+            let markdown = &result.tables[0].markdown;
+            for word in ["Field lights", "$640", "2.7%", "-9"] {
+                assert!(markdown.contains(word), "{word} in {markdown}");
+            }
             result
                 .internal_document
                 .as_ref()
@@ -8094,14 +8220,9 @@ mod tests {
                 .flat_map(|element| element.text.lines())
                 .any(|line| line == "Field lights .......... $640 2.7% -9")
         };
-        assert!(
-            row_in_document(ImageOcrPolicy::Default),
-            "control: a default read leaves the symbol row beside the table"
-        );
-        assert!(
-            !row_in_document(ImageOcrPolicy::StandaloneDotLeaderRows),
-            "a standalone leader scan claims the symbol row for the table"
-        );
+        for policy in [ImageOcrPolicy::Default, ImageOcrPolicy::StandaloneDotLeaderRows] {
+            assert!(!row_in_document(policy), "the table holds the symbol row");
+        }
     }
 
     #[test]

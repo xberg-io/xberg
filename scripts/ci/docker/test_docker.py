@@ -39,11 +39,54 @@ BEST_TESSDATA_LICENSE = "/usr/local/share/licenses/tessdata_best/LICENSE"
 BEST_TESSDATA_MANIFEST = REPO_ROOT / "scripts/ci/tessdata/tessdata_best.sha256"
 FAST_TESSDATA_GLOB = "/usr/share/tesseract-ocr/*/tessdata"
 JEMALLOC_MARKER = "libjemalloc"
+# Every image and the Helm chart share one UID and GID, so a cache volume written by one is writable by all.
+IDENTITY_COMMAND = 'echo "$(id -un) $(id -u):$(id -g)"'
+IMAGE_IDENTITY = "xberg 10001:10001"
+# Text each mounted fixture holds. An extraction passes only when stdout carries it: an error message is
+# long enough to pass a length check, and can quote the file name.
+CONTRACT_TEXT = "Test content for contract.txt file"
+SIMPLE_TEXT = "This agreement is between Party A and Party B."
+PDF_TEXT = "This is a simple PDF file."
+HTML_TEXT = "Desk Chair"
+DOCX_TEXT = "Comprehensive Extraction Test Document"
+DOC_TEXT = "List item 1"
+OCR_TEXT = "Nasdaq"
 
 
 def format_image_size(size_bytes: int) -> str:
     """Format an image size without discarding the bytes used by the gate."""
     return f"{size_bytes / MEBIBYTE_BYTES:.6f} MiB ({size_bytes} bytes)"
+
+
+def extraction_failure(returncode: int, stdout: str, stderr: str, expected: tuple[str, ...]) -> str | None:
+    """Return why a command's result lacks the expected extraction, or None when it has it.
+
+    Only stdout is searched. With no expected text, stdout must still hold something.
+    """
+    if returncode != 0:
+        return f"Exit code {returncode}: {(stderr or stdout).strip()[-300:]}"
+    if not stdout.strip():
+        return "Nothing on stdout"
+    missing = [text for text in expected if text.lower() not in stdout.lower()]
+    if missing:
+        return f"stdout lacks {missing}: {stdout.strip()[:300]}"
+    return None
+
+
+def plugin_health_failure(health: str | None, variant: str) -> str | None:
+    """Return why a /health body does not show initialized plugins, or None when it does."""
+    if not health:
+        return "No response from /health"
+    try:
+        plugins = json.loads(health)["plugins"]
+        ocr_count, extractor_count = plugins["ocr_backends_count"], plugins["extractors_count"]
+    except (ValueError, KeyError, TypeError):
+        return f"Health response lacks the plugin counts in 'plugins': {health[:300]}"
+    if variant == "full" and ocr_count <= 0:
+        return "Full variant: No OCR backends registered"
+    if extractor_count <= 0:
+        return "No document extractors registered"
+    return None
 
 
 def cli_image_size_is_allowed(size_bytes: int) -> bool:
@@ -128,25 +171,29 @@ class TestRunner:
         for c in self.containers:
             self.docker_rm(c)
 
-    def run_cli(self, *extra_args: str, volumes: bool = False) -> tuple[int, str]:
-        """Run a CLI command against the image; return its exit code and combined stdout+stderr.
-
-        ~keep The exit code is load-bearing: a failing extraction still writes a multi-line
-        error to stderr, so a length-only assertion passes on the error message itself. That
-        masked the /data permission failures in run 34029053935, where DOCX and OCR were
-        reported as PASS while printing `Permission denied (os error 13)`.
-        """
+    def run_cli(self, *extra_args: str, volumes: bool = False) -> subprocess.CompletedProcess[str]:
+        """Run a CLI command against the image."""
         args: list[str] = ["--name", self.container_name()]
         if volumes:
             args += ["-v", f"{TEST_DOCS_DIR}:/data:ro"]
         args.append(self.image)
         args.extend(extra_args)
-        r = self.docker_run(*args)
-        return r.returncode, (r.stdout + r.stderr).strip()
+        return self.docker_run(*args)
 
     def run_cli_output(self, *extra_args: str, volumes: bool = False) -> str:
         """Run a CLI command against the image and return combined stdout+stderr."""
-        return self.run_cli(*extra_args, volumes=volumes)[1]
+        r = self.run_cli(*extra_args, volumes=volumes)
+        return (r.stdout + r.stderr).strip()
+
+    def check_extraction(self, name: str, result: subprocess.CompletedProcess[str], *expected: str) -> bool:
+        """Record the current test from a command's exit code and the text on its stdout."""
+        self.debug(f"{name} stdout (first 200 chars): {result.stdout[:200]}")
+        failure = extraction_failure(result.returncode, result.stdout, result.stderr, expected)
+        if failure is None:
+            self.pass_test()
+            return True
+        self.fail_test(name, failure)
+        return False
 
     def write_results(self) -> None:
         rate = (self.passed * 100 // self.total) if self.total else 0
@@ -203,86 +250,32 @@ def test_mime_detection(t: TestRunner) -> None:
 
 def test_extract_text(t: TestRunner) -> None:
     t.start("Extract plain text file")
-    code, out = t.run_cli("extract", "/data/text/contract.txt", volumes=True)
-    t.debug(f"Text extraction output (first 100 chars): {out[:100]}")
-    if code != 0:
-        t.fail_test("Text extraction", f"Exit code {code}: {out[:300]}")
-    elif len(out) > 15 and "contract" in out.lower():
-        t.pass_test()
-    else:
-        t.fail_test("Text extraction", f"Output too short ({len(out)} chars) or missing expected keywords")
+    r = t.run_cli("extract", "/data/text/contract.txt", volumes=True)
+    t.check_extraction("Text extraction", r, CONTRACT_TEXT)
 
 
 def test_extract_pdf(t: TestRunner) -> None:
     t.start("Extract searchable PDF")
-    name = t.container_name()
-    r = subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--name",
-            name,
-            "-v",
-            f"{TEST_DOCS_DIR}:/data:ro",
-            t.image,
-            "extract",
-            "/data/pdf/searchable.pdf",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    out = (r.stdout + r.stderr).strip()
-    t.debug(f"PDF extraction output (first 200 chars): {out[:200]}")
-    if r.returncode != 0:
-        t.fail_test("Searchable PDF extraction", f"Exit code {r.returncode}: {out[:300]}")
-    elif len(out) > 50:
-        t.pass_test()
-    else:
-        t.fail_test("Searchable PDF extraction", f"Output too short: {len(out)} chars")
+    r = t.run_cli("extract", "/data/pdf/searchable.pdf", volumes=True)
+    t.check_extraction("Searchable PDF extraction", r, PDF_TEXT)
 
 
 def test_extract_html(t: TestRunner) -> None:
     t.start("Extract HTML file")
-    code, out = t.run_cli("extract", "/data/html/simple_table.html", volumes=True)
-    t.debug(f"HTML extraction output (first 100 chars): {out[:100]}")
-    if code != 0:
-        t.fail_test("HTML extraction", f"Exit code {code}: {out[:300]}")
-    elif len(out) > 10:
-        t.pass_test()
-    else:
-        t.fail_test("HTML extraction", f"Output too short: {len(out)} chars")
+    r = t.run_cli("extract", "/data/html/simple_table.html", volumes=True)
+    t.check_extraction("HTML extraction", r, HTML_TEXT)
 
 
 def test_extract_docx(t: TestRunner) -> None:
     t.start("Extract DOCX file")
-    code, out = t.run_cli("extract", "/data/docx/extraction_test.docx", volumes=True)
-    t.debug(f"DOCX extraction output (first 100 chars): {out[:100]}")
-    if code != 0:
-        t.fail_test("DOCX extraction", f"Exit code {code}: {out[:300]}")
-    elif len(out) > 100:
-        t.pass_test()
-    else:
-        t.fail_test("DOCX extraction", f"Output too short ({len(out)} chars)")
+    r = t.run_cli("extract", "/data/docx/extraction_test.docx", volumes=True)
+    t.check_extraction("DOCX extraction", r, DOCX_TEXT)
 
 
 def test_batch_cli(t: TestRunner) -> None:
     t.start("CLI batch extraction (multiple files)")
-    code, out = t.run_cli(
-        "batch",
-        "/data/text/contract.txt",
-        "/data/html/simple_table.html",
-        volumes=True,
-    )
-    t.debug(f"Batch output (first 200 chars): {out[:200]}")
-    if code != 0:
-        t.fail_test("Batch extraction", f"Exit code {code}: {out[:300]}")
-    elif len(out) > 20:
-        t.pass_test()
-    else:
-        t.fail_test("Batch extraction", f"Output too short: {len(out)} chars")
+    r = t.run_cli("batch", "/data/text/contract.txt", "/data/html/simple_table.html", volumes=True)
+    t.check_extraction("Batch extraction", r, CONTRACT_TEXT, HTML_TEXT)
 
 
 def test_nonexistent_file(t: TestRunner) -> None:
@@ -302,35 +295,19 @@ def test_nonexistent_file(t: TestRunner) -> None:
 
 def test_readonly_mount(t: TestRunner) -> None:
     t.start("Read-only volume mount works")
-    name = t.container_name()
-    r = subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--name",
-            name,
-            "-v",
-            f"{TEST_DOCS_DIR}:/data:ro",
-            "--read-only",
-            "--tmpfs",
-            "/tmp",
-            t.image,
-            "extract",
-            "/data/text/simple.txt",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=60,
+    r = t.docker_run(
+        "--name",
+        t.container_name(),
+        "-v",
+        f"{TEST_DOCS_DIR}:/data:ro",
+        "--read-only",
+        "--tmpfs",
+        "/tmp",
+        t.image,
+        "extract",
+        "/data/text/simple.txt",
     )
-    out = (r.stdout + r.stderr).strip()
-    if r.returncode != 0:
-        t.fail_test("Read-only mount", f"Exit code {r.returncode}: {out[:300]}")
-    elif len(out) > 5:
-        t.pass_test()
-    else:
-        t.fail_test("Read-only mount", "Failed to extract with read-only filesystem")
+    t.check_extraction("Read-only mount", r, SIMPLE_TEXT)
 
 
 # The images bind 0.0.0.0, so the server refuses to start without a token.
@@ -430,37 +407,20 @@ def _api_post_multipart(port: int, path: str, filepath: str, fields: dict[str, s
 
 def test_ocr_extraction(t: TestRunner) -> None:
     t.start("OCR extraction with Tesseract")
-    name = t.container_name()
-    r = subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--name",
-            name,
-            "--memory",
-            "1g",
-            "-v",
-            f"{TEST_DOCS_DIR}:/data:ro",
-            t.image,
-            "extract",
-            "/data/images/ocr_image.jpg",
-            "--ocr",
-            "true",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=120,
+    r = t.docker_run(
+        "--name",
+        t.container_name(),
+        "--memory",
+        "1g",
+        "-v",
+        f"{TEST_DOCS_DIR}:/data:ro",
+        t.image,
+        "extract",
+        "/data/images/ocr_image.jpg",
+        "--ocr",
+        "true",
     )
-    out = (r.stdout + r.stderr).strip()
-    t.debug(f"OCR extraction output (first 100 chars): {out[:100]}")
-    if r.returncode != 0:
-        t.fail_test("OCR extraction", f"Exit code {r.returncode}: {out[:300]}")
-    elif len(out) > 10:
-        t.pass_test()
-    else:
-        t.fail_test("OCR extraction", "Output too short or OCR failed")
+    t.check_extraction("OCR extraction", r, OCR_TEXT)
 
 
 def expected_best_models() -> list[str]:
@@ -495,12 +455,14 @@ def test_best_tessdata_layout(t: TestRunner) -> None:
         t.fail_test("tessdata_best layout", f"Exit code {r.returncode}: {r.stderr.strip()[-500:]}")
 
 
-def run_offline_ocr(t: TestRunner, *extra_args: str, ocr_args: tuple[str, ...] = ()) -> tuple[int, str]:
+def run_offline_ocr(
+    t: TestRunner, *extra_args: str, ocr_args: tuple[str, ...] = ()
+) -> subprocess.CompletedProcess[str]:
     """OCR the fixture image without a network, so no model can be downloaded.
 
     ``extra_args`` go to ``docker run``; ``ocr_args`` go to ``xberg extract``.
     """
-    r = t.docker_run(
+    return t.docker_run(
         "--name",
         t.container_name(),
         "--network",
@@ -517,7 +479,6 @@ def run_offline_ocr(t: TestRunner, *extra_args: str, ocr_args: tuple[str, ...] =
         "true",
         *ocr_args,
     )
-    return r.returncode, (r.stdout + r.stderr).strip()
 
 
 def test_best_ocr_offline(t: TestRunner) -> None:
@@ -529,19 +490,15 @@ def test_best_ocr_offline(t: TestRunner) -> None:
     is the evidence that the chart's default 2Gi limit covers a single best OCR request.
     """
     t.start("OCR uses the bundled tessdata_best offline")
-    code, out = run_offline_ocr(t)
-    t.debug(f"Offline best OCR output (first 100 chars): {out[:100]}")
-    if code != 0 or len(out) <= 10:
-        t.fail_test("Offline best OCR", f"Exit code {code}: {out[:300]}")
+    if not t.check_extraction("Offline best OCR", run_offline_ocr(t), OCR_TEXT):
         return
-    t.pass_test()
 
     t.start("OCR fails offline when the bundled tessdata_best is hidden")
-    code, out = run_offline_ocr(t, "--tmpfs", f"{BEST_TESSDATA_DIR}:ro")
-    if code != 0:
+    r = run_offline_ocr(t, "--tmpfs", f"{BEST_TESSDATA_DIR}:ro")
+    if r.returncode != 0:
         t.pass_test()
     else:
-        t.fail_test("Hidden tessdata_best", f"OCR succeeded without the best models; output: {out[:300]}")
+        t.fail_test("Hidden tessdata_best", f"OCR succeeded without the best models; output: {r.stdout[:300]}")
 
 
 def fraktur_shell_checks(t: TestRunner) -> str:
@@ -594,46 +551,28 @@ def test_fraktur_model(t: TestRunner) -> None:
     t.pass_test()
 
     t.start("xberg OCR accepts frk offline")
-    code, out = run_offline_ocr(t, ocr_args=("--ocr-language", "frk"))
-    if code == 0 and len(out) > 10:
-        t.pass_test()
-    else:
-        t.fail_test("frk OCR", f"Exit code {code}: {out[:300]}")
+    # No expected words: the Fraktur model reads an English fixture here.
+    t.check_extraction("frk OCR", run_offline_ocr(t, ocr_args=("--ocr-language", "frk")))
 
 
 def test_paddle_ocr_extraction(t: TestRunner) -> None:
     t.start("PaddleOCR extraction (pre-loaded models)")
-    name = t.container_name()
-    r = subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--name",
-            name,
-            "--memory",
-            "2g",
-            "-v",
-            f"{TEST_DOCS_DIR}:/data:ro",
-            t.image,
-            "extract",
-            "/data/images/ocr_image.jpg",
-            "--ocr",
-            "true",
-            "--ocr-backend",
-            "paddle-ocr",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=120,
+    r = t.docker_run(
+        "--name",
+        t.container_name(),
+        "--memory",
+        "2g",
+        "-v",
+        f"{TEST_DOCS_DIR}:/data:ro",
+        t.image,
+        "extract",
+        "/data/images/ocr_image.jpg",
+        "--ocr",
+        "true",
+        "--ocr-backend",
+        "paddle-ocr",
     )
-    out = (r.stdout + r.stderr).strip()
-    t.debug(f"PaddleOCR extraction output (first 200 chars): {out[:200]}")
-    if r.returncode == 0 and len(out) > 10:
-        t.pass_test()
-    else:
-        t.fail_test("PaddleOCR extraction", f"Exit code: {r.returncode}, output length: {len(out)}")
+    t.check_extraction("PaddleOCR extraction", r, OCR_TEXT)
 
 
 def test_paddle_ocr_offline(t: TestRunner) -> None:
@@ -643,7 +582,7 @@ def test_paddle_ocr_offline(t: TestRunner) -> None:
     cannot tell whether the runtime finds what the image ships.
     """
     t.start("PaddleOCR uses the bundled models offline")
-    code, out = run_offline_ocr(
+    r = run_offline_ocr(
         t,
         "--memory",
         "2g",
@@ -651,10 +590,7 @@ def test_paddle_ocr_offline(t: TestRunner) -> None:
         "/app/.xberg:mode=1777",
         ocr_args=("--ocr-backend", "paddle-ocr", "--no-cache", "true"),
     )
-    if code == 0 and len(out) > 10:
-        t.pass_test()
-    else:
-        t.fail_test("Offline PaddleOCR", f"Exit code {code}: {out[-300:]}")
+    t.check_extraction("Offline PaddleOCR", r, OCR_TEXT)
 
 
 def test_tessdata_model_store(t: TestRunner) -> None:
@@ -682,35 +618,18 @@ def test_tessdata_model_store(t: TestRunner) -> None:
 
 def test_doc_extraction(t: TestRunner) -> None:
     t.start("Legacy DOC extraction (native OLE/CFB)")
-    name = t.container_name()
-    r = subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--name",
-            name,
-            "--memory",
-            "1g",
-            "-v",
-            f"{TEST_DOCS_DIR}:/data:ro",
-            t.image,
-            "extract",
-            "/data/doc/unit_test_lists.doc",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=120,
+    r = t.docker_run(
+        "--name",
+        t.container_name(),
+        "--memory",
+        "1g",
+        "-v",
+        f"{TEST_DOCS_DIR}:/data:ro",
+        t.image,
+        "extract",
+        "/data/doc/unit_test_lists.doc",
     )
-    out = (r.stdout + r.stderr).strip()
-    t.debug(f"DOC extraction output (first 100 chars): {out[:100]}")
-    if r.returncode != 0:
-        t.fail_test("DOC extraction", f"Exit code {r.returncode}: {out[:300]}")
-    elif len(out) > 20:
-        t.pass_test()
-    else:
-        t.fail_test("DOC extraction", f"Output too short: {len(out)} chars")
+    t.check_extraction("DOC extraction", r, DOC_TEXT)
 
 
 def test_api_health(t: TestRunner) -> None:
@@ -739,32 +658,10 @@ def test_api_health(t: TestRunner) -> None:
         t.fail_test("API health check", "No response from /health")
 
     t.start("Plugin initialization validation")
-    if health and "plugins" in health:
-        import re
-
-        ocr_m = re.search(r'"ocr_backends_count":(\d+)', health)
-        ext_m = re.search(r'"extractors_count":(\d+)', health)
-        ocr_count = int(ocr_m.group(1)) if ocr_m else 0
-        ext_count = int(ext_m.group(1)) if ext_m else 0
-        t.debug(f"OCR backends: {ocr_count}, Extractors: {ext_count}")
-
-        if t.base_variant == "full":
-            if ocr_count > 0:
-                t.info(f"Full variant: {ocr_count} OCR backend(s) registered")
-                t.pass_test()
-            else:
-                t.fail_test("Plugin initialization", "Full variant: No OCR backends registered")
-                t.docker_rm(name)
-                return
-        else:
-            t.pass_test()
-
-        if ext_count == 0:
-            t.fail_test("Plugin initialization", "No document extractors registered")
-            t.docker_rm(name)
-            return
+    failure = plugin_health_failure(health, t.base_variant)
+    if failure:
+        t.fail_test("Plugin initialization", failure)
     else:
-        t.warn("Health response missing 'plugins' field")
         t.pass_test()
 
     t.docker_rm(name)
@@ -1080,36 +977,8 @@ def test_api_openweb(t: TestRunner) -> None:
 
 def test_cli_batch_json(t: TestRunner) -> None:
     t.start("CLI batch extraction with JSON format")
-    name = t.container_name()
-    r = subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--name",
-            name,
-            "-v",
-            f"{TEST_DOCS_DIR}:/data:ro",
-            t.image,
-            "batch",
-            "/data/text/contract.txt",
-            "/data/pdf/searchable.pdf",
-            "--format",
-            "json",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    out = (r.stdout + r.stderr).strip()
-    t.debug(f"Batch command output (first 200 chars): {out[:200]}")
-    if r.returncode != 0:
-        t.fail_test("CLI batch command", f"Exit code {r.returncode}: {out[:300]}")
-    elif len(out) > 100 and "content" in out:
-        t.pass_test()
-    else:
-        t.fail_test("CLI batch command", "Output too short or malformed")
+    r = t.run_cli("batch", "/data/text/contract.txt", "/data/pdf/searchable.pdf", "--format", "json", volumes=True)
+    t.check_extraction("CLI batch command", r, CONTRACT_TEXT, PDF_TEXT)
 
 
 def test_mcp_server(t: TestRunner) -> None:
@@ -1175,17 +1044,17 @@ def test_security_nonroot(t: TestRunner) -> None:
     t.start("Security: Container runs as non-root user")
     name = t.container_name()
     r = subprocess.run(
-        ["docker", "run", "--rm", "--name", name, "--entrypoint", "/bin/sh", t.image, "-c", "whoami"],
+        ["docker", "run", "--rm", "--name", name, "--entrypoint", "/bin/sh", t.image, "-c", IDENTITY_COMMAND],
         check=False,
         capture_output=True,
         text=True,
         timeout=30,
     )
-    user = r.stdout.strip()
-    if user == "xberg":
+    identity = r.stdout.strip()
+    if identity == IMAGE_IDENTITY:
         t.pass_test()
     else:
-        t.fail_test("Non-root user", f"Container running as: {user} (expected: xberg)")
+        t.fail_test("Non-root user", f"Container running as: {identity} (expected: {IMAGE_IDENTITY})")
 
 
 def test_cli_nonroot_paths(t: TestRunner) -> None:

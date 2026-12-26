@@ -649,6 +649,48 @@ fn type0_retention_keeps_broken_words_that_the_read_does_not_recover() {
     );
 }
 
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[test]
+fn a_noisy_read_that_repairs_few_broken_words_does_not_replace_a_clean_type0_layer() {
+    use super::super::document::{native_survives_noisy_type0_read, native_survives_type0_ink_loss};
+    let native = "The committee met on Tuesd\u{FFFD}y to review the pl\u{FFFD}n for the new libr\u{FFFD}ry. \
+                  Members read the report about the budget and the parking.";
+    let noisy = "The committee met on Tuesd y to review the pl n for the new libr ry. \
+                 Members read the report about the budget and the parking. . \"8 aos ld oo";
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+
+    assert!(!native_survives_type0_ink_loss(native, noisy, &thresholds));
+    assert!(native_survives_noisy_type0_read(native, noisy, &thresholds));
+    assert!(!native_survives_noisy_type0_read(
+        native,
+        &noisy.replace("Tuesd y", "Tuesday").replace("pl n", "plan"),
+        &thresholds
+    ));
+    assert!(!native_survives_noisy_type0_read(
+        &format!("{native} \u{FFFD}500"),
+        noisy,
+        &thresholds
+    ));
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[test]
+fn a_noisy_read_that_repairs_lost_ligatures_is_not_judged_a_second_copy() {
+    use super::super::document::native_survives_noisy_type0_read;
+    let native = "The committee met in the of\u{FFFD}ce to review the \u{FFFD}nal plan for the new library. \
+                  Members read the report about the budget and \u{FFFD}led it with the clerk.";
+    let repaired = "The committee met in the office to review the final plan for the new library. \
+                    Members read the report about the budget and filed it with the clerk. . \"8 aos ld oo";
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+
+    assert!(!native_survives_noisy_type0_read(native, repaired, &thresholds));
+    assert!(native_survives_noisy_type0_read(
+        native,
+        &repaired.replace("office", "of ce").replace("filed", "led"),
+        &thresholds
+    ));
+}
+
 /// A readable page that lost six glyphs: the lost-glyph markers sit between its words.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn readable_page_with_lost_glyphs() -> String {

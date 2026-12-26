@@ -1492,6 +1492,18 @@ def counted_loss(
     return {} if ocr else dict(lost)
 
 
+def beyond_target_lines(
+    lost: dict[str, int], want: Counter[str], core: Counter[str], reading: Counter[str]
+) -> dict[str, int]:
+    """The lost words of an RST document without the names that a target source line now holds.
+
+    Plain output prints a link target as its source line, `.. _name: address`, so the first word of the name reads as
+    `_name`. A copy of `_name` that the reference did not hold, up to the copies in the reading, is that word.
+    """
+    left = {w: n - min(max(core[f"_{w}"] - want[f"_{w}"], 0), reading[f"_{w}"]) for w, n in lost.items()}
+    return {w: n for w, n in left.items() if n > 0}
+
+
 def tsv_of(counts: Counter[str]) -> str:
     return "".join(f"{n}\t{w}\n" for w, n in sorted(counts.items()))
 
@@ -2104,7 +2116,8 @@ def grade_document(
             source, reading, lost, want = TESSERACT, seen, newly, base
             accepted += [line for line in again if line not in accepted]
     ocr = bool(first["ocr"] or ref[f]["ocr"])
-    counted = counted_loss(lost, now.words, reading, source, ocr)
+    named = beyond_target_lines(lost, want.words, now.words, reading) if f.lower().endswith(".rst") else lost
+    counted = counted_loss(named, now.words, reading, source, ocr)
     if base:
         told = +Counter({w: min(n, base.words[w] - now.words[w]) for w, n in counted.items()})
         changed = dict(beyond_digits(gone, told))

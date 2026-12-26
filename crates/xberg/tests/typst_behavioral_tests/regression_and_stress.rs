@@ -404,17 +404,14 @@ async fn test_typst_mime_type_consistency() {
         "Primary MIME type should extract content"
     );
 
-    match extract_bytes_document(&content, "text/x-typst", &config).await {
-        Ok(result) => {
-            assert!(
-                result.content.len() > 0,
-                "Alternative MIME type should extract content if supported"
-            );
-        }
-        Err(_e) => {
-            println!("Note: text/x-typst is not currently supported (may be added in future)");
-        }
-    }
+    let result_alternative = extract_bytes_document(&content, "text/x-typst", &config)
+        .await
+        .expect("text/x-typst extraction");
+
+    assert!(
+        !result_alternative.content.is_empty(),
+        "Alternative MIME type should extract content"
+    );
 }
 
 /// TEST 44: Config parameter impact

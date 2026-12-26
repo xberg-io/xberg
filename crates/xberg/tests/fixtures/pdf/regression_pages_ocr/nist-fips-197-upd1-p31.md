@@ -19,7 +19,7 @@ FIPS 197 ADVANCED ENCRYPTION STANDARD (AES)
 | the roles of inputs and |  |  | outputs, as presented in Table 6: |  |  |  |  |  |  |  |  |  |  |  |  |  |
 |  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | a | b | c | d | oe | f |
 | OO DWIHDHEOPBWNHer | 52 | 09 | 6a | aS | 30 | 36 | a5 | 38 | bf | 40 | a3 | %e | 81 | £3 | dA? | fb |
-|  | Je | e3 | 39 | 82 | 9b | 2f | FF | 87 | 34 | Be | 43 | 44 | c4 | de | e939 | cb |
+|  | Je | e3 | 39 | 82 | 9b | 2f | FF | 87 | 34 | Be | 43 | 44 | c4 | de | e393 | ch |
 |  | 54 | 7b | 94 | 32 | a6 | c2 | 23 | 3d | ee | 4c | 95 | Ob | 42 | fa | c¢c3 | de |
 |  | 08 | 2e | al | 66 | 28 | d9 | 24 | b2 | 76 | Sb | a2 | 49 | 6d | 8b | dl | 25 |
 |  | 72 | £8 | £6 | 64 | 86 | 68 | 98 | 16 | d4 | a4 | Se | cc | 5d | 65 | b6 | 92 |
@@ -30,7 +30,7 @@ FIPS 197 ADVANCED ENCRYPTION STANDARD (AES)
 |  | 96 | ac | 74 | 22 | e7 | ad | 35 | 85 | e2 | f£9 | 37 | e8 | le | 75 | df | 6e |
 |  | 47 | f1 | la | 71 | ld | 29 | c5 | 89 | 6f | b? | 62 | Oe | aa | 18 | be | 1b |
 |  | fe | 56 | 3e | 4b | c6 | d2 | 79 | 20 | Ya | db | cO | fe | 78 | cd | 5a | £4 |
-|  | 1f | dd | a8 | 33 | 88 | O7 | c? | 31 | bl | 12 | 10 | 59 | 27 | 80 | ec | 5f |
+|  | 1f | dd | a8 | 33 | 88 | O7 | cc? | 31 | bl | 12 | 10 | 59 | 27 | 80 | ec | 5f |
 | mhOoaaAaAFWMwW | 60 | 51 | 7f | a9 | 19 | bS | 4a | Od | 2d | e5 | Va | 9F | 93 | c9 | Ye | ef |
 |  | aQ | e0 | 3b | 40d | ae | 2a | £5 | bO | c8 | eb | bb | 3c | 83 | 53 | 99 | 61 |
 |  | 17 | 2b | 04 | Te | ba | 77 | d6&é | 26 | el | 69 | 14 | 63 | 55 | 21 | Oc | Fd |
@@ -38,7 +38,7 @@ FIPS 197 ADVANCED ENCRYPTION STANDARD (AES)
 |  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | y 8 | 9 | a | b | c | d | f oe |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | OO | 52 | 09 | 6a | aS | 30 | 36 | a5 | 38 | bf | 40 | a3 | %e | 81 | £3 | dA? fb |
-| DWIHDHEOPBWNHer | Je | e3 | 39 | 82 | 9b | 2f | FF | 87 | 34 | Be | 43 | 44 | c4 | de | e939 cb |
+| DWIHDHEOPBWNHer | Je | e3 | 39 | 82 | 9b | 2f | FF | 87 | 34 | Be | 43 | 44 | c4 | de | e393 ch |
 |  | 54 | 7b | 94 | 32 | a6 | c2 | 23 | 3d | ee | 4c | 95 | Ob | 42 | fa | c¢c3 de |
 |  | 08 | 2e | al | 66 | 28 | d9 | 24 | b2 | 76 | Sb | a2 | 49 | 6d | 8b | 25 dl |
 |  | 72 | £8 | £6 | 64 | 86 | 68 | 98 | 16 | d4 | a4 | Se | cc | 5d | 65 | b6 92 |
@@ -48,8 +48,8 @@ FIPS 197 ADVANCED ENCRYPTION STANDARD (AES)
 |  | 3a | 91 | 11 | 41 | \#4f | 67 | de | ea | 97 | £2 | cf | ce | FO | b4 | e6 73 |
 |  | 96 | ac | 74 | 22 | e7 | ad | 35 | 85 | e2 | f£9 | 37 | e8 | le | 75 | df 6e |
 |  | 47 | f1 | la | 71 | ld | 29 | c5 | 89 | 6f | b? | 62 | Oe | aa | 18 | be 1b |
-| mhOoaaAaAFWMwW | fe | 56 | 3e | 4b | c6 | d2 | 79 | 20 | Ya | db | cO | fe | 78 | cd | 5a £4 |
-|  | 1f | dd | a8 | 33 | 88 | O7 | c? | 31 | bl | 12 | 10 | 59 | 27 | 80 | 5f ec |
+|  | fe | 56 | 3e | 4b | c6 | d2 | 79 | 20 | Ya | db | cO | fe | 78 | cd | 5a £4 |
+| mhOoaaAaAFWMwW | 1f | dd | a8 | 33 | 88 | O7 | cc? | 31 | bl | 12 | 10 | 59 | 27 | 80 | 5f ec |
 |  | 60 | 51 | 7f | a9 | 19 | bS | 4a | Od | 2d | e5 | Va | 9F | 93 | c9 | Ye ef |
 |  | aQ 17 | e0 2b | 3b 04 | 40d Te | ae ba | 2a 77 | £5 d6&é | bO 26 | c8 el | eb 69 | bb 14 | 3c 63 | 83 55 | 53 21 | 99 61 Oc Fd |
 

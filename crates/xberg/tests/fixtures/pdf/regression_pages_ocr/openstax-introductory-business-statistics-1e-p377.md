@@ -14,8 +14,9 @@ d. If we took repeated samples, the sample mean would equal the population mean 
 
 **Table 8.5** shows the total receipts from individuals for a random selection of 40 House candidates rounded to the nearest $100. The standard deviation for this data to the nearest hundred is *σ* = $909,200.
 
-| $3,600 | $1,243,900 | $10,900 | $385,200 | $581,500 |
+|  |  |  |  |  |
 | --- | --- | --- | --- | --- |
+| $3,600 | $1,243,900 | $10,900 | $385,200 | $581,500 |
 | $7,400 | $2,900 | $400 | $3,714,500 | $632,500 |
 | $391,000 | $467,400 | $56,800 | $5,800 | $405,200 |
 | $733,200 | $8,000 | $468,700 | $75,200 | $41,000 |

@@ -1408,8 +1408,10 @@ pub(super) fn filter_segments_by_table_bboxes(
 /// holds them also holds a word printed beside it on its line. A copy no such row places is
 /// carried only while the copies placed in their rows leave a cell holding its words unused: a
 /// column head `0` above a grid whose body cells hold `0`, printed beside heads `1 2 3` that no
-/// row holds, is kept once every body `0` has its cell (#3983). A run with nothing beside it, or
-/// whose words no single row holds, is judged as before and takes no cell. ~keep
+/// row holds, is kept once every body `0` has its cell (#3983). A turned run has no line to place
+/// it by, so it too is carried only while such a cell is left: a turned axis tick `4` below a grid
+/// whose cells all hold their upright `4` is kept (#5156). Any other run with nothing beside it,
+/// or whose words no single row holds, is judged as before and takes no cell. ~keep
 pub(super) fn carried_where_printed(segments: &[SegmentData], tables: &[TableCoverage]) -> Vec<bool> {
     const SAME_LINE_EM: f32 = 0.3;
     let mut by_baseline: Vec<usize> = (0..segments.len()).collect();
@@ -1448,15 +1450,16 @@ pub(super) fn carried_where_printed(segments: &[SegmentData], tables: &[TableCov
                 .map(table_coverage_word)
                 .filter(|word| !word.is_empty())
                 .collect();
-            let placeable = seg.is_unrotated()
-                && normalize_for_table_coverage(text).chars().count() < MIN_CROSS_CELL_RUN_GLYPHS
+            let short_cell_words = normalize_for_table_coverage(text).chars().count() < MIN_CROSS_CELL_RUN_GLYPHS
                 && !crate::pdf::native::math_latex::sentinels::contains_sentinel(text)
                 && !words.is_empty()
                 && words.iter().all(|word| table.words.contains(word));
-            let placed = if placeable {
+            let placed = if !short_cell_words {
+                None
+            } else if seg.is_unrotated() {
                 table.row_places(&words, &alphanumeric_runs(text), &beside(index, table, &words))
             } else {
-                None
+                Some(false)
             };
             if placed == Some(false) {
                 unplaced.push((index, words));
@@ -1486,7 +1489,10 @@ pub(super) fn carried_where_printed(segments: &[SegmentData], tables: &[TableCov
 /// survived as a prose copy after the table. A pair is carried together when the two runs touch
 /// on one baseline, the seam falls between letters (touching digit runs are a split number, not a
 /// kerning pair), the right run is the rest of one word (a run that goes on to further words is
-/// matched, or kept, as the row text it is), and a covering table carries the joined word. ~keep
+/// matched, or kept, as the row text it is), and a covering table carries the joined word.
+///
+/// The grid itself joins the pairs of [`is_kerned_pair`], so a chain of runs split at them, `T` + `o set
+/// the f` + `ollowing`, is one row text whatever follows the seam. ~keep
 pub(super) fn carried_split_words(segments: &[SegmentData], tables: &[TableCoverage]) -> Vec<bool> {
     const MAX_KERN_OVERLAP_EM: f32 = 0.3;
     const MAX_TOUCH_GAP_EM: f32 = 0.1;
@@ -1516,6 +1522,27 @@ pub(super) fn carried_split_words(segments: &[SegmentData], tables: &[TableCover
         if segment_is_carried(&joined, tables) {
             carried[start..start + 2].fill(true);
         }
+    }
+    let kerned_seam = |index: usize| {
+        let [left, right] = [&segments[index], &segments[index + 1]];
+        left.is_unrotated() && right.is_unrotated() && is_kerned_pair(left, &left.text, right, &right.text)
+    };
+    let mut start = 0;
+    while start < segments.len() {
+        let end = (start..segments.len() - 1)
+            .find(|&index| !kerned_seam(index))
+            .unwrap_or(segments.len() - 1);
+        if end > start {
+            let joined = SegmentData {
+                text: segments[start..=end].iter().map(|seg| seg.text.as_str()).collect(),
+                width: segments[end].x + segments[end].width - segments[start].x,
+                ..segments[start].clone()
+            };
+            if segment_is_carried(&joined, tables) {
+                carried[start..=end].fill(true);
+            }
+        }
+        start = end + 1;
     }
     carried
 }

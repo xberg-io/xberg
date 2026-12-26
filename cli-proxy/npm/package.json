@@ -24,7 +24,8 @@
   },
   "files": [
     "bin/",
-    "install.js"
+    "install.js",
+    "cli-checksums.json"
   ],
   "type": "module",
   "publishConfig": {

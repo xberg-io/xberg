@@ -619,7 +619,7 @@ impl MarkdownExtractor {
                     }
                 }
                 Event::End(TagEnd::BlockQuote(_)) => match blockquote_stack.pop() {
-                    Some(Some(_)) => {}
+                    Some(Some(index)) => b.close_admonition_blocks(index),
                     Some(None) | None => b.push_quote_end(),
                 },
                 Event::Start(Tag::List(start)) => {
@@ -774,9 +774,20 @@ impl MarkdownExtractor {
                     } else {
                         None
                     };
-                    if let Some((holder, offset)) = holder {
-                        inline_images.hold(holder, offset, trimmed);
-                    }
+                    // Only an image with a target a rendering may write, or with bytes to write
+                    // as a file, goes back into its sentence. ~keep
+                    let picture_name = decoded_image
+                        .as_ref()
+                        .map(|image| format!("image_{}.{}", image.image_index, image.format));
+                    let picture_index = decoded_image.as_ref().map(|image| image.image_index);
+                    let in_sentence = picture_name
+                        .as_deref()
+                        .or_else(|| {
+                            url.as_deref()
+                                .filter(|u| crate::rendering::common::safe_image_url(u).is_some())
+                        })
+                        .filter(|_| holder.is_some());
+                    let url_in_sentence = picture_index.is_none() && in_sentence.is_some();
                     let image_element = if let Some(mut image) = decoded_image {
                         image_counter += 1;
                         image.description = desc.map(str::to_string);
@@ -804,6 +815,17 @@ impl MarkdownExtractor {
                             crate::types::internal::MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE,
                             "true",
                         );
+                        if url_in_sentence {
+                            b.merge_attribute(
+                                index,
+                                crate::types::internal::MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE,
+                                "true",
+                            );
+                        }
+                    }
+
+                    if let Some((holder, offset)) = holder {
+                        inline_images.hold(holder, offset, trimmed, in_sentence, image_element.zip(picture_index));
                     }
 
                     if let Some(url) = url {

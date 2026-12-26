@@ -120,8 +120,7 @@ pub(super) async fn prepare<'a>(
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
-    let tall_source_candidate =
-        !has_layout_detections && !has_stored_scan && get_ocr_backend_registry().read().is_builtin_tesseract(&backend);
+    let tall_source_candidate = !has_stored_scan && get_ocr_backend_registry().read().is_builtin_tesseract(&backend);
     #[cfg(all(
         feature = "ocr",
         feature = "pdf",
@@ -129,7 +128,11 @@ pub(super) async fn prepare<'a>(
         not(target_arch = "wasm32")
     ))]
     let tall_source_unsupported = tall_source_candidate
-        .then(|| super::tall_source::unsupported_reason_for(config, base_ocr_config, backend.as_ref()))
+        .then(|| {
+            has_layout_detections
+                .then_some(super::tall_source::LAYOUT_IN_USE)
+                .or_else(|| super::tall_source::unsupported_reason_for(config, base_ocr_config, backend.as_ref()))
+        })
         .flatten();
     #[cfg(all(
         feature = "ocr",
@@ -424,7 +427,7 @@ pub(super) async fn prepare<'a>(
     )]
     let paragraph_rasters = vec![None; total_pages];
     #[cfg(feature = "pdf")]
-    let half_turned_pages = vec![false; total_pages];
+    let page_turns = vec![0u16; total_pages];
     let public_ocr_pages = ahash::AHashMap::new();
     // Written only by the two OCR-paragraph assembly blocks below (`layout-detection`
     // *with* `ocr`/`ocr-wasm`, or `not(layout-detection)`); still read unconditionally by
@@ -762,7 +765,7 @@ pub(super) async fn prepare<'a>(
         #[cfg(feature = "pdf")]
         paragraph_rasters,
         #[cfg(feature = "pdf")]
-        half_turned_pages,
+        page_turns,
         public_ocr_pages,
         ocr_page_heights,
         pages_text_claimed_by_tables,

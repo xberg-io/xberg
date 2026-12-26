@@ -4,20 +4,23 @@ The parameters of this test are *M* and *N*, so that *n* = *MN*, i.e., the origi
 
 *value* is
 
-|  | N ⎡ | 1 ⎤ 2 |
-| --- | --- | --- |
-| Χ (obs) = 4 M ∑ |  |  |
-| 2 | ⎢ π − | ⎥ |
-|  | ⎣ i | 2 ⎦ |
-|  | i = 1 |  |
+2 *N*
+
+⎡ 1⎤
+
+Χ<sup>2</sup>(*obs*) = 4 *M*∑<sup>π</sup><sub>*i*</sub> − <sub>⎢</sub> ⎥ ⎣ 2⎦
+
+$$
+i=1
+$$
 
 under the randomness hypothesis has the Χ<sup>2</sup>-distribution with N degrees of freedom. The reported *P-*
 
 | ∫ ∞ | 2 − 1 | ∫ ∞ | − 1 |  |  |
 | --- | --- | --- | --- | --- | --- |
 | e − u / uN / 2 | du | e − uu N / 2 | du9 | N Χ (obs) |  |
-| Χ 2 ( obs ) |  | 2 ( obs )/ 2 |  | 2 |  |
-|  | = | Χ | = igamc ( | , | ) . |
+| Χ 2 ( obs ) |  | ( obs )/ 2 |  | 2 |  |
+|  | = | 2 Χ | = igamc ( | , | ) . |
 | Γ( N /2)2 N / 2 |  | Γ( N /2) |  | 2 2 |  |
 
 **References for Test**

@@ -78,8 +78,14 @@ fn xberg_extraction_limit_follows_the_run_timeout() {
 }
 
 #[test]
-fn a_run_timeout_below_the_margin_never_yields_a_zero_xberg_limit() {
-    assert_eq!(extraction_timeout_secs(std::time::Duration::from_secs(30)), 1);
+fn a_short_run_timeout_is_not_reduced_by_the_margin() {
+    for (run_secs, expected) in [(0, 1), (30, 30), (61, 61), (119, 119), (120, 60)] {
+        assert_eq!(
+            extraction_timeout_secs(std::time::Duration::from_secs(run_secs)),
+            expected,
+            "{run_secs}"
+        );
+    }
 }
 
 fn create_executable_file(directory: &Path) -> PathBuf {
@@ -746,4 +752,26 @@ fn explicit_binary_override_rejects_file_without_executable_extension() {
     assert!(message.contains(XBERG_CLI_BINARY_ENV_VAR));
     assert!(message.contains(path.to_string_lossy().as_ref()));
     assert!(message.contains("has no executable extension"));
+}
+
+#[test]
+fn xberg_adapters_get_the_whole_run_timeout() {
+    let run_timeout = std::time::Duration::from_secs(1800);
+    for batch in [false, true] {
+        let adapter = adapter_with_identity(
+            XbergPipeline::Baseline,
+            OutputFormat::Markdown,
+            batch,
+            false,
+            XbergPdfBackend::Native,
+            run_timeout,
+            ExecutableBuildIdentity {
+                build_id: "test-build".to_string(),
+                path: std::path::PathBuf::from("/nonexistent/xberg"),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(adapter.effective_timeout(run_timeout), run_timeout, "batch: {batch}");
+    }
 }

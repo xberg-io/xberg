@@ -132,12 +132,12 @@ fn header_text() -> String {
 fn left_copy_reads_before_right_copy_when_the_header_cells_are_untagged() {
     let header = header_text();
     let content = markdown(false);
-    assert!(content.contains(&format!("{header} {header}")), "{content}");
+    assert!(content.contains(&format!("{header}\n\n{header}")), "{content}");
 }
 
 #[test]
 fn left_copy_reads_before_right_copy_when_the_header_cells_are_tagged_untyped_pagination() {
     let header = header_text();
     let content = markdown(true);
-    assert!(content.contains(&format!("{header} {header}")), "{content}");
+    assert!(content.contains(&format!("{header}\n\n{header}")), "{content}");
 }

@@ -32,7 +32,7 @@ classifiers = [
   "Topic :: Text Processing :: General",
   "Typing :: Typed",
 ]
-dependencies = ["crewai>=1.15.28,<2", "xberg>=2.0.0,<2"]
+dependencies = ["crewai>=1.15.28,<2", "xberg>=2.0.0,<3"]
 urls.Changelog = "https://github.com/xberg-io/xberg/blob/main/integrations/python/crewai/CHANGELOG.md"
 urls.Homepage = "https://github.com/xberg-io/xberg/tree/main/integrations/python/crewai"
 urls.Repository = "https://github.com/xberg-io/xberg/tree/main/integrations/python/crewai"

@@ -131,7 +131,6 @@ fn is_default_english_profile(ocr: &OcrConfig) -> bool {
         && ocr.tessdata_path.is_none()
         && ocr.tessdata_bytes.is_none()
         && ocr.pipeline.is_none()
-        && ocr.auto_rotate != Some(true)
         && !ocr.numeric_repair
         && ocr.vlm_fallback == crate::core::config::VlmFallbackPolicy::Disabled
 }
@@ -146,6 +145,21 @@ fn processed_frame(document: &ExtractedDocument, psm: &str) -> Option<(u32, u32)
         dimension(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)?,
         dimension(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)?,
     ))
+}
+
+/// The primary read's frame, when its boxes count pixels of the source image. The title is cut
+/// from the source, so a read that turned the page has no such frame.
+fn source_frame(primary: &ExtractedDocument) -> Option<(u32, u32)> {
+    let turned = primary
+        .metadata
+        .additional
+        .get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY)
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
+    if turned {
+        return None;
+    }
+    processed_frame(primary, "11")
 }
 
 fn decode_rgb(bytes: &[u8], frame: (u32, u32), budget: usize) -> Option<RgbImage> {
@@ -440,6 +454,8 @@ async fn read_mask(
         return Ok(None);
     };
     let mut config = primary_config.clone();
+    // The mask is a crop of the unturned source, so it is never turned on its own. ~keep
+    config.auto_rotate = Some(false);
     config.backend_options = Some(serde_json::json!({ "source_dpi": MASK_DPI, "use_cache": false }));
     config.security_limits.get_or_insert_default().max_content_size = budget;
     config.tesseract_config = Some(TesseractConfig {
@@ -499,7 +515,7 @@ async fn recover(
     {
         return Ok(None);
     }
-    let Some(frame) = processed_frame(primary, "11") else {
+    let Some(frame) = source_frame(primary) else {
         return Ok(None);
     };
     let Some(original) = primary.ocr_elements.as_deref() else {
@@ -735,6 +751,38 @@ pub(super) fn place(document: &mut InternalDocument, title: Title, output_format
 mod tests {
     use super::*;
     use crate::types::OcrConfidence;
+
+    #[test]
+    fn an_auto_rotate_request_keeps_the_photo_title_route() {
+        let ocr = OcrConfig {
+            auto_rotate: Some(true),
+            ..Default::default()
+        };
+        let config = ExtractionConfig {
+            ocr: Some(ocr.clone()),
+            ..Default::default()
+        };
+        assert!(eligible(&config, &ocr, "image/png"));
+    }
+
+    #[test]
+    fn a_turned_read_has_no_source_frame() {
+        let mut read = ExtractedDocument::default();
+        let facts = [
+            ("psm", serde_json::json!("11")),
+            (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, serde_json::json!(800)),
+            (OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, serde_json::json!(600)),
+        ];
+        for (key, value) in facts {
+            read.metadata.additional.insert(key.into(), value);
+        }
+        assert_eq!(source_frame(&read), Some((800, 600)));
+        read.metadata.additional.insert(
+            crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY.into(),
+            serde_json::json!(true),
+        );
+        assert_eq!(source_frame(&read), None);
+    }
 
     #[test]
     fn a_cold_cache_request_keeps_the_default_photo_title_route() {

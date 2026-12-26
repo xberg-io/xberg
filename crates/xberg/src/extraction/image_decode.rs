@@ -23,6 +23,8 @@ pub(crate) struct ImageDecodeBudget {
 }
 
 impl ImageDecodeBudget {
+    // Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+    #[allow(dead_code)]
     pub(crate) fn from_security_limits(limits: &SecurityLimits) -> Self {
         Self {
             max_decoded_bytes: u64::try_from(limits.max_content_size).unwrap_or(u64::MAX),
@@ -251,6 +253,8 @@ pub(crate) fn validate_dynamic_image_additional_live_bytes(
     validate_image_live_bytes(width, height, live_bytes, additional_bytes, limits)
 }
 
+// Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+#[allow(dead_code)]
 pub(crate) fn validate_image_live_bytes(
     width: u32,
     height: u32,
@@ -892,6 +896,8 @@ pub(crate) fn picture_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits) -> (
     (first, mixed_ink)
 }
 
+// Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+#[allow(dead_code)]
 #[cfg(test)]
 pub(crate) fn bmp_with_declared_dimensions(width: u32, height: u32) -> Vec<u8> {
     use image::ImageEncoder;

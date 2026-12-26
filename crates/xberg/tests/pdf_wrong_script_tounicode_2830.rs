@@ -315,7 +315,7 @@ fn english_and_khmer_models() -> Option<tempfile::TempDir> {
 #[allow(clippy::print_stderr)]
 fn a_wrong_mapped_layer_over_a_picture_goes_to_ocr_with_only_khmer_configured() {
     let Some(models) = english_and_khmer_models() else {
-        eprintln!("skipped: khm.traineddata is not installed");
+        helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "khm.traineddata");
         return;
     };
     let config = ExtractionConfig {

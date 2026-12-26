@@ -91,7 +91,7 @@ class DocumentPipeline(BaseIngester):
 
         ``ExtractionConfig`` and ``ChunkingConfig`` are frozen dataclasses. If
         the user provided a config with a ``ChunkingConfig``, its chunking
-        parameters (``max_characters``, ``overlap``, ``preset``) are preserved
+        parameters (``max_size``, ``overlap``, ``preset``) are preserved
         and only the embedding configuration is replaced. Returns a new
         ``ExtractionConfig``; the caller's original object, if any, is not
         mutated.

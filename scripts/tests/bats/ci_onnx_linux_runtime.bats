@@ -192,7 +192,7 @@ RUSTFLAGS=-C debuginfo=1 -L $root/lib -C link-arg=-Wl,-rpath,\$ORIGIN"
 	xberg_assert_github_env "LD_LIBRARY_PATH=$root/lib:$GITHUB_WORKSPACE/bindings:ambient-loader
 LIBRARY_PATH=$root/lib:$GITHUB_WORKSPACE/bindings:ambient-linker"
 	[ "$(wc -l <"$GITHUB_ENV" | tr -d '[:space:]')" = 2 ]
-	! grep -Eq '^(ORT_|RUSTFLAGS=)' "$GITHUB_ENV"
+	! grep -Eq '^(ORT_|RUSTFLAGS=)' "$GITHUB_ENV" || return 1
 	[ ! -e "$XBERG_TRACE" ]
 }
 

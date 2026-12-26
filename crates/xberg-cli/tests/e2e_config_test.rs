@@ -12,9 +12,12 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![allow(clippy::bool_assert_comparison)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
+
+mod support;
+use support::skip_if_missing;
 
 /// Get the path to the xberg binary.
 fn get_binary_path() -> String {
@@ -80,8 +83,7 @@ fn to_base64(input: &str) -> String {
 #[test]
 fn test_cli_config_json_inline() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -108,8 +110,7 @@ fn test_cli_config_json_inline() {
 #[test]
 fn test_cli_config_json_base64() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -139,8 +140,7 @@ fn test_cli_config_json_base64() {
 #[test]
 fn test_cli_flag_precedence() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -176,8 +176,7 @@ max_chars = 1024
 #[test]
 fn test_cli_output_format_all_variants() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -204,8 +203,7 @@ fn test_cli_output_format_all_variants() {
 #[test]
 fn test_cli_result_format() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -265,8 +263,7 @@ fn test_cli_result_format() {
 #[test]
 fn test_cli_content_format_deprecated_warning() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -286,8 +283,7 @@ fn test_cli_content_format_deprecated_warning() {
 #[test]
 fn test_cli_config_merge_scenarios() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -323,8 +319,7 @@ max_chars = 1024
 #[test]
 fn test_cli_invalid_json_error() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -350,8 +345,7 @@ fn test_cli_invalid_json_error() {
 #[test]
 fn test_cli_conflicts() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -382,8 +376,7 @@ fn test_cli_conflicts() {
 #[test]
 fn test_cli_real_extraction() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -432,8 +425,7 @@ fn test_cli_real_extraction() {
 #[test]
 fn test_cli_empty_config_json() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -448,8 +440,7 @@ fn test_cli_empty_config_json() {
 #[test]
 fn test_cli_multiple_output_format_variants() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -464,8 +455,7 @@ fn test_cli_multiple_output_format_variants() {
 #[test]
 fn test_cli_config_json_with_nested_objects() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        eprintln!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 

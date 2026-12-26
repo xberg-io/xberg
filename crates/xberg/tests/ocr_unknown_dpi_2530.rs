@@ -2,7 +2,9 @@
 
 mod helpers;
 
-use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
+#[cfg(feature = "pdf")]
+use xberg::core::config::OutputFormat;
+use xberg::core::config::{ExtractionConfig, OcrConfig};
 use xberg::types::{ExtractionMethod, ImagePreprocessingConfig, TesseractConfig};
 
 const PNG: &[u8] = include_bytes!("fixtures/ocr_unknown_dpi_2530/records.png");

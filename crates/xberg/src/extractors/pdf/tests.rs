@@ -1220,9 +1220,20 @@ fn withholding_unreusable_layout_moves_its_provider_to_the_native_readers() {
     use crate::layout::DetectionResult;
     use crate::pdf::layout_gate::{GateReason, PageGateDecision};
 
+    // Each build depends on a single native reader, so the other cannot mask its failure: the formula
+    // model where `formula-recognition` is built, the VLM region reader otherwise. ~keep
+    let vlm_only = !cfg!(feature = "formula-recognition");
     let config = ExtractionConfig {
         layout: Some(LayoutDetectionConfig {
             formula_model: Some(FormulaModel::LatexOcr),
+            vlm_regions: vlm_only.then(crate::core::config::layout::VlmRegionConfig::default),
+            ..Default::default()
+        }),
+        ocr: vlm_only.then(|| crate::core::config::OcrConfig {
+            vlm_config: Some(crate::core::config::LlmConfig {
+                model: "openai/gpt-4o-mini".to_string(),
+                ..Default::default()
+            }),
             ..Default::default()
         }),
         ..Default::default()
@@ -1981,6 +1992,45 @@ fn mixed_plain_keeps_a_label_before_emphasis_the_transcript_lacks() {
     );
     // The label comes before the emphasis group starts, so the group itself still matches whole.
     assert_eq!(text, "Summary\nBudget 2030\n\nNorth 10");
+}
+
+/// NACA Report 1135, page 25: the transcript holds the table and then its text lines once more.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn mixed_plain_prints_the_lines_of_a_table_once() {
+    use crate::core::config::OutputFormat;
+    use crate::types::{PageBoundary, Table};
+
+    let cells = vec![
+        vec!["3.05".to_owned(), "2526 7226".to_owned()],
+        vec!["3.06".to_owned(), "2489".to_owned()],
+    ];
+    let table = crate::rendering::common::render_table_markdown(&cells);
+    let mut text = format!("{table}\n2526 7226\n\n3.05\n2490\n\nSee 2489\n\n3.06");
+    let mut document = InternalDocument::new("pdf");
+    let table_index = document.push_table(Table {
+        cells,
+        page_number: 1,
+        ..Default::default()
+    });
+    document.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(1));
+    document.push_element(InternalElement::text(ElementKind::Paragraph, "3.06", 0).with_page(1));
+    let bounds = [PageBoundary {
+        page_number: 1,
+        byte_start: 0,
+        byte_end: text.len(),
+    }];
+    let mut replacements = ahash::AHashMap::from([(1, text.clone())]);
+    ocr::render_mixed_plain_pages(
+        ExtractionMethod::Mixed,
+        &mut text,
+        &bounds,
+        &mut replacements,
+        &ahash::AHashMap::from([(1, document)]),
+        &OutputFormat::Plain,
+    );
+    // `2490` is another reading, and the page carries `3.06` as a line of its own.
+    assert_eq!(text, "3.05 2526 7226\n3.06 2489\n\n2490\n\nSee 2489\n\n3.06");
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

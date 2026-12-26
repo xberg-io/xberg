@@ -132,11 +132,7 @@ fn test_docling_content_quality() {
 ///   test_documents/pdf/ghostscript_inline_images_repro.pdf
 #[test]
 fn test_ghostscript_inline_images_reach_the_markdown() {
-    if !test_documents_dir()
-        .join("pdf/ghostscript_inline_images_repro.pdf")
-        .exists()
-    {
-        eprintln!("SKIP: test_documents/pdf/ghostscript_inline_images_repro.pdf not present");
+    if helpers::skip_if_missing("pdf/ghostscript_inline_images_repro.pdf") {
         return;
     }
 
@@ -506,88 +502,87 @@ fn test_chunk_image_indices_are_valid_when_images_extracted() {
     }
 }
 
-/// Regression for #985: max_images_per_page must cap the output count per page.
-///
-/// Before the fix, `extract_image_positions` ran a complete decompression pass
-/// over every page unconditionally (even when extract_images=false), then
-/// `extract_images_with_data` ran a second pass.  The `.take(N)` limit only
-/// clipped the returned slice — it did not stop the decompression work.
-///
-/// After the fix:
-/// - When extract_images=false, NO decompression occurs at all (the main hang fix).
-/// - When extract_images=true, a single pass runs and the cap is respected in output.
-///   The per-page decompression cost for images beyond the cap is a xberg_native_pdf
-///   upstream limitation: `extract_images()` is eager.  Eliminating that
-///   remaining cost requires a count-limited API upstream.
-#[test]
-fn test_max_images_per_page_cap_respected_in_output() {
-    use std::collections::HashMap;
-    use xberg::core::config::ImageExtractionConfig;
+/// Two pages that each draw eight different pictures.
+fn dense_image_pdf() -> Vec<u8> {
+    use lopdf::{Dictionary, Document, Object, Stream, dictionary};
+    use std::fmt::Write as _;
 
-    let path = test_documents_dir().join("pdf/installatiehandleiding_kombi_kompakt_hr.pdf");
-    if !path.exists() {
-        eprintln!("skipping: test PDF not present at {}", path.display());
-        return;
+    const SIDE: u8 = 64;
+    let mut pdf = Document::with_version("1.4");
+    let pages = pdf.new_object_id();
+    let mut kids: Vec<Object> = Vec::new();
+    for page in 0..2_u8 {
+        let mut pictures = Dictionary::new();
+        let mut operators = String::new();
+        for picture in 0..8_u8 {
+            let seed = page * 8 + picture + 1;
+            let pixels = (0..SIDE)
+                .flat_map(|y| (0..SIDE).flat_map(move |x| [x.wrapping_mul(seed), y.wrapping_mul(seed), seed * 15]))
+                .collect();
+            let image = pdf.add_object(Stream::new(
+                dictionary! {
+                    "Type" => "XObject", "Subtype" => "Image", "ColorSpace" => "DeviceRGB",
+                    "Width" => i64::from(SIDE), "Height" => i64::from(SIDE), "BitsPerComponent" => 8,
+                },
+                pixels,
+            ));
+            let name = format!("Im{picture}");
+            let (x, y) = (60 + 130 * u32::from(picture % 4), 500 - 200 * u32::from(picture / 4));
+            writeln!(operators, "q 100 0 0 100 {x} {y} cm /{name} Do Q").unwrap();
+            pictures.set(name, image);
+        }
+        let content = pdf.add_object(Stream::new(dictionary! {}, operators.into_bytes()));
+        let page = pdf.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "Contents" => content,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! { "XObject" => pictures },
+        });
+        kids.push(page.into());
     }
-
-    let cap: u32 = 5;
-    let config = ExtractionConfig {
-        images: Some(ImageExtractionConfig {
-            extract_images: true,
-            max_images_per_page: Some(cap),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let result = rt
-        .block_on(extract_uri_document(&path, None, &config))
-        .expect("extraction must succeed");
-
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
-
-    let mut per_page: HashMap<u32, usize> = HashMap::new();
-    for img in images {
-        *per_page.entry(img.page_number.unwrap_or(1)).or_default() += 1;
-    }
-    for (page, count) in &per_page {
-        assert!(
-            *count <= cap as usize,
-            "page {page} has {count} images; cap={cap} must be respected"
-        );
-    }
+    pdf.objects.insert(
+        pages,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 2 }),
+    );
+    let catalog = pdf.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    pdf.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).expect("write the synthetic PDF");
+    bytes
 }
 
-/// Regression for #985 (no-images case): when extract_images=false, no images
-/// are returned and the result is consistent with the fix.
-///
-/// Before the fix, `extract_image_positions` ran unconditionally and triggered
-/// a full decompression pass over every image on every page — even when the
-/// caller never asked for image data.  After the fix the decompression path is
-/// skipped entirely when images are not requested.
+/// The pictures returned for each page of [`dense_image_pdf`].
+fn dense_images_per_page(images: Option<xberg::core::config::ImageExtractionConfig>) -> [usize; 2] {
+    let config = ExtractionConfig {
+        images,
+        ..Default::default()
+    };
+    let result = helpers::extract_bytes_document_blocking(&dense_image_pdf(), "application/pdf", &config)
+        .expect("extraction must succeed");
+    let mut per_page = [0; 2];
+    for image in result.images.iter().flatten() {
+        per_page[image.page_number.expect("a PDF picture has a page") as usize - 1] += 1;
+    }
+    per_page
+}
+
+/// `max_images_per_page` caps the pictures of each page, not of the document (#985).
+#[test]
+fn test_max_images_per_page_cap_respected_in_output() {
+    let images = |max_images_per_page| {
+        Some(xberg::core::config::ImageExtractionConfig {
+            extract_images: true,
+            max_images_per_page,
+            ..Default::default()
+        })
+    };
+    assert_eq!(dense_images_per_page(images(None)), [8, 8], "without a cap");
+    assert_eq!(dense_images_per_page(images(Some(5))), [5, 5], "with a cap of five");
+}
+
+/// No pictures are returned when the caller did not ask for them (#985).
 #[test]
 fn test_no_images_returned_when_extraction_disabled_on_dense_pdf() {
-    let path = test_documents_dir().join("pdf/installatiehandleiding_kombi_kompakt_hr.pdf");
-    if !path.exists() {
-        eprintln!("skipping: test PDF not present at {}", path.display());
-        return;
-    }
-
-    let config = ExtractionConfig::default();
-
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let result = rt
-        .block_on(extract_uri_document(&path, None, &config))
-        .expect("extraction must succeed");
-
-    assert!(
-        result.images.is_none() || result.images.as_ref().is_some_and(|v| v.is_empty()),
-        "images must be absent when extract_images=false"
-    );
+    assert_eq!(dense_images_per_page(None), [0, 0]);
 }
 
 /// Positions derived from extracted data must be consistent with the Markdown placeholders.

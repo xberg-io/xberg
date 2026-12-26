@@ -20,6 +20,8 @@
 
 use std::path::{Path, PathBuf};
 
+mod helpers;
+
 use xberg::core::config::{ExtractionConfig, SummarizationConfig};
 use xberg::types::summary::SummaryStrategy;
 use xberg::{ExtractInput, extract};
@@ -55,10 +57,7 @@ fn extractive_config() -> ExtractionConfig {
 async fn extract_populates_summary_when_summarization_is_configured() {
     let document = repo_root().join(FIXTURE_RELATIVE_PATH);
     if !document.is_file() {
-        eprintln!(
-            "SKIP: {} is absent — run `python3 test_documents/scripts/fetch_corpus.py`",
-            document.display()
-        );
+        helpers::require_or_skip("XBERG_REQUIRE_TEST_FIXTURES", &document.display().to_string());
         return;
     }
 
@@ -120,7 +119,7 @@ async fn extract_populates_summary_when_summarization_is_configured() {
 async fn extract_populates_summary_for_a_remote_uri() {
     let document = repo_root().join(FIXTURE_RELATIVE_PATH);
     if !document.is_file() {
-        eprintln!("SKIP: {} is absent", document.display());
+        helpers::require_or_skip("XBERG_REQUIRE_TEST_FIXTURES", &document.display().to_string());
         return;
     }
     let body = std::fs::read_to_string(&document).expect("fixture is readable utf-8");
@@ -177,7 +176,7 @@ async fn extract_populates_summary_for_a_remote_uri() {
 async fn extract_leaves_summary_unset_when_summarization_is_not_configured() {
     let document = repo_root().join(FIXTURE_RELATIVE_PATH);
     if !document.is_file() {
-        eprintln!("SKIP: {} is absent", document.display());
+        helpers::require_or_skip("XBERG_REQUIRE_TEST_FIXTURES", &document.display().to_string());
         return;
     }
 

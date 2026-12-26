@@ -250,7 +250,7 @@ def test_to_documents_single_string_returns_flat_list(pipeline: XbergPipeline, s
 def test_to_documents_with_chunking_splits_into_multiple_segments(
     sample_pdf_path: Path,
 ) -> None:
-    chunked = XbergPipeline(config=ExtractionConfig(chunking=ChunkingConfig(max_characters=200, overlap=20)))
+    chunked = XbergPipeline(config=ExtractionConfig(chunking=ChunkingConfig(max_size=200, overlap=20)))
 
     docs = chunked.to_documents(str(sample_pdf_path))
 
@@ -276,7 +276,7 @@ def test_to_documents_with_chunking_splits_into_multiple_segments(
 
 
 def test_to_documents_chunk_ids_are_unique(sample_pdf_path: Path) -> None:
-    chunked = XbergPipeline(config=ExtractionConfig(chunking=ChunkingConfig(max_characters=200, overlap=20)))
+    chunked = XbergPipeline(config=ExtractionConfig(chunking=ChunkingConfig(max_size=200, overlap=20)))
 
     docs = chunked.to_documents(str(sample_pdf_path))
 

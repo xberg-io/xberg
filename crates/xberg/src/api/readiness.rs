@@ -377,9 +377,15 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(layout_warm_thread_budgets(&config), vec![8, 4]);
+        // `sceptre-ocr-ort` supplies the environment, which has no shared pool. ~keep
+        let expected = if cfg!(feature = "sceptre-ocr-ort") {
+            vec![8, 4]
+        } else {
+            vec![8]
+        };
         assert_eq!(
             layout_warm_budgets_to_build(&config),
-            vec![8],
+            expected,
             "one shared-pool session serves every thread budget"
         );
     }

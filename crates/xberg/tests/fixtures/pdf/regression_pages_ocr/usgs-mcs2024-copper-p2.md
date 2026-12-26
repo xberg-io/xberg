@@ -4,9 +4,8 @@
 
 The annual average COMEX copper price was projected to be about $3.90 per pound in 2023, 3% less than that in 2022. Analysts attributed the decreased price primarily to strengthening of the U.S. dollar relative to other global currencies and concerns regarding economic growth in China and inflation.
 
-| Russia, the United States, Zambia, and “Other countries” were revised based on | Mine production |  | Refinery production | company and Government reports. | Reserves 5 |
+| World Mine and Refinery Production and Reserves: Reserves for Australia, China, Congo (Kinshasa), Peru, Poland, Russia, the United States, Zambia, and “Other countries” were revised based on | Mine production |  | Refinery production | company and Government reports. | Reserves 5 |
 | --- | --- | --- | --- | --- | --- |
-| World Mine and Refinery Production and Reserves: Reserves for Australia, China, Congo (Kinshasa), Peru, Poland, |  |  |  |  |  |
 |  | 2022 | 2023 e | 2022 | 2023 e |  |
 | United States | 1,230 | 1,100 | 952 | 890 | 50,000 |
 | Australia | 819 | 810 | 401 | 450 | 6 100,000 |

@@ -80,7 +80,12 @@ class CustomBuildHook(BuildHookInterface):
     PLUGIN_NAME = "custom"
 
     def initialize(self, version: str, build_data: dict) -> None:  # noqa: ARG002
-        """Bundle a staged native binary when building a targeted wheel."""
+        """Bundle the release digests when present, and a staged native binary for a targeted wheel."""
+        # Generated at release time, so hatchling must be told to ship it in both the wheel and the sdist.
+        checksums = Path(self.root) / "xberg_cli" / "cli-checksums.json"
+        if checksums.is_file():
+            build_data.setdefault("force_include", {})[str(checksums)] = "xberg_cli/cli-checksums.json"
+
         target = os.environ.get("XBERG_CLI_TARGET", "").strip()
         if not target:
             return

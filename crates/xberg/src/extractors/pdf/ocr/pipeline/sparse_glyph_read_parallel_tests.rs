@@ -103,6 +103,8 @@ fn a_slow_trial_does_not_hold_the_pages_without_one_and_a_declined_trial_is_read
         .unwrap();
         let config = ExtractionConfig {
             use_cache: false,
+            // Plain, so that page texts compare without Markdown syntax. ~keep
+            output_format: crate::core::config::OutputFormat::Plain,
             security_limits: Some(crate::extractors::security::SecurityLimits {
                 max_archive_size: IMPLICIT_PARALLEL_CASE,
                 ..Default::default()

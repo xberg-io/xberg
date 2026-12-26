@@ -3,9 +3,12 @@
 //! These tests verify that the CLI commands work correctly end-to-end,
 //! including input validation, file processing, and output formatting.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::tempdir;
+
+mod support;
+use support::skip_if_missing;
 
 /// Get the path to the xberg binary.
 fn get_binary_path() -> String {
@@ -58,8 +61,7 @@ fn doctor_json_reports_sorted_ocr_capabilities_and_layout_checks() {
 #[test]
 fn test_extract_text_file() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -81,8 +83,7 @@ fn test_extract_text_file() {
 #[test]
 fn test_extract_with_json_output() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -122,8 +123,7 @@ fn test_extract_with_json_output() {
 #[test]
 fn test_extract_with_chunking() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -200,8 +200,7 @@ fn test_extract_directory_not_file() {
 #[test]
 fn test_extract_invalid_chunk_size_zero() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -224,8 +223,7 @@ fn test_extract_invalid_chunk_size_zero() {
 #[test]
 fn test_extract_invalid_chunk_size_too_large() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -248,8 +246,7 @@ fn test_extract_invalid_chunk_size_too_large() {
 #[test]
 fn test_extract_invalid_overlap_equals_chunk_size() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -281,8 +278,7 @@ fn test_extract_invalid_overlap_equals_chunk_size() {
 #[test]
 fn test_detect_mime_type() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -309,8 +305,7 @@ fn test_detect_mime_type() {
 #[test]
 fn test_detect_with_json_output() {
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -357,8 +352,7 @@ fn test_batch_multiple_files() {
     let file1 = get_test_file("text/simple.txt");
     let file2 = get_test_file("text/simple.txt");
 
-    if !PathBuf::from(&file1).exists() {
-        tracing::debug!("Skipping test: {} not found", file1);
+    if skip_if_missing(Path::new(&file1)) {
         return;
     }
 
@@ -396,8 +390,7 @@ fn test_batch_multiple_files() {
 fn test_batch_with_missing_file() {
     let valid_file = get_test_file("text/simple.txt");
 
-    if !PathBuf::from(&valid_file).exists() {
-        tracing::debug!("Skipping test: {} not found", valid_file);
+    if skip_if_missing(Path::new(&valid_file)) {
         return;
     }
 

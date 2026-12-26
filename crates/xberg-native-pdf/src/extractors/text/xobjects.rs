@@ -569,7 +569,9 @@ impl<'doc> TextExtractor<'doc> {
                                 let cy = b.y + b.height * 0.5;
                                 cx >= min_x - TOL && cx <= max_x + TOL && cy >= min_y - TOL && cy <= max_y + TOL
                             };
-                            let inside = |s: &TextSpan| inside_bbox(&s.bbox);
+                            // A turned run's `bbox` lies along its own baseline, so only `page_bbox`
+                            // says where it is on the page. ~keep
+                            let inside = |s: &TextSpan| inside_bbox(&s.page_bbox());
                             // Fast path: when every span this form painted is
                             // already inside its /BBox (the conformant majority —
                             // and where this clip is a no-op anyway), skip the

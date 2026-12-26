@@ -52,7 +52,7 @@ path, page span, and token-count metadata ready to embed:
 ```ts
 const loader = new XbergLoader({
   filePath: "report.pdf",
-  config: { chunking: { max_chars: 1000, max_overlap: 200 } },
+  config: { chunking: { maxSize: 1000, overlap: 200 } },
 });
 const chunks = await loader.load();
 ```

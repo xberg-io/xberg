@@ -8,7 +8,7 @@
 
 use std::io::{Cursor, Write};
 use tar::Builder as TarBuilder;
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 use zip::write::{FileOptions, ZipWriter};
 
 mod helpers;
@@ -17,7 +17,10 @@ use helpers::{extract_bytes_document, extract_bytes_document_blocking};
 /// Test basic ZIP extraction with single file.
 #[tokio::test]
 async fn test_zip_basic_extraction() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let zip_bytes = create_simple_zip();
 
@@ -156,7 +159,10 @@ async fn test_zip_nested_directories() {
 /// Test TAR extraction.
 #[tokio::test]
 async fn test_tar_extraction() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let tar_bytes = create_simple_tar();
 
@@ -543,7 +549,10 @@ async fn test_empty_archive() {
 /// Test synchronous archive extraction.
 #[test]
 fn test_archive_extraction_sync() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let zip_bytes = create_simple_zip();
     let result = extract_bytes_document_blocking(&zip_bytes, "application/zip", &config)

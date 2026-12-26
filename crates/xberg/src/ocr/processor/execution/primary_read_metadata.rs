@@ -12,6 +12,7 @@ pub(super) struct PrimaryRead<'a> {
     pub(super) dimensions: (u32, u32),
     pub(super) image_preprocessing: Option<ImagePreprocessingMetadata>,
     pub(super) auto_rotate_unavailable: bool,
+    pub(super) auto_rotate_failed: bool,
     pub(super) dictionary_line_counts: (usize, usize),
     pub(super) retained_hocr_confidence_stats: Option<&'a RetainedWordConfidenceStats>,
     pub(super) mean_text_conf: i32,
@@ -57,6 +58,12 @@ pub(super) fn build(read: PrimaryRead<'_>) -> Result<HashMap<String, serde_json:
     }
     if read.auto_rotate_unavailable {
         metadata.insert("auto_rotate_unavailable".to_string(), serde_json::Value::Bool(true));
+    }
+    if read.auto_rotate_failed {
+        metadata.insert(
+            crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY.to_string(),
+            serde_json::Value::Bool(true),
+        );
     }
     insert_dictionary_line_counts(
         &mut metadata,
@@ -155,6 +162,7 @@ mod tests {
             dimensions: (400, 200),
             image_preprocessing: None,
             auto_rotate_unavailable: false,
+            auto_rotate_failed: false,
             dictionary_line_counts: (0, 0),
             retained_hocr_confidence_stats: None,
             mean_text_conf: 80,

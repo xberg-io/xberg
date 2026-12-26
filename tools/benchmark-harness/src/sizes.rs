@@ -361,8 +361,30 @@ fn measure_xberg_framework_size(description: &str) -> Option<FrameworkSize> {
 /// to a directory that was actually walked and found to contain 0 bytes of models, which cannot
 /// happen for a populated xberg model cache in practice.
 fn measure_model_cache_size(dir: Option<&Path>) -> (u64, bool) {
-    let size = dir.filter(|candidate| candidate.exists()).map(dir_size).unwrap_or(0);
+    let size = dir.map(model_store_size).unwrap_or(0);
     (size, size == 0)
+}
+
+/// Cache subdirectories that hold results or locally derived files rather than downloaded models.
+/// Counting them would make xberg's install size grow with every document it has processed.
+const NON_MODEL_CACHE_DIRS: [&str; 3] = ["extraction", "ocr", "ort-optimized"];
+
+fn model_store_size(cache_base: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(cache_base) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| !NON_MODEL_CACHE_DIRS.iter().any(|name| entry.file_name() == *name))
+        .map(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                dir_size(&path)
+            } else {
+                path.metadata().map_or(0, |metadata| metadata.len())
+            }
+        })
+        .sum()
 }
 
 /// Resolve the xberg model cache base directory, mirroring the core's
@@ -606,6 +628,22 @@ mod tests {
 
         assert_eq!(size, 4096);
         assert!(!unavailable, "a populated cache directory must be a real measurement");
+    }
+
+    #[test]
+    fn model_cache_size_counts_models_and_not_cached_results() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for (dir, bytes) in [
+            ("layout", 4096),
+            ("extraction", 100),
+            ("ocr", 200),
+            ("ort-optimized", 300),
+        ] {
+            fs::create_dir(temp.path().join(dir)).unwrap();
+            fs::write(temp.path().join(dir).join("entry.bin"), vec![0u8; bytes]).unwrap();
+        }
+
+        assert_eq!(measure_model_cache_size(Some(temp.path())), (4096, false));
     }
 
     #[test]

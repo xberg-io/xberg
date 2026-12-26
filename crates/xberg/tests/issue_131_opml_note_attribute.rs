@@ -31,7 +31,7 @@ async fn should_include_note_text_when_outline_has_underscore_note_attribute() {
   </body>
 </opml>"#;
 
-    let result = extract_bytes_document(opml, "text/x-opml", &ExtractionConfig::default())
+    let result = extract_bytes_document(opml, "text/x-opml", &plain_config())
         .await
         .expect("Should extract OPML with _note attribute");
 
@@ -83,7 +83,7 @@ async fn should_associate_note_with_its_own_nested_outline_item() {
   </body>
 </opml>"#;
 
-    let result = extract_bytes_document(opml, "text/x-opml", &ExtractionConfig::default())
+    let result = extract_bytes_document(opml, "text/x-opml", &plain_config())
         .await
         .expect("Should extract nested OPML with mixed _note attributes");
 
@@ -118,4 +118,134 @@ async fn should_surface_note_when_outline_has_no_text_attribute() {
         result.content, "Orphan note with no text\n\nChild Item",
         "Note on an empty-text outline should surface, and its child must still be extracted"
     );
+}
+
+/// Markdown, the default output, must carry the note and the description too.
+#[tokio::test]
+async fn should_write_note_and_description_after_their_heading_in_default_output() {
+    let opml = br#"<?xml version="1.0"?>
+<opml version="2.0">
+  <body>
+    <outline text="Parent">
+      <outline text="Child With Note" _note="Child note content" description="Child description" />
+      <outline text="Child Without Note" />
+    </outline>
+  </body>
+</opml>"#;
+
+    let result = extract_bytes_document(opml, "text/x-opml", &ExtractionConfig::default())
+        .await
+        .expect("Should extract nested OPML with a note and a description");
+
+    assert_eq!(
+        result.content,
+        "# Parent\n\n## Child With Note\n\nChild description\n\nChild note content\n\n## Child Without Note\n"
+    );
+}
+
+/// An unknown custom format falls back to the plain projection, which must not repeat the note and
+/// the description in the heading line.
+#[tokio::test]
+async fn should_write_note_and_description_once_in_the_plain_projection_of_another_format() {
+    let opml = br#"<?xml version="1.0"?>
+<opml version="2.0">
+  <body>
+    <outline text="Parent">
+      <outline text="Child With Note" _note="Child note content" description="Child description" />
+      <outline text="Child Without Note" />
+    </outline>
+  </body>
+</opml>"#;
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Custom("no-such-renderer".to_string()),
+        ..Default::default()
+    };
+
+    let result = extract_bytes_document(opml, "text/x-opml", &config)
+        .await
+        .expect("Should extract nested OPML with a note and a description");
+
+    assert_eq!(
+        result.content,
+        "Parent\n  Child With Note\nChild description\n\nChild note content\n\n  Child Without Note"
+    );
+}
+
+#[tokio::test]
+async fn should_write_outline_feed_attributes_in_markdown() {
+    let opml = br#"<?xml version="1.0"?>
+<opml version="2.0">
+  <head><title>Feeds</title></head>
+  <body>
+    <outline text="News" type="rss" xmlUrl="https://example.com/rss" htmlUrl="https://example.com/"/>
+  </body>
+</opml>"#;
+
+    let result = extract_bytes_document(opml, "text/x-opml", &ExtractionConfig::default())
+        .await
+        .expect("OPML extraction should succeed");
+
+    assert_eq!(
+        result.content,
+        "# News (htmlUrl: https://example.com/, type: rss, xmlUrl: https://example.com/rss)\n"
+    );
+}
+
+#[tokio::test]
+async fn should_write_the_same_outline_attributes_in_every_structured_format() {
+    let opml = br#"<?xml version="1.0"?>
+<opml version="2.0">
+  <body>
+    <outline text="News" type="rss" />
+  </body>
+</opml>"#;
+
+    for format in [
+        OutputFormat::Markdown,
+        OutputFormat::Djot,
+        OutputFormat::Html,
+        OutputFormat::Json,
+        OutputFormat::DocTags,
+    ] {
+        let config = ExtractionConfig {
+            output_format: format.clone(),
+            ..Default::default()
+        };
+        let result = extract_bytes_document(opml, "text/x-opml", &config)
+            .await
+            .expect("OPML extraction should succeed");
+
+        assert_eq!(
+            result.content.matches("News (type: rss)").count(),
+            1,
+            "{format}:\n{}",
+            result.content
+        );
+    }
+}
+
+#[tokio::test]
+async fn should_write_the_description_of_an_outline_without_text() {
+    let opml = br#"<?xml version="1.0"?>
+<opml version="2.0">
+  <body>
+    <outline description="Orphan description" _note="Orphan note">
+      <outline text="Child Item" />
+    </outline>
+  </body>
+</opml>"#;
+
+    for (config, expected) in [
+        (plain_config(), "Orphan description\n\nOrphan note\n\nChild Item"),
+        (
+            ExtractionConfig::default(),
+            "Orphan description\n\nOrphan note\n\n# Child Item\n",
+        ),
+    ] {
+        let result = extract_bytes_document(opml, "text/x-opml", &config)
+            .await
+            .expect("OPML extraction should succeed");
+
+        assert_eq!(result.content, expected);
+    }
 }

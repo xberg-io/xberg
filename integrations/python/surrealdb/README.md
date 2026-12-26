@@ -89,7 +89,7 @@ connector = DocumentConnector(db=db, config=config)
 ```
 
 `DocumentPipeline` injects its embedding config into whatever `ChunkingConfig` you provide (or a default
-one), preserving your `max_characters`/`overlap`/`preset`.
+one), preserving your `max_size`/`overlap`/`preset`.
 
 ## Stored fields
 

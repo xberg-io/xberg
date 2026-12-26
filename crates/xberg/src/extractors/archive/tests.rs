@@ -719,3 +719,28 @@ async fn solid_7z_budget_counts_binary_and_text_members_once() {
         crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
     assert!(extracted.content.contains("hello"));
 }
+
+#[tokio::test]
+async fn should_keep_the_lines_of_the_file_list_and_of_a_member_in_markdown() {
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let options = FileOptions::<'_, '_, ()>::default();
+        for (name, body) in [("a.txt", "alpha\nbeta"), ("b.txt", "gamma")] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    let document = ZipExtractor::new()
+        .extract_content(&cursor.into_inner(), "application/zip", &ExtractionConfig::default())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        crate::rendering::render_markdown(&document),
+        "ZIP Archive (2 files, 15 bytes)\n\nFiles:\n\\- a.txt (10 bytes)\n\\- b.txt (5 bytes)\n\n\
+         === a.txt ===\nalpha\nbeta\n\n=== b.txt ===\ngamma\n"
+    );
+}

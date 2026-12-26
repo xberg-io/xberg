@@ -6,8 +6,9 @@
 
 **2025 2024 2025 2024 2025 2024**
 
-| Pension benefits | 2,782.4 2,882.8 | 3,059.8 2,814.9 | 5,842.2 | 5,697.7 |
+|  |  |  |  |  |
 | --- | --- | --- | --- | --- |
+| Pension benefits | 2,782.4 2,882.8 | 3,059.8 2,814.9 | 5,842.2 | 5,697.7 |
 | Veterans compensation and burial benefits | N/A | N/A 7,302.7 7,209.4 | 7,302.7 | 7,209.4 |
 | Post -retirement health benefits | 449.3 443.1 | 1,440.9 1,297.8 | 1,890.2 | 1,740.9 |
 | Veterans education and training benefits | N/A | N/A 259.6 212.5 | 259.6 | 212.5 |

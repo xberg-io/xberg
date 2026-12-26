@@ -198,7 +198,7 @@ fn every_fixture_config_key_survives_a_round_trip() {
     }
 
     for message in &skipped {
-        eprintln!("SKIP (feature not enabled in this build): {message}");
+        eprintln!("not checked, feature not enabled in this build: {message}");
     }
 
     assert!(

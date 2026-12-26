@@ -161,3 +161,19 @@ stub_mime_cargo() {
 	xberg_assert_output_contains 'expected 4 passing tests with none ignored'
 	[ "$(wc -l <"$XBERG_TRACE" | tr -d '[:space:]')" -eq 2 ]
 }
+
+@test "OCR orientation qualification should name every ignored two-table test" {
+	script="$REPOSITORY_ROOT/scripts/ci/rust/run-ocr-orientation-tests.sh"
+	checked=0
+	for target in ocr_multitable_orientation_2497 ocr_mixed_tables_2497; do
+		while read -r case_name; do
+			grep -qw -- "$case_name" "$script" || {
+				echo "$target::$case_name is not run"
+				return 1
+			}
+			checked=$((checked + 1))
+		done < <(grep -A2 '^#\[ignore' "$REPOSITORY_ROOT/crates/xberg/tests/$target.rs" |
+			sed -n 's/^async fn \([a-z0-9_]*\).*/\1/p')
+	done
+	[ "$checked" -ge 9 ]
+}

@@ -877,7 +877,7 @@ impl TesseractBackend {
         if tess_config.known_full_page_scan
             && tess_config.psm == crate::ocr::types::PSMMode::SingleBlock as u8
             && ocr_result.tables.is_empty()
-            && processing_warnings.is_empty()
+            && crate::ocr_metadata_keys::is_clean_read(&processing_warnings)
             && let Some(elements) = ocr_result.ocr_elements.as_deref()
             && let Some(document) = ocr_result.internal_document.as_mut()
             && let [element] = document.elements.as_mut_slice()
@@ -1363,6 +1363,18 @@ fn warnings_from_ocr_metadata(
         );
     }
 
+    if metadata
+        .get(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY)
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        crate::core::diagnostics::push_warning(
+            &mut warnings,
+            "tesseract",
+            crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_WARNING,
+        );
+    }
+
     let count = |key| metadata.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0);
     let kept_lines = count(DICTIONARY_KEPT_NUMERAL_LINE_COUNT_METADATA_KEY);
     let removed_lines = count(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY).saturating_sub(kept_lines);
@@ -1454,6 +1466,7 @@ fn restore_recognition_markers(additional: &mut AHashMap<Cow<'static, str>, serd
 fn strip_ocr_scratch_metadata_keys(metadata: &mut std::collections::HashMap<String, serde_json::Value>) {
     metadata.remove(WORD_ITERATOR_SKIPPED_COUNT_METADATA_KEY);
     metadata.remove(AUTO_ROTATE_UNAVAILABLE_METADATA_KEY);
+    metadata.remove(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY);
     metadata.remove(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY);
     metadata.remove(DICTIONARY_KEPT_NUMERAL_LINE_COUNT_METADATA_KEY);
     metadata.remove(crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY);
@@ -1493,6 +1506,16 @@ fn is_compact_cjk_char(character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Report a test whose English model is absent. Panics when `XBERG_REQUIRE_TESSDATA=1`.
+    #[allow(clippy::print_stderr)]
+    pub(super) fn require_or_skip_tessdata(what: &str) {
+        assert!(
+            std::env::var_os("XBERG_REQUIRE_TESSDATA").is_none_or(|value| value != "1"),
+            "XBERG_REQUIRE_TESSDATA=1 but {what} is unavailable"
+        );
+        eprintln!("SKIP: {what} is unavailable (set XBERG_REQUIRE_TESSDATA=1 to fail instead)");
+    }
+
     use super::*;
 
     /// The probe's historical request: English only.
@@ -1753,10 +1776,7 @@ mod tests {
     #[test]
     fn query_available_languages_resolves_the_same_tessdata_directory_the_real_job_uses_under_pdf_ocr() {
         let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            eprintln!(
-                "skipping: no real eng.traineddata found in a sibling xberg-tesseract build \
-                 OUT_DIR; this environment did not build xberg-tesseract the way this test expects"
-            );
+            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
             return;
         };
 
@@ -1798,10 +1818,7 @@ mod tests {
     #[test]
     fn query_available_languages_prefers_the_configured_tessdata_path_over_tessdata_prefix() {
         let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            eprintln!(
-                "skipping: no real eng.traineddata in a sibling xberg-tesseract build OUT_DIR; \
-                 this environment did not build xberg-tesseract the way this test expects"
-            );
+            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
             return;
         };
 
@@ -1845,7 +1862,7 @@ mod tests {
     #[test]
     fn the_language_memo_is_keyed_by_the_configured_tessdata_path() {
         let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            eprintln!("skipping: no real eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
+            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
             return;
         };
 
@@ -1896,10 +1913,7 @@ mod tests {
     #[test]
     fn production_call_sites_read_tessdata_prefix_and_xberg_cache_dir() {
         let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            eprintln!(
-                "skipping: no real eng.traineddata found in a sibling xberg-tesseract build \
-                 OUT_DIR; this environment did not build xberg-tesseract the way this test expects"
-            );
+            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
             return;
         };
 
@@ -2970,6 +2984,30 @@ mod tests {
         assert!(metadata.is_empty(), "{metadata:?}");
     }
 
+    #[test]
+    fn a_failed_orientation_check_warns_with_the_model_name_and_leaves_the_metadata() {
+        let mut metadata = std::collections::HashMap::from([(
+            crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY.to_string(),
+            serde_json::Value::Bool(true),
+        )]);
+
+        let warnings = warnings_from_ocr_metadata(&metadata);
+
+        assert_eq!(
+            warnings
+                .iter()
+                .map(|warning| (warning.source.as_ref(), warning.message.as_ref()))
+                .collect::<Vec<_>>(),
+            [(
+                "tesseract",
+                "auto_rotate was requested, but the page-orientation model PP-LCNet_x1_0_doc_ori was not \
+                 available or failed, so the image was OCR'd without rotation"
+            )]
+        );
+        strip_ocr_scratch_metadata_keys(&mut metadata);
+        assert!(metadata.is_empty(), "{metadata:?}");
+    }
+
     /// #354: `auto_rotate_unavailable` is pipeline plumbing consumed by
     /// `warnings_from_ocr_metadata` -- it must not survive into the
     /// user-visible metadata map that becomes `Metadata::additional`.
@@ -3228,7 +3266,7 @@ mod probe_tests {
                 std::fs::read(std::path::Path::new(&home).join(".cache/xberg/tessdata/fast/eng.traineddata")).ok()
             });
         let Some(model) = model else {
-            eprintln!("skipped: no English tessdata model available");
+            super::tests::require_or_skip_tessdata("an English tessdata model");
             return;
         };
         std::fs::write(tessdata.path().join("eng.traineddata"), model).expect("write the English model");

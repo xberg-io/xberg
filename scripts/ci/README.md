@@ -87,7 +87,6 @@ setup_all_library_paths
 ### Python (`python/`)
 
 - `clean-artifacts.sh` - Clean previous wheel artifacts
-- `smoke-test-wheel.sh` - Test wheel installation
 - `install-wheel.sh` - Install platform-specific wheel
 - `run-tests.sh` - Run tests with optional coverage
 
@@ -200,7 +199,8 @@ The reading is the first of these that exists:
      link target's source line and a footnote or citation reference label, as plain output prints them. A directive
      name, an option name or hidden option value, a comment, a substitution name and the label of a footnote
      definition are no words of the reading. A directive argument that names a language, a module or a path, such as
-     the one of `code-block`, `module`, `toctree` or `plot`, is no word of the reading either.
+     the one of `code-block`, `module`, `toctree` or `plot`, is no word of the reading either. A link target's source
+     line holds the first word of its name as `_name`, so a new copy of `_name` in the document is no loss of `name`.
 4. For an epub, the text of its XHTML members and the `alt` of each `img`, read with the `zipfile` module and the same
    HTML parser. An epub that lists one of its XHTML members as encrypted has no reading.
 5. For an `ipynb` notebook, its cell sources and one text form of each output: the form that the extractor writes

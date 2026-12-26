@@ -7,8 +7,9 @@
 
 use ahash::AHashMap;
 
+use super::{decode_attribute, named_entity_char};
 use crate::types::builder::{self, DocumentStructureBuilder};
-use crate::types::document_structure::{DocumentStructure, NodeIndex, TextAnnotation};
+use crate::types::document_structure::{AnnotationKind, DocumentStructure, NodeIndex, TextAnnotation};
 
 /// `<tag>` open/close dispatch, split out to keep this file under the line-count limit.
 mod tag_handlers;
@@ -445,9 +446,9 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
     }
 
     fn flush_paragraph(&mut self) {
-        let text = normalize_whitespace(&self.text_buf);
+        let mut annotations = std::mem::take(&mut self.annotations);
+        let text = normalize_annotated_whitespace(&self.text_buf, &mut annotations);
         if !text.is_empty() {
-            let annotations = std::mem::take(&mut self.annotations);
             let idx = self.builder.push_paragraph(&text, annotations, None, None);
             if let Some(classes) = self.pending_classes.take() {
                 let mut attrs = AHashMap::new();
@@ -456,7 +457,6 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             }
         }
         self.text_buf.clear();
-        self.annotations.clear();
         self.inline_stack.clear();
     }
 
@@ -500,8 +500,8 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             return;
         }
         self.in_list_item = false;
-        let text = normalize_whitespace(&self.list_item_text);
-        let annotations = std::mem::take(&mut self.annotations);
+        let mut annotations = std::mem::take(&mut self.annotations);
+        let text = normalize_annotated_whitespace(&self.list_item_text, &mut annotations);
         if !text.is_empty()
             && let Some(list_idx) = self.list_stack.last().map(|ctx| ctx.node_idx)
         {
@@ -665,53 +665,6 @@ fn push_decoded_entity(entity: &str, out: &mut String) {
     push_numeric_entity_or_literal(entity, out);
 }
 
-/// The small set of named HTML entities this decoder recognizes.
-fn named_entity_char(name: &str) -> Option<char> {
-    Some(match name {
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "quot" => '"',
-        "apos" => '\'',
-        "nbsp" => ' ',
-        "copy" => '\u{00A9}',
-        "reg" => '\u{00AE}',
-        "trade" => '\u{2122}',
-        "mdash" => '\u{2014}',
-        "ndash" => '\u{2013}',
-        "laquo" => '\u{00AB}',
-        "raquo" => '\u{00BB}',
-        "hellip" => '\u{2026}',
-        "eacute" => '\u{00E9}',
-        "egrave" => '\u{00E8}',
-        "ecirc" => '\u{00EA}',
-        "euml" => '\u{00EB}',
-        "aacute" => '\u{00E1}',
-        "agrave" => '\u{00E0}',
-        "acirc" => '\u{00E2}',
-        "auml" => '\u{00E4}',
-        "iacute" => '\u{00ED}',
-        "ocirc" => '\u{00F4}',
-        "ouml" => '\u{00F6}',
-        "uuml" => '\u{00FC}',
-        "ntilde" => '\u{00F1}',
-        "ccedil" => '\u{00E7}',
-        "ldquo" => '\u{201C}',
-        "rdquo" => '\u{201D}',
-        "lsquo" => '\u{2018}',
-        "rsquo" => '\u{2019}',
-        "bull" => '\u{2022}',
-        "middot" => '\u{00B7}',
-        "euro" => '\u{20AC}',
-        "pound" => '\u{00A3}',
-        "yen" => '\u{00A5}',
-        "times" => '\u{00D7}',
-        "divide" => '\u{00F7}',
-        "plusmn" => '\u{00B1}',
-        _ => return None,
-    })
-}
-
 /// A numeric character reference (`#NN` decimal or `#xNN`/`#XNN` hex) decodes to its code point;
 /// anything else (including a numeric reference to an invalid code point) is written back out
 /// literally as `&<entity>;`, since it wasn't actually decodable.
@@ -740,10 +693,55 @@ fn push_numeric_entity_or_literal(entity: &str, out: &mut String) {
 /// `<br>` tag handling. These are converted to real newlines in the output
 /// while all other whitespace (including source HTML newlines) is collapsed.
 fn normalize_whitespace(s: &str) -> String {
+    collapse_whitespace(s, |_, _| {})
+}
+
+/// [`normalize_whitespace`] for annotated text: moves the byte offsets of `annotations` from `s`
+/// to the returned text. A span left empty is dropped, except a link, whose address is still read.
+fn normalize_annotated_whitespace(s: &str, annotations: &mut Vec<TextAnnotation>) -> String {
+    let mut offsets: Vec<u32> = annotations.iter().flat_map(|a| [a.start, a.end]).collect();
+    offsets.sort_unstable();
+    offsets.dedup();
+
+    let mut moved: Vec<usize> = Vec::with_capacity(offsets.len());
+    let text = collapse_whitespace(s, |read, written| {
+        while offsets.get(moved.len()).is_some_and(|&offset| offset as usize <= read) {
+            moved.push(written);
+        }
+    });
+
+    let bytes = text.as_bytes();
+    let new_offset = |offset: u32| {
+        offsets
+            .binary_search(&offset)
+            .ok()
+            .and_then(|index| moved.get(index))
+            .map_or(bytes.len(), |&written| written.min(bytes.len()))
+    };
+    annotations.retain_mut(|annotation| {
+        let mut start = new_offset(annotation.start);
+        let mut end = new_offset(annotation.end);
+        while start < end && matches!(bytes[start], b' ' | b'\n') {
+            start += 1;
+        }
+        while start < end && matches!(bytes[end - 1], b' ' | b'\n') {
+            end -= 1;
+        }
+        annotation.start = start as u32;
+        annotation.end = end as u32;
+        start < end || matches!(annotation.kind, AnnotationKind::Link { .. })
+    });
+    text
+}
+
+/// The body of [`normalize_whitespace`]. `observe` is given, before each character of `s`, its
+/// byte offset and the length written so far.
+fn collapse_whitespace(s: &str, mut observe: impl FnMut(usize, usize)) -> String {
     let mut out = String::with_capacity(s.len());
     let mut last_was_space = true;
 
-    for c in s.chars() {
+    for (offset, c) in s.char_indices() {
+        observe(offset, out.len());
         if c == '\x01' {
             while out.ends_with(' ') {
                 out.pop();

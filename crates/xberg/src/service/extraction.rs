@@ -30,7 +30,7 @@ use super::request::{ExtractionRequest, ExtractionSource};
 /// let svc = ExtractionService::new();
 /// let req = ExtractionRequest::bytes(b"hello".as_slice(), "text/plain", ExtractionConfig::default());
 /// let result = svc.oneshot(req).await?;
-/// assert_eq!(result.content, "hello");
+/// assert_eq!(result.content, "hello\n");
 /// # Ok(())
 /// # }
 /// ```

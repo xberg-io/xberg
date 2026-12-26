@@ -190,3 +190,17 @@ fn stored_scan_page_route_reads_its_single_batch_page() {
         assert_eq!(texts.len(), 1, "the stored scan is read as exactly one page");
     });
 }
+
+#[test]
+fn a_rotation_request_keeps_the_stored_scan_retry() {
+    for auto_rotate in [None, Some(false), Some(true)] {
+        let config = ExtractionConfig {
+            ocr: Some(crate::core::config::OcrConfig {
+                auto_rotate,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(eligible(&config, 1), "{auto_rotate:?}");
+    }
+}

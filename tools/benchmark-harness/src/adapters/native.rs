@@ -6,7 +6,7 @@
 use super::layout_failures::layout_failure_in_document;
 
 use crate::adapter::FrameworkAdapter;
-use crate::adapters::subprocess::SubprocessAdapter;
+use crate::adapters::subprocess::{SubprocessAdapter, error_to_error_kind, extractor_failure};
 use crate::extract_xberg_file_with_options;
 use crate::monitoring::{ResourceMonitor, ResourceStats};
 use crate::types::{
@@ -96,10 +96,8 @@ struct SingleResultContext<'a> {
 fn single_failure_result(context: SingleResultContext<'_>, error: &Error, timed_out: bool) -> BenchmarkResult {
     let error_kind = if timed_out {
         ErrorKind::Timeout
-    } else if matches!(error, Error::LayoutFailed(_)) {
-        ErrorKind::LayoutFailed
     } else {
-        ErrorKind::HarnessError
+        error_to_error_kind(error)
     };
     BenchmarkResult {
         framework: context.framework.to_string(),
@@ -694,7 +692,7 @@ impl FrameworkAdapter for NativeAdapter {
             tokio::time::timeout(timeout, extract_xberg_file_with_options(file_path, &config, &options)).await;
         let timed_out = timed_result.is_err();
         let extraction_result = match timed_result {
-            Ok(inner) => inner.map_err(|e| Error::Benchmark(format!("Extraction failed: {}", e))),
+            Ok(inner) => inner.map_err(|e| extractor_failure(format!("Extraction failed: {}", e))),
             Err(_) => {
                 cancel_token.cancel();
                 Err(Error::Timeout(format!("Extraction exceeded {:?}", timeout)))
@@ -800,7 +798,7 @@ impl FrameworkAdapter for NativeAdapter {
         // their original index) that must not be dropped, or successful results
         // would be misattributed to the wrong files when zipped positionally. ~keep
         let batch_result = match timed_result {
-            Ok(inner) => inner.map_err(|e| Error::Benchmark(format!("Batch extraction failed: {}", e))),
+            Ok(inner) => inner.map_err(|e| extractor_failure(format!("Batch extraction failed: {}", e))),
             Err(_) => {
                 cancel_token.cancel();
                 Err(Error::Timeout(format!(
@@ -832,11 +830,10 @@ impl FrameworkAdapter for NativeAdapter {
 
         if let Err(e) = batch_result {
             let message = e.to_string();
+            let error_kind = error_to_error_kind(&e);
             let failure_results: Vec<BenchmarkResult> = file_paths
                 .iter()
-                .map(|file_path| {
-                    batch_failure_result(&row_context, file_path, message.clone(), ErrorKind::HarnessError)
-                })
+                .map(|file_path| batch_failure_result(&row_context, file_path, message.clone(), error_kind))
                 .collect();
             return Ok(failure_results);
         }
@@ -1071,6 +1068,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unreadable_document_is_a_framework_error_in_single_and_batch_runs() {
+        let adapter = NativeAdapter::new();
+        let temp_dir = TempDir::new().unwrap();
+        let broken = temp_dir.path().join("broken.docx");
+        std::fs::write(&broken, b"PK\x03\x04 truncated archive").unwrap();
+        let readable = temp_dir.path().join("readable.txt");
+        std::fs::write(&readable, "Hello, world!").unwrap();
+        let format = crate::types::OutputFormat::Plaintext;
+
+        let single = adapter
+            .extract(&broken, Duration::from_secs(10), false, None, format)
+            .await
+            .unwrap();
+        let batch = adapter
+            .extract_batch(
+                &[broken.as_path(), readable.as_path()],
+                Duration::from_secs(10),
+                &[false, false],
+                &[None, None],
+                format,
+            )
+            .await
+            .unwrap();
+
+        assert!(!single.success);
+        assert_eq!(single.error_kind, ErrorKind::FrameworkError);
+        let kinds: Vec<ErrorKind> = batch.iter().map(|row| row.error_kind).collect();
+        assert_eq!(kinds, vec![ErrorKind::FrameworkError, ErrorKind::None]);
+    }
+
+    /// Forced OCR with OCR disabled is rejected for the batch as a whole, the path that has no
+    /// per-input error to attribute.
+    #[tokio::test]
+    async fn a_failed_batch_call_is_a_framework_error_on_every_row() {
+        let adapter = NativeAdapter::with_config(ExtractionConfig {
+            ocr: Some(xberg::OcrConfig {
+                enabled: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let temp_dir = TempDir::new().unwrap();
+        let first = temp_dir.path().join("first.txt");
+        let second = temp_dir.path().join("second.txt");
+        std::fs::write(&first, "first").unwrap();
+        std::fs::write(&second, "second").unwrap();
+
+        let rows = adapter
+            .extract_batch(
+                &[first.as_path(), second.as_path()],
+                Duration::from_secs(10),
+                &[true, true],
+                &[None, None],
+                crate::types::OutputFormat::Plaintext,
+            )
+            .await
+            .unwrap();
+
+        let kinds: Vec<ErrorKind> = rows.iter().map(|row| row.error_kind).collect();
+        assert_eq!(kinds, vec![ErrorKind::FrameworkError, ErrorKind::FrameworkError]);
+    }
+
+    #[tokio::test]
     async fn test_supports_format() {
         let adapter = NativeAdapter::new();
         assert!(adapter.supports_format("pdf"));
@@ -1081,7 +1141,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_extract_text_file() {
-        let adapter = NativeAdapter::new();
+        let adapter = NativeAdapter::with_config(ExtractionConfig {
+            output_format: xberg::OutputFormat::Plain,
+            ..Default::default()
+        });
         let temp_dir = TempDir::new().unwrap();
         let file_path = temp_dir.path().join("test.txt");
         std::fs::write(&file_path, "Hello, world!").unwrap();

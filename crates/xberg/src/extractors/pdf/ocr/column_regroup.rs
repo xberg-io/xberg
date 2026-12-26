@@ -54,7 +54,7 @@ fn comparable(primary: &ExtractedDocument, retry: &ExtractedDocument, backend: &
         && pipeline::effective_tesseract_psm(&primary.metadata, backend) == Some(11)
         && pipeline::effective_tesseract_psm(&retry.metadata, backend) == Some(3)
         && document::processed_ocr_layout_dimensions(&retry.metadata) == Some(frame)
-        && document::resolved_ocr_correction_degrees(&retry.metadata).is_none_or(|angle| angle == 0)
+        && super::correction(retry) == super::correction(primary)
         && serde_json::to_value(&primary.metadata.image_preprocessing).ok()
             == serde_json::to_value(&retry.metadata.image_preprocessing).ok()
 }

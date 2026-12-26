@@ -613,6 +613,8 @@ mod tests {
 
     #[test]
     fn cached_result_round_trips_image_bytes_without_json_array_bloat() {
+        use base64::Engine as _;
+
         let data = bytes::Bytes::from(vec![0xAB_u8; 4096]);
         let result = ExtractionResult::single(ExtractedDocument {
             content: "with image".to_string(),
@@ -628,10 +630,13 @@ mod tests {
         let json = serde_json::to_vec(&result).unwrap();
         assert!(encoded.len() < 5_000, "msgpack payload was {} bytes", encoded.len());
         assert!(
-            json.len() > 3 * encoded.len(),
-            "json {} vs msgpack {}",
-            json.len(),
-            encoded.len()
+            encoded.windows(data.len()).any(|window| window == data.as_ref()),
+            "msgpack must hold the image bytes unencoded"
+        );
+        let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(
+            json["results"][0]["images"][0]["data"],
+            base64::engine::general_purpose::STANDARD.encode(&data)
         );
 
         let decoded = extract_impl::decode_cached_result(&encoded).unwrap();

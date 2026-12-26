@@ -27,8 +27,6 @@ use super::{
 };
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-use crate::core::config::OutputFormat;
 use crate::types::ExtractionMethod;
 
 struct AutoGate {
@@ -210,13 +208,14 @@ async fn evaluate_auto_gate(
 
     log_gate_decision(&decision);
     let (total_chars, alnum_ws_chars, alnum_ws_ratio) = native_text_shape(native_text);
-    let outcome = gate_outcome(
+    let (outcome, reads_every_page) = gate_outcome(
         route,
         native_text,
         &decision,
         &thresholds,
         (total_chars, alnum_ws_ratio),
     );
+    routing.reads_every_page = reads_every_page;
     Ok((
         outcome,
         AutoGate {
@@ -503,13 +502,14 @@ fn native_text_shape(native_text: &str) -> (usize, usize, f64) {
     (total_chars, alnum_ws_chars, alnum_ws_ratio)
 }
 
+/// The gate's outcome, and whether page acceptance turned a read of the whole document into page reads.
 fn gate_outcome(
     route: &OcrRouteInputs<'_>,
     native_text: &str,
     decision: &ocr::OcrFallbackDecision,
     thresholds: &crate::core::config::OcrQualityThresholds,
     (total_chars, alnum_ws_ratio): (usize, f64),
-) -> ocr::OcrGateOutcome {
+) -> (ocr::OcrGateOutcome, bool) {
     let (config, pdf_metadata, boundaries) = (route.config, route.pdf_metadata, route.boundaries);
     let outcome = ocr::evaluate_ocr_skip_gate(
         route.has_pre_rendered_doc,
@@ -518,7 +518,8 @@ fn gate_outcome(
         decision,
         thresholds,
     );
-    if automatic_page_acceptance_supported(config) {
+    let reads_whole_document = outcome == ocr::OcrGateOutcome::RunFallback;
+    let outcome = if automatic_page_acceptance_supported(config) {
         with_native_page_acceptance(
             outcome,
             &decision.failing_pages,
@@ -533,7 +534,9 @@ fn gate_outcome(
         )
     } else {
         outcome
-    }
+    };
+    let reads_every_page = reads_whole_document && matches!(outcome, ocr::OcrGateOutcome::RunFallbackOnPages(_));
+    (outcome, reads_every_page)
 }
 
 async fn run_whole_document_fallback(
@@ -1161,7 +1164,7 @@ async fn probe_hidden_layers(
     let Some(mixed_run) = probe else {
         return Ok(HiddenLayerReads::default());
     };
-    Ok(HiddenLayerReads::from_run(mixed_run, config.output_format != OutputFormat::Plain).1)
+    Ok(HiddenLayerReads::from_run(mixed_run).1)
 }
 
 /// What a run of the hidden-layer probe put in place of the layers it replaced, kept apart from the routing
@@ -1179,18 +1182,14 @@ struct HiddenLayerReads {
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 impl HiddenLayerReads {
-    /// The probe's text and its reads. Structured formats carry the read's structured page
-    /// documents so their renderer replaces the hidden layer with the same paragraphs as the
-    /// page content; plain text renders from the flat transcript only. ~keep
-    fn from_run(run: ocr::MixedOcrRun, structured: bool) -> (String, Self) {
+    /// The probe's text and its reads. The structured page documents let the renderer replace the hidden
+    /// layer with the same paragraphs as the page content, and let Plain write a table as rows and not as
+    /// the Markdown of the transcript. ~keep
+    fn from_run(run: ocr::MixedOcrRun) -> (String, Self) {
         let (text, pages, structured_pages, _, _, _, preprocessing, confidence, warnings, page_failures) = run.output;
         let reads = Self {
             pages,
-            structured_pages: if structured {
-                structured_pages
-            } else {
-                Default::default()
-            },
+            structured_pages,
             preprocessing,
             confidence,
             warnings,
@@ -1283,7 +1282,7 @@ async fn judge_hidden_layers_first(
         if let Some(inputs) = run.layout_inputs.take() {
             route.probe_layout_inputs = Some(inputs);
         }
-        HiddenLayerReads::from_run(run, route.config.output_format != OutputFormat::Plain).1
+        HiddenLayerReads::from_run(run).1
     } else {
         HiddenLayerReads::default()
     };
