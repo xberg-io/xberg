@@ -2055,6 +2055,7 @@ impl TesseractAPI {
             0
         };
         if status != 0 {
+            self.invalidate_results();
             return Err(TesseractError::OcrError);
         }
         if boxa.is_null() {
@@ -2131,6 +2132,7 @@ impl TesseractAPI {
             0
         };
         if status != 0 {
+            self.invalidate_results();
             return Err(TesseractError::OcrError);
         }
         if boxa.is_null() {
@@ -2215,6 +2217,7 @@ impl TesseractAPI {
             0
         };
         if status != 0 {
+            self.invalidate_results();
             return Err(TesseractError::OcrError);
         }
         if boxa.is_null() {
@@ -2344,6 +2347,7 @@ impl TesseractAPI {
             0
         };
         if status != 0 {
+            self.invalidate_results();
             return Err(TesseractError::OcrError);
         }
         if boxa.is_null() {
@@ -3085,16 +3089,21 @@ mod live_engine_tests {
             std::ptr::null_mut(),
         );
 
-        let reads = [
-            api.get_words(),
-            api.get_regions(),
-            api.get_textlines(),
-            api.get_component_images(TessPageIteratorLevel::RIL_WORD, true),
+        let reads: [fn(&TesseractAPI) -> Result<BoundingBoxArray>; 4] = [
+            TesseractAPI::get_words,
+            TesseractAPI::get_regions,
+            TesseractAPI::get_textlines,
+            |api| api.get_component_images(TessPageIteratorLevel::RIL_WORD, true),
         ];
+        let outcomes = reads.map(|read| {
+            let epoch = api.results_epoch();
+            (read(&api), api.results_epoch() - epoch)
+        });
 
         *api.handle.lock().expect("restore engine handle") = original;
-        for read in reads {
+        for (read, ended_epochs) in outcomes {
             assert!(matches!(read, Err(TesseractError::OcrError)));
+            assert_eq!(ended_epochs, 1, "iterators over the discarded result must end");
         }
     }
 
