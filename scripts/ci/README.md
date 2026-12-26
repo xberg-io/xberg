@@ -292,7 +292,7 @@ word does, and a ledger line accepts it in the same way. `numbers/` holds the nu
 
 A document that prints much of its text twice prints `REPEATED <path>` and fails. The run counts the copies of each word
 of the reading that neither the reference nor the reading holds, less the words that are new to both. The document fails
-when that is more than 30% of its text. Between two builds of the public corpus, every true repeat was at 35% or more and
+when that is more than 30% of its text. Between two builds of the public corpus, every true repeat was above 34% and
 every other document was under 25%. A document with no reading is not graded. To accept a repeat, write a ledger line
 with the word `*`, the word total of the reference and the word total now.
 

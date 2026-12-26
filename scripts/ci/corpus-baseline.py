@@ -232,7 +232,7 @@ TESSERACT = "tesseract"
 SURE = 90
 SCAN_TIMEOUT = 300
 # The extra copies in a document, as a share of its text, above which it prints its text twice. Between two builds of the
-# public corpus the true repeats are at 0.35 and more, and every other document is under 0.25. ~keep
+# public corpus the true repeats are above 0.34, and every other document is under 0.25. ~keep
 REPEAT_LIMIT = 0.3
 FINDINGS = "findings.json"
 # The reference and the run read the content at one output format: the config file names it, and the manifest of a

@@ -174,6 +174,13 @@ class ScanTests(BlindSpots):
             with self.subTest(failure=failure), mock.patch.object(CORPUS.subprocess, "run", side_effect=failure):
                 assert CORPUS.scan_page(Path("a.png")) == ""
 
+    def test_should_give_no_words_when_tesseract_prints_a_table_and_exits_with_an_error(self) -> None:
+        table = "\t".join(["5", *"1111", "1", *"0000", "96", "Account"]).encode()
+        for code, want in ((0, "Account"), (1, "")):
+            reply = subprocess.CompletedProcess(["tesseract"], code, table, b"")
+            with self.subTest(code=code), mock.patch.object(CORPUS.subprocess, "run", return_value=reply):
+                assert CORPUS.scan_page(Path("a.png")) == want
+
 
 class NumberTests(BlindSpots):
     def test_should_read_a_number_with_its_sign_and_its_separators(self) -> None:
@@ -226,6 +233,12 @@ class NumberTests(BlindSpots):
         self.reads(TEXT, [LINES[0].replace("-1125.40 ", ""), *LINES[1:]])
         _, _, data = self.night()
         assert self.rows(data)[TEXT]["real_words"] == [["1125", 1], ["40", 1]]
+
+    def test_should_accept_a_lost_number_when_ledger_lines_accept_its_digits(self) -> None:
+        self.reads(TEXT, [LINES[0].replace("-1125.40 ", ""), *LINES[1:]])
+        self.ledger(f"{TEXT}\t1125\t1\t0\tintended", f"{TEXT}\t40\t12\t11\tintended")
+        code, text, data = self.night()
+        assert (code, data["rows"], text.count(f"ACCEPTED {TEXT} ")) == (0, [], 2), text
 
     def test_should_accept_a_lost_number_that_a_ledger_line_names(self) -> None:
         self.reads(TEXT, [LINES[0].replace("-", ""), *LINES[1:]])
@@ -427,6 +440,16 @@ class FirstNightTests(BlindSpots):
         assert (self.since(out, part)[0], out.exists()) == (0, False)
         findings.unlink()
         assert (self.since(out, part)[0], out.exists()) == (0, False)
+
+    def test_should_change_nothing_when_the_run_compared_no_words(self) -> None:
+        manifest = self.ref / "manifest.tsv"
+        lists = f"# words-format {CORPUS.WORDS_FORMAT}\n"
+        assert lists in manifest.read_text()
+        manifest.write_text(manifest.read_text().replace(lists, "# words-format 1\n"))
+        _, text, data = self.night()
+        assert ("NOTCOMPARED" in text, data["words_graded"], data["run"]) == (True, False, []), text
+        out = self.tmp / "completed"
+        assert (self.since(out, self.tmp / f"out-{self.runs}")[0], out.exists()) == (0, False)
 
     def test_should_change_nothing_when_the_run_compared_with_another_reference(self) -> None:
         _, _, part = self.first_night()
