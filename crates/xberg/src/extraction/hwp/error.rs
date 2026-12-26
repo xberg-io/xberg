@@ -6,8 +6,10 @@ use std::fmt;
 pub enum HwpError {
     /// The file does not match the HWP 5.0 format.
     InvalidFormat(String),
-    /// The HWP version or a feature is not supported (e.g. password-encrypted docs).
+    /// The HWP version or a feature is not supported.
     UnsupportedVersion(String),
+    /// The document is password-encrypted.
+    Encrypted,
     /// An underlying I/O error occurred.
     Io(std::io::Error),
     /// A CFB compound-file error (stream not found, corrupt container, etc.).
@@ -29,6 +31,7 @@ impl fmt::Display for HwpError {
         match self {
             HwpError::InvalidFormat(msg) => write!(f, "Invalid file format: {msg}"),
             HwpError::UnsupportedVersion(msg) => write!(f, "Unsupported version: {msg}"),
+            HwpError::Encrypted => f.write_str("Password-encrypted HWP documents are not supported"),
             HwpError::Io(e) => write!(f, "IO error: {e}"),
             HwpError::Cfb(msg) => write!(f, "CFB error: {msg}"),
             HwpError::CompressionError(msg) => write!(f, "Compression error: {msg}"),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { extract, ExtractInputKind } from "@xberg-io/xberg";
 import type { Keyword, Metadata, Table } from "@xberg-io/xberg";
 import {
-  assembleContent,
   buildMetadata,
   documentToDocuments,
   flattenMetadata,
@@ -64,7 +64,7 @@ function makeResult(results: ExtractedDoc[], errors?: ResultEnvelope["errors"]):
 
 describe("isChunkingEnabled / isPerPageEnabled", () => {
   it("should_report_chunking_when_config_present", () => {
-    expect(isChunkingEnabled({ chunking: { maxCharacters: 500 } } as never)).toBe(true);
+    expect(isChunkingEnabled({ chunking: { maxSize: 500 } } as never)).toBe(true);
     expect(isChunkingEnabled(undefined)).toBe(false);
     expect(isChunkingEnabled(null)).toBe(false);
   });
@@ -107,23 +107,6 @@ describe("flattenMetadata", () => {
   it("should_return_empty_for_missing_metadata", () => {
     expect(flattenMetadata(undefined)).toEqual({});
     expect(flattenMetadata({ additional: {} } as Metadata)).toEqual({});
-  });
-});
-
-describe("assembleContent", () => {
-  it("should_return_content_when_no_tables", () => {
-    expect(assembleContent("Body", [])).toBe("Body");
-    expect(assembleContent("Body", undefined)).toBe("Body");
-    expect(assembleContent(undefined, [])).toBe("");
-  });
-
-  it("should_append_table_markdown_unconditionally", () => {
-    const content = assembleContent("Text", [makeTable({ cells: [["T1"]] }), makeTable({ cells: [["T2"]] })]);
-    expect(content).toBe("Text\n\n| T1 |\n| --- |\n\n| T2 |\n| --- |");
-  });
-
-  it("should_ignore_tables_without_markdown", () => {
-    expect(assembleContent("Text", [makeTable({ cells: [] })])).toBe("Text");
   });
 });
 
@@ -244,7 +227,7 @@ describe("documentToDocuments split precedence", () => {
     expect(docs[0].pageContent).toBe("Whole document");
   });
 
-  it("should_append_tables_to_whole_doc_content", () => {
+  it("should_not_append_tables_to_whole_doc_content", () => {
     const doc = makeDoc({
       content: "Main text",
       tables: [
@@ -257,8 +240,20 @@ describe("documentToDocuments split precedence", () => {
       ],
     });
     const docs = documentToDocuments(doc, "doc.pdf", WHOLE_DOC);
-    expect(docs[0].pageContent).toContain("Main text");
-    expect(docs[0].pageContent).toContain("| Col1 | Col2 |");
+    expect(docs[0].pageContent).toBe("Main text");
+  });
+});
+
+describe("real extraction", () => {
+  it("should_render_each_table_cell_once", async () => {
+    const html = "<p>Totals</p><table><tr><th>Item</th><th>Qty</th></tr><tr><td>Walnut</td><td>37</td></tr></table>";
+    const input = { kind: ExtractInputKind.Bytes, bytes: Buffer.from(html), mimeType: "text/html" };
+
+    const result = (await extract(input, null)) as unknown as ResultEnvelope;
+    const docs = resultToDocuments(result, ["totals.html"], WHOLE_DOC);
+
+    expect(docs[0].metadata.table_count).toBe(1);
+    expect(docs[0].pageContent.split("Walnut")).toHaveLength(2);
   });
 });
 
@@ -278,14 +273,14 @@ describe("per-page metadata", () => {
     expect(docs[0].metadata.source).toBe("doc.pdf");
   });
 
-  it("should_append_page_tables_to_page_content", () => {
+  it("should_not_append_page_tables_to_page_content", () => {
     const doc = makeDoc({
       pages: [makePage(1, "Text", { tables: [makeTable({ cells: [["X"], ["Y"]] })], isBlank: false })],
       counts: { pages: 1, tables: 0, images: 0 },
     });
 
     const docs = documentToDocuments(doc, "doc.pdf", PER_PAGE);
-    expect(docs[0].pageContent).toContain("| X |");
+    expect(docs[0].pageContent).toBe("Text");
   });
 });
 

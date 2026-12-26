@@ -197,7 +197,7 @@ pub fn compute_default_off_layers(doc: &PdfDocument) -> ExcludedLayers {
 /// OCG `/Name` strings that are off in the default state. Logic:
 ///
 ///  - `/D/BaseState` = `/ON` (or absent): OCGs default to on. `/D/OFF` lists
-///     names that are explicitly turned off.
+///    names that are explicitly turned off.
 ///  - `/D/BaseState` = `/OFF`: OCGs default to off. All OCGs in `/OCProperties
 ///    /OCGs` that are NOT in `/D/ON` are off.
 ///  - `/D/BaseState` = `/Unchanged`: treat as `/ON` (libraries have no prior

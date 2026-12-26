@@ -32,9 +32,8 @@ mod preset_no_embedding {
             .await
             .expect("extraction should succeed");
 
-        let chunks = result
-            .chunks
-            .expect("chunks should be produced when chunking is configured");
+        let chunks = result.chunks;
+        assert!(!chunks.is_empty(), "chunks must be populated");
 
         for (i, chunk) in chunks.iter().enumerate() {
             assert!(
@@ -64,7 +63,8 @@ mod preset_no_embedding {
             .await
             .expect("extraction should succeed");
 
-        let chunks = result.chunks.expect("chunks should be produced");
+        let chunks = result.chunks;
+        assert!(!chunks.is_empty(), "chunks must be populated");
 
         for (i, chunk) in chunks.iter().enumerate() {
             assert!(

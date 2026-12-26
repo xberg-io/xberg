@@ -50,6 +50,8 @@ fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
     std::fs::write(models.path().join("eng.traineddata"), english).unwrap();
     let config = ExtractionConfig {
         use_cache: false,
+        // The prefix digest and the six caption lines are the Plain rendering, not the Markdown default. ~keep
+        output_format: xberg::OutputFormat::Plain,
         include_document_structure: true,
         ocr: Some(OcrConfig {
             tessdata_path: Some(models.path().to_path_buf()),
@@ -111,4 +113,65 @@ fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
     let node = structure.nodes.last().expect("the caption is the last node");
     assert_eq!(node.page, Some(9));
     assert!(matches!(&node.content, NodeContent::Paragraph { text } if text == CAPTION));
+}
+
+#[tokio::test]
+async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
+    const CASE: &str = "caption_prose_is_identical_with_the_caches_cold_warm_and_off";
+    if !helpers::is_private_cache_child(CASE) {
+        helpers::run_with_private_cache(CASE);
+        return;
+    }
+    let trace = helpers::OcrCacheTrace::install();
+    let path = helpers::get_test_file_path("pdf_scanned/docling_scanned.pdf");
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("required scan {}: {error}", path.display()));
+    assert_eq!(hex::encode(Sha256::digest(&bytes)), SCAN_SHA256);
+    let models = tempfile::tempdir().expect("private test model directory");
+    let english = xberg_tesseract::bundled_eng_traineddata().expect("bundled English");
+    std::fs::write(models.path().join("eng.traineddata"), english).unwrap();
+    // No extraction cache backend, so the second cached run reaches the warm OCR cache. ~keep
+    let engine = xberg::engine::Engine::builder()
+        .with_cache_backend(std::sync::Arc::new(xberg::engine::seams::NoopCache))
+        .build();
+    // The second read, which the default limit refuses on this page, adds the opening quote. ~keep
+    let caption = CAPTION.replace("header triple", "header \u{201c}triple");
+    let read = async |use_cache: bool| {
+        let config = ExtractionConfig {
+            use_cache,
+            include_document_structure: true,
+            output_format: xberg::OutputFormat::Plain,
+            // The default limit refuses the second read of three pages, and a refused read has no
+            // result that the cache could hold. ~keep
+            security_limits: Some(xberg::extractors::security::SecurityLimits {
+                max_content_size: 512 * 1024 * 1024,
+                ..Default::default()
+            }),
+            ocr: Some(OcrConfig {
+                tessdata_path: Some(models.path().to_path_buf()),
+                ..Default::default()
+            }),
+            pages: Some(PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let output = engine
+            .extract(
+                xberg::ExtractInput::from_bytes(bytes.clone(), "application/pdf", None),
+                &config,
+                &Default::default(),
+            )
+            .await
+            .expect("extract the pinned scan");
+        assert!(output.errors.is_empty(), "{:?}", output.errors);
+        let [document] = <[_; 1]>::try_from(output.results).unwrap();
+        assert!(
+            document.content.ends_with(&caption),
+            "the caption is one prose block: {:?}",
+            document.content.rsplit("\n\n").take(4).collect::<Vec<_>>()
+        );
+        serde_json::to_value((&document.content, &document.tables, &document.pages, &document.document)).unwrap()
+    };
+    trace.assert_identical_cold_warm_and_off(read).await;
 }

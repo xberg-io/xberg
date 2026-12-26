@@ -19,7 +19,8 @@ use xberg::core::config::{ExtractionConfig, ImageExtractionConfig, OcrConfig};
 
 #[test]
 fn test_docx_ocr_content_injection() {
-    let file_path = get_test_file_path("docx/word_sample.docx");
+    // The picture in this document holds rendered text; one that holds only artwork gives OCR nothing to read. ~keep
+    let file_path = get_test_file_path("vendored/markitdown/docx/test.docx");
 
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
@@ -32,17 +33,12 @@ fn test_docx_ocr_content_injection() {
             ..Default::default()
         }),
         ocr_mode: xberg::OcrMode::Force,
+        output_format: xberg::OutputFormat::Plain,
         use_cache: false,
         ..Default::default()
     };
 
-    let result = match extract_uri_document_blocking(&file_path, None, &config) {
-        Ok(res) => res,
-        Err(e) => {
-            eprintln!("OCR extraction failed: {}", e);
-            return;
-        }
-    };
+    let result = extract_uri_document_blocking(&file_path, None, &config).expect("OCR extraction");
 
     let images = result.images.as_ref().expect("images must be extracted");
     assert!(!images.is_empty(), "DOCX should have at least one image");
@@ -53,24 +49,17 @@ fn test_docx_ocr_content_injection() {
             .is_some_and(|ocr| !ocr.content.trim().is_empty())
     });
 
-    if has_ocr_content {
-        let mut found_in_content = false;
-        for img in images {
-            if let Some(ocr) = &img.ocr_result
-                && !ocr.content.trim().is_empty()
-                && result.content.contains(&ocr.content)
-            {
-                found_in_content = true;
-                break;
-            }
-        }
-        assert!(
-            found_in_content,
-            "OCR content from images must be present in the final document content"
-        );
-    } else {
-        eprintln!("No OCR content produced for images; skipping injection verification");
-    }
+    assert!(has_ocr_content, "OCR of the embedded images produced no text");
+
+    let found_in_content = images.iter().any(|img| {
+        img.ocr_result
+            .as_ref()
+            .is_some_and(|ocr| !ocr.content.trim().is_empty() && result.content.contains(&ocr.content))
+    });
+    assert!(
+        found_in_content,
+        "OCR content from images must be present in the final document content"
+    );
 }
 
 /// GH#1703: an OCR-only DOCX config (`ocr: Some(_)`, `images: None`) must not retain

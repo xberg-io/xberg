@@ -436,7 +436,8 @@ fn a_json_override_naming_ocr_mode_and_a_switch_is_rejected() {
     let base = ExtractionConfig::default();
     let error =
         crate::core::config::merge::merge_config_json(&base, r#"{"ocr_mode": {"mode": "auto"}, "force_ocr": true}"#)
-            .unwrap_err();
+            .unwrap_err()
+            .to_string();
     assert!(error.contains("cannot be combined"), "{error}");
 }
 

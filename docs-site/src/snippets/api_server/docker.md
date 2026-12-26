@@ -10,6 +10,7 @@ docker run -d \
 docker run -d \
   -e XBERG_API_TOKEN="$XBERG_API_TOKEN" \
   -e XBERG_CORS_ORIGINS="https://myapp.com" \
+  -e XBERG_MAX_REQUEST_BODY_BYTES=209715200 \
   -e XBERG_MAX_MULTIPART_FIELD_BYTES=209715200 \
   -p 8000:8000 \
   ghcr.io/xberg-io/xberg:latest \

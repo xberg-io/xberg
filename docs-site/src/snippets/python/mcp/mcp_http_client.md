@@ -1,5 +1,7 @@
 ```python title="Python"
 import asyncio
+import base64
+from pathlib import Path
 
 import httpx
 from mcp import ClientSession
@@ -24,11 +26,13 @@ async def main() -> None:
                 tool_names: list[str] = [t.name for t in tools.tools]
                 print(f"Available tools: {tool_names}")
 
+                # The HTTP transport refuses local paths by default, so send the bytes.
+                data: str = base64.b64encode(Path("document.pdf").read_bytes()).decode()
                 result = await session.call_tool(
                     "extract",
-                    arguments={"path": "document.pdf"},
+                    arguments={"input": {"kind": "bytes", "bytes": data, "mime_type": "application/pdf"}},
                 )
-                print(result)
+                print(result.content[0].text)
 
 
 asyncio.run(main())

@@ -31,6 +31,7 @@ pub(super) struct ControlWordCtx<'a> {
     pub(super) ansi_codepage_stack: &'a mut [u32],
     pub(super) footnote_count: &'a mut usize,
     pub(super) structured_notes: bool,
+    pub(super) drop_hidden_text: bool,
     pub(super) footnote_markers: &'a mut Vec<usize>,
     pub(super) text_suppressed: bool,
     pub(super) hidden_stack: &'a mut Vec<bool>,
@@ -78,7 +79,7 @@ fn handle_scope_control_word(control_word: &str, param: Option<i32>, ctx: &mut C
             }
         }
         "v" => {
-            let hidden = param.unwrap_or(1) != 0;
+            let hidden = ctx.drop_hidden_text && param.unwrap_or(1) != 0;
             if let Some(h) = ctx.hidden_stack.last_mut() {
                 *h = hidden;
             }

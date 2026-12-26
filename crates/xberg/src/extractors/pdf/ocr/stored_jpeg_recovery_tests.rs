@@ -29,7 +29,7 @@ async fn assert_whole_document_jpeg_backing(pdf: Vec<u8>, reused_source: bool) {
         assert_eq!(image.raw_compressed_bytes().unwrap(), jpeg);
     }
 
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let limits = |max_content_size| SecurityLimits {
         max_content_size,
         ..Default::default()
@@ -37,7 +37,8 @@ async fn assert_whole_document_jpeg_backing(pdf: Vec<u8>, reused_source: bool) {
     let config = ExtractionConfig {
         security_limits: Some(limits(64 * 1024)),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins);
     assert!(pdf.len() < config.security_limits.as_ref().unwrap().max_content_size);
     for admitted_sources in [COPIES, COPIES / 2] {
         let cap = admitted_sources * jpeg.len();
@@ -63,16 +64,9 @@ async fn assert_whole_document_jpeg_backing(pdf: Vec<u8>, reused_source: bool) {
             .map(|image| image.data.as_ptr())
             .collect::<std::collections::HashSet<_>>()
             .len();
-        let (count, distinct_expected) = if reused_source {
-            (COPIES, 1)
-        } else {
-            (admitted_sources, admitted_sources)
-        };
+        let count = if reused_source { COPIES } else { admitted_sources };
         assert_eq!(recovered.images.len(), count, "exact paint coverage under cap {cap}");
-        assert_eq!(
-            distinct_backings, distinct_expected,
-            "simultaneously retained encoded buffers must track actual JPEG sources"
-        );
+        assert_eq!(distinct_backings, 1, "images with the same bytes share one buffer");
         for (index, image) in recovered.images.iter().enumerate() {
             assert_eq!(image.data.as_ref(), jpeg.as_slice());
             assert_eq!(
@@ -122,21 +116,17 @@ async fn raw_jpeg_collection_caps_distinct_sources_in_paint_order() {
 #[tokio::test]
 #[serial_test::serial]
 async fn raw_jpeg_collection_preserves_wrapped_jpeg_legacy_inputs() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
+    let config = ExtractionConfig::default().with_plugin_set(plugins);
     let pdf = embedded_jpeg_after_unsupported_image_on_second_page();
     let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf.clone()).unwrap();
     let handles = doc.page_image_handles(1).unwrap();
     assert_eq!(handles[0].filter_chain.len(), 2);
     let plain = handles[1].raw_compressed_bytes().unwrap();
     assert_ne!(handles[0].raw_compressed_bytes().unwrap(), plain);
-    let recovered = super::super::raw_collection_test_support::whole(
-        &doc,
-        &ExtractionConfig::default(),
-        &OcrConfig::default(),
-        BACKEND,
-    )
-    .await
-    .unwrap();
+    let recovered = super::super::raw_collection_test_support::whole(&doc, &config, &OcrConfig::default(), BACKEND)
+        .await
+        .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(recovered.images.len(), 2);
     for (index, image) in recovered.images.iter().enumerate() {
@@ -152,7 +142,8 @@ async fn raw_jpeg_collection_preserves_wrapped_jpeg_legacy_inputs() {
 #[tokio::test]
 #[serial_test::serial]
 async fn raw_jpeg_collection_preserves_encryption_without_claiming_complete_projection() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
+    let config = ExtractionConfig::default().with_plugin_set(plugins);
     let source = embedded_image_pdf();
     let plain_doc = xberg_native_pdf::PdfDocument::from_bytes(source.clone()).unwrap();
     let plain = plain_doc.page_image_handles(0).unwrap()[0]
@@ -174,14 +165,15 @@ async fn raw_jpeg_collection_preserves_encryption_without_claiming_complete_proj
     pdf.save_to(&mut encrypted).unwrap();
     let doc = xberg_native_pdf::PdfDocument::from_bytes(encrypted.clone()).unwrap();
     assert!(doc.is_encrypted());
-    assert_ne!(
+    // Streams are decrypted when their object is loaded, so the handle holds the plain JPEG. ~keep
+    assert_eq!(
         doc.page_image_handles(0).unwrap()[0].raw_compressed_bytes().unwrap(),
         plain
     );
     assert!(
         recover_pipeline_document_from_image_xobjects(
             Some(&bytes::Bytes::copy_from_slice(&encrypted)),
-            &ExtractionConfig::default(),
+            &config,
             &OcrConfig::default(),
             BACKEND,
         )
@@ -190,14 +182,9 @@ async fn raw_jpeg_collection_preserves_encryption_without_claiming_complete_proj
         .is_none()
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    let recovered = super::super::raw_collection_test_support::whole(
-        &doc,
-        &ExtractionConfig::default(),
-        &OcrConfig::default(),
-        BACKEND,
-    )
-    .await
-    .unwrap();
+    let recovered = super::super::raw_collection_test_support::whole(&doc, &config, &OcrConfig::default(), BACKEND)
+        .await
+        .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(recovered.images.len(), 1);
     assert_eq!(recovered.images[0].data.as_ref(), plain.as_slice());
@@ -208,7 +195,8 @@ async fn raw_jpeg_collection_preserves_encryption_without_claiming_complete_proj
 #[tokio::test]
 #[serial_test::serial]
 async fn whole_document_jpeg_backing_keeps_failure_when_no_source_fits() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
+    let config = ExtractionConfig::default().with_plugin_set(plugins);
     let pdf = embedded_image_pdf();
     let document = xberg_native_pdf::PdfDocument::from_bytes(pdf.clone()).unwrap();
     let jpeg = document.page_image_handles(0).unwrap()[0]
@@ -223,7 +211,7 @@ async fn whole_document_jpeg_backing_keeps_failure_when_no_source_fits() {
     };
     let recovered = recover_pipeline_document_from_image_xobjects(
         Some(&bytes::Bytes::copy_from_slice(&pdf)),
-        &ExtractionConfig::default(),
+        &config,
         &ocr,
         BACKEND,
     )

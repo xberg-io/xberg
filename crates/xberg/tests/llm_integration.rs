@@ -35,7 +35,7 @@ macro_rules! require_env {
         match std::env::var($var) {
             Ok(val) if !val.is_empty() => val,
             _ => {
-                eprintln!("SKIP: {} not set, skipping live integration test", $var);
+                helpers::require_or_skip("XBERG_REQUIRE_LLM", $var);
                 return;
             }
         }
@@ -142,10 +142,7 @@ async fn run_structured(model: &str, api_key: String, strict: bool) {
         .expect("expected structured_output to be populated");
     assert!(output.is_object(), "expected JSON object, got: {output}");
     assert!(output.get("title").is_some(), "expected 'title' in result: {output}");
-    let usage = result
-        .llm_usage
-        .as_ref()
-        .expect("expected llm_usage populated for a structured-extraction run");
+    let usage = result.llm_usage.as_slice();
     assert!(!usage.is_empty(), "llm_usage was Some but empty");
     assert!(
         usage.iter().any(|u| u.source == "structured_extraction"),
@@ -238,7 +235,7 @@ async fn test_vlm_fallback_always_routes_to_vlm() {
             ..Default::default()
         }),
         ocr_mode: xberg::OcrMode::Force,
-        extraction_timeout_secs: Some(300),
+        extraction_timeout_secs: 300,
         ..Default::default()
     };
     let result = extract_uri_document(SCANNED_PDF, None, &config)
@@ -248,9 +245,7 @@ async fn test_vlm_fallback_always_routes_to_vlm() {
         !result.content.trim().is_empty(),
         "VlmFallbackPolicy::Always produced empty content"
     );
-    let usage = result
-        .llm_usage
-        .expect("expected llm_usage populated when VLM fallback ran");
+    let usage = result.llm_usage;
     assert!(
         usage.iter().any(|u| u.source == "vlm_ocr"),
         "expected vlm_ocr LlmUsage entry, got sources {:?}",
@@ -273,7 +268,7 @@ async fn test_vlm_fallback_on_low_quality() {
             ..Default::default()
         }),
         ocr_mode: xberg::OcrMode::Force,
-        extraction_timeout_secs: Some(300),
+        extraction_timeout_secs: 300,
         ..Default::default()
     };
     let result = extract_uri_document(SCANNED_PDF, None, &config)
@@ -283,7 +278,8 @@ async fn test_vlm_fallback_on_low_quality() {
         !result.content.trim().is_empty(),
         "OnLowQuality fallback produced empty content"
     );
-    if let Some(usage) = result.llm_usage {
+    let usage = result.llm_usage;
+    if !usage.is_empty() {
         assert!(
             usage.iter().any(|u| u.source == "vlm_ocr"),
             "llm_usage present but no vlm_ocr source: {:?}",
@@ -300,7 +296,7 @@ async fn test_vlm_fallback_disabled_does_not_call_llm() {
         let registry = get_ocr_backend_registry();
         let registry = registry.read();
         if !registry.list().iter().any(|n| n == "tesseract") {
-            eprintln!("SKIP: tesseract backend not registered in this feature set");
+            helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "the tesseract OCR backend");
             return;
         }
     }
@@ -313,14 +309,14 @@ async fn test_vlm_fallback_disabled_does_not_call_llm() {
             ..Default::default()
         }),
         ocr_mode: xberg::OcrMode::Force,
-        extraction_timeout_secs: Some(300),
+        extraction_timeout_secs: 300,
         ..Default::default()
     };
     let result = extract_uri_document(SCANNED_PDF, None, &config)
         .await
         .expect("Disabled-fallback extraction failed");
     assert!(
-        result.llm_usage.as_ref().is_none_or(|u| u.is_empty()),
+        result.llm_usage.is_empty(),
         "Disabled policy must not produce LLM usage records, got {:?}",
         result.llm_usage
     );

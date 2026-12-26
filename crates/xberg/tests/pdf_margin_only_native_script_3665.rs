@@ -12,7 +12,7 @@ mod helpers;
 
 use std::sync::Arc;
 use xberg::core::config::PageConfig;
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 use xberg::types::ExtractedDocument;
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
 
@@ -64,7 +64,7 @@ impl Drop for Guard {
 
 fn read(source: &[u8]) -> Vec<String> {
     let _guard = Guard;
-    register_ocr_backend(Arc::new(Fixed)).unwrap();
+    replace_ocr_backend(Arc::new(Fixed)).unwrap();
     let pipeline = serde_json::json!({"stages": [
         {"backend": "tesseract", "priority": 100, "language": ["khm"]},
     ]});

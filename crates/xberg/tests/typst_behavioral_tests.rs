@@ -39,28 +39,6 @@ fn load_pandoc_baseline(filename_base: &str) -> String {
     fs::read_to_string(&path).unwrap_or_else(|_| panic!("Failed to read baseline: {}", filename_base))
 }
 
-/// Load Pandoc metadata JSON for comparison.
-///
-/// `test_documents/` is a bucket-fetched corpus (see
-/// `test_documents/scripts/fetch_corpus.py`), and no `*_pandoc_meta.json` has ever
-/// been published to it. Returns `None` — after printing a greppable skip message
-/// naming the missing path — so the caller skips cleanly instead of panicking. A
-/// `None` is "not run", never "passed".
-fn load_pandoc_metadata(filename_base: &str) -> Option<String> {
-    let path = typst_doc_root().join(format!("{filename_base}_pandoc_meta.json"));
-    match fs::read_to_string(&path) {
-        Ok(text) => Some(text),
-        Err(e) => {
-            eprintln!(
-                "SKIP: fixture {} not available ({e}); \
-                 run `python3 test_documents/scripts/fetch_corpus.py` to fetch it",
-                path.display()
-            );
-            None
-        }
-    }
-}
-
 /// Extraction config that also returns the structured document tree.
 ///
 /// Heading levels live on `NodeContent::Heading`, never in the extracted text: the
@@ -266,21 +244,10 @@ async fn test_typst_no_empty_headings_output() {
     );
 }
 
-/// TEST 4: Metadata extraction fails with regex silently
-///
-/// When regex patterns fail to match metadata fields,
-/// the extractor silently returns None instead of logging/failing,
-/// causing complete metadata loss for certain formats.
-///
-/// Expected: All metadata fields should be extracted
-/// Current behavior: Some formats fail silently
-/// WILL FAIL: Exposing metadata loss
+/// TEST 4: the title, authors and keywords declared in `metadata.typ` are extracted.
 #[tokio::test]
 async fn test_typst_metadata_extraction_completeness() {
     let content = load_test_document("metadata.typ");
-    let Some(_baseline_meta) = load_pandoc_metadata("metadata") else {
-        return;
-    };
     let config = ExtractionConfig::default();
 
     let result = extract_bytes_document(&content, "application/x-typst", &config)

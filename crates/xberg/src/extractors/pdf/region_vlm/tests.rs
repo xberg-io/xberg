@@ -420,7 +420,7 @@ async fn ask_vlm_many_returns_answers_in_input_order_with_a_failure_in_its_own_s
     let answers: Vec<Option<String>> = ask_vlm_many(VlmBatchKind::Region, requests.into_iter(), &llm, 3)
         .await
         .into_iter()
-        .map(|(answer, _ms)| answer.ok())
+        .map(|(answer, _usage, _ms)| answer.ok())
         .collect();
 
     assert_eq!(answers, [Some("one".to_string()), None, Some("three".to_string())]);
@@ -546,7 +546,7 @@ async fn requests_at_both_temperatures_share_one_max_concurrency_cap() {
 
     let answers = ask_vlm_many(VlmBatchKind::Region, requests.into_iter(), &llm, 4).await;
 
-    assert!(answers.iter().all(|(answer, _ms)| answer.is_ok()));
+    assert!(answers.iter().all(|(answer, _usage, _ms)| answer.is_ok()));
     assert_eq!(state.0.lock().expect("probe state").1, 2);
 }
 
@@ -564,7 +564,7 @@ async fn a_batch_logs_its_kind_and_request_count() {
     let png = encode_region_png(0, &image::RgbImage::new(8, 8)).expect("a blank crop encodes");
     let requests = (0..3).map(|_| Ok(VlmRequest::region(png.clone(), (0, 0), RegionKind::Figure, None)));
     // Without a global default, a callsite another thread reached first stays cached as never.
-    crate::pdf::render::install_pdf_render_diagnostics();
+    let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
     let log = tempfile::NamedTempFile::new().expect("a log file");
     let subscriber = tracing_subscriber::fmt()
         .with_env_filter("warn,xberg::region_vlm=info")

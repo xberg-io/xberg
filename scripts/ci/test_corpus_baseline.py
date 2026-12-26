@@ -39,7 +39,7 @@ cache = os.environ.get("XBERG_CACHE_DIR", "")
 if not cache or not os.path.isdir(cache) or os.listdir(cache):
     sys.exit(3)
 for flag in ("--no-cache", "--ocr-no-cache"):
-    if args[args.index(flag) + 1] != "true":
+    if flag not in args:
         sys.exit(4)
 path = args[1]
 calls = os.environ.get("FAKE_CALLS")

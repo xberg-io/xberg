@@ -323,16 +323,16 @@ fn each_page_is_ordered_once_across_the_table_and_structure_passes() {
     let bytes = plain_two_page_pdf();
     let artifacts = ArtifactRetention::default();
     let fresh_doc = NativeDocument::open_bytes(&bytes).expect("fixture must parse");
-    let fresh_tables = extract_all_segments_for_tables(&fresh_doc, artifacts, |_| false).expect("table segments");
-    let fresh_structure =
-        super::super::script_evidence::extract_all_segment_carriers(&fresh_doc, artifacts).expect("structure segments");
+    let fresh_tables = extract_all_segments_for_tables(&fresh_doc, artifacts, |_| false, None).expect("table segments");
+    let fresh_structure = super::super::script_evidence::extract_all_segment_carriers(&fresh_doc, artifacts, None)
+        .expect("structure segments");
 
     let doc = NativeDocument::open_bytes(&bytes).expect("fixture must parse");
     let memo = ReadingOrderMemoScope::begin(bytes.len());
     let before = computed_orders();
-    let tables = extract_all_segments_for_tables(&doc, artifacts, |_| false).expect("table segments");
+    let tables = extract_all_segments_for_tables(&doc, artifacts, |_| false, None).expect("table segments");
     let structure =
-        super::super::script_evidence::extract_all_segment_carriers(&doc, artifacts).expect("structure segments");
+        super::super::script_evidence::extract_all_segment_carriers(&doc, artifacts, None).expect("structure segments");
     let computed = computed_orders() - before;
     drop(memo);
 

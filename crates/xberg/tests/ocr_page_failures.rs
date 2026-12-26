@@ -183,6 +183,7 @@ fn per_page_config(with_pipeline: bool) -> ExtractionConfig {
             backend: "tesseract".to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -262,7 +263,7 @@ fn recovered_page_two() -> Vec<OcrPageFailure> {
 fn a_blank_page_gives_no_record_without_a_pipeline() {
     let result = extract(RenderOutcome::Blank, &per_page_config(false));
     assert_recovered(&result, RETRY_WARNING);
-    assert_eq!(result.ocr_page_failures, None, "a blank page is not a failed page");
+    assert!(result.ocr_page_failures.is_empty(), "a blank page is not a failed page");
 }
 
 #[test]
@@ -270,7 +271,7 @@ fn a_blank_page_gives_no_record_without_a_pipeline() {
 fn a_blank_page_gives_no_record_with_a_pipeline() {
     let result = extract(RenderOutcome::Blank, &per_page_config(true));
     assert_recovered(&result, RETRY_WARNING);
-    assert_eq!(result.ocr_page_failures, None, "a blank page is not a failed page");
+    assert!(result.ocr_page_failures.is_empty(), "a blank page is not a failed page");
 }
 
 #[test]
@@ -278,7 +279,7 @@ fn a_blank_page_gives_no_record_with_a_pipeline() {
 fn a_failed_and_recovered_page_gives_one_record_without_a_pipeline() {
     let result = extract(RenderOutcome::Fails, &per_page_config(false));
     assert_recovered(&result, FAILED_AND_RECOVERED_WARNING);
-    assert_eq!(result.ocr_page_failures, Some(recovered_page_two()));
+    assert_eq!(result.ocr_page_failures, recovered_page_two());
 }
 
 #[test]
@@ -286,7 +287,7 @@ fn a_failed_and_recovered_page_gives_one_record_without_a_pipeline() {
 fn a_failed_and_recovered_page_gives_one_record_with_a_pipeline() {
     let result = extract(RenderOutcome::Fails, &per_page_config(true));
     assert_recovered(&result, FAILED_AND_RECOVERED_WARNING);
-    assert_eq!(result.ocr_page_failures, Some(recovered_page_two()));
+    assert_eq!(result.ocr_page_failures, recovered_page_two());
 }
 
 /// A failed page whose embedded image gives a table and no text is recovered content: the
@@ -318,7 +319,7 @@ fn a_failed_page_recovered_as_a_table_is_recorded_as_recovered_content() {
         "warnings: {:?}",
         result.processing_warnings
     );
-    assert_eq!(result.ocr_page_failures, Some(recovered_page_two()));
+    assert_eq!(result.ocr_page_failures, recovered_page_two());
 }
 
 /// A backend with any other name than `tesseract` gets no synthesized pipeline, so the per-page
@@ -342,7 +343,7 @@ fn a_directly_called_backend_records_the_page_recovered_as_text() {
         &direct_backend_config(),
     );
     assert_recovered(&result, FAILED_AND_RECOVERED_WARNING);
-    assert_eq!(result.ocr_page_failures, Some(recovered_page_two()));
+    assert_eq!(result.ocr_page_failures, recovered_page_two());
 }
 
 #[test]
@@ -366,7 +367,7 @@ fn a_directly_called_backend_records_the_page_recovered_as_a_table() {
         "warnings: {:?}",
         result.processing_warnings
     );
-    assert_eq!(result.ocr_page_failures, Some(recovered_page_two()));
+    assert_eq!(result.ocr_page_failures, recovered_page_two());
 }
 
 /// The whole-document route (`force_ocr`) records every failed page and its recovery state.
@@ -387,7 +388,7 @@ fn a_whole_document_run_records_every_failed_page() {
     assert_recovered(&result, FAILED_AND_RECOVERED_WARNING);
     assert_eq!(
         result.ocr_page_failures,
-        Some(vec![
+        vec![
             OcrPageFailure {
                 page: 1,
                 error: "OCR error: stub render failure".to_string(),
@@ -398,7 +399,7 @@ fn a_whole_document_run_records_every_failed_page() {
                 error: "OCR error: stub render failure".to_string(),
                 recovered: true,
             },
-        ])
+        ]
     );
 }
 
@@ -598,10 +599,7 @@ fn a_failed_whole_document_fallback_records_the_scanned_pages_only() {
     );
     assert_eq!(
         result.ocr_page_failures,
-        Some(vec![
-            failed_page(2, DOWN_ERROR, false),
-            failed_page(3, DOWN_ERROR, false)
-        ])
+        vec![failed_page(2, DOWN_ERROR, false), failed_page(3, DOWN_ERROR, false)]
     );
 }
 
@@ -616,7 +614,7 @@ fn a_longer_cover_page_gives_the_same_scanned_page_records() {
         "the native text of the cover page is kept; content: {:?}",
         result.content
     );
-    let failures = result.ocr_page_failures.expect("the scanned pages failed");
+    let failures = result.ocr_page_failures;
     assert_eq!(
         failures
             .iter()
@@ -635,6 +633,7 @@ fn two_stage_pipeline() -> OcrPipelineConfig {
         backend: backend.to_string(),
         priority,
         language: None,
+        preprocessing: None,
         tesseract_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
@@ -704,7 +703,8 @@ fn a_page_read_by_a_later_stage_gives_no_record() {
         "the failed stage stays in the warnings; warnings: {:?}",
         result.processing_warnings
     );
-    let failures = result.ocr_page_failures.expect("page 1 was read by no stage");
+    let failures = result.ocr_page_failures;
+    assert!(!failures.is_empty(), "page 1 was read by no stage");
     assert!(
         failures.iter().all(|failure| failure.page != 2),
         "page 2 has text from the second stage; records: {failures:?}"
@@ -716,10 +716,7 @@ fn a_page_read_by_a_later_stage_gives_no_record() {
 fn a_page_no_stage_read_keeps_the_first_failure() {
     let result = extract_two_pages_with_two_stages();
 
-    assert_eq!(
-        result.ocr_page_failures,
-        Some(vec![failed_page(1, FIRST_STAGE_ERROR, false)])
-    );
+    assert_eq!(result.ocr_page_failures, vec![failed_page(1, FIRST_STAGE_ERROR, false)]);
 }
 
 /// The selected pages of the document with the twenty-word cover page go through the two stages.
@@ -770,10 +767,7 @@ fn extract_selected_pages_that_no_stage_reads(pages: Vec<u32>) -> ExtractedDocum
 fn a_selected_page_that_keeps_its_native_text_is_recorded_as_recovered() {
     let result = extract_selected_pages_that_no_stage_reads(vec![1]);
 
-    assert_eq!(
-        result.ocr_page_failures,
-        Some(vec![failed_page(1, FIRST_STAGE_ERROR, true)])
-    );
+    assert_eq!(result.ocr_page_failures, vec![failed_page(1, FIRST_STAGE_ERROR, true)]);
 }
 
 /// The cover page and one scanned page are selected. The scanned page has no native text, so
@@ -785,10 +779,10 @@ fn a_selected_page_without_native_text_is_recorded_as_not_recovered() {
 
     assert_eq!(
         result.ocr_page_failures,
-        Some(vec![
+        vec![
             failed_page(1, FIRST_STAGE_ERROR, true),
             failed_page(2, FIRST_STAGE_ERROR, false)
-        ])
+        ]
     );
 }
 
@@ -826,10 +820,10 @@ fn a_page_the_returned_stage_failed_on_has_one_record() {
 
     assert_eq!(
         result.ocr_page_failures,
-        Some(vec![
+        vec![
             failed_page(1, FIRST_STAGE_ERROR, false),
             failed_page(2, FIRST_STAGE_ERROR, true)
-        ])
+        ]
     );
 }
 
@@ -862,10 +856,7 @@ fn an_image_file_keeps_the_record_of_a_failed_stage() {
         "the pipeline ran and its first stage failed; warnings: {:?}",
         result.processing_warnings
     );
-    assert_eq!(
-        result.ocr_page_failures,
-        Some(vec![failed_page(1, FIRST_STAGE_ERROR, false)])
-    );
+    assert_eq!(result.ocr_page_failures, vec![failed_page(1, FIRST_STAGE_ERROR, false)]);
 }
 
 const CANCELLING_STAGE: &str = "ocr-page-failures-cancelling-stage";
@@ -910,7 +901,6 @@ impl OcrBackend for CancellingBackend {
 /// The first stage of a two-stage pipeline cancels the extraction during the fallback for the
 /// whole document. A typed cancellation stops the extraction (#3175) rather than returning the
 /// native text with an OCR failure record.
-#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[test]
 #[serial_test::serial]
 fn a_cancelled_whole_document_fallback_returns_cancelled() {
@@ -923,23 +913,27 @@ fn a_cancelled_whole_document_fallback_returns_cancelled() {
             pipeline: Some(pipeline),
             ..Default::default()
         }),
-        cancel_token: Some(token.clone()),
         use_cache: false,
         ..Default::default()
     };
     let _ = unregister_ocr_backend(CANCELLING_STAGE);
     register_ocr_backend(Arc::new(CancellingBackend { token: token.clone() })).expect("the backend registers");
 
-    let result = extract_with_backends(
+    let second = TwoOutcomeBackend {
+        name: SECOND_STAGE,
+        page: Read::Blank,
+        raster: Read::Blank,
+    };
+    let _ = unregister_ocr_backend(SECOND_STAGE);
+    register_ocr_backend(Arc::new(second)).expect("the backend registers");
+    let options = xberg::cancellation::ExtractOptions::new().with_cancel(token.clone());
+    let result = helpers::extract_bytes_document_with_options_blocking(
         &pdf_with_text_cover_and_two_scans(3),
         "application/pdf",
-        vec![TwoOutcomeBackend {
-            name: SECOND_STAGE,
-            page: Read::Blank,
-            raster: Read::Blank,
-        }],
         &config,
+        &options,
     );
+    unregister_ocr_backend(SECOND_STAGE).expect("the backend unregisters");
     unregister_ocr_backend(CANCELLING_STAGE).expect("the backend unregisters");
     assert!(token.is_cancelled(), "the first stage ran and cancelled the extraction");
     assert!(

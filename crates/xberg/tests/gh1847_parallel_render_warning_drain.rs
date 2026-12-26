@@ -1,22 +1,17 @@
-//! Regression test for xberg-io/xberg#1847: the render-warning capture buffer is thread-local,
-//! and the `force_ocr` route renders each batch with a rayon parallel iterator. A batch of one
-//! page does not split, so rayon runs it on the calling thread and the drain in
-//! `extractors::pdf::mod` sees its warnings -- which is why the single-page
-//! `issue_340_pdf_render_warning_drain` passed throughout. A batch of two or more pages is sent
-//! to pool workers, and nothing drained their buffers, so on a multi-core host every page of a
-//! multi-page document silently lost its render warnings.
+//! Regression test for xberg-io/xberg#1847: the `force_ocr` route renders each batch with a rayon
+//! parallel iterator, so the render warnings of its pages are raised on pool workers and must be
+//! carried back to the document.
 //!
-//! The batch size is the resolved thread count, so this reproduces only with `max_threads` above
-//! one *and* more than one page. Both are set explicitly here rather than left to the host's core
-//! count, so the test means the same thing on a single-core runner.
+//! The batch size is the resolved thread count, so this reaches the pool only with `max_threads`
+//! above one *and* more than one page. Both are set explicitly here rather than left to the host's
+//! core count, so the test means the same thing on a single-core runner.
 
 #![cfg(all(feature = "pdf", feature = "ocr"))]
 
 mod helpers;
 
 use helpers::extract_bytes_document;
-use xberg::core::config::{ConcurrencyConfig, ExtractionConfig, OcrConfig};
-use xberg::pdf::render::install_pdf_render_diagnostics;
+use xberg::core::config::{ExtractionConfig, OcrConfig};
 
 const PAGE_COUNT: usize = 4;
 
@@ -101,6 +96,11 @@ fn build_multipage_pdf_with_malformed_font_resource() -> Vec<u8> {
 /// size is the resolved thread count -- on a single-core runner the batch would not split and
 /// every assertion here would hold for the wrong reason.
 fn force_ocr_config(pages: Option<Vec<u32>>) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(PAGE_COUNT),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
@@ -108,27 +108,16 @@ fn force_ocr_config(pages: Option<Vec<u32>>) -> ExtractionConfig {
             ..Default::default()
         }),
         ocr_mode: pages.map_or(xberg::OcrMode::Force, |pages| xberg::OcrMode::ForcePages { pages }),
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(PAGE_COUNT),
-            ..Default::default()
-        }),
         ..Default::default()
     }
 }
 
 /// A multi-page `force_ocr` extraction must still surface the engine's render warnings.
 ///
-/// Fails on the unfixed code with an empty `pdf-render` set: every page renders on a rayon
-/// worker whose thread-local buffer nothing drains. Setting `max_threads` to 1 makes it pass on
-/// the unfixed code too, which is the discriminator -- so the assertion below would be vacuous
-/// without the explicit multi-thread budget.
+/// The assertion below only covers the pool because of the explicit multi-thread budget: a batch
+/// of one page renders on the calling thread.
 #[tokio::test]
 async fn parallel_force_ocr_render_keeps_every_page_warning() {
-    assert!(
-        install_pdf_render_diagnostics(),
-        "no other component should own the tracing dispatcher in this test binary"
-    );
-
     let pdf = build_multipage_pdf_with_malformed_font_resource();
 
     let config = force_ocr_config(None);
@@ -178,11 +167,6 @@ fn warned_page_numbers(doc: &xberg::types::ExtractedDocument) -> Vec<usize> {
 /// version failed here in practice while a single pass often did not.
 #[tokio::test]
 async fn parallel_render_warnings_arrive_in_page_order() {
-    assert!(
-        install_pdf_render_diagnostics(),
-        "no other component should own the tracing dispatcher in this test binary"
-    );
-
     let pdf = build_multipage_pdf_with_malformed_font_resource();
     let config = force_ocr_config(None);
 
@@ -205,11 +189,6 @@ async fn parallel_render_warnings_arrive_in_page_order() {
 /// selects two.
 #[tokio::test]
 async fn force_ocr_pages_render_keeps_every_page_warning() {
-    assert!(
-        install_pdf_render_diagnostics(),
-        "no other component should own the tracing dispatcher in this test binary"
-    );
-
     let pdf = build_multipage_pdf_with_malformed_font_resource();
     let doc = extract_bytes_document(&pdf, "application/pdf", &force_ocr_config(Some(vec![2, 3])))
         .await

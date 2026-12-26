@@ -1,7 +1,8 @@
 use super::*;
 use crate::core::config::OcrConfig;
 use crate::extractors::security::SecurityLimits;
-use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use crate::plugins::set::PluginSet;
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use std::error::Error as _;
 use std::sync::Arc;
 
@@ -78,7 +79,7 @@ async fn embedded_image_retry_propagates_backend_cancellation_without_a_token() 
         0,
         1,
         &OcrConfig::default(),
-        XObjectRecoveryContext::with_budget(&mut budget, None),
+        XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None),
     )
     .await;
     assert!(matches!(outcome, Err(crate::XbergError::Cancelled)));
@@ -93,7 +94,8 @@ async fn djot_budget_probe_does_not_call_custom_backend() {
         output_format: crate::core::config::OutputFormat::Djot,
         ..Default::default()
     };
-    let error = render_full_pdf_ocr_batch_with_dpi(&document, &[0], 0..1, &SecurityLimits::default(), None, None)
+    let limits = SecurityLimits::default();
+    let error = render_full_pdf_ocr_batch_with_dpi(&document, &[0], 0..1, &limits, None, None, &mut Vec::new())
         .expect_err("tall JPEG must be refused");
     assert!(render_refused_by_source_image_budget(&error));
     let mut budget = crate::extractors::security::SecurityBudget::from_limits(&SecurityLimits::default());
@@ -104,16 +106,8 @@ async fn djot_budget_probe_does_not_call_custom_backend() {
     assert!(seen.lock().unwrap().is_empty());
 }
 
-struct BackendGuard;
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(BLANK);
-    }
-}
-
 async fn read_refused_page(with_pipeline: bool) -> OcrRunResult<MixedOcrRun> {
-    register_ocr_backend(Arc::new(BlankBackend)).unwrap();
-    let _guard = BackendGuard;
+    let plugins = PluginSet::with_ocr_backends([Arc::new(BlankBackend)]);
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: BLANK.to_owned(),
@@ -130,6 +124,7 @@ async fn read_refused_page(with_pipeline: bool) -> OcrRunResult<MixedOcrRun> {
         use_cache: false,
         ..Default::default()
     };
+    let config = config.with_plugin_set(plugins.clone());
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
         byte_end: 0,
@@ -162,7 +157,6 @@ async fn read_refused_page(with_pipeline: bool) -> OcrRunResult<MixedOcrRun> {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn empty_embedded_image_retry_surfaces_the_original_render_refusal() {
     for with_pipeline in [false, true] {
         let Err(failed) = read_refused_page(with_pipeline).await else {
@@ -249,10 +243,11 @@ async fn options_seen_by_the_backend(
     let (document, ..) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(TALL_JPEG)).unwrap();
     let mut budget = crate::extractors::security::SecurityBudget::from_limits(&SecurityLimits::default());
     let ocr_config = OcrConfig {
+        backend: "recording-retry-backend".to_string(),
         backend_options: caller_options,
         ..Default::default()
     };
-    let mut context = XObjectRecoveryContext::with_budget(&mut budget, None);
+    let mut context = XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None);
     context.use_proven_source_dpi = use_proven_source_dpi;
     let outcome =
         super::super::rendering::recover_page_text_from_image_xobjects(&backend, &document, 0, 1, &ocr_config, context)

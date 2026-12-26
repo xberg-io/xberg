@@ -7,12 +7,12 @@ use std::borrow::Cow;
 
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::internal::{
-    ElementKind, InternalDocument, InternalElement, KML_FIELD_NAME_ATTRIBUTE, LIST_ITEM_SOURCE_LABEL_ATTRIBUTE,
-    RelationshipKind, RelationshipTarget, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE,
-    is_internal_only_attribute,
+    ADMONITION_BLOCKS_ATTRIBUTE, ElementKind, InternalDocument, InternalElement, KML_FIELD_NAME_ATTRIBUTE,
+    LIST_ITEM_SOURCE_LABEL_ATTRIBUTE, RelationshipKind, RelationshipTarget, SOURCE_HEADING_LEVEL_ATTRIBUTE,
+    STYLE_NAME_ATTRIBUTE, is_internal_only_attribute,
 };
 
-const MAX_INLINE_ANNOTATION_DEPTH: usize = 32;
+pub(super) const MAX_INLINE_ANNOTATION_DEPTH: usize = 32;
 
 pub(crate) fn annotated_math<'a>(span: &'a str, kind: &AnnotationKind) -> Option<(&'a str, bool)> {
     let display = kind.math_display()?;
@@ -345,7 +345,7 @@ pub(crate) fn render_annotated_text(
     render_annotated_text_with_plain(text, annotations, emit, |s| s.to_string())
 }
 
-#[cfg(any(feature = "html", test))]
+#[cfg(test)]
 pub(crate) fn render_annotated_text_with_plain(
     text: &str,
     annotations: &[TextAnnotation],
@@ -505,13 +505,15 @@ impl FootnoteCollector {
             }
         }
 
-        let referenced_numbers = anchor_to_number.clone();
+        let referenced_numbers = anchor_to_number;
 
         // A definition that no reference points at is still authored content.
         // `definitions` was previously populated only from inside the FootnoteRef
         // loop above, so an unreferenced definition never reached any renderer and
         // was silently lost. Append the orphans after the referenced ones, in
         // document order, continuing the same numbering. See #68.
+        // Definitions can share an anchor, so what was emitted is told apart by element.
+        let emitted: ahash::AHashSet<usize> = definitions.iter().filter_map(|entry| entry.element_index).collect();
         for (element_index, elem) in doc.elements.iter().enumerate() {
             if elem.kind != ElementKind::FootnoteDefinition {
                 continue;
@@ -519,12 +521,15 @@ impl FootnoteCollector {
             let Some(anchor) = elem.anchor.as_ref() else {
                 continue;
             };
-            if anchor_to_number.contains_key(anchor) {
+            // A source can repeat a referenced definition word for word; it is one note.
+            let repeats_referenced = def_by_anchor
+                .get(anchor)
+                .is_some_and(|(_, text)| referenced_numbers.contains_key(anchor) && *text == elem.text);
+            if emitted.contains(&element_index) || repeats_referenced {
                 continue;
             }
             let number = next_number;
             next_number += 1;
-            anchor_to_number.insert(anchor.clone(), number);
             definitions.push(FootnoteEntry {
                 text: elem.text.clone(),
                 annotations: elem.annotations.clone(),
@@ -730,23 +735,87 @@ pub(crate) fn render_table_djot(cells: &[Vec<String>]) -> String {
     )
 }
 
+const OPENING_MARKS: &[char] = &['(', '[', '"', '\'', '“', '‘', '„', '«', '¿', '¡'];
+const CLOSING_MARKS: &[char] = &[')', ']', '"', '\'', '“', '”', '’', '»'];
+const SENTENCE_ENDS: &[char] = &['.', '!', '?', '…'];
+const CLAUSE_MARKS: &[char] = &[',', ';', ':'];
+
 /// Whether an XML/SVG attribute value reads as prose rather than markup, geometry, an identifier or a
-/// style value: at least two alphabetic words, no code or punctuation characters, and no more numeric
-/// tokens than words. The rule is format-agnostic: it inspects only the value, never the element or
-/// attribute name, so it can be shared by every structured text renderer.
+/// style value: at least two words, no code characters, and no more numeric tokens than words. The
+/// rule is format-agnostic: it inspects only the value, never the element or attribute name, so it
+/// can be shared by every structured text renderer.
+///
+/// Punctuation and hyphens also occur in font lists, style declarations and class lists, so a value
+/// that has them must end like a sentence, or start with a capital or uncased letter and hold two
+/// words separated by nothing but space, the second of two or more letters and not capitalized.
 pub(crate) fn is_readable_xml_attribute_value(value: &str) -> bool {
     let mut words = 0usize;
     let mut numbers = 0usize;
+    let mut plain = true;
+    let mut has_phrase = false;
+    let mut follows_word = false;
     for token in value.split_whitespace() {
-        if token.chars().all(char::is_alphabetic) {
+        let unopened = token.trim_start_matches(OPENING_MARKS);
+        let core = unopened.trim_end_matches(|c| {
+            SENTENCE_ENDS.contains(&c) || CLAUSE_MARKS.contains(&c) || CLOSING_MARKS.contains(&c)
+        });
+        let is_word = is_prose_word(core);
+        if is_word {
             words += 1;
-        } else if token.chars().all(char::is_numeric) {
+            // One letter does not make a phrase: path data closes and moves with `z m`.
+            has_phrase |= follows_word
+                && unopened == token
+                && core.chars().nth(1).is_some()
+                && !core.starts_with(char::is_uppercase);
+        } else if is_prose_number(core) {
             numbers += 1;
-        } else {
+        } else if !matches!(token, "-" | "–" | "—" | "&") {
             return false;
         }
+        plain &= token.chars().all(char::is_alphabetic) || token.chars().all(char::is_numeric);
+        follows_word = is_word && core.len() == unopened.len();
     }
-    words >= 2 && numbers <= words
+    if words < 2 || numbers > words {
+        return false;
+    }
+    plain
+        || value
+            .trim_end()
+            .trim_end_matches(CLOSING_MARKS)
+            .ends_with(SENTENCE_ENDS)
+        || (has_phrase
+            && value
+                .chars()
+                .find(|c| c.is_alphabetic())
+                .is_some_and(|c| !c.is_lowercase()))
+}
+
+/// A word, a word with apostrophes, a dotted abbreviation such as `e.g`, or a hyphenated compound
+/// whose parts are not camel-cased identifiers.
+fn is_prose_word(token: &str) -> bool {
+    let is_letters = |part: &str| !part.is_empty() && part.chars().all(char::is_alphabetic);
+    if token.contains('.') {
+        return token
+            .split('.')
+            .all(|part| is_letters(part) && part.chars().count() == 1);
+    }
+    if !token.contains('-') {
+        return token.split(['\'', '’']).all(is_letters);
+    }
+    let is_number = |part: &str| !part.is_empty() && part.chars().all(char::is_numeric);
+    let is_compound_part = |part: &str| {
+        is_letters(part) && (part.chars().skip(1).all(|c| !c.is_uppercase()) || part.chars().all(|c| !c.is_lowercase()))
+    };
+    token.split('-').all(|part| is_number(part) || is_compound_part(part)) && token.chars().any(char::is_alphabetic)
+}
+
+/// A number, with separators between its digits and an optional percent sign.
+fn is_prose_number(token: &str) -> bool {
+    token
+        .strip_suffix('%')
+        .unwrap_or(token)
+        .split(['.', ',', ':'])
+        .all(|part| !part.is_empty() && part.chars().all(char::is_numeric))
 }
 
 /// The attribute values a structured renderer writes for an element, in attribute-key order with
@@ -784,27 +853,31 @@ pub(crate) fn readable_xml_attribute_values(attributes: Option<&ahash::AHashMap<
     values
 }
 
-/// The text a structured renderer writes for a heading, including readable XML/SVG attribute values.
-pub(crate) fn heading_text_with_readable_xml_attributes<'a>(
+/// What a structured renderer writes after a heading's text, with its leading space: the readable
+/// attribute values of XML and SVG, and every public attribute of an OPML outline, whose feed
+/// addresses and type are its content.
+pub(crate) fn heading_attribute_text(
     source_format: &str,
-    elem: &'a InternalElement,
-) -> Cow<'a, str> {
+    attributes: Option<&ahash::AHashMap<String, String>>,
+) -> String {
+    match source_format {
+        "xml" => readable_xml_attribute_values(attributes)
+            .iter()
+            .flat_map(|value| [" ", value.as_str()])
+            .collect(),
+        "opml" => super::plain::heading_attribute_suffix(attributes),
+        _ => String::new(),
+    }
+}
+
+/// The text a structured renderer writes for a heading, including its attribute text.
+pub(crate) fn heading_text_with_attributes<'a>(source_format: &str, elem: &'a InternalElement) -> Cow<'a, str> {
     let text = elem.text_with_source_label();
-    if source_format != "xml" {
+    let attributes = heading_attribute_text(source_format, elem.attributes.as_ref());
+    if attributes.is_empty() {
         return text;
     }
-    let values = readable_xml_attribute_values(elem.attributes.as_ref());
-    if values.is_empty() {
-        return text;
-    }
-    let mut combined = text.into_owned();
-    for value in values {
-        if !combined.is_empty() && !combined.ends_with(' ') {
-            combined.push(' ');
-        }
-        combined.push_str(&value);
-    }
-    Cow::Owned(combined)
+    Cow::Owned(text.into_owned() + &attributes)
 }
 
 /// Normalize inline text for consistent output across renderers.
@@ -959,6 +1032,38 @@ pub(crate) fn get_admonition_title(elem: &InternalElement) -> Option<&str> {
     elem.attributes
         .as_ref()
         .and_then(|attrs| attrs.get("title").map(|s| s.as_str()))
+}
+
+/// Whether `elem` is an admonition whose body is the block elements that follow it.
+pub(crate) fn holds_admonition_blocks(elem: &InternalElement) -> bool {
+    elem.kind == ElementKind::Admonition
+        && elem
+            .attributes
+            .as_ref()
+            .is_some_and(|attributes| attributes.contains_key(ADMONITION_BLOCKS_ATTRIBUTE))
+}
+
+/// For each element, the number of admonition bodies that end after it. A renderer that writes a
+/// container closes that many once it has written the element.
+pub(crate) fn admonition_body_ends(elements: &[InternalElement]) -> Vec<usize> {
+    let mut ends = vec![0; elements.len()];
+    let mut open = 0;
+    let mut last = 0;
+    for (index, elem) in elements.iter().enumerate().filter(|(_, elem)| is_body_element(elem)) {
+        let depth = elem.admonition_depth();
+        if open > depth {
+            ends[last] += open - depth;
+            open = depth;
+        }
+        if holds_admonition_blocks(elem) {
+            open += 1;
+        }
+        last = index;
+    }
+    if let Some(end) = ends.get_mut(last) {
+        *end += open;
+    }
+    ends
 }
 
 /// Get metadata entries from the text (stored as `key: value` lines).

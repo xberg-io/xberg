@@ -67,7 +67,7 @@ async fn test_invalid_xml() {
     match result {
         Ok(extraction) => {
             assert!(
-                extraction.chunks.is_none(),
+                extraction.chunks.is_empty(),
                 "Chunks should be None without chunking config"
             );
         }
@@ -94,7 +94,7 @@ async fn test_corrupted_image() {
     match result {
         Ok(extraction) => {
             assert!(
-                extraction.chunks.is_none(),
+                extraction.chunks.is_empty(),
                 "Chunks should be None without chunking config"
             );
         }
@@ -125,7 +125,7 @@ async fn test_empty_file() {
                     extraction.content.is_empty(),
                     "Empty PDF should have empty content if it succeeds"
                 );
-                assert!(extraction.chunks.is_none(), "Chunks should be None");
+                assert!(extraction.chunks.is_empty(), "Chunks should be None");
             }
             Err(error) => {
                 assert!(
@@ -146,7 +146,7 @@ async fn test_empty_file() {
                 extraction.content.is_empty(),
                 "Empty text file should have empty content"
             );
-            assert!(extraction.chunks.is_none(), "Chunks should be None");
+            assert!(extraction.chunks.is_empty(), "Chunks should be None");
         }
         Err(error) => {
             panic!("Empty text file should not fail, got error: {:?}", error);
@@ -162,7 +162,7 @@ async fn test_empty_file() {
                     extraction.content.is_empty(),
                     "Empty XML should have empty content if it succeeds"
                 );
-                assert!(extraction.chunks.is_none(), "Chunks should be None");
+                assert!(extraction.chunks.is_empty(), "Chunks should be None");
             }
             Err(error) => {
                 assert!(
@@ -191,11 +191,11 @@ async fn test_very_large_file() {
     assert!(!extraction.content.is_empty(), "Large file content should not be empty");
     assert!(extraction.content.len() > 1_000_000, "Content should be large");
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(extraction.tables.is_empty(), "Text file should not have tables");
@@ -226,11 +226,11 @@ async fn test_unicode_filenames() {
         "Content should be extracted"
     );
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 }
@@ -255,11 +255,11 @@ Math symbols: ∑ ∫ √ ≈ ∞";
     assert!(!extraction.content.is_empty(), "Content should not be empty");
     assert!(extraction.content.len() > 10, "Should have substantial content");
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 
@@ -360,7 +360,7 @@ async fn test_null_bytes_in_content() {
 
     assert!(!extraction.content.is_empty(), "Content should not be empty");
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
 
@@ -393,9 +393,9 @@ async fn test_concurrent_extractions() {
             extraction.content.contains("Concurrent extraction"),
             "Content should be extracted correctly"
         );
-        assert!(extraction.chunks.is_none(), "Chunks should be None");
+        assert!(extraction.chunks.is_empty(), "Chunks should be None");
         assert!(
-            extraction.detected_languages.is_none(),
+            extraction.detected_languages.is_empty(),
             "Language detection not enabled"
         );
     }

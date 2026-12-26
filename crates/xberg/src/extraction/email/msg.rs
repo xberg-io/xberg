@@ -1,5 +1,6 @@
 use super::msg_props::*;
 use super::*;
+use crate::extraction::ole::OleReader;
 
 /// Parse .msg file content (Outlook format).
 ///
@@ -16,7 +17,8 @@ use super::*;
 ///
 #[cfg(test)]
 pub(crate) fn parse_msg_content(data: &[u8], fallback_codepage: Option<u32>) -> Result<EmailExtractionResult> {
-    parse_msg_content_with_nested(data, fallback_codepage, &SecurityLimits::default()).map(|(result, _, _)| result)
+    parse_msg_content_with_nested(data, fallback_codepage, &SecurityLimits::default(), None)
+        .map(|(result, _, _)| result)
 }
 
 /// Parse .msg file content (Outlook format), also returning any embedded
@@ -27,6 +29,7 @@ pub(crate) fn parse_msg_content_with_nested(
     data: &[u8],
     fallback_codepage: Option<u32>,
     security_limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(
     EmailExtractionResult,
     Vec<EmailExtractionResult>,
@@ -51,10 +54,21 @@ pub(crate) fn parse_msg_content_with_nested(
     // Reuse the same nesting-depth counter `SecurityLimits` provides for
     // every other format (XML/HTML/JSON) to guard the `.msg`-in-`.msg`
     // recursion hazard, rather than a bespoke counter local to this parser.
-    let mut budget = SecurityBudget::from_limits(security_limits);
+    let mut budget = SecurityBudget::from_limits(security_limits).with_cancel(cancel);
+    let mut ole = OleReader::new(security_limits.max_archive_size);
     let mut warnings = Vec::new();
     let (result, nested_embedded_messages) =
-        extract_msg_from_cfb_at(&mut comp, "", fallback_codepage, &mut budget, &mut warnings)?;
+        extract_msg_from_cfb_at(&mut comp, &mut ole, "", fallback_codepage, &mut budget, &mut warnings)?;
+    if ole.refused() {
+        warnings.push(ProcessingWarning {
+            source: Cow::Borrowed("msg_extraction"),
+            message: Cow::Owned(format!(
+                "Some message properties or attachments were not read: together the streams exceed \
+                 max_archive_size ({} bytes)",
+                security_limits.max_archive_size
+            )),
+        });
+    }
 
     Ok((result, nested_embedded_messages, warnings))
 }
@@ -133,6 +147,7 @@ pub(super) fn direct_child_storage_paths<F: std::io::Read + std::io::Seek>(
 pub(super) struct MsgAttachmentContext<'a> {
     fallback_codepage: Option<u32>,
     codepage: Option<u32>,
+    ole: &'a mut OleReader,
     budget: &'a mut SecurityBudget,
     warnings: &'a mut Vec<ProcessingWarning>,
 }
@@ -154,6 +169,7 @@ pub(super) fn process_embedded_msg_attachment<F: std::io::Read + std::io::Seek>(
     if ctx.budget.enter().is_ok() {
         let recursed = extract_msg_from_cfb_at(
             comp,
+            ctx.ole,
             &embedded_storage_path,
             ctx.fallback_codepage,
             ctx.budget,
@@ -211,18 +227,18 @@ pub(super) fn process_msg_attachment<F: std::io::Read + std::io::Seek>(
     attachments: &mut Vec<EmailAttachment>,
     nested_embedded_messages: &mut Vec<EmailExtractionResult>,
 ) -> Result<()> {
-    let long_name = read_msg_string_prop(comp, path, 0x3707, ctx.codepage);
-    let short_name = read_msg_string_prop(comp, path, 0x3704, ctx.codepage);
-    let display_name = read_msg_string_prop(comp, path, 0x3001, ctx.codepage);
-    let extension = read_msg_string_prop(comp, path, 0x3703, ctx.codepage);
-    let mime_tag = read_msg_string_prop(comp, path, 0x370E, ctx.codepage);
+    let long_name = read_msg_string_prop(comp, ctx.ole, path, 0x3707, ctx.codepage);
+    let short_name = read_msg_string_prop(comp, ctx.ole, path, 0x3704, ctx.codepage);
+    let display_name = read_msg_string_prop(comp, ctx.ole, path, 0x3001, ctx.codepage);
+    let extension = read_msg_string_prop(comp, ctx.ole, path, 0x3703, ctx.codepage);
+    let mime_tag = read_msg_string_prop(comp, ctx.ole, path, 0x370E, ctx.codepage);
 
     let filename = long_name
         .or(short_name)
         .or_else(|| display_name.clone())
         .or_else(|| extension.map(|ext| format!("attachment{ext}")));
 
-    let attach_method = read_msg_attach_or_recip_int_prop(comp, path, PID_TAG_ATTACH_METHOD);
+    let attach_method = read_msg_attach_or_recip_int_prop(comp, ctx.ole, path, PID_TAG_ATTACH_METHOD);
     let embedded_storage_path = format!("{path}/__substg1.0_{PID_TAG_ATTACH_DATA_OBJECT:04X}000D");
     let is_embedded_message =
         attach_method == Some(ATTACH_METHOD_EMBEDDED_MSG) && comp.is_storage(&embedded_storage_path);
@@ -232,7 +248,7 @@ pub(super) fn process_msg_attachment<F: std::io::Read + std::io::Seek>(
     }
 
     let bin_path = format!("{path}/__substg1.0_37010102");
-    let binary_data = read_msg_stream(comp, &bin_path);
+    let binary_data = read_msg_stream(comp, ctx.ole, &bin_path);
     let size = binary_data.as_ref().map(Vec::len);
     let att_data = binary_data.map(Bytes::from);
 
@@ -318,29 +334,30 @@ pub(super) struct MsgCoreFields {
 /// message rooted at `message_root`.
 pub(super) fn read_msg_core_fields<F: std::io::Read + std::io::Seek>(
     comp: &mut cfb::CompoundFile<F>,
+    ole: &mut OleReader,
     message_root: &str,
     fallback_codepage: Option<u32>,
     max_html_elements: usize,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> MsgCoreFields {
-    let message_codepage = read_msg_int_prop(comp, message_root, PID_TAG_MESSAGE_CODEPAGE);
-    let internet_codepage = read_msg_int_prop(comp, message_root, PID_TAG_INTERNET_CODEPAGE);
+    let message_codepage = read_msg_int_prop(comp, ole, message_root, PID_TAG_MESSAGE_CODEPAGE);
+    let internet_codepage = read_msg_int_prop(comp, ole, message_root, PID_TAG_INTERNET_CODEPAGE);
     let codepage = message_codepage.or(internet_codepage).or(fallback_codepage);
     let html_codepage = internet_codepage.or(message_codepage).or(fallback_codepage);
 
-    let subject = read_msg_string_prop(comp, message_root, 0x0037, codepage);
-    let sender_name = read_msg_string_prop(comp, message_root, 0x0C1A, codepage);
-    let from_email = read_msg_string_prop(comp, message_root, 0x0C1F, codepage)
-        .or_else(|| read_msg_string_prop(comp, message_root, 0x0065, codepage))
+    let subject = read_msg_string_prop(comp, ole, message_root, 0x0037, codepage);
+    let sender_name = read_msg_string_prop(comp, ole, message_root, 0x0C1A, codepage);
+    let from_email = read_msg_string_prop(comp, ole, message_root, 0x0C1F, codepage)
+        .or_else(|| read_msg_string_prop(comp, ole, message_root, 0x0065, codepage))
         .filter(|s| !s.is_empty());
-    let body = read_msg_string_prop(comp, message_root, 0x1000, codepage);
-    let html_body = read_msg_html_prop(comp, message_root, html_codepage);
-    let message_id = read_msg_string_prop(comp, message_root, 0x1035, codepage).filter(|s| !s.is_empty());
+    let body = read_msg_string_prop(comp, ole, message_root, 0x1000, codepage);
+    let html_body = read_msg_html_prop(comp, ole, message_root, html_codepage);
+    let message_id = read_msg_string_prop(comp, ole, message_root, 0x1035, codepage).filter(|s| !s.is_empty());
 
-    let date = read_msg_filetime_prop(comp, message_root, 0x0039)
-        .or_else(|| read_msg_filetime_prop(comp, message_root, 0x0E06))
+    let date = read_msg_filetime_prop(comp, ole, message_root, 0x0039)
+        .or_else(|| read_msg_filetime_prop(comp, ole, message_root, 0x0E06))
         .or_else(|| {
-            let headers = read_msg_string_prop(comp, message_root, 0x007D, codepage);
+            let headers = read_msg_string_prop(comp, ole, message_root, 0x007D, codepage);
             headers.as_ref().and_then(|h| {
                 h.lines()
                     .find(|line| line.starts_with("Date:"))
@@ -348,9 +365,9 @@ pub(super) fn read_msg_core_fields<F: std::io::Read + std::io::Seek>(
             })
         });
 
-    let (to_emails, cc_emails, bcc_emails) = read_msg_recipients(comp, message_root, codepage);
+    let (to_emails, cc_emails, bcc_emails) = read_msg_recipients(comp, ole, message_root, codepage);
 
-    let rtf_body = read_msg_stream(comp, &format!("{message_root}/__substg1.0_10090102"))
+    let rtf_body = read_msg_stream(comp, ole, &format!("{message_root}/__substg1.0_10090102"))
         .and_then(|data| decompress_rtf_compressed(&data))
         .map(|rtf| strip_rtf_to_plain_text(&rtf))
         .filter(|s| !s.is_empty());
@@ -399,6 +416,7 @@ pub(super) fn read_msg_core_fields<F: std::io::Read + std::io::Seek>(
 /// discovered at or below this level.
 pub(super) fn extract_msg_from_cfb_at<F: std::io::Read + std::io::Seek>(
     comp: &mut cfb::CompoundFile<F>,
+    ole: &mut OleReader,
     message_root: &str,
     fallback_codepage: Option<u32>,
     budget: &mut SecurityBudget,
@@ -406,6 +424,7 @@ pub(super) fn extract_msg_from_cfb_at<F: std::io::Read + std::io::Seek>(
 ) -> Result<(EmailExtractionResult, Vec<EmailExtractionResult>)> {
     let core = read_msg_core_fields(
         comp,
+        ole,
         message_root,
         fallback_codepage,
         budget.max_html_elements,
@@ -418,6 +437,7 @@ pub(super) fn extract_msg_from_cfb_at<F: std::io::Read + std::io::Seek>(
     let mut attach_ctx = MsgAttachmentContext {
         fallback_codepage,
         codepage: core.codepage,
+        ole,
         budget,
         warnings,
     };

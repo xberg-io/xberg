@@ -6,8 +6,7 @@ use xberg_native_pdf::PdfDocument;
 type PageTaskOutput = super::super::PageTaskOutput;
 
 /// A declined trial's normal-density retry render: the pages it rendered, the pages it could not,
-/// the raster DPIs it observed, and the render warnings drained on the blocking worker that did
-/// the rendering.
+/// the raster DPIs it observed, and the render warnings returned with them.
 pub(in super::super) type RetryRenderOutcome = crate::Result<(
     Vec<(usize, image::DynamicImage)>,
     Vec<(usize, crate::XbergError)>,
@@ -59,6 +58,7 @@ pub(in super::super) struct TrialContext<'a> {
     pub(in super::super) pdf: &'a Arc<PdfDocument>,
     pub(in super::super) config: &'a ExtractionConfig,
     pub(in super::super) pipeline: &'a crate::core::config::OcrPipelineConfig,
+    pub(in super::super) page_hold: super::super::super::page_permits::PageHold,
 }
 
 pub(in super::super) fn spawn_trials<'a>(
@@ -76,6 +76,7 @@ pub(in super::super) fn spawn_trials<'a>(
             pipeline: context.pipeline.clone(),
             page: page(index),
             words: words.clone(),
+            page_hold: context.page_hold.clone(),
         };
         let guard = PanicGuard {
             index,
@@ -83,8 +84,6 @@ pub(in super::super) fn spawn_trials<'a>(
             armed: true,
         };
         let task = guarded(guard, async move { PageTaskOutput::Trial(index, trial.run().await) });
-        #[cfg(test)]
-        let task = crate::plugins::registry::inherit_test_ocr_backend(task);
         tasks.spawn(crate::core::extractor::cacheability::inherit(task));
     }
 }
@@ -99,15 +98,15 @@ pub(in super::super) struct RetryRenderRequest {
     pub(in super::super) preprocessing_dpi: Option<i32>,
     pub(in super::super) admission_hook: Option<crate::core::config::RenderAdmissionHook>,
     pub(in super::super) cancel_token: Option<crate::cancellation::CancellationToken>,
+    pub(in super::super) page_hold: super::super::super::page_permits::PageHold,
 }
 
 /// Spawn a declined trial's page render at normal density into the batch's page task set.
 ///
 /// The render runs on the blocking pool from inside the task, never inline in the collector: a
 /// render that stalls just before the extraction deadline must not stop the collector from
-/// draining the reads that already finished or from honouring the stop request. `capture_render_warnings`
-/// drains the warnings on the blocking worker that rendered, because the buffer is thread-local
-/// and the collector would never see them.
+/// draining the reads that already finished or from honouring the stop request. The render's warnings
+/// travel back with its pages, for the collector to report.
 pub(in super::super) fn spawn_retry_render(
     tasks: &mut tokio::task::JoinSet<PageTaskOutput>,
     request: RetryRenderRequest,
@@ -121,34 +120,36 @@ pub(in super::super) fn spawn_retry_render(
         preprocessing_dpi,
         admission_hook,
         cancel_token,
+        page_hold,
     } = request;
     let task = async move {
         let wait_token = cancel_token.clone();
         let rendered = crate::extractors::pdf::spawn_pdf_blocking_until_stopped(wait_token.as_ref(), move || {
-            crate::pdf::render::capture_render_warnings(|| {
-                let admitted = super::super::super::rendering::admit_render_pages(
-                    &pdf,
-                    &[index],
-                    &limits,
-                    |_| images_config.as_ref(),
-                    preprocessing_dpi,
-                    admission_hook.as_ref(),
-                );
-                crate::extractors::pdf::check_pdf_blocking_stop(cancel_token.as_ref())?;
-                Ok(super::super::super::rendering::render_selected_pages_with_image_config(
-                    &pdf,
-                    &rotations,
-                    &admitted,
-                    &limits,
-                    |_| images_config.as_ref(),
-                    preprocessing_dpi,
-                ))
-            })
+            let mut warnings = Vec::new();
+            let admitted = super::super::super::rendering::admit_render_pages(
+                &pdf,
+                &[index],
+                &limits,
+                |_| images_config.as_ref(),
+                preprocessing_dpi,
+                admission_hook.as_ref(),
+            );
+            crate::extractors::pdf::check_pdf_blocking_stop(cancel_token.as_ref())?;
+            let rendered = super::super::super::rendering::render_selected_pages_with_image_config(
+                &pdf,
+                &rotations,
+                &admitted,
+                &limits,
+                |_| images_config.as_ref(),
+                preprocessing_dpi,
+                &mut warnings,
+            );
+            Ok((rendered, warnings, page_hold))
         })
         .await;
         PageTaskOutput::RetryRender(
             index,
-            Box::new(rendered.map(|(render, warnings)| (render.0, render.1, render.2, warnings))),
+            Box::new(rendered.map(|(render, warnings, _hold)| (render.0, render.1, render.2, warnings))),
         )
     };
     tasks.spawn(crate::core::extractor::cacheability::inherit(task));

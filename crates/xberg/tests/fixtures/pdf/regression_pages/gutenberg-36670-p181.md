@@ -10,7 +10,9 @@ $$
 20x+xy=52,000
 $$
 
-Subtract, 5x = 10, 000. Therefore $x = 2000$.
+Subtract, 5x = 10, 000.
+
+Therefore $x = 2000$.
 
 Substitute the value of x in $(1), y = 6$. Therefore the sum is ?2000, and the rate 6
 

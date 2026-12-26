@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use serial_test::serial;
 use xberg::plugins::Plugin;
 use xberg::{
     ExtractInput, ExtractedDocument, ExtractionConfig, PostProcessor, ProcessingStage, Renderer, Result, ResultFormat,
@@ -74,9 +75,8 @@ impl Plugin for ElementTextRenderer {
 
 impl Renderer for ElementTextRenderer {
     fn render_result(&self, result: &ExtractedDocument) -> Result<String> {
-        let elements = result
-            .elements
-            .as_ref()
+        let elements = Some(&result.elements)
+            .filter(|elements| !elements.is_empty())
             .ok_or_else(|| XbergError::Other("renderer received a document with no elements".to_string()))?;
         Ok(elements.iter().map(|e| e.text.as_str()).collect::<Vec<_>>().join("\n"))
     }
@@ -103,7 +103,9 @@ async fn extract_plain_text(text: &str, filename: &str, config: &ExtractionConfi
     outcome.results.into_iter().next().expect("one input yields one result")
 }
 
+// Serial: a registry refuses to unregister while another test extracts.
 #[tokio::test]
+#[serial]
 async fn renderer_output_reflects_post_processed_text_not_the_preserved_element_tree() {
     register_post_processor(Arc::new(RedactingProcessor)).expect("post-processor registers");
 
@@ -135,6 +137,7 @@ async fn renderer_output_reflects_post_processed_text_not_the_preserved_element_
 /// content post-processing left alone still gets a populated, content-consistent
 /// `elements` list.
 #[tokio::test]
+#[serial]
 async fn elements_remain_populated_when_post_processing_leaves_content_unchanged() {
     let document = extract_plain_text(UNTOUCHED_TEXT, "issue_286_untouched.txt", &element_based_config()).await;
 

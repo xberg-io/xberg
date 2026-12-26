@@ -1,17 +1,20 @@
-//! NER model download commands.
-//!
-//! Eagerly fetches GLiNER ONNX models into the standard Hugging Face Hub
-//! cache so air-gapped / container-pre-bake workflows do not need a network
-//! call at inference time.
+//! NER model selection for `cache warm`.
 
-use anyhow::{Context, Result};
-use std::path::PathBuf;
+use anyhow::Result;
+
+use crate::exit::{CliError, CliExit};
+
+fn usage_error(message: &'static str) -> anyhow::Error {
+    CliError::tagged(CliExit::Usage, anyhow::anyhow!(message))
+}
 
 /// Resolve the set of GLiNER NER models requested by cache-warm flags.
 pub fn select_models(ner: bool, models: Vec<String>, all: bool) -> Result<Vec<String>> {
     for model in &models {
         if model.trim().is_empty() {
-            anyhow::bail!("Field 'ner_model' must not be empty. Omit the field or provide a valid model name.");
+            return Err(usage_error(
+                "Field 'ner_model' must not be empty. Omit the field or provide a valid model name.",
+            ));
         }
     }
 
@@ -24,25 +27,12 @@ pub fn select_models(ner: bool, models: Vec<String>, all: bool) -> Result<Vec<St
     } else if ner {
         to_download.push(xberg::text::ner::default_model_name().to_string());
     } else {
-        anyhow::bail!("No NER model specified. Use --ner, --ner-model <MODEL>, or --all-ner-models.");
+        return Err(usage_error(
+            "No NER model specified. Use --ner, --ner-model <MODEL>, or --all-ner-models.",
+        ));
     }
 
     Ok(to_download)
-}
-
-/// Download selected GLiNER NER models and return human-readable result labels.
-///
-/// `cache_dir`, when provided, is an explicit Hugging Face Hub cache root. A
-/// missing value preserves the standard `HF_HUB_CACHE` / `HF_HOME` behavior.
-pub fn download_models(models: &[String], cache_dir: Option<PathBuf>) -> Result<Vec<String>> {
-    let mut downloaded: Vec<String> = Vec::with_capacity(models.len());
-    for repo in models {
-        let path = xberg::text::ner::download_model(repo, cache_dir.clone())
-            .with_context(|| format!("Failed to download NER model '{repo}'"))?;
-        downloaded.push(format!("{repo} -> {} (Hugging Face cache)", path.display()));
-    }
-
-    Ok(downloaded)
 }
 
 #[cfg(test)]
@@ -68,5 +58,6 @@ mod tests {
         let error = select_models(false, vec!["   ".to_string()], false).unwrap_err();
 
         assert!(error.to_string().contains("must not be empty"));
+        assert_eq!(crate::exit::exit_code(&error), crate::exit::CliExit::Usage);
     }
 }

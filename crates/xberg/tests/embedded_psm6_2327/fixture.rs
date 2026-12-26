@@ -94,9 +94,9 @@ pub(super) fn config(psm: impl Into<Option<i32>>, use_cache: bool) -> Extraction
         ocr: Some(OcrConfig {
             tesseract_config: Some(TesseractConfig {
                 psm: psm.into(),
-                use_cache: false,
                 ..Default::default()
             }),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ..Default::default()

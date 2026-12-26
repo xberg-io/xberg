@@ -1,5 +1,5 @@
 use ndarray::Array4;
-use std::collections::HashMap;
+use std::borrow::Cow;
 
 #[cfg(feature = "ort")]
 use ort::session::builder::SessionBuilder;
@@ -14,6 +14,9 @@ use crate::{
 };
 
 const CRNN_DST_HEIGHT: u32 = 48;
+/// Widest recognition input, as a multiple of its height; wider crops are squeezed to it.
+const MAX_RECOGNITION_ASPECT_RATIO: u32 = 128;
+pub(crate) const MAX_RECOGNITION_WIDTH: u32 = CRNN_DST_HEIGHT * MAX_RECOGNITION_ASPECT_RATIO;
 const CTC_SPACE_TOKEN: &str = " ";
 const CTC_WORD_GAP_THRESHOLD: u32 = 5;
 
@@ -95,19 +98,6 @@ impl CrnnNet {
         Ok(())
     }
 
-    pub fn init_model_dict_file(
-        &mut self,
-        path: &str,
-        num_thread: usize,
-        dict_file_path: &str,
-    ) -> Result<(), OcrError> {
-        BaseNet::init_model(self, path, num_thread)?;
-
-        self.read_keys_from_file(dict_file_path)?;
-
-        Ok(())
-    }
-
     /// Load the recognition model onto an explicitly chosen backend, reading the CTC
     /// dictionary from `dict_file_path`.
     ///
@@ -129,34 +119,10 @@ impl CrnnNet {
         Ok(())
     }
 
-    pub fn init_model_from_memory(&mut self, model_bytes: &[u8], num_thread: usize) -> Result<(), OcrError> {
-        BaseNet::init_model_from_memory(self, model_bytes, num_thread)?;
-
-        self.keys = self.get_keys()?;
-
-        Ok(())
-    }
-
-    /// Load onto the `ort` backend with a custom session builder (e.g. for GPU
-    /// execution providers), deriving the dictionary from the model's embedded
-    /// `"character"` metadata.
-    #[cfg(feature = "ort")]
-    pub fn init_model_with_ort_builder(
-        &mut self,
-        path: &str,
-        num_thread: usize,
-        builder_fn: Option<fn(SessionBuilder) -> Result<SessionBuilder, ort::Error>>,
-    ) -> Result<(), OcrError> {
-        BaseNet::init_model_with_ort_builder(self, path, num_thread, builder_fn)?;
-
-        self.keys = self.get_keys()?;
-
-        Ok(())
-    }
-
     /// Load onto the `ort` backend with a custom session builder, reading the
     /// dictionary from an explicit file instead of model metadata.
     #[cfg(feature = "ort")]
+    #[doc(hidden)]
     pub fn init_model_dict_file_with_ort_builder(
         &mut self,
         path: &str,
@@ -171,28 +137,13 @@ impl CrnnNet {
         Ok(())
     }
 
-    /// Load from ONNX bytes onto the `ort` backend with a custom session builder.
-    #[cfg(feature = "ort")]
-    pub fn init_model_from_memory_with_ort_builder(
-        &mut self,
-        model_bytes: &[u8],
-        num_thread: usize,
-        builder_fn: Option<fn(SessionBuilder) -> Result<SessionBuilder, ort::Error>>,
-    ) -> Result<(), OcrError> {
-        BaseNet::init_model_from_memory_with_ort_builder(self, model_bytes, num_thread, builder_fn)?;
-
-        self.keys = self.get_keys()?;
-
-        Ok(())
-    }
-
     /// Read the CTC dictionary from the loaded model's embedded `"character"`
     /// metadata.
     ///
     /// Only the `ort` backend can currently surface this ONNX metadata property (see
     /// [`ModelBackend::custom_metadata`](crate::inference::ModelBackend::custom_metadata));
     /// a `tract`-only build must load the dictionary from an explicit file via
-    /// [`Self::init_model_dict_file`].
+    /// [`Self::init_model_dict_file_on`].
     fn get_keys(&mut self) -> Result<Vec<String>, OcrError> {
         let backend = self.backend.as_ref().ok_or(OcrError::SessionNotInitialized)?;
 
@@ -215,14 +166,8 @@ impl CrnnNet {
         Ok(())
     }
 
-    pub fn get_text_lines(
-        &self,
-        part_imgs: &[image::RgbImage],
-        angle_rollback_records: &HashMap<usize, image::RgbImage>,
-        angle_rollback_threshold: f32,
-        batch_size: u32,
-    ) -> Result<Vec<TextLine>, OcrError> {
-        self.get_detailed_text_lines(part_imgs, angle_rollback_records, angle_rollback_threshold, batch_size)
+    pub fn get_text_lines(&self, part_imgs: &[image::RgbImage], batch_size: u32) -> Result<Vec<TextLine>, OcrError> {
+        self.get_detailed_text_lines(part_imgs, batch_size)
             .map(|lines| lines.into_iter().map(Into::into).collect())
     }
 
@@ -230,114 +175,118 @@ impl CrnnNet {
     pub fn get_detailed_text_lines(
         &self,
         part_imgs: &[image::RgbImage],
-        angle_rollback_records: &HashMap<usize, image::RgbImage>,
-        angle_rollback_threshold: f32,
         batch_size: u32,
     ) -> Result<Vec<DetailedTextLine>, OcrError> {
-        if part_imgs.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let part_img_refs = part_imgs.iter().collect::<Vec<_>>();
-        let mut text_lines = self.get_detailed_text_lines_batched(&part_img_refs, batch_size)?;
-
-        let rollback_indices = text_lines
-            .iter()
-            .enumerate()
-            .filter_map(|(index, text_line)| {
-                if text_line.line.text_score.is_nan() || text_line.line.text_score < angle_rollback_threshold {
-                    angle_rollback_records.get(&index).map(|image| (index, image))
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-
-        if rollback_indices.len() == 1 {
-            let (index, image) = rollback_indices[0];
-            text_lines[index] = self.get_detailed_text_line(image)?;
-        } else if !rollback_indices.is_empty() {
-            let images = rollback_indices.iter().map(|(_, image)| *image).collect::<Vec<_>>();
-            let replacements = self.get_detailed_text_lines_batched(&images, batch_size)?;
-            for ((index, _), replacement) in rollback_indices.into_iter().zip(replacements) {
-                text_lines[index] = replacement;
-            }
-        }
-
-        Ok(text_lines)
+        let sizes = part_imgs.iter().map(|img| img.dimensions()).collect::<Vec<_>>();
+        self.get_detailed_text_lines_batched(&sizes, &|index| Cow::Borrowed(&part_imgs[index]), batch_size, &|| false)
     }
 
     /// Batch recognition: sort crops by width, group into batches, pad to max width,
     /// run single ONNX inference per batch. Matches PaddleOCR/RapidOCR batching strategy.
-    fn get_detailed_text_lines_batched(
+    ///
+    /// `sizes` holds every crop's dimensions; `load` produces the pixels one batch at a time,
+    /// and `should_stop` is asked before each batch.
+    pub(crate) fn get_detailed_text_lines_batched<'a>(
         &self,
-        part_imgs: &[&image::RgbImage],
+        sizes: &[(u32, u32)],
+        load: &dyn Fn(usize) -> Cow<'a, image::RgbImage>,
         batch_size: u32,
+        should_stop: &dyn Fn() -> bool,
     ) -> Result<Vec<DetailedTextLine>, OcrError> {
+        if sizes.is_empty() {
+            return Ok(Vec::new());
+        }
+
         let backend = self.backend.as_ref().ok_or(OcrError::SessionNotInitialized)?;
         let batch_size = (batch_size as usize).max(1);
 
-        let mut indexed_widths: Vec<(usize, u32)> = part_imgs
-            .iter()
-            .enumerate()
-            .map(|(i, img)| {
-                let scale = CRNN_DST_HEIGHT as f32 / img.height().max(1) as f32;
-                let dst_width = (img.width() as f32 * scale).ceil() as u32;
-                (i, dst_width.max(1))
-            })
-            .collect();
+        let mut results: Vec<(usize, DetailedTextLine)> = Vec::with_capacity(sizes.len());
+        let mut indexed_widths: Vec<(usize, u32)> = Vec::with_capacity(sizes.len());
+        for (index, &(width, height)) in sizes.iter().enumerate() {
+            match Self::recognition_width(width, height) {
+                Some(width) => indexed_widths.push((index, width)),
+                None => results.push((index, DetailedTextLine::default())),
+            }
+        }
         indexed_widths.sort_by_key(|&(_, w)| w);
 
-        let mut results: Vec<(usize, DetailedTextLine)> = Vec::with_capacity(part_imgs.len());
-
         for chunk in indexed_widths.chunks(batch_size) {
+            if should_stop() {
+                return Err(OcrError::Cancelled);
+            }
             if chunk.len() == 1 {
                 let (orig_idx, _) = chunk[0];
-                let text_line = self.get_detailed_text_line(part_imgs[orig_idx])?;
+                let text_line = self.get_detailed_text_line(&load(orig_idx))?;
                 results.push((orig_idx, text_line));
                 continue;
             }
 
-            let max_width = chunk.iter().map(|&(_, w)| w).max().unwrap_or(1);
-
-            let n = chunk.len();
-            let mut batch_data = Array4::<f32>::zeros((n, 3, CRNN_DST_HEIGHT as usize, max_width as usize));
-
-            for (batch_idx, &(orig_idx, dst_width)) in chunk.iter().enumerate() {
-                let img = part_imgs[orig_idx];
-                let resized =
-                    image::imageops::resize(img, dst_width, CRNN_DST_HEIGHT, image::imageops::FilterType::Triangle);
-                Self::write_batch_row(&mut batch_data, batch_idx, &resized);
-            }
-
-            let (shape, flat_data) = inference::run_flat(backend.as_ref(), batch_data.into_dyn())?;
-            let batch_dim = *shape.first().unwrap_or(&1);
-            let timesteps = *shape.get(1).unwrap_or(&0);
-            let num_classes = *shape.get(2).unwrap_or(&0);
-
-            for (batch_idx, item) in chunk.iter().enumerate().take(batch_dim.min(n)) {
-                let offset = batch_idx * timesteps * num_classes;
-                let slice = &flat_data[offset..offset + timesteps * num_classes];
-                let line_column_count = timesteps as f32 * item.1 as f32 / max_width as f32;
-                let text_line =
-                    Self::score_to_detailed_text_line(slice, timesteps, num_classes, &self.keys, line_column_count)?;
-                results.push((item.0, text_line));
-            }
+            self.recognize_padded_batch(backend.as_ref(), chunk, load, &mut results)?;
         }
 
-        if results.len() != part_imgs.len() {
+        if results.len() != sizes.len() {
             return Err(OcrError::Io(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!(
                     "batched CRNN recognition returned {} results for {} input images",
                     results.len(),
-                    part_imgs.len()
+                    sizes.len()
                 ),
             )));
         }
 
         results.sort_by_key(|&(idx, _)| idx);
         Ok(results.into_iter().map(|(_, tl)| tl).collect())
+    }
+
+    /// Recognize the `(index, width)` crops of `chunk` in one inference, padded to the widest.
+    fn recognize_padded_batch<'a>(
+        &self,
+        backend: &dyn ModelBackend,
+        chunk: &[(usize, u32)],
+        load: &dyn Fn(usize) -> Cow<'a, image::RgbImage>,
+        results: &mut Vec<(usize, DetailedTextLine)>,
+    ) -> Result<(), OcrError> {
+        let max_width = chunk.iter().map(|&(_, w)| w).max().unwrap_or(1);
+
+        let n = chunk.len();
+        let mut batch_data = Array4::<f32>::zeros((n, 3, CRNN_DST_HEIGHT as usize, max_width as usize));
+
+        for (batch_idx, &(orig_idx, dst_width)) in chunk.iter().enumerate() {
+            let img = load(orig_idx);
+            let resized = image::imageops::resize(
+                img.as_ref(),
+                dst_width,
+                CRNN_DST_HEIGHT,
+                image::imageops::FilterType::Triangle,
+            );
+            Self::write_batch_row(&mut batch_data, batch_idx, &resized);
+        }
+
+        let (shape, flat_data) = inference::run_flat(backend, batch_data.into_dyn())?;
+        let batch_dim = *shape.first().unwrap_or(&1);
+        let timesteps = *shape.get(1).unwrap_or(&0);
+        let num_classes = *shape.get(2).unwrap_or(&0);
+
+        for (batch_idx, item) in chunk.iter().enumerate().take(batch_dim.min(n)) {
+            let offset = batch_idx * timesteps * num_classes;
+            let slice = &flat_data[offset..offset + timesteps * num_classes];
+            let line_column_count = timesteps as f32 * item.1 as f32 / max_width as f32;
+            let text_line =
+                Self::score_to_detailed_text_line(slice, timesteps, num_classes, &self.keys, line_column_count)?;
+            results.push((item.0, text_line));
+        }
+
+        Ok(())
+    }
+
+    /// Width of the recognition input for a crop, or `None` when the crop holds no pixels.
+    fn recognition_width(width: u32, height: u32) -> Option<u32> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let scale = CRNN_DST_HEIGHT as f32 / height as f32;
+        Some(((width as f32 * scale).ceil() as u32).clamp(1, MAX_RECOGNITION_WIDTH))
     }
 
     /// Normalize one resized crop into row `batch_idx` of `batch_data`, matching
@@ -367,8 +316,9 @@ impl CrnnNet {
             return Err(OcrError::SessionNotInitialized);
         };
 
-        let scale = CRNN_DST_HEIGHT as f32 / img_src.height() as f32;
-        let dst_width = (img_src.width() as f32 * scale).ceil() as u32;
+        let Some(dst_width) = Self::recognition_width(img_src.width(), img_src.height()) else {
+            return Ok(DetailedTextLine::default());
+        };
 
         let src_resize = image::imageops::resize(
             img_src,
@@ -549,6 +499,74 @@ mod tests {
             output[timestep * class_count + class_index] = score;
         }
         output
+    }
+
+    /// Records the input shape of every run and decodes nothing.
+    struct ShapeRecorder(std::sync::Arc<std::sync::Mutex<Vec<Vec<usize>>>>);
+
+    impl ModelBackend for ShapeRecorder {
+        fn name(&self) -> &str {
+            "shape-recorder"
+        }
+
+        fn run(&self, input: inference::Tensor) -> Result<inference::Tensor, OcrError> {
+            self.0.lock().expect("shapes").push(input.shape().to_vec());
+            Ok(ndarray::Array3::<f32>::zeros((input.shape()[0], 4, 2)).into_dyn())
+        }
+    }
+
+    fn recording_net() -> (CrnnNet, std::sync::Arc<std::sync::Mutex<Vec<Vec<usize>>>>) {
+        let shapes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut net = CrnnNet::new();
+        net.set_backend(Some(Box::new(ShapeRecorder(shapes.clone()))));
+        net.keys = vec!["a".to_string()];
+        (net, shapes)
+    }
+
+    #[test]
+    fn crops_without_pixels_read_as_empty_lines_in_place() {
+        let (net, shapes) = recording_net();
+        let crops = [
+            image::RgbImage::new(0, 10),
+            image::RgbImage::new(96, 48),
+            image::RgbImage::new(10, 0),
+        ];
+
+        let lines = net.get_detailed_text_lines(&crops, 6).expect("recognition");
+
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], DetailedTextLine::default());
+        assert_eq!(lines[1].line_column_count, 4.0);
+        assert_eq!(lines[2], DetailedTextLine::default());
+        assert_eq!(*shapes.lock().expect("shapes"), [[1, 3, 48, 96]]);
+    }
+
+    #[test]
+    fn a_stop_request_ends_recognition_before_the_next_batch() {
+        let (net, shapes) = recording_net();
+        let crop = image::RgbImage::new(96, 48);
+        let sizes = [crop.dimensions(); 4];
+
+        let error = net
+            .get_detailed_text_lines_batched(&sizes, &|_| Cow::Borrowed(&crop), 2, &|| {
+                !shapes.lock().expect("shapes").is_empty()
+            })
+            .expect_err("the second batch must not run");
+
+        assert!(matches!(error, OcrError::Cancelled), "{error:?}");
+        assert_eq!(shapes.lock().expect("shapes").len(), 1);
+    }
+
+    #[test]
+    fn recognition_inputs_are_no_wider_than_the_limit() {
+        let (net, shapes) = recording_net();
+        let crop = image::RgbImage::new(4096, 1);
+
+        net.get_detailed_text_lines(std::slice::from_ref(&crop), 6)
+            .expect("single");
+        net.get_detailed_text_lines(&[crop.clone(), crop], 6).expect("batched");
+
+        assert_eq!(*shapes.lock().expect("shapes"), [[1, 3, 48, 6144], [2, 3, 48, 6144]]);
     }
 
     #[test]

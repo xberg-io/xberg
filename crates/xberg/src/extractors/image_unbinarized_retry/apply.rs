@@ -480,7 +480,7 @@ fn word_counts<'a>(texts: impl Iterator<Item = &'a str>) -> HashMap<String, usiz
 
 /// Whether a table of the read holds the middle of `bounds`. The backend takes such a line out of the text
 /// and prints it in the table.
-fn in_a_table(bounds: &BoxBounds, tables: &[Arc<Table>]) -> bool {
+pub(super) fn in_a_table(bounds: &BoxBounds, tables: &[Arc<Table>]) -> bool {
     tables
         .iter()
         .filter_map(|table| table_bounds(table))
@@ -954,6 +954,7 @@ fn update_content_text(
         positions.get(line).copied().flatten().is_some() || lines.iter().any(|kept| kept.trim_end() == expected)
     };
     let new_lines = with_missing_lines(new_lines, &lines.join("\n"), &unplaced, primary_lines, tables, holds);
+    let table_blocks = table_line_blocks(&lines, tables);
     let mut insertions: Vec<(usize, &NewLine)> = Vec::new();
     for new_line in new_lines.iter() {
         let after = new_line.after_line.and_then(|line_index| {
@@ -977,12 +978,44 @@ fn update_content_text(
             })
         });
         let position = after.or(before).unwrap_or(lines.len());
+        let position = table_blocks
+            .iter()
+            .find(|block| block.start < position && position < block.end)
+            .map_or(position, |block| block.end);
         insertions.push((position, new_line));
     }
     insertions.sort_by_key(|(position, _)| *position);
-    for (offset, (position, new_line)) in insertions.into_iter().enumerate() {
-        let position = (position + offset).min(lines.len());
-        lines.insert(position, new_line.text.clone());
+    let mut insertions = insertions.into_iter().peekable();
+    let mut rebuilt = Vec::with_capacity(lines.len() + insertions.len());
+    for index in 0..=lines.len() {
+        if insertions.peek().is_some_and(|(position, _)| *position == index) {
+            if table_blocks.iter().any(|block| block.end == index) {
+                rebuilt.push(String::new());
+            }
+            while let Some((_, new_line)) = insertions.next_if(|(position, _)| *position == index) {
+                rebuilt.push(new_line.text.clone());
+            }
+            if table_blocks.iter().any(|block| block.start == index) {
+                rebuilt.push(String::new());
+            }
+        }
+        if let Some(line) = lines.get_mut(index) {
+            rebuilt.push(std::mem::take(line));
+        }
     }
-    *content = lines.join("\n");
+    *content = rebuilt.join("\n");
+}
+
+/// The line ranges that the tables take in the text. A pipe table runs to the next blank line, so a line that
+/// joins the text beside a table needs a blank line between them, or it reads as a row of the table. ~keep
+fn table_line_blocks(lines: &[String], tables: &[Arc<Table>]) -> Vec<std::ops::Range<usize>> {
+    let content = lines.join("\n");
+    table_markdown_spans(tables, &content)
+        .into_iter()
+        .flatten()
+        .map(|(start, end)| {
+            let first = content[..start].matches('\n').count();
+            first..first + content[start..end].matches('\n').count() + 1
+        })
+        .collect()
 }

@@ -302,9 +302,9 @@ fn run_bounding_hint(words: &[HocrWord], rows: &[Row], run: &[usize], page_heigh
         for &i in &rows[row_idx].word_indices {
             let w = &words[i];
             min_left = min_left.min(w.left);
-            max_right = max_right.max(w.left + w.width);
+            max_right = max_right.max(w.right());
             min_top = min_top.min(w.top);
-            max_bottom = max_bottom.max(w.top + w.height);
+            max_bottom = max_bottom.max(w.bottom());
         }
     }
 
@@ -367,7 +367,7 @@ fn run_row_spacing(words: &[HocrWord], rows: &[Row], run: &[usize]) -> (u32, u32
         per_row_count.push(row_words.len());
         let gaps: Vec<u32> = row_words
             .windows(2)
-            .map(|pair| pair[1].left.saturating_sub(pair[0].left + pair[0].width))
+            .map(|pair| pair[1].left.saturating_sub(pair[0].right()))
             .collect();
         if let Some(&max_gap) = gaps.iter().max() {
             per_row_max_gap.push(max_gap);

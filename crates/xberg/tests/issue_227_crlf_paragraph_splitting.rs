@@ -44,7 +44,7 @@ async fn should_split_crlf_only_document_into_exact_paragraphs() {
         .await
         .expect("CRLF text extraction should succeed");
 
-    let elements = result.elements.expect("elements output should be populated");
+    let elements = result.elements;
     let paragraphs = narrative_texts(&elements);
 
     assert_eq!(
@@ -69,7 +69,7 @@ async fn should_split_lone_cr_document_into_exact_paragraphs() {
         .await
         .expect("lone-CR text extraction should succeed");
 
-    let elements = result.elements.expect("elements output should be populated");
+    let elements = result.elements;
     let paragraphs = narrative_texts(&elements);
 
     assert_eq!(
@@ -92,7 +92,7 @@ async fn should_split_lf_only_document_into_exact_paragraphs() {
         .await
         .expect("LF text extraction should succeed");
 
-    let elements = result.elements.expect("elements output should be populated");
+    let elements = result.elements;
     let paragraphs = narrative_texts(&elements);
 
     assert_eq!(
@@ -112,7 +112,7 @@ async fn should_split_mixed_line_ending_document_into_exact_paragraphs() {
         .await
         .expect("mixed-line-ending text extraction should succeed");
 
-    let elements = result.elements.expect("elements output should be populated");
+    let elements = result.elements;
     let paragraphs = narrative_texts(&elements);
 
     assert_eq!(

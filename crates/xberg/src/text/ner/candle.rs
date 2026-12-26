@@ -9,15 +9,21 @@ use std::sync::Mutex;
 use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
-use xberg_gliner::candle::Gliner2Candle;
+use xberg_gliner::candle::{Gliner2Candle, GlinerCandleError};
 
 use crate::Result;
+use crate::cancellation::CancellationToken;
 #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
 use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
-use crate::text::ner::NerBackend;
+use crate::text::ner::offsets::detect_windowed;
+use crate::text::ner::{NerBackend, offsets};
 use crate::types::entity::{Entity, EntityCategory};
 
 const DEFAULT_THRESHOLD: f32 = 0.5;
+
+/// Word tokens in the first window tried. The encoder limit counts subword tokens and the label
+/// prompt, so [`detect_windowed`] splits a window that still does not fit.
+const CANDLE_WINDOW_TOKENS: usize = 256;
 
 /// Cache key: `(model_dir, lora_adapter_dir)`; mirrors `gline::get_or_init_backend`'s
 /// cache-by-source-and-config pattern (not shared with it directly: `gline` is gated by
@@ -51,18 +57,13 @@ impl CandleBackend {
     /// access, which wasm32 does not have. Use [`Self::from_bytes`] there instead.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_local(model_dir: &Path, lora_adapter_dir: Option<&Path>) -> crate::Result<Self> {
-        let mut model = Gliner2Candle::from_local(model_dir).map_err(|e| crate::XbergError::Plugin {
-            message: format!("CandleBackend load: {e}"),
-            plugin_name: "ner-candle".to_string(),
-        })?;
+        let mut model = Gliner2Candle::from_local(model_dir)
+            .map_err(|e| crate::XbergError::model_load("ner-candle", format!("CandleBackend load: {e}")))?;
         if let Some(adapter_dir) = lora_adapter_dir {
             let adapter_name = adapter_dir.file_name().and_then(|n| n.to_str()).unwrap_or("adapter");
             model
                 .load_adapter(adapter_name, adapter_dir)
-                .map_err(|e| crate::XbergError::Plugin {
-                    message: format!("CandleBackend load_adapter: {e}"),
-                    plugin_name: "ner-candle".to_string(),
-                })?;
+                .map_err(|e| crate::XbergError::model_load("ner-candle", format!("CandleBackend load_adapter: {e}")))?;
         }
         tracing::info!(
             model_dir = %model_dir.display(),
@@ -90,32 +91,54 @@ impl CandleBackend {
     /// Load from in-memory model bytes (no filesystem access; required on `wasm32`,
     /// also usable natively when the caller already has the model bytes in memory).
     pub fn from_bytes(safetensors: &[u8], tokenizer_json: &[u8], encoder_config_json: &[u8]) -> crate::Result<Self> {
-        let model = Gliner2Candle::from_bytes(safetensors, tokenizer_json, encoder_config_json).map_err(|e| {
-            crate::XbergError::Plugin {
-                message: format!("CandleBackend load: {e}"),
-                plugin_name: "ner-candle".to_string(),
-            }
-        })?;
+        let model = Gliner2Candle::from_bytes(safetensors, tokenizer_json, encoder_config_json)
+            .map_err(|e| crate::XbergError::model_load("ner-candle", format!("CandleBackend load: {e}")))?;
         Ok(Self {
             model: Mutex::new(model),
         })
     }
 }
 
-fn spans_to_entities(spans: Vec<xberg_gliner::Span>) -> Vec<Entity> {
+fn spans_to_entities(spans: Vec<xberg_gliner::Span>) -> Result<Vec<Entity>> {
     spans
         .into_iter()
         .map(|span| {
             let (start, end) = span.offsets();
-            Entity {
+            let start = offsets::checked_offset_to_u32(start, "start", span.text(), span.class())?;
+            let end = offsets::checked_offset_to_u32(end, "end", span.text(), span.class())?;
+            Ok(Entity {
                 category: EntityCategory::from(span.class().to_string()),
                 text: span.text().to_string(),
-                start: start as u32,
-                end: end as u32,
+                start,
+                end,
                 confidence: Some(span.probability()),
-            }
+            })
         })
         .collect()
+}
+
+/// [`detect_windowed`] with `cancel` asked before every forward pass, including each retry of a
+/// window that was too long.
+fn detect_until_stopped(
+    text: &str,
+    cancel: Option<&CancellationToken>,
+    infer: &mut dyn FnMut(&str) -> Result<Vec<Entity>>,
+) -> Result<Vec<Entity>> {
+    let mut infer_unless_stopped = |window: &str| -> Result<Vec<Entity>> {
+        crate::cancellation::check_stopped(cancel)?;
+        infer(window)
+    };
+    detect_windowed(text, CANDLE_WINDOW_TOKENS, &mut infer_unless_stopped, is_input_too_long)
+}
+
+fn inference_error(error: GlinerCandleError) -> crate::XbergError {
+    crate::XbergError::inference_with_source("ner-candle", format!("CandleBackend inference: {error}"), error)
+}
+
+fn is_input_too_long(error: &crate::XbergError) -> bool {
+    std::error::Error::source(error)
+        .and_then(|source| source.downcast_ref::<GlinerCandleError>())
+        .is_some_and(|source| matches!(source, GlinerCandleError::InputTooLong { .. }))
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -128,10 +151,19 @@ impl NerBackend for CandleBackend {
             categories.iter().map(category_to_label).collect()
         };
 
-        let model = self.model.lock().map_err(|_| crate::XbergError::Plugin {
-            message: "CandleBackend: model mutex poisoned".to_string(),
-            plugin_name: "ner-candle".to_string(),
-        })?;
+        let model = self
+            .model
+            .lock()
+            .map_err(|_| crate::XbergError::inference("ner-candle", "CandleBackend: model mutex poisoned"))?;
+
+        let mut infer = |window: &str| -> Result<Vec<Entity>> {
+            let spans = model
+                .extract_ner(window, &labels, DEFAULT_THRESHOLD)
+                .map_err(inference_error)?;
+            spans_to_entities(spans)
+        };
+
+        let cancel = super::current_cancel();
 
         // extract_ner is CPU-bound and already synchronous; block_in_place lets tokio move
         // other tasks off this thread without requiring Send.
@@ -140,23 +172,12 @@ impl NerBackend for CandleBackend {
         // and builds natively too, so a `target_arch` gate alone would reach `block_in_place`
         // with no tokio in the graph. The arms are exact complements. ~keep
         #[cfg(all(not(target_arch = "wasm32"), feature = "tokio-runtime"))]
-        let spans =
-            tokio::task::block_in_place(|| model.extract_ner(text, &labels, DEFAULT_THRESHOLD)).map_err(|e| {
-                crate::XbergError::Plugin {
-                    message: format!("CandleBackend inference: {e}"),
-                    plugin_name: "ner-candle".to_string(),
-                }
-            })?;
+        let entities = tokio::task::block_in_place(|| detect_until_stopped(text, cancel.as_ref(), &mut infer))?;
 
         #[cfg(not(all(not(target_arch = "wasm32"), feature = "tokio-runtime")))]
-        let spans = model
-            .extract_ner(text, &labels, DEFAULT_THRESHOLD)
-            .map_err(|e| crate::XbergError::Plugin {
-                message: format!("CandleBackend inference: {e}"),
-                plugin_name: "ner-candle".to_string(),
-            })?;
+        let entities = detect_until_stopped(text, cancel.as_ref(), &mut infer)?;
 
-        Ok(spans_to_entities(spans))
+        Ok(entities)
     }
 }
 
@@ -230,7 +251,13 @@ mod tests {
     #[test]
     fn from_bytes_rejects_empty_input() {
         let result = CandleBackend::from_bytes(&[], b"{}", b"{}");
-        assert!(result.is_err());
+        assert!(matches!(
+            result,
+            Err(crate::XbergError::Inference {
+                component: "ner-candle",
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -264,7 +291,7 @@ mod tests {
 
     #[test]
     fn spans_to_entities_is_empty_for_no_spans() {
-        let entities = spans_to_entities(vec![]);
+        let entities = spans_to_entities(vec![]).expect("entities");
         assert!(entities.is_empty());
     }
 
@@ -272,7 +299,7 @@ mod tests {
     fn spans_to_entities_converts_fields_correctly() {
         let span =
             xberg_gliner::Span::new(0, 0, 5, "Alice".to_string(), "person".to_string(), 0.92).expect("valid span");
-        let entities = spans_to_entities(vec![span]);
+        let entities = spans_to_entities(vec![span]).expect("entities");
 
         assert_eq!(entities.len(), 1);
         let e = &entities[0];
@@ -281,5 +308,194 @@ mod tests {
         assert_eq!(e.start, 0);
         assert_eq!(e.end, 5);
         assert!((e.confidence.unwrap() - 0.92).abs() < 1e-5);
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct TooLong;
+
+    /// Stands in for a model that reads at most `limit` words and reports the word `marker`.
+    fn marker_model(limit: usize) -> impl FnMut(&str) -> std::result::Result<Vec<Entity>, TooLong> {
+        move |window| {
+            if window.split_whitespace().count() > limit {
+                return Err(TooLong);
+            }
+            Ok(offsets::entities_for_every_occurrence(
+                window,
+                "marker",
+                EntityCategory::Person,
+                None,
+            ))
+        }
+    }
+
+    #[test]
+    fn detect_windowed_reaches_text_past_the_first_window() {
+        let text = format!("{}marker end", "filler ".repeat(2_000));
+
+        for limit in [1_000, 40] {
+            let entities = detect_windowed(&text, 256, &mut marker_model(limit), |_| true).expect("detection");
+
+            assert_eq!(entities.len(), 1, "limit {limit}: {entities:?}");
+            assert_eq!(&text[entities[0].start as usize..entities[0].end as usize], "marker");
+            assert_eq!(entities[0].start, 14_000);
+        }
+    }
+
+    #[test]
+    fn detect_windowed_returns_the_error_when_no_split_fits() {
+        let mut calls = 0;
+        let result = detect_windowed(
+            "one two three four",
+            256,
+            &mut |_| {
+                calls += 1;
+                Err(TooLong)
+            },
+            |_| true,
+        );
+
+        assert_eq!(result, Err(TooLong));
+        assert_eq!(
+            calls, 8,
+            "four tokens, three pairs, both words of the last pair, then \"ur\" and \"r\""
+        );
+    }
+
+    #[test]
+    fn detect_windowed_reads_a_single_token_longer_than_the_limit() {
+        for filler in ["x", "é", "字"] {
+            let run = filler.repeat(3_000);
+            let text = format!("{run}marker{run} {run} marker");
+            let mut model = |window: &str| {
+                if window.len() > 100 {
+                    return Err(TooLong);
+                }
+                Ok(offsets::entities_for_every_occurrence(
+                    window,
+                    "marker",
+                    EntityCategory::Person,
+                    None,
+                ))
+            };
+
+            let entities = detect_windowed(&text, 256, &mut model, |_| true).expect("detection");
+
+            let found: Vec<(usize, usize)> = entities
+                .iter()
+                .map(|entity| (entity.start as usize, entity.end as usize))
+                .collect();
+            let expected: Vec<(usize, usize)> = text
+                .match_indices("marker")
+                .map(|(start, matched)| (start, start + matched.len()))
+                .collect();
+            assert_eq!(expected.len(), 2);
+            assert_eq!(found, expected, "filler {filler}");
+        }
+    }
+
+    #[test]
+    fn detect_windowed_keeps_a_multi_word_mention_whole_when_it_retries() {
+        let text = format!("Contact Jane Doe: {}", "x".repeat(200));
+        let mut model = |window: &str| {
+            if window.len() > 100 {
+                return Err(TooLong);
+            }
+            Ok(offsets::entities_for_every_occurrence(
+                window,
+                "Jane Doe",
+                EntityCategory::Person,
+                None,
+            ))
+        };
+
+        let entities = detect_windowed(&text, 256, &mut model, |_| true).expect("detection");
+
+        let found: Vec<(u32, u32)> = entities.iter().map(|entity| (entity.start, entity.end)).collect();
+        assert_eq!(found, vec![(8, 16)]);
+    }
+
+    #[test]
+    fn detect_windowed_tries_each_window_once() {
+        let words: String = (0..600).map(|index| format!("w{index} ")).collect();
+        let long_token = "x".repeat(150);
+        let text = format!("{words}{long_token} {words}");
+        let mut calls_with_the_whole_token = 0;
+        let mut model = |window: &str| {
+            if window == long_token {
+                calls_with_the_whole_token += 1;
+            }
+            if window.contains(&long_token) {
+                return Err(TooLong);
+            }
+            Ok(Vec::new())
+        };
+
+        detect_windowed(&text, 256, &mut model, |_| true).expect("detection");
+
+        assert_eq!(calls_with_the_whole_token, 1);
+    }
+
+    #[test]
+    fn detect_windowed_does_not_retry_other_errors() {
+        let mut calls = 0;
+        let result = detect_windowed(
+            "one two three four",
+            256,
+            &mut |_| {
+                calls += 1;
+                Err(TooLong)
+            },
+            |_| false,
+        );
+
+        assert_eq!(result, Err(TooLong));
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn detect_until_stopped_starts_no_forward_pass_after_cancellation_or_the_time_limit() {
+        let text = "filler ".repeat(2_000);
+        let stops: [fn(&CancellationToken); 2] = [CancellationToken::cancel, CancellationToken::request_stop];
+
+        for stop in stops {
+            let token = CancellationToken::new();
+            let mut calls = 0;
+
+            let result = detect_until_stopped(&text, Some(&token), &mut |_| {
+                calls += 1;
+                stop(&token);
+                Ok(Vec::new())
+            });
+
+            assert!(matches!(result, Err(crate::XbergError::Cancelled)));
+            assert_eq!(calls, 1);
+        }
+    }
+
+    #[test]
+    fn detect_until_stopped_reads_every_window_with_a_live_token() {
+        let text = "filler ".repeat(600);
+        let token = CancellationToken::new();
+        let mut calls = 0;
+
+        detect_until_stopped(&text, Some(&token), &mut |_| {
+            calls += 1;
+            Ok(Vec::new())
+        })
+        .expect("an uncancelled run completes");
+
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn only_the_input_length_error_asks_for_a_smaller_window() {
+        let too_long = inference_error(GlinerCandleError::InputTooLong {
+            tokens: 513,
+            limit: 512,
+        });
+        let other = inference_error(GlinerCandleError::Backend("broken".to_string()));
+
+        assert!(is_input_too_long(&too_long));
+        assert!(!is_input_too_long(&other));
     }
 }

@@ -5,7 +5,7 @@ version = 1
 ai_rulez_version = '5.20.0'
 scope = 'all'
 outputs_pinned = true
-tree = 'sha256:b09116e30617c126d6f0fdc82c5e863cc2499281b0b237d27b3dd5d372a793f0'
+tree = 'sha256:9b253887b51ba29582f5e8e577644d727bb871bcfc80678451adcbd91c6b8aad'
 
 [[item]]
 kind = 'command'
@@ -17,46 +17,46 @@ digest = 'sha256:ca7f9bcfdde7fac181be5455722ea8515a10bdd803ff43b2f8a94217848c17c
 kind = 'command'
 id = 'xberg-ocr'
 path = 'commands/xberg-ocr.md'
-digest = 'sha256:5f8f6a9e4b3eaf59645ba3311129405c69668df0a423c43024296a455e1b0575'
+digest = 'sha256:e77bd4cb46a4ce1ad85196c7756dc39f76c1bf463c2e54af651db5fbfb3ab400'
 
 [[item]]
 kind = 'skill'
 id = 'xberg'
 path = 'skills/xberg'
-digest = 'sha256:17e13b844da48e753f324661858a1bacf47b6a3bbc8ad4e18e830abfc5c3abdc'
+digest = 'sha256:c2804479de181fcad965427e6c6a053dfa2ce1ad32175aa3dde014f6a0509f9d'
 
 [[item]]
 kind = 'skill'
 id = 'xberg-batch-extraction'
 path = 'skills/xberg-batch-extraction'
-digest = 'sha256:ce46cfd7a86addeca01eae79a83d570352ed42d2b4153cb5f9bbeb89a344c6ef'
+digest = 'sha256:cc45ae581cea21b4d1567fabdb88905c0dcfe201e9357fa99ead04815057db27'
 
 [[item]]
 kind = 'skill'
 id = 'xberg-chunking'
 path = 'skills/xberg-chunking'
-digest = 'sha256:f8d25dbc83c3c6d10b9742775bb50f86b5ade45b70fa2602f2eefd4cc079cefd'
+digest = 'sha256:d564bae0a8995a977a21941d49b41296a500dbcb4158b8661d82c257650d93ab'
 
 [[item]]
 kind = 'skill'
 id = 'xberg-extracting-keywords'
 path = 'skills/xberg-extracting-keywords'
-digest = 'sha256:e3b0194adf3c0df2e55ab1e417d09e6fdf6f5a2d2a84a4f485fca5a5deb0d143'
+digest = 'sha256:2603a05f1c3f29e5cf452f072155c0525034902114847da2c53c10dea56df16d'
 
 [[item]]
 kind = 'skill'
 id = 'xberg-extracting-tables'
 path = 'skills/xberg-extracting-tables'
-digest = 'sha256:1f21dbc29556e50d99e950bfd1b2ca4de1fd2a836c5aa7c22768b30028475686'
+digest = 'sha256:a725ccf1c058f102c0c3a9f520dee5558896231241ca854d515c5a7f4fdc09ef'
 
 [[item]]
 kind = 'skill'
 id = 'xberg-extracting-with-ocr'
 path = 'skills/xberg-extracting-with-ocr'
-digest = 'sha256:8a458e8911dac92d426e803b7b0f1ac39b578608f658673f5b3092133c847d7a'
+digest = 'sha256:97be2e704f459bdce21f8f6a662a0f701ee925dde1537c41654bf36215d8663c'
 
 [[item]]
 kind = 'skill'
 id = 'xberg-picking-a-format'
 path = 'skills/xberg-picking-a-format'
-digest = 'sha256:b4677a02d4876c82ac72b5b986a379242628ad891200c38e7262acf25d7858fe'
+digest = 'sha256:c5b60d66cb5c8d809334b78c9d5ccd65d797c44aad18ee8a7397537d4056861f'

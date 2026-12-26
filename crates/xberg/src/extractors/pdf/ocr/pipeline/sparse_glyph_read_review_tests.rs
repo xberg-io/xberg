@@ -12,6 +12,15 @@ async fn assert_normal_tesseract_raster(configure: impl FnOnce(&mut OcrConfig)) 
 }
 
 async fn assert_tesseract_raster(expected: (usize, usize), configure: impl FnOnce(&mut OcrConfig)) {
+    tesseract_page_at_raster(crate::core::config::OutputFormat::Plain, expected, configure).await;
+}
+
+/// Extracts the folio in `format`, checks the raster Tesseract read and returns the page text.
+async fn tesseract_page_at_raster(
+    format: crate::core::config::OutputFormat,
+    expected: (usize, usize),
+    configure: impl FnOnce(&mut OcrConfig),
+) -> String {
     let tessdata = tempfile::tempdir().unwrap();
     std::fs::write(
         tessdata.path().join("eng.traineddata"),
@@ -27,7 +36,10 @@ async fn assert_tesseract_raster(expected: (usize, usize), configure: impl FnOnc
         ..Default::default()
     };
     configure(&mut ocr);
-    let config = test_config(ocr);
+    let config = ExtractionConfig {
+        output_format: format,
+        ..test_config(ocr)
+    };
     let output = crate::core::extractor::extract_bytes(FOLIO, "application/pdf", &config)
         .await
         .unwrap();
@@ -43,11 +55,14 @@ async fn assert_tesseract_raster(expected: (usize, usize), configure: impl FnOnc
         expected
     );
     assert!(page.content.contains("quiet queue"));
+    output.content
 }
 
 fn test_config(ocr: OcrConfig) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
+        // Plain, so that the text compares word for word with the recognized words. ~keep
+        output_format: crate::core::config::OutputFormat::Plain,
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -62,9 +77,22 @@ fn test_config(ocr: OcrConfig) -> ExtractionConfig {
 #[serial_test::serial]
 fn implicit_tesseract_paddle_pipeline_reads_at_trial_density() {
     super::super::super::run_on_ocr_test_stack(SPARSE_GLYPH_TEST_STACK_BYTES, || {
-        assert_tesseract_raster((1020, 1320), |ocr| {
-            assert!(ocr.pipeline.is_none() && ocr.auto_rotate.is_none());
-        })
+        async {
+            use crate::core::config::OutputFormat;
+            let default_format = ExtractionConfig::default().output_format;
+            assert_eq!(default_format, OutputFormat::Markdown);
+            let implicit = |ocr: &mut OcrConfig| assert!(ocr.pipeline.is_none() && ocr.auto_rotate.is_none());
+            let plain = tesseract_page_at_raster(OutputFormat::Plain, (1020, 1320), implicit).await;
+            let markdown = tesseract_page_at_raster(default_format, (1020, 1320), implicit).await;
+            // Markdown escapes some punctuation with a backslash. ~keep
+            let markdown = markdown.replace('\\', "");
+            let markdown: std::collections::HashSet<&str> = markdown.split_whitespace().collect();
+            let missing: Vec<&str> = plain
+                .split_whitespace()
+                .filter(|word| !markdown.contains(word))
+                .collect();
+            assert_eq!(missing, Vec::<&str>::new());
+        }
     });
 }
 
@@ -75,7 +103,7 @@ fn explicit_tesseract_paddle_pipeline_keeps_the_normal_raster() {
         assert_normal_tesseract_raster(|ocr| {
             let pipeline = ocr.effective_pipeline().expect("default Paddle-enabled stages");
             assert!(matches!(pipeline.stages.as_slice(), [first, second]
-                if first.backend == "tesseract" && second.backend == "paddleocr"));
+                if first.backend == "tesseract" && second.backend == "paddle-ocr"));
             ocr.pipeline = Some(pipeline);
         })
     });
@@ -135,12 +163,10 @@ fn explicit_paddle_backend_receives_the_normal_raster() {
             backend: "paddleocr".to_owned(),
             ..Default::default()
         });
-        crate::plugins::registry::with_test_ocr_backend(paddle.clone(), async {
-            crate::core::extractor::extract_bytes(FOLIO, "application/pdf", &config)
-                .await
-                .unwrap();
-        })
-        .await;
+        let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(paddle.clone()));
+        crate::core::extractor::extract_bytes(FOLIO, "application/pdf", &config)
+            .await
+            .unwrap();
         assert_eq!(*paddle.0.lock().unwrap(), [(1275, 1650)]);
     });
 }
@@ -154,7 +180,6 @@ fn sparse_preview_preserves_the_detached_recovery_context() {
             super::super::super::rendering::open_pdf_for_page_ocr(&bytes::Bytes::from_static(FOLIO)).unwrap();
         assert_eq!(rotations, [0]);
         let media = upright_media_box(&pdf, 0).unwrap();
-        let pdf = Arc::new(pdf);
         let config = ExtractionConfig::default();
         let number_run = Arc::new(number_recovery::Run::default());
         let probes = Arc::new(read_reuse::ProbeReads::new(1024));
@@ -184,6 +209,7 @@ fn sparse_preview_preserves_the_detached_recovery_context() {
                 media,
                 words: Vec::new(),
             },
+            page_hold: None,
         };
         let (image, dpi, warnings) = trial.render().await.unwrap();
         assert!(warnings.is_empty());

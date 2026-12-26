@@ -51,7 +51,7 @@ fn stripped(text: &str) -> String {
 #[allow(clippy::print_stderr)]
 fn vertical_japanese_pages_keep_their_text_columns_with_table_detection_on() {
     let Some(tessdata) = installed_vertical_japanese() else {
-        eprintln!("skipped: jpn_vert.traineddata is not installed");
+        helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "jpn_vert.traineddata");
         return;
     };
     let config = ExtractionConfig {

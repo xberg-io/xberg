@@ -451,3 +451,76 @@ fn fully_failed_framework_is_recorded_in_unranked_frameworks_not_silently_droppe
             .any(|u| u.framework_mode.contains("framework-working"))
     );
 }
+
+#[test]
+fn pareto_sf1_is_adjusted_for_failures_above_the_success_threshold() {
+    let mut results: Vec<BenchmarkResult> = (0..9)
+        .map(|_| markdown_pdf_result("framework-partial", 1_000, 100_000_000, 100, 1.0))
+        .collect();
+    let mut failure = markdown_pdf_result("framework-partial", 1_000, 100_000_000, 100, 1.0);
+    failure.success = false;
+    failure.quality = None;
+    failure.error_kind = ErrorKind::FrameworkError;
+    results.push(failure);
+
+    let comparison = aggregate_new_format(&results).comparison;
+
+    assert_eq!(comparison.pareto_frontier.len(), 1);
+    assert_eq!(comparison.pareto_frontier[0].sf1, 0.9);
+}
+
+#[test]
+fn pareto_sf1_ignores_a_successful_bucket_that_was_never_scored() {
+    let results = [
+        markdown_pdf_result("framework-a", 1_000, 100_000_000, 100, 0.8),
+        create_test_result(
+            "framework-a",
+            "txt",
+            OcrStatus::NotUsed,
+            1_000,
+            1_000_000.0,
+            100_000_000,
+        ),
+    ];
+
+    let comparison = aggregate_new_format(&results).comparison;
+
+    assert_eq!(comparison.pareto_frontier.len(), 1);
+    assert_eq!(comparison.pareto_frontier[0].sf1, 0.8);
+}
+
+#[test]
+fn a_framework_with_only_harness_errors_does_not_empty_the_shared_corpus() {
+    let mut harness_only = create_test_result(
+        "framework-harness-only",
+        "docx",
+        OcrStatus::NotUsed,
+        1_000,
+        1_000_000.0,
+        100_000_000,
+    );
+    harness_only.success = false;
+    harness_only.error_kind = ErrorKind::HarnessError;
+    let results = [
+        markdown_pdf_result("framework-a", 1_000, 100_000_000, 100, 0.8),
+        markdown_pdf_result("framework-b", 1_000, 100_000_000, 100, 0.5),
+        harness_only,
+    ];
+
+    let aggregated = aggregate_new_format(&results);
+
+    assert_eq!(aggregated.metadata.shared_corpus_markdown, vec!["pdf"]);
+    let quality: Vec<(&str, f64)> = aggregated
+        .comparison
+        .quality_ranking_markdown
+        .iter()
+        .map(|entry| (entry.framework_mode.as_str(), entry.value))
+        .collect();
+    assert_eq!(
+        quality,
+        vec![
+            ("framework-a:markdown:single", 0.8),
+            ("framework-b:markdown:single", 0.5)
+        ]
+    );
+}

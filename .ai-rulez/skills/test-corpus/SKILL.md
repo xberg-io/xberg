@@ -55,7 +55,7 @@ vacuous control inverts the verdict. The tell is the runtime: `finished in 0.00s
 binary did nothing.
 
 Two more worktree traps: a relative `[patch.crates-io]` path dependency, if one is ever added
-(the root `Cargo.toml` forbids out-of-tree overrides), resolves relative to the *worktree*, not
+(the root `Cargo.toml` forbids out-of-tree overrides), resolves relative to the _worktree_, not
 the main checkout; and a shared `CARGO_TARGET_DIR` will thrash.
 
 Working setup (worktrees live under the polyrepo root's `.worktrees/<repo>/<name>`):

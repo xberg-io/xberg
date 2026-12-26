@@ -19,12 +19,11 @@ use xberg::{SplitConfig, SplitStrategy, split_and_extract};
 #[tokio::test]
 async fn auto_split_covers_all_pages_contiguously() {
     if skip_if_missing("pdf/multi_page.pdf") {
-        eprintln!("skipping: fixture pdf/multi_page.pdf not found");
         return;
     }
     let bytes = std::fs::read(get_test_file_path("pdf/multi_page.pdf")).expect("read multi_page.pdf");
 
-    let segments = split_and_extract(&bytes, &SplitConfig::default())
+    let segments = split_and_extract(&bytes, &SplitConfig::default(), &Default::default())
         .await
         .expect("auto split_and_extract should succeed");
 
@@ -54,12 +53,11 @@ async fn auto_split_covers_all_pages_contiguously() {
 #[tokio::test]
 async fn page_ranges_split_slices_requested_pages() {
     if skip_if_missing("pdf/multi_page.pdf") {
-        eprintln!("skipping: fixture pdf/multi_page.pdf not found");
         return;
     }
     let bytes = std::fs::read(get_test_file_path("pdf/multi_page.pdf")).expect("read multi_page.pdf");
 
-    let full = split_and_extract(&bytes, &SplitConfig::default())
+    let full = split_and_extract(&bytes, &SplitConfig::default(), &Default::default())
         .await
         .expect("auto split to learn page count");
     let total_pages = full.last().map(|s| *s.page_range.end()).expect("at least one segment");
@@ -69,7 +67,7 @@ async fn page_ranges_split_slices_requested_pages() {
         strategy: SplitStrategy::PageRanges(vec![1..=1, 2..=total_pages]),
         ..Default::default()
     };
-    let segments = split_and_extract(&bytes, &config)
+    let segments = split_and_extract(&bytes, &config, &Default::default())
         .await
         .expect("page-ranges split_and_extract should succeed");
 
@@ -84,7 +82,6 @@ async fn page_ranges_split_slices_requested_pages() {
 #[tokio::test]
 async fn page_ranges_out_of_bounds_is_rejected() {
     if skip_if_missing("pdf/multi_page.pdf") {
-        eprintln!("skipping: fixture pdf/multi_page.pdf not found");
         return;
     }
     let bytes = std::fs::read(get_test_file_path("pdf/multi_page.pdf")).expect("read multi_page.pdf");
@@ -93,6 +90,6 @@ async fn page_ranges_out_of_bounds_is_rejected() {
         strategy: SplitStrategy::PageRanges(std::iter::once(1..=9999).collect()),
         ..Default::default()
     };
-    let result = split_and_extract(&bytes, &config).await;
+    let result = split_and_extract(&bytes, &config, &Default::default()).await;
     assert!(result.is_err(), "range beyond the page count must error");
 }

@@ -55,6 +55,19 @@ const MAX_TYPE1_GRID: usize = 128;
 /// chance to bound anything, bypassing the "every count is capped" invariant
 /// this module documents at the top of the file.
 const MAX_VERTICES_PER_ROW: i64 = 1_000_000;
+/// Upper bound on the colour components per vertex, the DeviceN colorant limit
+/// (ISO 32000-1 Annex C).
+const MAX_COMPONENTS: usize = 32;
+/// Pixels one shading may visit, as a multiple of the canvas area. The triangle
+/// cap alone does not bound raster time, since each triangle may cover the canvas. The charge
+/// is each triangle's bounding box, so a mesh of long diagonal slivers (a fan of one-degree
+/// wedges costs about 30 canvas areas) needs far more than the area it paints.
+const MAX_CANVAS_COVERAGES: u64 = 64;
+
+/// The pixels one shading may visit on `pixmap`.
+fn shading_pixel_budget(pixmap: &Pixmap) -> u64 {
+    MAX_CANVAS_COVERAGES * u64::from(pixmap.width()) * u64::from(pixmap.height())
+}
 
 /// A colour resolver: maps colour-space components (already in the
 /// shading's `/ColorSpace`) to straight-alpha RGBA. Supplied by the
@@ -99,7 +112,7 @@ pub(crate) fn render_mesh_shading(
             .and_then(|d| d.get("FunctionType"))
             .and_then(|o| o.as_integer())
             == Some(0);
-        is_sampled.then(|| f.decode_stream_data().ok()).flatten()
+        is_sampled.then(|| doc.decode_stream(f).ok()).flatten()
     });
 
     let to_rgba = |comps: &[f32]| -> (f32, f32, f32, f32) {
@@ -110,13 +123,15 @@ pub(crate) fn render_mesh_shading(
         resolve_color(&cs_comps).unwrap_or((0.0, 0.0, 0.0, 1.0))
     };
 
+    let mut pixel_budget = shading_pixel_budget(pixmap);
+
     match shading_type {
-        1 => render_function_based(pixmap, shading, transform, clip_mask, &to_rgba),
+        1 => render_function_based(pixmap, shading, transform, clip_mask, &to_rgba, &mut pixel_budget),
         4..=7 => {
-            let data = match shading_obj.decode_stream_data() {
+            let data = match doc.decode_stream(shading_obj) {
                 Ok(d) => d,
                 Err(error) => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         shading_type,
                         error_code = error.telemetry_code(),
                         error_offset = ?error.telemetry_offset(),
@@ -128,30 +143,38 @@ pub(crate) fn render_mesh_shading(
             let params = match MeshParams::parse(shading) {
                 Some(p) => p,
                 None => {
-                    tracing::warn!("Mesh shading type {shading_type}: missing/invalid stream params");
+                    crate::diagnostics::diag_warn!("Mesh shading type {shading_type}: missing/invalid stream params");
                     return Ok(());
                 }
             };
             match shading_type {
                 4 => {
                     let tris = decode_type4_stream(&data, &params, MAX_TRIANGLES);
-                    rasterize_raw_triangles(pixmap, &tris, transform, clip_mask, &to_rgba);
+                    rasterize_raw_triangles(pixmap, &tris, transform, clip_mask, &to_rgba, &mut pixel_budget);
                 }
                 5 => {
                     let tris = decode_type5_stream(&data, &params, MAX_TRIANGLES);
-                    rasterize_raw_triangles(pixmap, &tris, transform, clip_mask, &to_rgba);
+                    rasterize_raw_triangles(pixmap, &tris, transform, clip_mask, &to_rgba, &mut pixel_budget);
                 }
                 6 | 7 => {
                     let is_tensor = shading_type == 7;
                     let patches = decode_patches(&data, is_tensor, &params, MAX_PATCHES);
-                    render_patches(pixmap, &patches, is_tensor, transform, clip_mask, &to_rgba);
+                    render_patches(
+                        pixmap,
+                        &patches,
+                        is_tensor,
+                        transform,
+                        clip_mask,
+                        &to_rgba,
+                        &mut pixel_budget,
+                    );
                 }
                 _ => unreachable!(),
             }
             Ok(())
         }
         other => {
-            tracing::warn!("Unsupported shading type {other} in mesh renderer");
+            crate::diagnostics::diag_warn!("Unsupported shading type {other} in mesh renderer");
             Ok(())
         }
     }
@@ -238,7 +261,7 @@ impl MeshParams {
             .map(|c| (num(&c[0]), num(&c[1])))
             .collect();
         // Need at least the x and y ranges plus one colour component. ~keep
-        if decode.len() < 3 {
+        if decode.len() < 3 || decode.len() - 2 > MAX_COMPONENTS {
             return None;
         }
         let vertices_per_row = shading
@@ -585,9 +608,13 @@ fn render_patches(
     transform: Transform,
     clip_mask: Option<&Mask>,
     to_rgba: &dyn Fn(&[f32]) -> (f32, f32, f32, f32),
+    pixel_budget: &mut u64,
 ) {
     let (w, h) = (pixmap.width() as f32, pixmap.height() as f32);
     for patch in patches {
+        if *pixel_budget == 0 {
+            break;
+        }
         // Resolve the four corner colours (RGBA) once. ~keep
         let c = [
             to_rgba(&patch.colors[0]),
@@ -638,8 +665,8 @@ fn render_patches(
                 let (p10, c10) = node(i + 1, j);
                 let (p01, c01) = node(i, j + 1);
                 let (p11, c11) = node(i + 1, j + 1);
-                fill_gouraud_triangle(pixmap, clip_mask, (p00, c00), (p10, c10), (p11, c11));
-                fill_gouraud_triangle(pixmap, clip_mask, (p00, c00), (p11, c11), (p01, c01));
+                fill_gouraud_triangle(pixmap, clip_mask, (p00, c00), (p10, c10), (p11, c11), pixel_budget);
+                fill_gouraud_triangle(pixmap, clip_mask, (p00, c00), (p11, c11), (p01, c01), pixel_budget);
             }
         }
     }
@@ -677,6 +704,7 @@ fn render_function_based(
     transform: Transform,
     clip_mask: Option<&Mask>,
     to_rgba: &dyn Fn(&[f32]) -> (f32, f32, f32, f32),
+    pixel_budget: &mut u64,
 ) -> Result<()> {
     // Domain [x0 x1 y0 y1], default [0 1 0 1]. ~keep
     let (dx0, dx1, dy0, dy1) = shading
@@ -735,8 +763,8 @@ fn render_function_based(
             let b = at(i + 1, j);
             let c = at(i + 1, j + 1);
             let d = at(i, j + 1);
-            fill_gouraud_triangle(pixmap, clip_mask, a, b, c);
-            fill_gouraud_triangle(pixmap, clip_mask, a, c, d);
+            fill_gouraud_triangle(pixmap, clip_mask, a, b, c, pixel_budget);
+            fill_gouraud_triangle(pixmap, clip_mask, a, c, d, pixel_budget);
         }
     }
     Ok(())
@@ -750,13 +778,17 @@ fn rasterize_raw_triangles(
     transform: Transform,
     clip_mask: Option<&Mask>,
     to_rgba: &dyn Fn(&[f32]) -> (f32, f32, f32, f32),
+    pixel_budget: &mut u64,
 ) {
     for tri in tris {
+        if *pixel_budget == 0 {
+            break;
+        }
         let mut verts = [((0.0f32, 0.0f32), (0.0f32, 0.0f32, 0.0f32, 0.0f32)); 3];
         for (k, rv) in tri.iter().enumerate() {
             verts[k] = (map_pt(transform, (rv.x, rv.y)), to_rgba(&rv.comps));
         }
-        fill_gouraud_triangle(pixmap, clip_mask, verts[0], verts[1], verts[2]);
+        fill_gouraud_triangle(pixmap, clip_mask, verts[0], verts[1], verts[2], pixel_budget);
     }
 }
 
@@ -785,13 +817,15 @@ type ColoredVertex = ((f32, f32), (f32, f32, f32, f32));
 
 /// Barycentric-interpolated triangle fill directly into the pixmap's
 /// premultiplied RGBA buffer, honouring the clip mask. Colours are
-/// straight-alpha RGBA per vertex.
+/// straight-alpha RGBA per vertex. The bounding box area is charged to
+/// `pixel_budget`, and nothing is painted once it is spent.
 fn fill_gouraud_triangle(
     pixmap: &mut Pixmap,
     clip_mask: Option<&Mask>,
     v0: ColoredVertex,
     v1: ColoredVertex,
     v2: ColoredVertex,
+    pixel_budget: &mut u64,
 ) {
     let width = pixmap.width() as i32;
     let height = pixmap.height() as i32;
@@ -807,7 +841,7 @@ fn fill_gouraud_triangle(
     let maxx = p0.0.max(p1.0).max(p2.0).ceil().min(width as f32) as i32;
     let miny = p0.1.min(p1.1).min(p2.1).floor().max(0.0) as i32;
     let maxy = p0.1.max(p1.1).max(p2.1).ceil().min(height as f32) as i32;
-    if minx >= maxx || miny >= maxy {
+    if minx >= maxx || miny >= maxy || *pixel_budget == 0 {
         return;
     }
 
@@ -817,6 +851,10 @@ fn fill_gouraud_triangle(
         return;
     }
     let inv_denom = 1.0 / denom;
+    *pixel_budget = pixel_budget.saturating_sub((maxx - minx) as u64 * (maxy - miny) as u64);
+    if *pixel_budget == 0 {
+        crate::diagnostics::diag_warn!("mesh shading pixel budget spent; any remaining geometry is not painted");
+    }
 
     let mask_data = clip_mask.map(|m| m.data());
     let dest = pixmap.data_mut();
@@ -909,9 +947,9 @@ fn eval_pdf_function(
             Some(bytes) => eval_type0(bytes, dict, inputs),
             // No prepared stream: a nested or array member, which this
             // optimisation does not cover. It still decodes per call. ~keep
-            None => eval_type0(&func.decode_stream_data().ok()?, dict, inputs),
+            None => eval_type0(&doc.decode_stream(func).ok()?, dict, inputs),
         },
-        4 => eval_type4(func, dict, inputs),
+        4 => eval_type4(func, doc, dict, inputs),
         _ => None,
     }
 }
@@ -988,8 +1026,8 @@ fn eval_type3(dict: &HashMap<String, Object>, doc: &PdfDocument, inputs: &[f32])
 }
 
 /// Type 4 PostScript calculator function.
-fn eval_type4(func: &Object, dict: &HashMap<String, Object>, inputs: &[f32]) -> Option<Vec<f32>> {
-    let bytes = func.decode_stream_data().ok()?;
+fn eval_type4(func: &Object, doc: &PdfDocument, dict: &HashMap<String, Object>, inputs: &[f32]) -> Option<Vec<f32>> {
+    let bytes = doc.decode_stream(func).ok()?;
     let domain = pairs(dict.get("Domain"));
     let range = pairs(dict.get("Range"));
     let in64: Vec<f64> = inputs.iter().map(|&v| v as f64).collect();
@@ -1189,6 +1227,20 @@ fn pairs(o: Option<&Object>) -> Vec<[f64; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    #[derive(Clone, Default)]
+    struct WarningCount(Arc<AtomicUsize>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for WarningCount {
+        fn on_event(&self, event: &tracing::Event<'_>, _context: tracing_subscriber::layer::Context<'_, S>) {
+            if *event.metadata().level() == tracing::Level::WARN {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
 
     #[test]
     fn bit_reader_reads_msb_first_and_bounds() {
@@ -1343,6 +1395,76 @@ mod tests {
         );
     }
 
+    #[test]
+    fn parse_bounds_the_colour_components_per_vertex() {
+        let mut shading = type5_shading_dict(3);
+        let mut ranges = |components: usize| {
+            let decode = vec![Object::Integer(0); 2 * (components + 2)];
+            shading.insert("Decode".to_string(), Object::Array(decode));
+            MeshParams::parse(&shading).map(|params| params.ncomps())
+        };
+
+        assert_eq!(ranges(MAX_COMPONENTS), Some(MAX_COMPONENTS));
+        assert_eq!(ranges(MAX_COMPONENTS + 1), None);
+    }
+
+    #[test]
+    fn rasterising_stops_when_the_pixel_budget_is_spent() {
+        let vertex = |x: f32, y: f32, c: f32| RawVertex { x, y, comps: vec![c] };
+        let full_canvas = |c: f32| [vertex(0.0, 0.0, c), vertex(16.0, 0.0, c), vertex(0.0, 16.0, c)];
+        let mut tris = vec![full_canvas(1.0); 3];
+        tris.resize(1_000, full_canvas(0.0));
+        let to_rgba = |c: &[f32]| (c[0], 1.0 - c[0], 0.0, 1.0);
+
+        let mut pixmap = Pixmap::new(8, 8).unwrap();
+        let mut budget = 3 * 64;
+        let warnings = WarningCount::default();
+        let subscriber = tracing_subscriber::registry().with(warnings.clone());
+        // A second live dispatcher stops a parallel test from caching the callsite as disabled. ~keep
+        let keepalive = tracing::Dispatch::new(tracing_subscriber::registry());
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
+            rasterize_raw_triangles(&mut pixmap, &tris, Transform::identity(), None, &to_rgba, &mut budget);
+        });
+        drop(keepalive);
+
+        assert_eq!(warnings.0.load(Ordering::SeqCst), 1);
+        assert_eq!(budget, 0);
+        assert_eq!(&pixmap.data()[..4], &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_fan_of_thin_wedges_is_painted_to_its_last_wedge() {
+        const WEDGES: u16 = 360;
+        let rim = |wedge: u16| {
+            let angle = f32::from(wedge).to_radians();
+            (100.0 + 100.0 * angle.cos(), 100.0 + 100.0 * angle.sin())
+        };
+        let vertex = |(x, y): Pt, c: f32| RawVertex { x, y, comps: vec![c] };
+        let tris: Vec<[RawVertex; 3]> = (0..WEDGES)
+            .map(|wedge| {
+                let c = if wedge == WEDGES - 1 { 1.0 } else { 0.0 };
+                [
+                    vertex((100.0, 100.0), c),
+                    vertex(rim(wedge), c),
+                    vertex(rim(wedge + 1), c),
+                ]
+            })
+            .collect();
+        let to_rgba = |c: &[f32]| (c[0], 1.0 - c[0], 0.0, 1.0);
+
+        let mut pixmap = Pixmap::new(200, 200).unwrap();
+        let mut budget = shading_pixel_budget(&pixmap);
+        rasterize_raw_triangles(&mut pixmap, &tris, Transform::identity(), None, &to_rgba, &mut budget);
+
+        let last_wedge_pixel = (99 * 200 + 190) * 4;
+        assert_eq!(
+            &pixmap.data()[last_wedge_pixel..last_wedge_pixel + 4],
+            &[255, 0, 0, 255]
+        );
+        assert!(budget > 0, "the fan must fit in the budget");
+    }
+
     /// Barycentric colour interpolation: a triangle with red/green/blue
     /// corners yields the exact vertex colour at each corner and a mixed
     /// colour near the centroid.
@@ -1352,7 +1474,7 @@ mod tests {
         let v0 = ((1.0, 1.0), (1.0, 0.0, 0.0, 1.0));
         let v1 = ((8.0, 1.0), (0.0, 1.0, 0.0, 1.0));
         let v2 = ((1.0, 8.0), (0.0, 0.0, 1.0, 1.0));
-        fill_gouraud_triangle(&mut pixmap, None, v0, v1, v2);
+        fill_gouraud_triangle(&mut pixmap, None, v0, v1, v2, &mut { u64::MAX });
         let data = pixmap.data();
         let px = |x: usize, y: usize| {
             let o = (y * 10 + x) * 4;
@@ -1369,7 +1491,15 @@ mod tests {
     fn degenerate_triangle_is_skipped() {
         let mut pixmap = Pixmap::new(8, 8).unwrap();
         let c = (1.0, 1.0, 1.0, 1.0);
-        fill_gouraud_triangle(&mut pixmap, None, ((0.0, 0.0), c), ((4.0, 4.0), c), ((8.0, 8.0), c));
+        let mut budget = u64::MAX;
+        fill_gouraud_triangle(
+            &mut pixmap,
+            None,
+            ((0.0, 0.0), c),
+            ((4.0, 4.0), c),
+            ((8.0, 8.0), c),
+            &mut budget,
+        );
         assert!(pixmap.data().iter().all(|&b| b == 0), "no pixels painted");
     }
 
@@ -1401,7 +1531,9 @@ mod tests {
             let v = c.first().copied().unwrap_or(0.0);
             (v, 0.0, 0.0, 1.0)
         };
-        rasterize_raw_triangles(&mut pixmap, &tris, Transform::identity(), None, &to_rgba);
+        rasterize_raw_triangles(&mut pixmap, &tris, Transform::identity(), None, &to_rgba, &mut {
+            u64::MAX
+        });
 
         // The triangle centroid (~20,13) must be painted red. ~keep
         let data = pixmap.data();

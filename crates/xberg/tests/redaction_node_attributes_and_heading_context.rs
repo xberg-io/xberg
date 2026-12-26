@@ -121,7 +121,8 @@ fn a_redacted_list_items_number_label_does_not_survive_in_node_attributes() {
 }
 
 fn assert_chunk_metadata_omits(doc: &ExtractedDocument, needles: &[&str]) {
-    for chunk in doc.chunks.as_ref().expect("chunks were requested") {
+    assert!(!doc.chunks.is_empty(), "chunks were requested");
+    for chunk in &doc.chunks {
         for text in chunk.metadata.heading_path.iter().chain(
             chunk
                 .metadata
@@ -152,7 +153,7 @@ fn a_markdown_chunker_with_plain_output_does_not_take_heading_context_from_unred
         };
         let doc = extract_bytes_document_blocking(markdown.as_bytes(), "text/markdown", &config).expect("extraction");
 
-        let chunks = doc.chunks.as_ref().expect("chunks were requested");
+        let chunks = doc.chunks.as_slice();
         assert!(!chunks.is_empty(), "{output_format}: no chunks");
         assert_chunk_metadata_omits(&doc, &["Jane", "Doe"]);
         if output_format == OutputFormat::Plain {
@@ -261,7 +262,8 @@ fn an_annotation_only_redaction_drops_pre_redaction_chunk_headings() {
     );
     let json = serialized(&doc);
     assert!(!json.contains("SecretName"), "{json}");
-    let chunks = doc.chunks.as_ref().expect("chunks were requested");
+    let chunks = doc.chunks.as_slice();
+    assert!(!chunks.is_empty(), "chunks were requested");
     assert!(
         chunks
             .iter()
@@ -297,13 +299,13 @@ fn a_redacted_heading_leaves_no_term_in_any_output_format_with_chunking_and_stru
             };
             let doc = extract_bytes_document_blocking(&build_docx(body), WORD_MIME_TYPE, &config).expect("extraction");
 
-            assert!(doc.chunks.as_ref().is_some_and(|chunks| !chunks.is_empty()));
+            assert!(!doc.chunks.is_empty());
             assert_chunk_metadata_omits(&doc, &["Jane", "Doe"]);
             if output_format == OutputFormat::Plain {
                 assert!(
-                    doc.chunks.as_ref().is_some_and(|chunks| chunks.iter().all(|chunk| {
+                    doc.chunks.iter().all(|chunk| {
                         chunk.metadata.heading_context.is_none() && chunk.metadata.heading_path.is_empty()
-                    })),
+                    }),
                     "{output_format}/{chunker_type:?} kept headings: {:?}",
                     doc.chunks
                 );
@@ -329,9 +331,9 @@ fn plain_markdown_chunking(redaction: Option<RedactionConfig>) -> ExtractionConf
 }
 
 fn heading_paths(doc: &ExtractedDocument) -> Vec<Vec<String>> {
+    assert!(!doc.chunks.is_empty(), "chunks were requested");
     doc.chunks
-        .as_ref()
-        .expect("chunks were requested")
+        .as_slice()
         .iter()
         .map(|chunk| chunk.metadata.heading_path.clone())
         .collect()
@@ -364,9 +366,7 @@ fn an_escaped_term_in_a_heading_does_not_reach_the_chunk_headings() {
         heading_paths(&doc)
     );
     assert!(
-        doc.chunks
-            .as_ref()
-            .is_some_and(|chunks| chunks.iter().all(|chunk| chunk.metadata.heading_context.is_none())),
+        !doc.chunks.is_empty() && doc.chunks.iter().all(|chunk| chunk.metadata.heading_context.is_none()),
         "{:?}",
         doc.chunks
     );
@@ -380,7 +380,7 @@ fn a_redaction_that_masks_nothing_keeps_the_chunk_headings() {
     let doc = extract_bytes_document_blocking(markdown.as_bytes(), "text/markdown", &config).expect("extraction");
 
     assert_eq!(heading_paths(&doc), vec![vec!["Safe heading".to_string()]]);
-    let contexts = doc.chunks.as_ref().expect("chunks").iter().map(|chunk| {
+    let contexts = doc.chunks.as_slice().iter().map(|chunk| {
         chunk.metadata.heading_context.as_ref().map(|context| {
             context
                 .headings

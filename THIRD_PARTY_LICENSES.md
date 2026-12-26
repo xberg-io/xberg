@@ -11,7 +11,7 @@ native build scripts, the Dockerfiles, the OCR build scripts, the vendored sourc
 the pinned asset checksum manifests — so this file describes the release it ships with rather
 than a hand-maintained snapshot.
 
-It covers 15 non-Rust components and 867 Rust crates
+It covers 15 non-Rust components and 866 Rust crates
 resolved from 12 shipped dependency graphs (normal and build dependencies, all
 platforms). The Rust crate texts are collected from the same graphs `cargo deny` audits:
 
@@ -33,28 +33,23 @@ platforms). The Rust crate texts are collected from the same graphs `cargo deny`
 | Component | License | Version and provenance | License texts |
 | --- | --- | --- | --- |
 | Abseil C++ libraries, needed by the ONNX Runtime on Alpine (`abseil`) | Apache-2.0 | Alpine 3.24.3 package `abseil-cpp` | `T-074e6e32c86a` |
-| Abseil C++ libraries, needed by the ONNX Runtime on Alpine (`abseil`) | Apache-2.0 | Alpine edge package `abseil-cpp` | `T-074e6e32c86a` |
 | header-only subset compiled into the libwpd shim (`boost`) | BSL-1.0 | 1.90.0 — built from the vendored source archive | `T-84c6ef3ea9e3` |
 | DejaVu Sans and DejaVu Sans Bold (embedded PDF fonts) (`dejavu`) | Bitstream-Vera | embedded asset `crates/xberg-native-pdf/src/fonts/assets/DejaVuSans-Bold.ttf` at sha256 `0d977336a6d5fba3` | `T-a56b293d9135` |
 | DejaVu Sans and DejaVu Sans Bold (embedded PDF fonts) (`dejavu`) | Bitstream-Vera | embedded asset `crates/xberg-native-pdf/src/fonts/assets/DejaVuSans.ttf` at sha256 `abdc775b21b1bc47` | `T-a56b293d9135` |
 | Droid Sans Fallback (embedded CJK form font) (`droid-sans-fallback`) | Apache-2.0 | embedded asset `crates/xberg-native-pdf/src/fonts/assets/DroidSansFallbackFull.ttf` at sha256 `acb6440a713d880a` | `T-074e6e32c86a`, `T-5adcc08a7714` |
 | GCC runtime libraries libstdc++ and libgcc_s (GPL-3.0 with the GCC Runtime Library Exception) (`gcc-runtime`) | GPL-3.0-or-later WITH GCC-exception-3.1 | Alpine 3.24.3 package `libstdc++` | `T-7103d4f7f7e2`, `T-fb981668c18a` |
 | GCC runtime libraries libstdc++ and libgcc_s (GPL-3.0 with the GCC Runtime Library Exception) (`gcc-runtime`) | GPL-3.0-or-later WITH GCC-exception-3.1 | Alpine 3.24.3 package `libgcc` | `T-7103d4f7f7e2`, `T-fb981668c18a` |
-| GCC runtime libraries libstdc++ and libgcc_s (GPL-3.0 with the GCC Runtime Library Exception) (`gcc-runtime`) | GPL-3.0-or-later WITH GCC-exception-3.1 | Alpine edge package `libstdc++` | `T-7103d4f7f7e2`, `T-fb981668c18a` |
 | ICU Unicode libraries, needed by the ONNX Runtime on Alpine (`icu`) | Unicode-3.0 | Alpine 3.24.3 package `icu-libs` | `T-e55522d81edc` |
-| ICU Unicode libraries, needed by the ONNX Runtime on Alpine (`icu`) | Unicode-3.0 | Alpine edge package `icu-libs` | `T-e55522d81edc` |
 | image processing library used by Tesseract (`leptonica`) | BSD-2-Clause | 1.87.0 — [pinned source](https://codeload.github.com/DanBloomberg/leptonica/zip/13275a278eb55b5746e33f95fbf5a2c8f604b3ab) | `T-87829abb5bbb` |
 | document import framework used by libwpd (vendored source archive) (`librevenge`) | MPL-2.0 AND BSD-3-Clause | 0.0.7 — built from the vendored source archive | `T-71b25023cdd8`, `T-fab3dd6bdab2` |
-| WordPerfect parser (built from the vendored source archive) (`libwpd`) | MPL-2.0 | 0.10.3 — built from the vendored source archive | `T-fab3dd6bdab2` |
+| WordPerfect parser (built from the vendored source archive) (`libwpd`) | MPL-2.0 | 0.10.3+git95274434 — [pinned source](https://sourceforge.net/p/libwpd/code/ci/9527443461576d59797249197fbb9f2b96888f1c/tree/) | `T-fab3dd6bdab2` |
 | Noto Emoji (embedded emoji form font) (`noto-emoji`) | OFL-1.1 | embedded asset `crates/xberg-native-pdf/src/fonts/assets/NotoEmoji-Regular.ttf` at sha256 `415dc62903785741` | `T-5adcc08a7714`, `T-8eea8287e587` |
 | ONNX Runtime inference engine (`onnxruntime`) | MIT | 1.32.0 — [pinned source](https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg) |  |
 | ONNX Runtime inference engine (`onnxruntime`) | MIT | Alpine 3.24.3 package `onnxruntime` |  |
-| ONNX Runtime inference engine (`onnxruntime`) | MIT | Alpine edge package `onnxruntime-dev` |  |
+| ONNX Runtime inference engine (`onnxruntime`) | MIT | Alpine 3.24.3 package `onnxruntime-dev` |  |
 | PDF rendering engine (`pdfium`) | BSD-3-Clause | 7678 — [pinned source](https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/7678/pdfium-linux-arm64.tgz) | `T-1fe9dea718fb` |
 | Protocol Buffers lite runtime, needed by the ONNX Runtime on Alpine (`protobuf`) | BSD-3-Clause | Alpine 3.24.3 package `libprotobuf-lite` | `T-02de69b64fc3`, `T-6e5e117324af` |
-| Protocol Buffers lite runtime, needed by the ONNX Runtime on Alpine (`protobuf`) | BSD-3-Clause | Alpine edge package `libprotobuf-lite` | `T-02de69b64fc3`, `T-6e5e117324af` |
 | RE2 regular expression library, needed by the ONNX Runtime on Alpine (`re2`) | BSD-3-Clause | Alpine 3.24.3 package `re2` | `T-6040cda75d90` |
-| RE2 regular expression library, needed by the ONNX Runtime on Alpine (`re2`) | BSD-3-Clause | Alpine edge package `re2` | `T-6040cda75d90` |
 | OCR engine (`tesseract`) | Apache-2.0 | 5.5.6 — [pinned source](https://codeload.github.com/tesseract-ocr/tesseract/zip/fd17c671c51d6f752f5497345b8cd789297042a6) | `T-cfc7749b96f6` |
 | OCR engine (`tesseract`) | Apache-2.0 | Debian trixie-20261027-slim package `tesseract-ocr` | `T-cfc7749b96f6` |
 
@@ -68,13 +63,13 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
 
 - **Feature:** the `xberg-libwpd` crate, consumed by `xberg`'s `wordperfect` feature (included in
   `formats`, `full` and `windows-target`). Desktop only (Linux, macOS and Windows).
-- **License:** libwpd 0.10.3 and librevenge 0.0.7 are dual-licensed
+- **License:** libwpd 0.10.3+git95274434 and librevenge 0.0.7 are dual-licensed
   **MPL-2.0 OR LGPL-2.1+**. Xberg builds and links them under the **MPL-2.0** arm; both
   `COPYING.MPL` texts are reproduced below.
   librevenge's OLE2 reader is derived from POLE and carries a **BSD-3-Clause** notice, also
   reproduced below.
-- **Linking:** **Static, from source.** `xberg-libwpd` vendors the upstream librevenge and libwpd
-  release tarballs as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`; its build
+- **Linking:** **Static, from source.** `xberg-libwpd` vendors the upstream librevenge release
+  tarball and a `git archive` snapshot of libwpd as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`; its build
   script decompresses them (checksum-verified at extract time), compiles them from source, and
   statically links them together with a small C++ shim. MPL-2.0 is file-level (weak) copyleft and
   explicitly permits static linking into a larger, differently-licensed work; obligations are
@@ -82,8 +77,10 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
   under MPL-2.0 and preserving license notices. No copyleft reaches Xberg's MIT core or the
   language bindings. The LGPL arm is intentionally not used, as LGPL static linking would impose
   relink/object-file obligations on redistributed binaries.
-- **Modifications:** none; both libraries are built from unmodified upstream source. Upstream
-  source: <https://libwpd.sourceforge.net/>.
+- **Modifications:** librevenge is built unmodified. The build changes a few libwpd source files after it
+  extracts the unmodified archive: a missing include, an integer cast, the detection of WP 1.x and WP 4.2
+  files, and a limit on nested sub-documents. The changes are available under MPL-2.0 in
+  `crates/xberg-libwpd/build_wpd_patches.rs`. Upstream source: <https://libwpd.sourceforge.net/>.
 - **Boost (build-time headers) — BSL-1.0:** the C++ shim compiles against a `bcp`-extracted
   header-only subset of the Boost C++ Libraries (1.90.0), vendored as
   `crates/xberg-libwpd/vendor/boost-subset.tar.gz` and decompressed at build time. Boost is
@@ -101,7 +98,7 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
 - **Redistribution:** Microsoft's official NuGet packages at 1.32.0, and the
   official PyPI wheels the build falls back to, are pinned by
   SHA-256 in `scripts/ci/actions/setup-onnx-runtime/checksums.sha256`; the CLI image and the musl
-  builds install the distribution package from Alpine 3.24.3, Alpine edge instead, and the musl
+  builds install the distribution package from Alpine 3.24.3 instead, and the musl
   jars ship the libraries that package needs beside it (Abseil, Protocol Buffers lite, RE2, ICU,
   libstdc++ and libgcc_s, each in the table above). The upstream MIT text is reproduced below.
 
@@ -192,7 +189,7 @@ with their digests:
 
 ## Rust crate dependencies
 
-867 crates from 12 shipped dependency graphs, 514 distinct license texts. Each crate
+866 crates from 12 shipped dependency graphs, 511 distinct license texts. Each crate
 appears under every distinct license text it ships, and a crate that ships no license file of its
 own is covered by the canonical SPDX text for its declared expression. Build-only dependencies are
 listed because they are part of the audited graph, not because their code is redistributed.
@@ -3200,216 +3197,6 @@ Source: `LICENSE-APACHE`. Applies to 4 entries.
 ```
 
 Applies to: hayro-ccitt 0.6.0, hayro-jbig2 0.5.0, hayro-jpeg2000 0.6.0, simdutf8 0.1.5
-
-### T-0cf44fd4ee8e
-
-Source: `LICENSE-APACHE`. Applies to 2 entries.
-
-```text
-                              Apache License
-                        Version 2.0, January 2004
-                     http://www.apache.org/licenses/
-
-TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-1. Definitions.
-
-   "License" shall mean the terms and conditions for use, reproduction,
-   and distribution as defined by Sections 1 through 9 of this document.
-
-   "Licensor" shall mean the copyright owner or entity authorized by
-   the copyright owner that is granting the License.
-
-   "Legal Entity" shall mean the union of the acting entity and all
-   other entities that control, are controlled by, or are under common
-   control with that entity. For the purposes of this definition,
-   "control" means (i) the power, direct or indirect, to cause the
-   direction or management of such entity, whether by contract or
-   otherwise, or (ii) ownership of fifty percent (50%) or more of the
-   outstanding shares, or (iii) beneficial ownership of such entity.
-
-   "You" (or "Your") shall mean an individual or Legal Entity
-   exercising permissions granted by this License.
-
-   "Source" form shall mean the preferred form for making modifications,
-   including but not limited to software source code, documentation
-   source, and configuration files.
-
-   "Object" form shall mean any form resulting from mechanical
-   transformation or translation of a Source form, including but
-   not limited to compiled object code, generated documentation,
-   and conversions to other media types.
-
-   "Work" shall mean the work of authorship, whether in Source or
-   Object form, made available under the License, as indicated by a
-   copyright notice that is included in or attached to the work
-   (an example is provided in the Appendix below).
-
-   "Derivative Works" shall mean any work, whether in Source or Object
-   form, that is based on (or derived from) the Work and for which the
-   editorial revisions, annotations, elaborations, or other modifications
-   represent, as a whole, an original work of authorship. For the purposes
-   of this License, Derivative Works shall not include works that remain
-   separable from, or merely link (or bind by name) to the interfaces of,
-   the Work and Derivative Works thereof.
-
-   "Contribution" shall mean any work of authorship, including
-   the original version of the Work and any modifications or additions
-   to that Work or Derivative Works thereof, that is intentionally
-   submitted to Licensor for inclusion in the Work by the copyright owner
-   or by an individual or Legal Entity authorized to submit on behalf of
-   the copyright owner. For the purposes of this definition, "submitted"
-   means any form of electronic, verbal, or written communication sent
-   to the Licensor or its representatives, including but not limited to
-   communication on electronic mailing lists, source code control systems,
-   and issue tracking systems that are managed by, or on behalf of, the
-   Licensor for the purpose of discussing and improving the Work, but
-   excluding communication that is conspicuously marked or otherwise
-   designated in writing by the copyright owner as "Not a Contribution."
-
-   "Contributor" shall mean Licensor and any individual or Legal Entity
-   on behalf of whom a Contribution has been received by Licensor and
-   subsequently incorporated within the Work.
-
-2. Grant of Copyright License. Subject to the terms and conditions of
-   this License, each Contributor hereby grants to You a perpetual,
-   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-   copyright license to reproduce, prepare Derivative Works of,
-   publicly display, publicly perform, sublicense, and distribute the
-   Work and such Derivative Works in Source or Object form.
-
-3. Grant of Patent License. Subject to the terms and conditions of
-   this License, each Contributor hereby grants to You a perpetual,
-   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-   (except as stated in this section) patent license to make, have made,
-   use, offer to sell, sell, import, and otherwise transfer the Work,
-   where such license applies only to those patent claims licensable
-   by such Contributor that are necessarily infringed by their
-   Contribution(s) alone or by combination of their Contribution(s)
-   with the Work to which such Contribution(s) was submitted. If You
-   institute patent litigation against any entity (including a
-   cross-claim or counterclaim in a lawsuit) alleging that the Work
-   or a Contribution incorporated within the Work constitutes direct
-   or contributory patent infringement, then any patent licenses
-   granted to You under this License for that Work shall terminate
-   as of the date such litigation is filed.
-
-4. Redistribution. You may reproduce and distribute copies of the
-   Work or Derivative Works thereof in any medium, with or without
-   modifications, and in Source or Object form, provided that You
-   meet the following conditions:
-
-   (a) You must give any other recipients of the Work or
-       Derivative Works a copy of this License; and
-
-   (b) You must cause any modified files to carry prominent notices
-       stating that You changed the files; and
-
-   (c) You must retain, in the Source form of any Derivative Works
-       that You distribute, all copyright, patent, trademark, and
-       attribution notices from the Source form of the Work,
-       excluding those notices that do not pertain to any part of
-       the Derivative Works; and
-
-   (d) If the Work includes a "NOTICE" text file as part of its
-       distribution, then any Derivative Works that You distribute must
-       include a readable copy of the attribution notices contained
-       within such NOTICE file, excluding those notices that do not
-       pertain to any part of the Derivative Works, in at least one
-       of the following places: within a NOTICE text file distributed
-       as part of the Derivative Works; within the Source form or
-       documentation, if provided along with the Derivative Works; or,
-       within a display generated by the Derivative Works, if and
-       wherever such third-party notices normally appear. The contents
-       of the NOTICE file are for informational purposes only and
-       do not modify the License. You may add Your own attribution
-       notices within Derivative Works that You distribute, alongside
-       or as an addendum to the NOTICE text from the Work, provided
-       that such additional attribution notices cannot be construed
-       as modifying the License.
-
-   You may add Your own copyright statement to Your modifications and
-   may provide additional or different license terms and conditions
-   for use, reproduction, or distribution of Your modifications, or
-   for any such Derivative Works as a whole, provided Your use,
-   reproduction, and distribution of the Work otherwise complies with
-   the conditions stated in this License.
-
-5. Submission of Contributions. Unless You explicitly state otherwise,
-   any Contribution intentionally submitted for inclusion in the Work
-   by You to the Licensor shall be under the terms and conditions of
-   this License, without any additional terms or conditions.
-   Notwithstanding the above, nothing herein shall supersede or modify
-   the terms of any separate license agreement you may have executed
-   with Licensor regarding such Contributions.
-
-6. Trademarks. This License does not grant permission to use the trade
-   names, trademarks, service marks, or product names of the Licensor,
-   except as required for reasonable and customary use in describing the
-   origin of the Work and reproducing the content of the NOTICE file.
-
-7. Disclaimer of Warranty. Unless required by applicable law or
-   agreed to in writing, Licensor provides the Work (and each
-   Contributor provides its Contributions) on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-   implied, including, without limitation, any warranties or conditions
-   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-   PARTICULAR PURPOSE. You are solely responsible for determining the
-   appropriateness of using or redistributing the Work and assume any
-   risks associated with Your exercise of permissions under this License.
-
-8. Limitation of Liability. In no event and under no legal theory,
-   whether in tort (including negligence), contract, or otherwise,
-   unless required by applicable law (such as deliberate and grossly
-   negligent acts) or agreed to in writing, shall any Contributor be
-   liable to You for damages, including any direct, indirect, special,
-   incidental, or consequential damages of any character arising as a
-   result of this License or out of the use or inability to use the
-   Work (including but not limited to damages for loss of goodwill,
-   work stoppage, computer failure or malfunction, or any and all
-   other commercial damages or losses), even if such Contributor
-   has been advised of the possibility of such damages.
-
-9. Accepting Warranty or Additional Liability. While redistributing
-   the Work or Derivative Works thereof, You may choose to offer,
-   and charge a fee for, acceptance of support, warranty, indemnity,
-   or other liability obligations and/or rights consistent with this
-   License. However, in accepting such obligations, You may act only
-   on Your own behalf and on Your sole responsibility, not on behalf
-   of any other Contributor, and only if You agree to indemnify,
-   defend, and hold each Contributor harmless for any liability
-   incurred by, or claims asserted against, such Contributor by reason
-   of your accepting any such warranty or additional liability.
-
-END OF TERMS AND CONDITIONS
-
-APPENDIX: How to apply the Apache License to your work.
-
-   To apply the Apache License to your work, attach the following
-   boilerplate notice, with the fields enclosed by brackets "[]"
-   replaced with your own identifying information. (Don't include
-   the brackets!)  The text should be enclosed in the appropriate
-   comment syntax for the file format. We also recommend that a
-   file or class name and description of purpose be included on the
-   same "printed page" as the copyright notice for easier
-   identification within third-party archives.
-
-Copyright 2019 Rust-iendo Barcelona
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-	http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-```
-
-Applies to: v_escape-base 1.1.0, v_htmlescape 1.1.0
 
 ### T-0d25d03b5ab4
 
@@ -12386,40 +12173,6 @@ THE SOFTWARE.
 ```
 
 Applies to: sysctl 0.6.0
-
-### T-5469f7d0e8e3
-
-Source: `LICENSE-MIT`. Applies to 2 entries.
-
-```text
-Copyright (c) 2019 Rust-iendo Barcelona
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-Applies to: v_escape-base 1.1.0, v_htmlescape 1.1.0
 
 ### T-54a744942eb3
 
@@ -23889,36 +23642,6 @@ THE SOFTWARE.
 
 Applies to: want 0.3.2
 
-### T-a669d18a0917
-
-Source: `LICENSE`. Applies to 1 entry.
-
-```text
-MIT License
-
-Copyright (c) 2017 Marcin Swieczkowski
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-Applies to: org 0.3.1
-
 ### T-a6cba85bc92e
 
 Source: `LICENSE-APACHE`. Applies to 9 entries.
@@ -25456,7 +25179,7 @@ Applies to: fd-lock 4.0.4
 
 ### T-b05785f9f18e
 
-Source: `MIT.txt`. Applies to 53 entries.
+Source: `MIT.txt`. Applies to 52 entries.
 
 ```text
 MIT License
@@ -25479,7 +25202,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: base64-simd 0.8.0, candle-nn 0.11.1, candle-transformers 0.11.1, crawlberg 2.1.1, crawlberg-robots 2.1.1, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.3, ext-php-rs-introspection 0.2.1, flutter_rust_bridge 2.13.0, gloo-timers 0.4.1, html-to-markdown-rs 4.1.0, include_dir 0.7.4, jni 0.22.4, jsonschema-graph 0.66.1, jsonschema-regex 0.66.1, jsonschema-value 0.66.1, liter-llm 3.0.6, lofty 0.26.0, mail-parser 1.0.6, napi 3.17.0, napi-build 2.7.0, napi-derive-backend 9.0.0, napi-sys 3.4.1, nom-language 0.1.0, objc2 0.6.5, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, outlook-pst 1.2.0, pulp-wasm-simd-flag 0.1.1, qcms 0.3.0, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, sceptre 0.11.0, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tokio_with_wasm 0.8.8, tract-extra 0.23.12, tree-sitter-language-pack 2.2.0, uuid-simd 0.8.0, vsimd 0.8.0, wasite 1.0.2, whatlang 0.18.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
+Applies to: base64-simd 0.8.0, candle-nn 0.11.1, candle-transformers 0.11.1, crawlberg 2.1.1, crawlberg-robots 2.1.1, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.3, ext-php-rs-introspection 0.2.1, flutter_rust_bridge 2.13.0, gloo-timers 0.4.1, html-to-markdown-rs 4.1.0, jni 0.22.4, jsonschema-graph 0.66.1, jsonschema-regex 0.66.1, jsonschema-value 0.66.1, liter-llm 3.0.6, lofty 0.26.0, mail-parser 1.0.6, napi 3.17.0, napi-build 2.7.0, napi-derive-backend 9.0.0, napi-sys 3.4.1, nom-language 0.1.0, objc2 0.6.5, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, outlook-pst 1.2.0, pulp-wasm-simd-flag 0.1.1, qcms 0.3.0, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, sceptre 0.11.0, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tokio_with_wasm 0.8.8, tract-extra 0.23.12, tree-sitter-language-pack 2.2.0, uuid-simd 0.8.0, vsimd 0.8.0, wasite 1.0.2, whatlang 0.18.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
 
 ### T-b1181a40b2a7
 
@@ -28629,7 +28352,7 @@ Applies to: alemat 0.8.0, allo-isolate 0.1.27, candle-core 0.11.1, crc-fast 1.10
 
 ### T-c76f740d1521
 
-Source: `LICENSE`. Applies to 11 entries.
+Source: `LICENSE`. Applies to 14 entries.
 
 ```text
 Mozilla Public License Version 2.0
@@ -29007,7 +28730,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-Applies to: symphonia 0.6.1, symphonia-bundle-mp3 0.6.1, symphonia-codec-aac 0.6.1, symphonia-codec-adpcm 0.6.1, symphonia-codec-pcm 0.6.1, symphonia-common 0.6.1, symphonia-core 0.6.1, symphonia-format-isomp4 0.6.1, symphonia-format-mkv 0.6.1, symphonia-format-riff 0.6.1, symphonia-metadata 0.6.1
+Applies to: symphonia 0.6.1, symphonia-bundle-mp3 0.6.1, symphonia-codec-aac 0.6.1, symphonia-codec-adpcm 0.6.1, symphonia-codec-pcm 0.6.1, symphonia-codec-vorbis 0.6.1, symphonia-common 0.6.1, symphonia-core 0.6.1, symphonia-format-isomp4 0.6.1, symphonia-format-mkv 0.6.1, symphonia-format-ogg 0.6.1, symphonia-format-riff 0.6.1, symphonia-metadata 0.6.1, symphonia-opus 0.1.3
 
 ### T-c7766d2e29f8
 

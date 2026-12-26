@@ -5,7 +5,6 @@
 
 use super::super::*;
 use super::*;
-use crate::plugins::registry::get_ocr_backend_registry;
 
 impl PageOcrContext<'_> {
     /// Assemble the document the page batches read, dropping what the quality gates rejected.
@@ -126,7 +125,7 @@ impl PageOcrContext<'_> {
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
             #[cfg(feature = "pdf")]
-            mut half_turned_pages,
+            mut page_turns,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut pages_text_claimed_by_tables,
@@ -235,7 +234,12 @@ impl PageOcrContext<'_> {
             }
         }
 
-        if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+        if config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+        {
             return Err(crate::XbergError::Cancelled.into());
         }
 
@@ -310,7 +314,11 @@ impl PageOcrContext<'_> {
                 #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
                 let retained = None;
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-                if !config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
+                if !config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .is_some_and(|token| token.is_cancelled())
                     && public_ocr_pages.get(&page_number).is_none_or(|doc| {
                         doc.tables.is_empty() && super::symbol_noise_lines::elements_are_prunable(doc)
                     })
@@ -481,6 +489,16 @@ impl PageOcrContext<'_> {
         let standalone_image = content.is_none() && xobject_document.is_none();
         fill_unstructured_ocr_pages(&mut all_page_paragraphs, &refill_texts, &pages_text_claimed_by_tables);
 
+        #[cfg(feature = "pdf")]
+        let sideways_pages: Vec<Option<half_turn::QuarterTurn>> = page_turns
+            .iter()
+            .zip(&paragraph_rasters)
+            .zip(&all_page_paragraphs)
+            .map(|((&turn, &raster), paragraphs)| {
+                let turn = half_turn::QuarterTurn::new(turn, raster?)?;
+                (!half_turn::text_runs_across(paragraphs.as_deref().unwrap_or_default())).then_some(turn)
+            })
+            .collect();
         // The structure pass below reads each page where its text is upright. ~keep
         #[cfg(feature = "pdf")]
         let heuristically_restructured_ocr_pages =
@@ -488,8 +506,40 @@ impl PageOcrContext<'_> {
              page_heights: &[f32],
              tables: &[crate::types::Table],
              config: &ExtractionConfig| {
-                half_turn::restructured_upright(pages, &half_turned_pages, tables, page_heights, |pages| {
-                    heuristically_restructured_ocr_pages(pages, page_heights, tables, config)
+                let half_turned: Vec<bool> = page_turns.iter().map(|&turn| turn == 180).collect();
+                half_turn::restructured_upright(pages, &half_turned, tables, page_heights, |pages| {
+                    half_turn::restructured_sideways_upright(
+                        pages,
+                        &sideways_pages,
+                        tables,
+                        page_heights,
+                        |pages, page_heights, turns| {
+                            if turns.iter().all(Option::is_none) {
+                                return heuristically_restructured_ocr_pages(pages, page_heights, tables, config);
+                            }
+                            // Tables keep every frame, so only the furniture pass reads upright. ~keep
+                            heuristically_restructured_ocr_pages_with_furniture_strip(
+                                pages,
+                                tables,
+                                config,
+                                |pages, filter| {
+                                    half_turn::with_quarter_turns_upright(
+                                        pages,
+                                        turns,
+                                        page_heights,
+                                        |pages, heights| {
+                                            crate::pdf::structure::pipeline::strip_repeating_text_from_pages(
+                                                pages,
+                                                heights,
+                                                filter.include_headers,
+                                                filter.include_footers,
+                                            );
+                                        },
+                                    );
+                                },
+                            )
+                        },
+                    )
                 })
             };
         let (ocr_doc, mut raw_page_paragraphs) =
@@ -610,12 +660,24 @@ impl PageOcrContext<'_> {
                                 // always runs, or a scanned header stays in the body.
                                 let filter = config.content_filter.clone().unwrap_or_default();
                                 if filter.strip_repeating_text {
-                                    crate::pdf::structure::pipeline::strip_repeating_text_from_pages(
+                                    let strip = |pages: &mut [Vec<crate::pdf::structure::types::PdfParagraph>],
+                                                 page_heights: &[f32]| {
+                                        crate::pdf::structure::pipeline::strip_repeating_text_from_pages(
+                                            pages,
+                                            page_heights,
+                                            filter.include_headers,
+                                            filter.include_footers,
+                                        );
+                                    };
+                                    #[cfg(feature = "pdf")]
+                                    half_turn::with_quarter_turns_upright(
                                         &mut fallback_pages,
+                                        &sideways_pages,
                                         &ocr_page_heights,
-                                        filter.include_headers,
-                                        filter.include_footers,
+                                        strip,
                                     );
+                                    #[cfg(not(feature = "pdf"))]
+                                    strip(&mut fallback_pages, &ocr_page_heights);
                                 }
                                 Some(crate::pdf::structure::assemble_internal_document(
                                     fallback_pages,
@@ -726,6 +788,12 @@ impl PageOcrContext<'_> {
                 &accepted,
                 &public_ocr_pages,
             );
+            // A standalone image read from an adopted page document stays adopted. A PDF keeps the
+            // mark it has, because the mark changes how page ranges are derived. ~keep
+            document.adopted_ocr_document |= standalone_image
+                && accepted
+                    .keys()
+                    .any(|page| public_ocr_pages.get(page).is_some_and(|read| read.adopted_ocr_document));
             Some(document)
         };
 
@@ -759,13 +827,15 @@ impl PageOcrContext<'_> {
                 page_texts.as_mut_slice(),
                 lazy_pdf_render_state.as_ref(),
             ) && *page == result
+                && !skip_optional_read_at_limit(config, content, detached_page.is_some(), &mut page_failure_warnings)
                 && super::tall_source::augmentation::augment(
                     proof,
                     (document, page),
                     &backend,
                     config,
-                    base_ocr_config,
+                    &config.ocr_for_page(base_ocr_config, page_index_offset),
                     pdf,
+                    &mut page_failure_warnings,
                 )
                 .await?
             {
@@ -785,7 +855,7 @@ impl PageOcrContext<'_> {
             && !has_layout_detections
             && raster_dpis.get(&0).is_some_and(|raster| raster.type0_ink_loss)
             && super::document::native_preservation_is_automatic(config, 1)
-            && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
+            && config.plugins().ocr().read().is_builtin_tesseract(&backend)
             && !tall_source_used
             && pages_with_recovered_xobject_payload == [false]
             && public_ocr_pages.is_empty()
@@ -804,12 +874,13 @@ impl PageOcrContext<'_> {
                     ink_owned: native_ink_owned,
                     words_covered: complete_native_words,
                     placed_words: &native_placed_words,
+                    noisy_read: recognition_noise_verdicts
+                        .iter()
+                        .any(|verdict| verdict.page_index == 0 && verdict.low_confidence),
                 },
             )
         {
-            for warning in render_warnings {
-                crate::pdf::render::record_render_warning(warning);
-            }
+            config.runtime.record_render_warnings(render_warnings);
             return Err(type0_ocr_rejection());
         }
 
@@ -831,9 +902,7 @@ impl PageOcrContext<'_> {
                 .as_ref()
                 .is_none_or(|doc| super::native_word_coverage::only_segments_certified_tesseract_text(doc, read))
         {
-            for warning in render_warnings {
-                crate::pdf::render::record_render_warning(warning);
-            }
+            config.runtime.record_render_warnings(render_warnings);
             let lost = page_ocr_hints
                 .as_ref()
                 .and_then(|hints| hints.single_native_type0_page.as_deref())
@@ -860,7 +929,7 @@ impl PageOcrContext<'_> {
             && page_failures.is_empty()
             && !config.requests_scanned_pages()
             && super::document::native_preservation_is_automatic(config, 1)
-            && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
+            && config.plugins().ocr().read().is_builtin_tesseract(&backend)
             && certify_discarded_native_layer(lazy_pdf_render_state.clone(), page_ocr_hints.as_ref(), config).await?;
         #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
         let discarded_visible_native_page = false;
@@ -952,9 +1021,7 @@ impl PageOcrContext<'_> {
         );
 
         #[cfg(feature = "pdf")]
-        for warning in render_warnings {
-            crate::pdf::render::record_render_warning(warning);
-        }
+        config.runtime.record_render_warnings(render_warnings);
 
         Ok((
             result,

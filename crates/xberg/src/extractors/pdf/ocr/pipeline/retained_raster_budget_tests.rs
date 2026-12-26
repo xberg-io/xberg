@@ -29,7 +29,7 @@ fn rotated_png_reserves_the_distinct_original_allocation_for_both_pdf_routes() {
     assert_eq!((width, height, angle), (16, 8, 90));
     assert!(original.retained_bytes() > original.png().unwrap().len().max(rotated.retained_bytes()));
 
-    crate::plugins::ensure_ocr_backends_initialized();
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
     let backend = get_ocr_backend_registry().read().get("tesseract").unwrap();
     assert!(get_ocr_backend_registry().read().is_builtin_tesseract(&backend));
     let config = || OcrConfig {
@@ -40,7 +40,13 @@ fn rotated_png_reserves_the_distinct_original_allocation_for_both_pdf_routes() {
         ..Default::default()
     };
     let remaining = |retained| {
-        let (original, effective) = reserve_retained_ocr_raster(&backend, (config(), config()), retained).unwrap();
+        let (original, effective) = reserve_retained_ocr_raster(
+            crate::plugins::set::default_plugin_set(),
+            &backend,
+            (config(), config()),
+            retained,
+        )
+        .unwrap();
         [
             original.security_limits.unwrap().max_content_size,
             effective.security_limits.unwrap().max_content_size,
@@ -58,7 +64,15 @@ fn rotated_png_reserves_the_distinct_original_allocation_for_both_pdf_routes() {
         );
     }
     let overflow = retained_ocr_source_bytes(&original, &rotated, usize::MAX);
-    assert!(reserve_retained_ocr_raster(&backend, (config(), config()), overflow).is_err());
+    assert!(
+        reserve_retained_ocr_raster(
+            crate::plugins::set::default_plugin_set(),
+            &backend,
+            (config(), config()),
+            overflow
+        )
+        .is_err()
+    );
 }
 
 #[test]

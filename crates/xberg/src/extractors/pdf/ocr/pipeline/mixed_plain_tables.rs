@@ -14,7 +14,85 @@ pub(super) fn render_transcript_tables_as_plain(
         })
         .collect();
     record_typed_table_occurrences(accepted, document, page, &mut groups);
-    splice_unambiguous_tables(accepted, blocks, &groups)
+    splice_unambiguous_tables(
+        accepted,
+        blocks,
+        &groups,
+        &TableOwnedLines::of(accepted, document, page),
+    )
+}
+
+/// The transcript can hold the lines of a table twice: as the table and as the read's text lines, which
+/// page assembly drops because the table covers them. Such a line has all its words in the page's tables,
+/// and no element of the page carries it. ~keep
+struct TableOwnedLines<'a> {
+    cell_words: ahash::AHashSet<&'a str>,
+    element_words: String,
+}
+
+impl<'a> TableOwnedLines<'a> {
+    /// The most bytes that one page may search for its lines.
+    const MAX_SEARCH_BYTES: usize = 64 * 1024 * 1024;
+
+    fn of(accepted: &str, document: &'a crate::types::internal::InternalDocument, page: u32) -> Self {
+        let mut element_words = String::from(" ");
+        for element in &document.elements {
+            if element.page.is_none_or(|element_page| element_page == page) {
+                push_spaced_words(&element.text, &mut element_words);
+            }
+        }
+        let within_budget = accepted
+            .lines()
+            .count()
+            .checked_mul(element_words.len())
+            .is_some_and(|bytes| bytes <= Self::MAX_SEARCH_BYTES);
+        let tables = document
+            .tables
+            .iter()
+            .filter(|table| within_budget && table.page_number == page);
+        Self {
+            cell_words: tables
+                .flat_map(|table| table.cells.iter().flatten())
+                .flat_map(|cell| cell.split_whitespace())
+                .collect(),
+            element_words,
+        }
+    }
+
+    fn holds(&self, line: &str) -> bool {
+        if self.cell_words.is_empty() || line.trim().is_empty() {
+            return false;
+        }
+        let words = markdown_plain_words(line);
+        if words.is_empty() || !words.iter().all(|word| self.cell_words.contains(word.as_str())) {
+            return false;
+        }
+        let mut spaced = String::from(" ");
+        push_spaced_words(&words.join(" "), &mut spaced);
+        !self.element_words.contains(&spaced)
+    }
+
+    /// `prose` without the lines that only repeat the page's tables.
+    fn without_repeats(&self, prose: &str) -> String {
+        let mut kept = String::with_capacity(prose.len());
+        let mut dropped = false;
+        for line in prose.split_inclusive('\n') {
+            if self.holds(line) {
+                dropped = true;
+            } else if !(dropped && line.trim().is_empty() && (kept.trim().is_empty() || kept.ends_with("\n\n"))) {
+                kept.push_str(line);
+                dropped &= line.trim().is_empty();
+            }
+        }
+        kept
+    }
+}
+
+fn push_spaced_words(text: &str, words: &mut String) {
+    for word in text.split_whitespace() {
+        words.push_str(word);
+        words.push(' ');
+    }
 }
 
 /// Plain-text words of the accepted Markdown transcript, without inline markup.
@@ -68,15 +146,15 @@ fn is_markdown_boundary(tag: pulldown_cmark::TagEnd) -> bool {
 
 /// Lines of a page element inside a table's rectangle whose text the accepted transcript lacks.
 /// A table's dropped leading caption (or another line its cells lost) stays in the page elements
-/// but is absent from the transcript; the Plain fallback prints the lines before that table's
-/// rows so they are not silently lost.
+/// but is absent from the transcript; the Plain fallback prints a line from the top of the table
+/// before that table's rows, and any other line after them, so they are not silently lost.
 fn element_lines_missing_from_transcript(
     accepted: &str,
     document: &crate::types::internal::InternalDocument,
     page: u32,
-) -> ahash::AHashMap<u32, Vec<String>> {
+) -> ahash::AHashMap<u32, LostTableLines> {
     let accepted_words = markdown_plain_words(accepted);
-    let mut captions = ahash::AHashMap::<u32, Vec<String>>::new();
+    let mut captions = ahash::AHashMap::<u32, LostTableLines>::new();
     for (index, table) in document.tables.iter().enumerate() {
         if table.page_number != page {
             continue;
@@ -89,25 +167,40 @@ fn element_lines_missing_from_transcript(
             .iter()
             .map(|row| row.iter().flat_map(|cell| cell.split_whitespace()).collect())
             .collect();
-        let lines: Vec<String> = contained_element_lines(document, page, bbox)
-            .into_iter()
-            .filter(|line| line_is_missing(line, &rows, &accepted_words))
-            .collect();
-        if !lines.is_empty()
+        let mut lost = LostTableLines::default();
+        for (line, leads) in contained_element_lines(document, page, bbox) {
+            if line_is_missing(&line, &rows, &accepted_words) {
+                let place = if leads { &mut lost.before } else { &mut lost.after };
+                place.push(line);
+            }
+        }
+        if (!lost.before.is_empty() || !lost.after.is_empty())
             && let Ok(table_index) = u32::try_from(index)
         {
-            captions.insert(table_index, lines);
+            captions.insert(table_index, lost);
         }
     }
     captions
 }
 
-/// Nonempty text lines of page elements whose boxes lie inside `table_bbox`.
+/// Lines inside a table's rectangle that neither its rows nor the transcript hold. ~keep
+#[derive(Clone, Default)]
+struct LostTableLines {
+    before: Vec<String>,
+    after: Vec<String>,
+}
+
+/// How far below the top of a table, in heights of its own line, a dropped caption row can sit: the
+/// caption and the blank space around it. A line further down belongs to the body. ~keep
+const LEADING_LINE_HEIGHTS: f64 = 5.0;
+
+/// Nonempty text lines of page elements whose boxes lie inside `table_bbox`, and whether each sits at
+/// the top of the table.
 fn contained_element_lines(
     document: &crate::types::internal::InternalDocument,
     page: u32,
     table_bbox: crate::types::BoundingBox,
-) -> Vec<String> {
+) -> Vec<(String, bool)> {
     use crate::types::internal::ElementKind;
 
     let mut lines = Vec::new();
@@ -126,13 +219,15 @@ fn contained_element_lines(
         if !table_contains_bbox(table_bbox, element_bbox) {
             continue;
         }
+        let line_height = (element_bbox.y1 - element_bbox.y0) / element.text.lines().count().max(1) as f64;
+        let leads = table_bbox.y1 - element_bbox.y1 <= line_height * LEADING_LINE_HEIGHTS;
         lines.extend(
             element
                 .text
                 .lines()
                 .map(str::trim)
                 .filter(|line| !line.is_empty())
-                .map(str::to_owned),
+                .map(|line| (line.to_owned(), leads)),
         );
     }
     lines
@@ -167,7 +262,7 @@ struct TranscriptTableGroup {
     source_count: usize,
     typed_count: usize,
     rows: Option<String>,
-    captions: Vec<String>,
+    captions: Vec<LostTableLines>,
     ambiguous: bool,
 }
 
@@ -205,10 +300,7 @@ fn record_typed_table_occurrences(
         if rows.trim().is_empty() {
             continue;
         }
-        let caption = captions
-            .remove(&table_index)
-            .map(|lines| lines.join("\n"))
-            .unwrap_or_default();
+        let caption = captions.remove(&table_index).unwrap_or_default();
         if let Some(group) = groups.get_mut(&headed) {
             group.record(&rows, caption.clone(), has_headerless && headed != headerless);
         }
@@ -221,7 +313,7 @@ fn record_typed_table_occurrences(
 }
 
 impl TranscriptTableGroup {
-    fn record(&mut self, rows: &str, caption: String, competing_source: bool) {
+    fn record(&mut self, rows: &str, caption: LostTableLines, competing_source: bool) {
         self.typed_count += 1;
         self.ambiguous |= competing_source || self.rows.as_deref().is_some_and(|prior| prior != rows);
         if self.rows.is_none() {
@@ -300,6 +392,7 @@ fn splice_unambiguous_tables(
     accepted: &str,
     blocks: Vec<(std::ops::Range<usize>, TableKey)>,
     groups: &ahash::AHashMap<TableKey, TranscriptTableGroup>,
+    owned: &TableOwnedLines<'_>,
 ) -> Option<String> {
     let mut plain = String::new();
     let mut offset = 0;
@@ -314,15 +407,24 @@ fn splice_unambiguous_tables(
         if group.ambiguous || group.source_count != group.typed_count {
             continue;
         }
-        let caption = group.captions.get(order).map(String::as_str).unwrap_or("");
-        let rendered = if caption.is_empty() {
-            rows.to_owned()
+        let mut rendered = String::new();
+        if let Some(lost) = group.captions.get(order) {
+            for line in &lost.before {
+                rendered.push_str(line);
+                rendered.push('\n');
+            }
+            rendered.push_str(rows);
+            if !lost.after.is_empty() {
+                rendered.truncate(rendered.trim_end_matches('\n').len());
+                rendered.push_str("\n\n");
+                rendered.push_str(&lost.after.join("\n"));
+            }
         } else {
-            format!("{caption}\n{rows}")
-        };
+            rendered.push_str(rows);
+        }
         let source = &accepted[range.clone()];
         let body = source.trim_end_matches(['\r', '\n']);
-        plain.push_str(&accepted[offset..range.start]);
+        plain.push_str(&owned.without_repeats(&accepted[offset..range.start]));
         plain.push_str(rendered.strip_suffix('\n').unwrap_or(&rendered));
         plain.push_str(&source[body.len()..]);
         offset = range.end;
@@ -330,7 +432,7 @@ fn splice_unambiguous_tables(
     if offset == 0 {
         return None;
     }
-    plain.push_str(&accepted[offset..]);
+    plain.push_str(&owned.without_repeats(&accepted[offset..]));
     Some(plain)
 }
 

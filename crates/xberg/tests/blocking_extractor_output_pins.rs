@@ -57,7 +57,10 @@ mod erased_json {
 }
 
 fn config() -> ExtractionConfig {
-    let mut config = ExtractionConfig::default();
+    let mut config = ExtractionConfig {
+        output_format: xberg::core::config::OutputFormat::Plain,
+        ..Default::default()
+    };
     config.pages.get_or_insert_with(Default::default).extract_pages = true;
     // The pins compare runtimes, not OCR: an attached image is OCR'd only in builds with OCR and a
     // Tesseract install, which made the MSG pins depend on the build and the host. ~keep
@@ -74,12 +77,9 @@ fn fixture(relative: &str) -> Option<Vec<u8>> {
 
 fn on_shared_runtime(bytes: Vec<u8>, mime: &str) -> Pin {
     let mime = mime.to_owned();
-    let doc = block_on_shared_runtime(
-        async move { extract_bytes_document(&bytes, &mime, &config()).await },
-        None,
-    )
-    .expect("runtime")
-    .expect("extract");
+    let doc = block_on_shared_runtime(async move { extract_bytes_document(&bytes, &mime, &config()).await })
+        .expect("runtime")
+        .expect("extract");
     pin_of(&doc)
 }
 
@@ -130,18 +130,18 @@ const P: fn(usize, u64, usize, u64, usize, u64, u64) -> Pin =
     };
 
 pins! {
-    markdown_hip_13044_b: "markdown/hip_13044_b.md", "text/markdown" => P(13059, 4075147024764618892, 2, 1800335328938183757, 0, 6601085983368743140, 10996918966896076055);
+    markdown_hip_13044_b: "markdown/hip_13044_b.md", "text/markdown" => P(13059, 4075147024764618892, 2, 1170377394819487150, 0, 6601085983368743140, 10996918966896076055);
     markdown_writer_pandoc: "markdown/writer.pandoc.md", "text/markdown" => P(8711, 9947696803215921873, 0, 675868731199239589, 0, 6601085983368743140, 13761436827734436135);
     markdown_comprehensive: "markdown/comprehensive.md", "text/markdown" => P(5427, 17007762050456112348, 0, 675868731199239589, 0, 6601085983368743140, 14503895533411746968);
-    rtf_word_sample: "rtf/word_sample.rtf", "application/rtf" => P(773, 7578633807012823784, 1, 858955510988908509, 0, 6601085983368743140, 7470862116963434926);
-    rtf_table_simple: "rtf/table_simple.rtf", "application/rtf" => P(15, 16186967241885867461, 1, 17094058617477339774, 0, 6601085983368743140, 9349673896929305100);
-    epub_winter_sports: "epub/winter_sports.epub", "application/epub+zip" => P(341458, 3805310615132147183, 22, 9825906265050052121, 0, 6601085983368743140, 2338848590398041975);
+    rtf_word_sample: "rtf/word_sample.rtf", "application/rtf" => P(773, 7578633807012823784, 1, 1212579382632544990, 0, 6601085983368743140, 7470862116963434926);
+    rtf_table_simple: "rtf/table_simple.rtf", "application/rtf" => P(15, 16186967241885867461, 1, 9855514866443201301, 0, 6601085983368743140, 9349673896929305100);
+    epub_winter_sports: "epub/winter_sports.epub", "application/epub+zip" => P(341458, 3805310615132147183, 22, 11152569860668608807, 0, 6601085983368743140, 2338848590398041975);
     epub_wasteland: "epub/wasteland.epub", "application/epub+zip" => P(10332, 14914325727631891251, 0, 675868731199239589, 0, 6601085983368743140, 4565553931922135385);
-    html_international_emergency_medicine: "html/international_emergency_medicine.html", "text/html" => P(40120, 7926603854127695057, 1, 3258391514480799205, 0, 6601085983368743140, 11718555341028845729);
-    html_hip_13044_b: "html/hip_13044_b.html", "text/html" => P(8366, 14858621705395396867, 2, 2487456259046022798, 0, 6601085983368743140, 11246372334677701773);
+    html_international_emergency_medicine: "html/international_emergency_medicine.html", "text/html" => P(40120, 7926603854127695057, 1, 6636606205259894102, 0, 6601085983368743140, 11718555341028845729);
+    html_hip_13044_b: "html/hip_13044_b.html", "text/html" => P(8366, 14858621705395396867, 2, 13842995539772128688, 0, 6601085983368743140, 11246372334677701773);
     html_sinthgunt: "html/sinthgunt.html", "text/html" => P(6381, 14231958586564337160, 0, 675868731199239589, 0, 6601085983368743140, 17189259119941733300);
-    odt_table: "odt/table.odt", "application/vnd.oasis.opendocument.text" => P(48, 17106203080616648209, 1, 12645603717668290944, 0, 6601085983368743140, 808703580283278988);
-    odt_image_with_caption: "odt/imageWithCaption.odt", "application/vnd.oasis.opendocument.text" => P(53, 830186172853869509, 0, 675868731199239589, 0, 6601085983368743140, 2162576236357520966);
+    odt_table: "odt/table.odt", "application/vnd.oasis.opendocument.text" => P(48, 17106203080616648209, 1, 2376117441552651379, 0, 6601085983368743140, 808703580283278988);
+    odt_image_with_caption: "odt/imageWithCaption.odt", "application/vnd.oasis.opendocument.text" => P(26, 13404756133262828091, 0, 675868731199239589, 0, 6601085983368743140, 2162576236357520966);
     hwp_styled_document: "hwp/styled_document.hwp", "application/x-hwp" => P(505, 14343262517920193392, 0, 675868731199239589, 0, 6601085983368743140, 9933389383569354936);
     msg_with_attachments_alt: "email/msg_with_attachments_alt.msg", "application/vnd.ms-outlook" => P(142, 11921084507648010264, 0, 675868731199239589, 0, 6601085983368743140, 4530412652119358236);
     msg_test_email: "email/test_email.msg", "application/vnd.ms-outlook" => P(8961, 16293478517559153335, 0, 675868731199239589, 0, 6601085983368743140, 1006445809371695599);
@@ -164,7 +164,7 @@ fn markdown_hip_13044_b_repeated_above_the_offload_threshold() {
             26120,
             14230514214644461987,
             4,
-            14330030462601218045,
+            11321507976085792383,
             0,
             6601085983368743140,
             10996918966896076055,

@@ -130,6 +130,7 @@ pub(crate) fn extract_email_content(
     mime_type: &str,
     fallback_codepage: Option<u32>,
     security_limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<ParsedEmailContent> {
     if data.is_empty() {
         return Err(XbergError::validation("Email content is empty".to_string()));
@@ -140,7 +141,18 @@ pub(crate) fn extract_email_content(
             parse_eml_content_internal(data, false, None, security_limits.max_html_elements)
         }
         "application/vnd.ms-outlook" => {
-            let (result, _, warnings) = parse_msg_content_with_nested(data, fallback_codepage, security_limits)?;
+            let (result, nested_embedded_messages, mut warnings) =
+                parse_msg_content_with_nested(data, fallback_codepage, security_limits, cancel)?;
+            if !nested_embedded_messages.is_empty() {
+                warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed("msg_embedded_message_extraction"),
+                    message: Cow::Owned(format!(
+                        "The text of {} embedded message(s) is not included: embedded messages are not read with \
+                         max_archive_depth 0 or by synchronous extraction",
+                        nested_embedded_messages.len()
+                    )),
+                });
+            }
             Ok(ParsedEmailContent {
                 result,
                 nested_messages: Vec::new(),
@@ -161,6 +173,7 @@ pub(crate) fn extract_email_content_with_nested(
     fallback_codepage: Option<u32>,
     max_nested_message_bytes: Option<u64>,
     security_limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<ParsedEmailContent> {
     if data.is_empty() {
         return Err(XbergError::validation("Email content is empty".to_string()));
@@ -172,7 +185,7 @@ pub(crate) fn extract_email_content_with_nested(
         }
         "application/vnd.ms-outlook" => {
             let (result, nested_embedded_messages, warnings) =
-                parse_msg_content_with_nested(data, fallback_codepage, security_limits)?;
+                parse_msg_content_with_nested(data, fallback_codepage, security_limits, cancel)?;
             Ok(ParsedEmailContent {
                 result,
                 nested_messages: Vec::new(),
@@ -386,6 +399,7 @@ pub(crate) use eml::{NestedMessagePayload, ParsedEmailContent};
 #[cfg(test)]
 use msg::parse_msg_content;
 use msg::parse_msg_content_with_nested;
+pub(crate) use msg_props::decode_html_bytes;
 pub(crate) use rtf::{decompress_rtf_compressed, strip_rtf_to_plain_text};
 
 #[cfg(test)]

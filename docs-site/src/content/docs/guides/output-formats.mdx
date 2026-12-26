@@ -27,7 +27,7 @@ Choose the format that matches your downstream processing. See the [Configuratio
 
 No configuration required. The result contains:
 
-- `content` — Full document text with minimal formatting
+- `content` — Full document text, as Markdown by default
 - `pages` — Per-page breakdown for PDFs, DOCX, and PPTX
 - `tables` — Extracted tables in structured format
 - `images` — Image metadata and paths
@@ -38,7 +38,7 @@ No configuration required. The result contains:
 
 Every `Table` in `tables[]` (and in `pages[].tables`) carries a `table_id` and `columns`, so consumers can reconcile a table's markdown block in rendered content with its structured entry:
 
-- **`table_id`** (`str | None`) — a stable identifier the extraction pipeline assigns deterministically (for example `"table-3"`, in document order), so the same input document always produces the same ids. Same-page fragments of one physical table are already merged into a single `tables[]` entry before ids are assigned, so in practice `table_id` is unique per entry rather than shared across several. A table split across a page boundary is _not_ linked today — its per-page pieces get separate ids; sharing one id across page-boundary fragments is a documented future extension. `None` when the extractor did not assign one.
+- **`table_id`** (`str | None`) — a stable identifier the extraction pipeline assigns deterministically (for example `"table-3"`, in document order), so the same input document always produces the same ids. Same-page fragments of one physical table are merged into a single `tables[]` entry. A table that runs over a page break stays one entry per page, and on PDF pages read from the text layer those entries share one `table_id`, so the id is not unique per entry. This needs the page structure, which Markdown, Djot and HTML output and the document structure and element results build; a plain-text extraction without it does not link them. Entries are linked only when they are the last and first tables of consecutive pages, have the same columns and left and right edges, have no body text or heading between them, and the later one repeats the header or, where there is no header to repeat, continues the cell types. Entries that are not linked can still belong to one table. `None` when the extractor did not assign one.
 - **`columns`** (`list[str] | None`) — the header cells (the first row of `cells`), populated even when the fragment's own header row was merged away or lives in a sibling fragment. This makes a single fragment interpretable in isolation without needing `table_id` to look up siblings. `None` when no header row could be determined.
 
 Set `table_anchors=True` on `ExtractionConfig` to have the renderer additionally emit a `[TABLE:{table_id}]` marker immediately before each table's Markdown block in `content`, `pages[].content`, and `chunks[].content` — a lightweight anchor a consumer can regex for to splice structured table data into rendered output. Only takes effect when `output_format` is `Markdown` or `Djot`. Defaults to `False`, so existing output is byte-identical unless explicitly enabled.
@@ -112,9 +112,16 @@ forcing a non-`Plain` output.
 | `pdf`             | A PDF file, base64-encoded in `content`. See [PDF Output](/guides/pdf-output/) |
 | `Custom(name)`    | Output from a renderer registered in the `RendererRegistry` (e.g. `latex`) |
 
+Extraction fails with a validation error when no renderer is registered under the given name. A renderer that you
+register under a built-in name (`markdown`, `djot`, `html`, `json`, `doctags`, `dot`, `docx` or `pdf`) replaces the
+built-in one for that format. `plain` is the exception: the `Plain` format never goes through a renderer.
+
 ```python
+from xberg import ExtractInput, ExtractionConfig, extract
+
 config = ExtractionConfig(output_format="markdown")
-result = extract("document.pdf", config=config)
+output = await extract(ExtractInput(kind="uri", uri="document.pdf"), config=config)
+result = output.results[0]
 print(result.content)  # Markdown-formatted
 ```
 
@@ -157,7 +164,7 @@ from xberg import ExtractionConfig, ImageExtractionConfig, ImageOutputFormat
 # Normalize all images to WebP at quality 80
 config = ExtractionConfig(
     images=ImageExtractionConfig(
-        output_format=ImageOutputFormat.Webp(quality=80)
+        output_format=ImageOutputFormat.webp(80)
     )
 )
 ```
@@ -179,7 +186,8 @@ const config: ExtractionConfig = {
 <TabItem label="Rust">
 
 ```rust
-use xberg::{ExtractionConfig, ImageExtractionConfig, ImageOutputFormat};
+use xberg::core::config::extraction::ImageOutputFormat;
+use xberg::{ExtractionConfig, ImageExtractionConfig};
 
 let config = ExtractionConfig {
     images: Some(ImageExtractionConfig {
@@ -206,7 +214,7 @@ from xberg import ExtractionConfig, ImageExtractionConfig, ImageOutputFormat, Sv
 # Re-encode SVG with sanitization disabled
 config = ExtractionConfig(
     images=ImageExtractionConfig(
-        output_format=ImageOutputFormat.Svg,
+        output_format=ImageOutputFormat(type="svg"),
         svg=SvgOptions(sanitize=False, render_dpi=96.0)
     )
 )
@@ -216,12 +224,13 @@ config = ExtractionConfig(
 <TabItem label="Rust">
 
 ```rust
-use xberg::{ExtractionConfig, ImageExtractionConfig, ImageOutputFormat, SvgOptions};
+use xberg::core::config::extraction::{ImageOutputFormat, SvgOptions};
+use xberg::{ExtractionConfig, ImageExtractionConfig};
 
 let config = ExtractionConfig {
     images: Some(ImageExtractionConfig {
         output_format: ImageOutputFormat::Svg,
-        svg: Some(SvgOptions { sanitize: false, render_dpi: 96.0 }),
+        svg: SvgOptions { sanitize: false, render_dpi: 96.0 },
         ..Default::default()
     }),
     ..Default::default()
@@ -294,11 +303,14 @@ PDF coordinates use bottom-left origin in points (1/72 inch).
 ### Filtering Elements
 
 ```python
-config = ExtractionConfig(result_format="element_based")
-result = extract("document.pdf", config=config)
+from xberg import ElementType, ExtractInput, ExtractionConfig, extract
 
-titles = [e for e in result.elements if e.element_type == "title"]
-tables = [e for e in result.elements if e.element_type == "table"]
+config = ExtractionConfig(result_format="element_based")
+output = await extract(ExtractInput(kind="uri", uri="document.pdf"), config=config)
+result = output.results[0]
+
+titles = [e for e in result.elements if e.element_type == ElementType.TITLE]
+tables = [e for e in result.elements if e.element_type == ElementType.TABLE]
 
 for title in titles:
     level = title.metadata.additional.get("level", "h1")
@@ -389,7 +401,10 @@ Each node in `result.document.nodes`:
 | `footnote` | Footnotes and endnotes                     |
 
 ```python
-for node in result.document["nodes"]:
+import json
+
+document = json.loads(result.document.to_json())
+for node in document["nodes"]:
     if node["content_layer"] == "body":
         process_main_content(node)
 ```
@@ -409,10 +424,14 @@ Paragraphs carry a list of `annotations` marking character spans:
 | `link`                                         | `url`, `title` (optional) |
 
 ```python
-for node in result.document["nodes"]:
+import json
+
+document = json.loads(result.document.to_json())
+for node in document["nodes"]:
     for ann in node.get("annotations", []):
-        text = node["content"].get("text", "")
-        span = text[ann["start"]:ann["end"]]
+        # start and end are byte offsets into the UTF-8 text.
+        text = node["content"].get("text", "").encode()
+        span = text[ann["start"]:ann["end"]].decode()
         kind = ann["kind"]["annotation_type"]
         if kind == "link":
             print(f"Link: {span} -> {ann['kind']['url']}")
@@ -445,7 +464,10 @@ Table nodes contain a `grid` with cell-level data:
 Each cell has `row`, `col`, `row_span`, `col_span`, `is_header`, and optionally `bbox`.
 
 ```python
-for node in result.document["nodes"]:
+import json
+
+document = json.loads(result.document.to_json())
+for node in document["nodes"]:
     if node["content"]["node_type"] == "table":
         grid = node["content"]["grid"]
         rows, cols = grid["rows"], grid["cols"]

@@ -60,8 +60,7 @@ pub(crate) fn is_page_letterhead_table(table: &Table, page_height: Option<f32>) 
 ///
 /// Returns `true` when the table was changed.
 pub(crate) fn repair_consistently_merged_numeric_column(table: &mut Table) -> bool {
-    // TODO(https://github.com/yfedoseev/xberg_native_pdf/issues/975): remove this repair after upstream preserves
-    // adjacent numeric columns. ~keep
+    // Remove once the native table detector keeps adjacent numeric columns apart. ~keep
     let Some(header) = table.cells.first() else {
         return false;
     };

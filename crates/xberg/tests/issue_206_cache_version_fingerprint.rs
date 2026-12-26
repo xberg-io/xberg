@@ -7,8 +7,8 @@
 //! fixed. Every key is now prefixed with an 8-hex build fingerprint.
 //!
 //! This test drives the public extraction API, inspects the on-disk entry, and
-//! then relabels it with the schema from before the document-wide VLM cap to
-//! prove that the old entry is no longer served.
+//! then relabels it with the tag of another cache generation to prove that the
+//! entry is no longer served.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -26,7 +26,8 @@ fn set_env(key: &str, value: &str) {
 }
 
 const DOCUMENT_TEXT: &str = "issue 206 fingerprint payload";
-const SCHEMA_BEFORE_DOCUMENT_VLM_BUDGET: u32 = 27;
+/// A source hash that no build of these sources carries.
+const OTHER_GENERATION: &str = "0000000000000000";
 /// Width of the build fingerprint that prefixes every cache key.
 const TAG_LEN: usize = 8;
 
@@ -64,19 +65,21 @@ fn tag_of(path: &Path) -> String {
     tag.to_string()
 }
 
-fn previous_schema_tag() -> String {
+fn other_generation_tag() -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
     hasher.update(b"\x00");
-    hasher.update(&SCHEMA_BEFORE_DOCUMENT_VLM_BUDGET.to_le_bytes());
+    hasher.update(OTHER_GENERATION.as_bytes());
     hasher.update(b"\x00");
     hasher.update(env!("XBERG_BUILD_ID").as_bytes());
+    hasher.update(b"\x00");
+    hasher.update(env!("XBERG_FEATURE_HASH").as_bytes());
     hasher.update(b"\x00");
     hasher.update(&[cfg!(debug_assertions) as u8]);
     hex::encode(&hasher.finalize().as_bytes()[..TAG_LEN / 2])
 }
 
-/// Replace only the schema tag in the filename, preserving the cached bytes.
+/// Replace only the version tag in the filename, preserving the cached bytes.
 fn relabel(path: &Path, previous_tag: &str) {
     let stem = path.file_stem().and_then(OsStr::to_str).expect("stem");
     let extension = path.extension().and_then(OsStr::to_str).expect("extension");
@@ -86,7 +89,7 @@ fn relabel(path: &Path, previous_tag: &str) {
 }
 
 #[tokio::test]
-async fn an_entry_written_before_document_wide_vlm_budget_must_not_be_served() {
+async fn an_entry_written_by_another_cache_generation_must_not_be_served() {
     let temp = tempdir().expect("temp dir");
     let cache_root = temp.path().join("cache-root");
     set_env("XBERG_CACHE_DIR", cache_root.to_str().expect("utf-8 cache root"));
@@ -128,8 +131,8 @@ async fn an_entry_written_before_document_wide_vlm_budget_must_not_be_served() {
 
     // 2. The on-disk key must carry the build fingerprint.
     let real_tag = tag_of(&blobs[0]);
-    let previous_tag = previous_schema_tag();
-    assert_ne!(real_tag, previous_tag, "the pre-budget cache schema must be retired");
+    let previous_tag = other_generation_tag();
+    assert_ne!(real_tag, previous_tag, "another generation must have another tag");
 
     // 3. Relabel the (still perfectly valid) entry as another build's. Bytes are
     //    untouched, so anything that ignores the fingerprint still reads it.
@@ -166,6 +169,6 @@ async fn an_entry_written_before_document_wide_vlm_budget_must_not_be_served() {
     expected.sort();
     assert_eq!(
         tags, expected,
-        "an entry from the prior schema must miss and be written under the current fingerprint"
+        "an entry from another generation must miss and be written under the current fingerprint"
     );
 }

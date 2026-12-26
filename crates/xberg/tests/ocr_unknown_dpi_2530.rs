@@ -2,7 +2,9 @@
 
 mod helpers;
 
-use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
+#[cfg(feature = "pdf")]
+use xberg::core::config::OutputFormat;
+use xberg::core::config::{ExtractionConfig, OcrConfig};
 use xberg::types::{ExtractionMethod, ImagePreprocessingConfig, TesseractConfig};
 
 const PNG: &[u8] = include_bytes!("fixtures/ocr_unknown_dpi_2530/records.png");
@@ -95,13 +97,13 @@ fn explicit_preprocessing() -> OcrConfig {
     OcrConfig {
         tesseract_config: Some(TesseractConfig {
             psm: Some(6),
-            preprocessing: Some(ImagePreprocessingConfig {
-                target_dpi: 280,
-                deskew: false,
-                contrast_enhance: true,
-                binarization_method: "none".into(),
-                ..Default::default()
-            }),
+            ..Default::default()
+        }),
+        preprocessing: Some(ImagePreprocessingConfig {
+            target_dpi: 280,
+            deskew: false,
+            contrast_enhance: true,
+            binarization_method: "none".into(),
             ..Default::default()
         }),
         ..Default::default()

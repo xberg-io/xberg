@@ -248,7 +248,7 @@ fn test_mcp_partial_override_preserves_defaults() {
 
     assert!(config.ocr_mode.forces_all(), "force_ocr override should be applied");
 
-    assert!(config.use_cache, "use_cache should retain default when not overridden");
+    assert!(!config.use_cache, "use_cache should retain default when not overridden");
     assert!(
         config.enable_quality_processing,
         "enable_quality_processing should retain default when not overridden"

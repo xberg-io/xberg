@@ -4,11 +4,6 @@
 //! `document.rs` 1.2 MiB and tripped the 500 KiB file-safety limit. A child module's
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
-// TODO(xberg-io/xberg#1567): 6 cyclomatic-complexity and 19 size/complexity findings
-// in this file, currently excluded via the quality-debt baseline in alef.toml. Splitting
-// these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
-// note and the file's baseline entry together once it goes green. Help wanted.
-
 use super::*;
 
 // Baselines this thread compared against a bare page-number candidate's line, so a test can prove the
@@ -16,6 +11,106 @@ use super::*;
 #[cfg(test)]
 thread_local! {
     pub(super) static PAGE_NUMBER_BASELINES_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Most text blocks `topological_block_order` compares pair by pair. A page with more is left to
+/// the other readers. ~keep
+pub(super) const MAX_ORDERED_BLOCKS: usize = 4096;
+
+/// A block whose predecessors are all emitted. The greatest is the next to emit: the topmost, then
+/// the leftmost, then the last one pushed. ~keep
+struct ReadyBlock {
+    y_hi: f32,
+    x0: f32,
+    pushed: usize,
+    block: usize,
+}
+
+impl Ord for ReadyBlock {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use crate::utils::safe_float_cmp;
+        safe_float_cmp(self.y_hi, other.y_hi)
+            .then_with(|| safe_float_cmp(other.x0, self.x0))
+            .then(self.pushed.cmp(&other.pushed))
+    }
+}
+
+impl PartialOrd for ReadyBlock {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for ReadyBlock {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for ReadyBlock {}
+
+/// The blocks in topological order of `before`. `keys` holds the upper edge and the left edge of
+/// each block; among the blocks ready together the topmost, leftmost one comes first. ~keep
+pub(super) fn order_blocks(keys: &[(f32, f32)], before: impl Fn(usize, usize) -> bool) -> Vec<usize> {
+    use crate::utils::safe_float_cmp;
+    // Kahn's algorithm over the `before` relation. The previous
+    // iterative DFS re-pushed every unvisited predecessor each time a
+    // node was expanded (no on-stack marking), which is exponential in
+    // stack growth on block graphs with heavy fan-in — a dense
+    // equation page produced tens of gigabytes of stack and an OOM
+    // kill. Kahn's is O(V^2) for the edge scan and O((V+E) log V) after,
+    // visits each block exactly once, and terminates unconditionally. ~keep
+    let nb = keys.len();
+    let mut result_blocks: Vec<usize> = Vec::with_capacity(nb);
+    let mut successors: Vec<Vec<usize>> = vec![Vec::new(); nb];
+    let mut indegree: Vec<usize> = vec![0; nb];
+    for a in 0..nb {
+        for b in 0..nb {
+            if a != b && before(a, b) {
+                successors[a].push(b);
+                indegree[b] += 1;
+            }
+        }
+    }
+    let mut ready = std::collections::BinaryHeap::new();
+    let mut pushed = 0usize;
+    let mut push = |ready: &mut std::collections::BinaryHeap<ReadyBlock>, block: usize| {
+        let (y_hi, x0) = keys[block];
+        ready.push(ReadyBlock {
+            y_hi,
+            x0,
+            pushed,
+            block,
+        });
+        pushed += 1;
+    };
+    for block in (0..nb).filter(|&block| indegree[block] == 0) {
+        push(&mut ready, block);
+    }
+    let mut emitted = vec![false; nb];
+    while let Some(ReadyBlock { block, .. }) = ready.pop() {
+        if emitted[block] {
+            continue;
+        }
+        emitted[block] = true;
+        result_blocks.push(block);
+        for &successor in &successors[block] {
+            indegree[successor] -= 1;
+            if indegree[successor] == 0 {
+                push(&mut ready, successor);
+            }
+        }
+    }
+    // The `before` relation is acyclic by construction (edges strictly
+    // decrease y within a band or strictly increase x across columns),
+    // but guard against float pathologies leaving blocks unemitted:
+    // append any remainder in reading order rather than dropping text. ~keep
+    if result_blocks.len() < nb {
+        let mut rest: Vec<usize> = (0..nb).filter(|&i| !emitted[i]).collect();
+        rest.sort_by(|&a, &b| safe_float_cmp(keys[b].0, keys[a].0).then_with(|| safe_float_cmp(keys[a].1, keys[b].1)));
+        result_blocks.extend(rest);
+    }
+    result_blocks
 }
 
 /// Column-major band emission order, as a permutation of `spans`' indices. Geometry is read from
@@ -2108,6 +2203,14 @@ impl PdfDocument {
     pub(super) fn topological_block_order(
         raw_spans: &[crate::layout::TextSpan],
     ) -> Option<Vec<crate::layout::TextSpan>> {
+        Self::topological_block_order_within(raw_spans, MAX_ORDERED_BLOCKS)
+    }
+
+    /// [`Self::topological_block_order`], declining a page of more than `max_blocks` text blocks.
+    pub(super) fn topological_block_order_within(
+        raw_spans: &[crate::layout::TextSpan],
+        max_blocks: usize,
+    ) -> Option<Vec<crate::layout::TextSpan>> {
         let layout = crate::layout::column_layout_spans(raw_spans, false);
         let spans = layout.as_ref();
         use crate::utils::safe_float_cmp;
@@ -2237,6 +2340,14 @@ impl PdfDocument {
         if blocks.len() < 2 {
             return None;
         }
+        if blocks.len() > max_blocks {
+            tracing::debug!(
+                blocks = blocks.len(),
+                max = max_blocks,
+                "too many text blocks to order by topology, leaving the page to the other readers"
+            );
+            return None;
+        }
 
         // A STRUCTURED/TABULAR page (a chess-move table, a data grid, a TOC with a
         // page-number rail) shatters into many tiny fragment blocks the union-find
@@ -2360,10 +2471,8 @@ impl PdfDocument {
 
         // --- Topological order (two precede rules). A precedes B if they
         // overlap in X and A is above B (vertical stack), OR A is left of B and
-        // they overlap in Y (side-by-side columns: left first). DFS with a visited
-        // guard appends a block only after all its predecessors, and terminates on
-        // any rule cycle. --- ~keep
-        let nb = blocks.len();
+        // they overlap in Y (side-by-side columns: left first). A block is
+        // emitted after all its predecessors. --- ~keep
         let before = |a: &Block, b: &Block| -> bool {
             let x_ov = (a.x1.min(b.x1) - a.x0.max(b.x0)) > med_h * 0.3;
             if x_ov && a.y_hi > b.y_hi && a.y_lo > b.y_lo {
@@ -2374,63 +2483,8 @@ impl PdfDocument {
             }
             false
         };
-        // Kahn's algorithm over the `before` relation. The previous
-        // iterative DFS re-pushed every unvisited predecessor each time a
-        // node was expanded (no on-stack marking), which is exponential in
-        // stack growth on block graphs with heavy fan-in — a dense
-        // equation page produced tens of gigabytes of stack and an OOM
-        // kill. Kahn's is O(V^2) for the edge scan and O(V+E) after,
-        // visits each block exactly once, and terminates unconditionally;
-        // ready blocks are drained in reading order (top-left first) for
-        // a stable result, matching the old seed order. ~keep
-        let mut result_blocks: Vec<usize> = Vec::with_capacity(nb);
-        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); nb];
-        let mut indegree: Vec<usize> = vec![0; nb];
-        for a in 0..nb {
-            for b in 0..nb {
-                if a != b && before(&blocks[a], &blocks[b]) {
-                    preds[a].push(b);
-                    indegree[b] += 1;
-                }
-            }
-        }
-        let seed_order = |a: usize, b: usize| {
-            safe_float_cmp(blocks[b].y_hi, blocks[a].y_hi).then_with(|| safe_float_cmp(blocks[a].x0, blocks[b].x0))
-        };
-        // Kept sorted in REVERSE reading order so pop() takes the
-        // top-left-most ready block. ~keep
-        let mut ready: Vec<usize> = (0..nb).filter(|&i| indegree[i] == 0).collect();
-        ready.sort_by(|&a, &b| seed_order(b, a));
-        let mut emitted = vec![false; nb];
-        while let Some(bi) = ready.pop() {
-            // `ready` is kept sorted with the NEXT block last (reverse
-            // reading order), so pop() takes the top-left-most. ~keep
-            if emitted[bi] {
-                continue;
-            }
-            emitted[bi] = true;
-            result_blocks.push(bi);
-            let mut newly_ready = false;
-            for &succ in &preds[bi] {
-                indegree[succ] -= 1;
-                if indegree[succ] == 0 {
-                    ready.push(succ);
-                    newly_ready = true;
-                }
-            }
-            if newly_ready {
-                ready.sort_by(|&a, &b| seed_order(b, a));
-            }
-        }
-        // The `before` relation is acyclic by construction (edges strictly
-        // decrease y within a band or strictly increase x across columns),
-        // but guard against float pathologies leaving blocks unemitted:
-        // append any remainder in reading order rather than dropping text. ~keep
-        if result_blocks.len() < nb {
-            let mut rest: Vec<usize> = (0..nb).filter(|&i| !emitted[i]).collect();
-            rest.sort_by(|&a, &b| seed_order(a, b));
-            result_blocks.extend(rest);
-        }
+        let keys: Vec<(f32, f32)> = blocks.iter().map(|b| (b.y_hi, b.x0)).collect();
+        let result_blocks = order_blocks(&keys, |a, b| before(&blocks[a], &blocks[b]));
 
         let mut out: Vec<crate::layout::TextSpan> = Vec::with_capacity(n);
         for &bi in &result_blocks {

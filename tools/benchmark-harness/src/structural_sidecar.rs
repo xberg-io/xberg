@@ -188,6 +188,8 @@ struct MarkdownParseState {
     list_ordered: Vec<bool>,
     item_text: Vec<String>,
     item_ordered: Vec<bool>,
+    /// Node index each open list item takes, so it precedes its nested items.
+    item_start: Vec<usize>,
     table: Option<TableBuild>,
     current_text: String,
     in_heading: Option<u8>,
@@ -203,6 +205,7 @@ impl MarkdownParseState {
             list_ordered: Vec::new(),
             item_text: Vec::new(),
             item_ordered: Vec::new(),
+            item_start: Vec::new(),
             table: None,
             current_text: String::new(),
             in_heading: None,
@@ -366,6 +369,7 @@ impl MarkdownParseState {
 
     fn start_item(&mut self) {
         self.item_text.push(String::new());
+        self.item_start.push(self.nodes.len());
         self.item_ordered
             .push(self.list_ordered.last().copied().unwrap_or(false));
     }
@@ -373,23 +377,39 @@ impl MarkdownParseState {
     fn end_item(&mut self) {
         let text = self.item_text.pop().unwrap_or_default().trim().to_string();
         let ordered = self.item_ordered.pop().unwrap_or(false);
+        let index = self.item_start.pop().unwrap_or(self.nodes.len());
         let depth = self.item_text.len(); // remaining open items = ancestor count ~keep
         if !text.is_empty() {
-            self.nodes.push(StructuralNode::ListItem {
-                depth,
-                ordered,
-                parent_item: None, // filled in post-pass (not scored) ~keep
-                text,
-            });
+            self.nodes.insert(
+                index,
+                StructuralNode::ListItem {
+                    depth,
+                    ordered,
+                    parent_item: None, // filled in post-pass (not scored) ~keep
+                    text,
+                },
+            );
         }
     }
 
+    /// An image inside a heading or table cell is part of that text: its alt joins it, and
+    /// flushing here would turn the text before it into a paragraph.
+    fn image_is_inline(&self) -> bool {
+        self.in_heading.is_some() || self.table.is_some()
+    }
+
     fn start_image(&mut self) {
+        if self.image_is_inline() {
+            return;
+        }
         self.flush_paragraph();
         self.current_text.push_str("\u{0}IMG\u{0}"); // sentinel so image alt is captured separately ~keep
     }
 
     fn end_image(&mut self) {
+        if self.image_is_inline() {
+            return;
+        }
         if let Some(rest) = self.current_text.strip_prefix("\u{0}IMG\u{0}") {
             let alt = rest.trim().to_string();
             self.current_text.clear();

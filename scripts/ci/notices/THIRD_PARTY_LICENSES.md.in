@@ -36,8 +36,8 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
   `COPYING.MPL` texts are reproduced below.
   librevenge's OLE2 reader is derived from POLE and carries a **BSD-3-Clause** notice, also
   reproduced below.
-- **Linking:** **Static, from source.** `xberg-libwpd` vendors the upstream librevenge and libwpd
-  release tarballs as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`; its build
+- **Linking:** **Static, from source.** `xberg-libwpd` vendors the upstream librevenge release
+  tarball and a `git archive` snapshot of libwpd as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`; its build
   script decompresses them (checksum-verified at extract time), compiles them from source, and
   statically links them together with a small C++ shim. MPL-2.0 is file-level (weak) copyleft and
   explicitly permits static linking into a larger, differently-licensed work; obligations are
@@ -45,8 +45,10 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
   under MPL-2.0 and preserving license notices. No copyleft reaches Xberg's MIT core or the
   language bindings. The LGPL arm is intentionally not used, as LGPL static linking would impose
   relink/object-file obligations on redistributed binaries.
-- **Modifications:** none; both libraries are built from unmodified upstream source. Upstream
-  source: <https://libwpd.sourceforge.net/>.
+- **Modifications:** librevenge is built unmodified. The build changes a few libwpd source files after it
+  extracts the unmodified archive: a missing include, an integer cast, the detection of WP 1.x and WP 4.2
+  files, and a limit on nested sub-documents. The changes are available under MPL-2.0 in
+  `crates/xberg-libwpd/build_wpd_patches.rs`. Upstream source: <https://libwpd.sourceforge.net/>.
 - **Boost (build-time headers) — BSL-1.0:** the C++ shim compiles against a `bcp`-extracted
   header-only subset of the Boost C++ Libraries ({{versions.boost}}), vendored as
   `crates/xberg-libwpd/vendor/boost-subset.tar.gz` and decompressed at build time. Boost is

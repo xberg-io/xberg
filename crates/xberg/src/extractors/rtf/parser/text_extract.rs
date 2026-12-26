@@ -2,6 +2,7 @@
 //! dispatch (`handle_control_word` and its per-word helpers).
 
 use super::control_word::{ControlWordCtx, handle_control_word};
+use super::furniture::Furniture;
 use super::group_close::{close_annotation_group, close_footnote_group, close_listtext_group, close_shptxt_group};
 use super::{
     FldrsltCloseState, FormattingTracker, ParagraphMeta, RtfFormattingData, close_fldinst_group, close_fldrslt_group,
@@ -23,7 +24,7 @@ use std::str::Chars;
 ///
 /// Note: `field` and `fldinst` are NOT in this list — they are handled
 /// specially so that hyperlink text (`\fldrslt`) is extracted.
-const SKIP_DESTINATIONS: &[&str] = &[
+pub(super) const SKIP_DESTINATIONS: &[&str] = &[
     "fonttbl",
     "colortbl",
     "stylesheet",
@@ -49,11 +50,13 @@ const SKIP_DESTINATIONS: &[&str] = &[
     "wgrffmtfilter",
     "fcharset",
     "pgdsctbl",
+    "xe",
+    "tc",
 ];
 
-/// Running headers and footers. The formatting pass captures them; left in, their text
-/// would also print inline in the body. Nothing inside them is captured either.
-const FURNITURE_DESTINATIONS: &[&str] = &[
+/// Running headers and footers. [`Furniture`] captures their text; left in the body, it
+/// would also print inline. No other destination inside them is captured.
+pub(super) const FURNITURE_DESTINATIONS: &[&str] = &[
     "header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf",
 ];
 
@@ -66,6 +69,10 @@ struct TextOutput {
     plain: bool,
     /// Footnote references and definitions are returned as data, not written into the text.
     structured_notes: bool,
+    /// Text marked `\v` is left out.
+    drop_hidden_text: bool,
+    /// `\annotation` bodies are left out.
+    drop_comments: bool,
 }
 
 #[derive(Default)]
@@ -143,12 +150,16 @@ struct TextDestinations {
     pending_atnid: Option<i32>,
 }
 
+#[path = "furniture_feed.rs"]
+mod furniture_feed;
+
 struct TextParser {
     output: TextOutput,
     scope: TextScope,
     paragraph: ParagraphState,
     fields: FieldState,
     destinations: TextDestinations,
+    furniture: Furniture,
     fmt_tracker: FormattingTracker,
 }
 
@@ -225,6 +236,7 @@ impl TextParser {
             paragraph: ParagraphState::default(),
             fields: FieldState::default(),
             destinations: TextDestinations::default(),
+            furniture: Furniture::default(),
             fmt_tracker: FormattingTracker::new(),
         }
     }
@@ -273,6 +285,7 @@ impl TextParser {
         self.scope.group_depth -= 1;
         self.scope.expect_destination = false;
         self.scope.ignorable_pending = false;
+        self.furniture.close_group(self.scope.group_depth);
         if let Some(picture_group) = self.scope.picture_groups.pop() {
             close_picture_group(
                 picture_group,
@@ -394,6 +407,9 @@ impl TextParser {
         if self.fields.in_fldinst {
             self.fields.fldinst_content.push(' ');
         }
+        if self.captures_text() {
+            self.furniture.append_space();
+        }
         self.capture_auxiliary_character(' ');
         if self.scope.skip_depth > 0
             || self.is_deleted()
@@ -424,6 +440,7 @@ impl TextParser {
             self.fields.fldinst_content.push(character);
         }
         self.capture_auxiliary_character(character);
+        self.capture_furniture_text(character.encode_utf8(&mut [0; 4]));
         if self.destinations.listtext.active {
             self.destinations.listtext.buffer.push(character);
         }
@@ -477,8 +494,11 @@ impl TextParser {
                 result.push_str("\n\n");
             }
         }
-        for capture in [&self.destinations.shptxt, &self.destinations.annotation] {
-            if capture.items.is_empty() {
+        for (capture, dropped) in [
+            (&self.destinations.shptxt, false),
+            (&self.destinations.annotation, self.output.drop_comments),
+        ] {
+            if dropped || capture.items.is_empty() {
                 continue;
             }
             ensure_capture_separator(result);
@@ -513,8 +533,8 @@ impl TextParser {
         let formatting = RtfFormattingData {
             spans: self.fmt_tracker.spans,
             color_table: parse_rtf_color_table(content),
-            header_texts: Vec::new(),
-            footer_texts: Vec::new(),
+            header_texts: self.furniture.header.variants(),
+            footer_texts: self.furniture.footer.variants(),
             hyperlinks: self.fields.hyperlinks,
             footnotes,
         };
@@ -554,6 +574,7 @@ impl TextParser {
             ansi_codepage_stack: &mut self.scope.ansi_codepage_stack,
             footnote_count: &mut self.destinations.footnote_count,
             structured_notes: self.output.structured_notes,
+            drop_hidden_text: self.output.drop_hidden_text,
             footnote_markers: &mut self.destinations.footnote_markers,
             text_suppressed,
             hidden_stack: &mut self.scope.hidden_stack,
@@ -614,6 +635,7 @@ impl TextParser {
             self.fields.fldinst_content.push(next_ch);
         }
         self.capture_auxiliary_character(next_ch);
+        self.capture_furniture_text(next_ch.encode_utf8(&mut [0; 4]));
         if self.text_suppressed() {
             return;
         }
@@ -638,6 +660,12 @@ impl TextParser {
             && bytes.is_some()
         {
             self.append_hex_to_destinations(bytes.as_deref().unwrap_or_default());
+        }
+        if self.captures_text()
+            && let Some(bytes) = bytes.as_deref()
+        {
+            let decoded = self.decode_ansi(bytes);
+            self.furniture.append(&decoded);
         }
         if self.text_suppressed() {
             return;
@@ -681,6 +709,7 @@ impl TextParser {
 
     fn handle_control_word(&mut self, chars: &mut Peekable<Chars<'_>>) {
         let (control_word, param) = parse_rtf_control_word(chars);
+        self.capture_control_word(&control_word, param, chars);
         if self.scope.expect_destination || self.scope.ignorable_pending {
             self.scope.expect_destination = false;
             if self.handle_destination(&control_word, param) {
@@ -949,13 +978,15 @@ fn ensure_capture_separator(result: &mut String) {
     }
 }
 
-/// Extract normalized text, table/image data and byte-aligned formatting from RTF. ~keep
+/// Extract normalized text, table/image data and byte-aligned formatting from RTF, leaving
+/// hidden text out. ~keep
 #[cfg(test)]
 pub(crate) fn extract_text_from_rtf(
     content: &str,
     plain: bool,
 ) -> (String, Vec<Table>, Vec<RtfImage>, Vec<ParagraphMeta>, RtfFormattingData) {
     let mut parser = TextParser::new(content, plain, false);
+    parser.output.drop_hidden_text = true;
     parser.parse(content);
     parser.finish(content)
 }
@@ -966,8 +997,12 @@ pub(crate) fn extract_text_from_rtf(
 pub(crate) fn extract_document_parts_from_rtf(
     content: &str,
     plain: bool,
+    include_hidden_text: bool,
+    include_comments: bool,
 ) -> (String, Vec<Table>, Vec<RtfImage>, Vec<ParagraphMeta>, RtfFormattingData) {
     let mut parser = TextParser::new(content, plain, true);
+    parser.output.drop_hidden_text = !include_hidden_text;
+    parser.output.drop_comments = !include_comments;
     parser.parse(content);
     parser.finish(content)
 }

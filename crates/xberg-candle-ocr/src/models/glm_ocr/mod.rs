@@ -4,13 +4,13 @@
 //! - **Glm4v vision encoder** (0.4 B) — 24-block transformer with Conv3d patch
 //!   embedding (temporal_patch_size=2, patch_size=14), fused `qkv`/`q_norm`/
 //!   `k_norm`, 2-D rotary position embeddings, SwiGLU MLP, and a final
-//!   `post_layernorm`. See [`vision`].
+//!   `post_layernorm`. See `vision`.
 //! - **Vision merger** — Conv2d 2×2 spatial downsample (stride 2) followed by
 //!   a SwiGLU `merger` (`gate_proj` + `up_proj` + `down_proj` + `proj` +
-//!   `post_projection_norm`). See [`connector`].
+//!   `post_projection_norm`). See `connector`.
 //! - **GLM-4 decoder** (0.5 B) — 16-block sandwich-norm transformer with M-RoPE,
 //!   fused `mlp.gate_up_proj`, and a separate `lm_head` (top-level, NOT under
-//!   `language_model.*`). See [`decoder`].
+//!   `language_model.*`). See `decoder`.
 //!
 //! Supports OCR, table-to-markdown, formula-to-LaTeX, chart-to-JSON, and image
 //! captioning via task-specific prompt prefixes ([`GlmOcrTask`]).
@@ -23,20 +23,20 @@
 //! so the engine can splice in vision-projected embeddings instead of relying
 //! on the private embedding layer.
 //!
-//! ## Remaining gaps (Phase 3+)
+//! ## Not implemented
 //!
 //! - **MTP next-N predict layer.** Upstream ships `num_nextn_predict_layers: 1`;
 //!   the decoder ignores it (vanilla autoregressive generation only).
 
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
-pub mod connector;
-pub mod decoder;
-pub mod mtp;
-pub mod preprocess;
+mod connector;
+mod decoder;
+mod mtp;
+mod preprocess;
 mod table_loop;
-pub mod tokenizer;
-pub mod vision;
+mod tokenizer;
+mod vision;
 
 const GLM_OCR_REVISION: &str = "ca5d8b3e287e52589e37c28385d9655ee4372f9d";
 const GLM_OCR_CONFIG_SHA256: &str = "4e1daf0d8a3f63e58960ac14bcb58b7be96758cad231fb7a1e5fec60f42dcd8c";
@@ -44,6 +44,27 @@ const GLM_OCR_TOKENIZER_SHA256: &str = "aa0fd058c73a5718bb191f6672dc16d122ee0147
 const GLM_OCR_MODEL_SHA256: &str = "a16eb0de98d199293371c560f95f83130d2a2c9612449df16839f08ff9498815";
 
 use serde::{Deserialize, Serialize};
+
+use crate::artifacts::ArtifactRequest;
+
+const CONFIG_ARTIFACT: ArtifactRequest<'static> = pinned("config.json", GLM_OCR_CONFIG_SHA256);
+const TOKENIZER_ARTIFACT: ArtifactRequest<'static> = pinned("tokenizer.json", GLM_OCR_TOKENIZER_SHA256);
+const MODEL_ARTIFACT: ArtifactRequest<'static> = pinned("model.safetensors", GLM_OCR_MODEL_SHA256);
+
+const fn pinned(filename: &'static str, sha256: &'static str) -> ArtifactRequest<'static> {
+    ArtifactRequest {
+        repo_id: "zai-org/GLM-OCR",
+        filename,
+        revision: GLM_OCR_REVISION,
+        sha256,
+    }
+}
+
+/// Every checksum-pinned file GLM-OCR loads.
+#[doc(hidden)]
+pub fn pinned_artifacts() -> Vec<ArtifactRequest<'static>> {
+    vec![CONFIG_ARTIFACT, TOKENIZER_ARTIFACT, MODEL_ARTIFACT]
+}
 
 /// Diagnostic helper: at `TRACE` level, log per-stage tensor stats (shape,
 /// NaN/Inf counts, min/max/mean) via `tracing`. No-op when trace is disabled.
@@ -135,7 +156,7 @@ impl std::fmt::Display for GlmOcrTask {
 /// are xberg-side knobs with serde defaults so deserialising the real
 /// config still succeeds.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct GlmOcrConfig {
+pub(crate) struct GlmOcrConfig {
     pub vision_config: vision::VisionConfig,
     pub text_config: decoder::DecoderConfig,
     /// Derived from `vision_config` when not explicitly set (matches upstream behaviour).
@@ -160,7 +181,7 @@ pub struct GlmOcrConfig {
 }
 
 fn default_max_new_tokens() -> usize {
-    2048
+    4096
 }
 
 fn default_image_token_id() -> u32 {
@@ -188,6 +209,7 @@ mod engine {
     use super::{GlmOcrConfig, GlmOcrTask};
     use super::{connector::VisionConnector, decoder::Glm4Decoder, vision::CogVit};
     use super::{preprocess, tokenizer};
+    use crate::artifacts::{ArtifactRequest, ResolveArtifact};
     use crate::error::Result;
     use crate::models::image_processor::{DEFAULT_IMAGE_DECODE_BUDGET, decode_image_with_budget};
     use crate::{CandleOcrError, CandleOcrOutput};
@@ -208,45 +230,36 @@ mod engine {
     }
 
     /// Download and load a pinned GLM-OCR revision's config, tokenizer, and weights. Split out
-    /// of [`GlmOcrEngine::new_with_hf`] to keep that function under the workspace line-count
+    /// of [`GlmOcrEngine::load`] to keep that function under the workspace line-count
     /// limit. ~keep
     fn load_model_resources<'device>(
-        cache_dir: Option<&std::path::Path>,
+        resolve: &ResolveArtifact<'_>,
         revision: &str,
         device: &'device Device,
         dtype: DType,
     ) -> Result<(GlmOcrConfig, Tokenizer, VarBuilder<'device>)> {
-        let config_file = crate::download_guard::hf_download(
-            "zai-org/GLM-OCR",
-            "config.json",
+        let config_file = resolve(&ArtifactRequest {
             revision,
-            cache_dir,
-            super::GLM_OCR_CONFIG_SHA256,
-        )
+            ..super::CONFIG_ARTIFACT
+        })
         .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to get config: {}", e)))?;
         let config_str = std::fs::read_to_string(&config_file)
             .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to read config: {}", e)))?;
         let config: GlmOcrConfig = serde_json::from_str(&config_str)
             .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Config parse error: {}", e)))?;
 
-        let tokenizer_file = crate::download_guard::hf_download(
-            "zai-org/GLM-OCR",
-            "tokenizer.json",
+        let tokenizer_file = resolve(&ArtifactRequest {
             revision,
-            cache_dir,
-            super::GLM_OCR_TOKENIZER_SHA256,
-        )
+            ..super::TOKENIZER_ARTIFACT
+        })
         .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to get tokenizer: {}", e)))?;
         let tokenizer = Tokenizer::from_file(&tokenizer_file)
             .map_err(|e| CandleOcrError::Tokenizer(format!("Tokenizer load error: {}", e)))?;
 
-        let model_file = crate::download_guard::hf_download(
-            "zai-org/GLM-OCR",
-            "model.safetensors",
+        let model_file = resolve(&ArtifactRequest {
             revision,
-            cache_dir,
-            super::GLM_OCR_MODEL_SHA256,
-        )
+            ..super::MODEL_ARTIFACT
+        })
         .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to get model weights: {e}")))?;
         let model_files = [model_file];
 
@@ -288,26 +301,28 @@ mod engine {
             super::GLM_OCR_REVISION
         }
 
-        /// Load weights from HuggingFace Hub and assemble the engine.
+        /// The `(repository, revision, file)` of every Hub file a load reads.
+        pub fn hub_files() -> [(&'static str, &'static str, &'static str); 3] {
+            [super::CONFIG_ARTIFACT, super::TOKENIZER_ARTIFACT, super::MODEL_ARTIFACT]
+                .map(|artifact| (artifact.repo_id, artifact.revision, artifact.filename))
+        }
+
+        /// Load the pinned GLM-OCR model, taking its files from `resolve`, and assemble the engine.
         ///
-        /// Downloads `config.json`, `tokenizer.json`, and safetensors from the GLM-OCR
-        /// HuggingFace repo (there is no separate `preprocessor_config.json` fetch — the
+        /// Asks for `config.json`, `tokenizer.json`, and the safetensors of the GLM-OCR
+        /// repository (there is no separate `preprocessor_config.json` request: the
         /// image preprocessor's `patch_size`/`t_patch_size` are derived from the same
         /// `config.json` `vision_config` block the vision encoder uses; the remaining
         /// preprocessing knobs, min/max pixel budget and CLIP mean/std, have no
-        /// `config.json` counterpart and stay at their [`preprocess::PreprocessConfig`]
-        /// defaults). Constructs the vision encoder, connector, and decoder modules.
-        pub fn new(task: GlmOcrTask, device: Device, dtype: DType) -> Result<Self> {
-            Self::new_with_hf(task, device, dtype, None, None)
-        }
-
-        /// Load the pinned GLM-OCR model with optional Hugging Face cache settings.
-        pub fn new_with_hf(
+        /// `config.json` counterpart and stay at their `PreprocessConfig`
+        /// defaults). `revision` is `None` or [`Self::revision`].
+        #[doc(hidden)]
+        pub fn load(
             task: GlmOcrTask,
             device: Device,
             dtype: DType,
-            cache_dir: Option<&std::path::Path>,
             revision: Option<&str>,
+            resolve: &ResolveArtifact<'_>,
         ) -> Result<Self> {
             if matches!(dtype, candle_core::DType::BF16) && device.is_metal() {
                 return Err(CandleOcrError::InferenceFailed(
@@ -322,7 +337,7 @@ mod engine {
                 )));
             }
 
-            let (config, tokenizer, vb) = load_model_resources(cache_dir, revision, &device, dtype)?;
+            let (config, tokenizer, vb) = load_model_resources(resolve, revision, &device, dtype)?;
 
             let special = tokenizer::resolve_special_tokens(&tokenizer)?;
 
@@ -406,12 +421,14 @@ mod engine {
             pixel_values: &Tensor,
             h_patches: usize,
             w_patches: usize,
+            should_stop: &(dyn Fn() -> bool + Sync),
         ) -> Result<(Tensor, usize, usize, usize)> {
             let vision_embeds = {
                 let vision = self.vision.lock();
-                vision
-                    .forward(pixel_values)
-                    .map_err(|e| CandleOcrError::InferenceFailed(format!("Vision encoding: {}", e)))?
+                vision.forward(pixel_values, should_stop).map_err(|e| match e {
+                    CandleOcrError::Cancelled => e,
+                    other => CandleOcrError::InferenceFailed(format!("Vision encoding: {}", other)),
+                })?
             };
             super::glm_debug_tensor("vision_embeds", &vision_embeds);
 
@@ -563,7 +580,7 @@ mod engine {
             let w_patches = g[2] as usize;
 
             let (projected, h_merged, w_merged, num_image_tokens_after_merge) =
-                self.encode_and_project(&pixel_values, h_patches, w_patches)?;
+                self.encode_and_project(&pixel_values, h_patches, w_patches, should_stop)?;
 
             let (input_embeds, image_tokens_start) =
                 self.build_input_embeds(task, num_image_tokens_after_merge, &projected)?;
@@ -628,6 +645,7 @@ mod engine {
                 is_structured_markdown: Self::detect_structured_markdown(&output_text),
                 confidence: None,
                 output_repaired,
+                truncated: crate::stopped_early(&output_ids, &self.special.eos_token_ids),
             })
         }
 
@@ -792,7 +810,30 @@ mod tests {
         assert_uses_default_image_budget(|| engine.process_image_with_task(&png, super::GlmOcrTask::Table));
     }
 
+    #[test]
+    fn a_stop_during_vision_encoding_surfaces_as_cancelled() {
+        use candle_core::{DType, Device, Tensor};
+
+        let engine = cpu_engine_with_zero_weights_and_vision_layers(1);
+        let patch = engine.config.vision_config.patch_size;
+        let pixels = Tensor::zeros((1, 3, patch, patch), DType::F32, &Device::Cpu).unwrap();
+        assert!(matches!(
+            engine.vision.lock().forward(&pixels, &|| true),
+            Err(crate::CandleOcrError::Cancelled)
+        ));
+
+        let image = image::RgbImage::from_pixel(PNG_SIDE, PNG_SIDE, PIXEL);
+        assert!(matches!(
+            engine.process_rgb_image_with_task(&image, super::GlmOcrTask::Ocr, &|| true),
+            Err(crate::CandleOcrError::Cancelled)
+        ));
+    }
+
     fn cpu_engine_with_zero_weights() -> super::GlmOcrEngine {
+        cpu_engine_with_zero_weights_and_vision_layers(0)
+    }
+
+    fn cpu_engine_with_zero_weights_and_vision_layers(vision_layers: usize) -> super::GlmOcrEngine {
         use std::sync::Arc;
 
         use candle_core::{DType, Device};
@@ -811,7 +852,7 @@ mod tests {
                 out_hidden_size: WIDTH,
                 intermediate_size: WIDTH,
                 num_attention_heads: 1,
-                num_hidden_layers: 0,
+                num_hidden_layers: vision_layers,
                 ..Default::default()
             },
             text_config: decoder::DecoderConfig {

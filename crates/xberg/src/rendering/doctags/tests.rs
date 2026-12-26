@@ -20,7 +20,7 @@ fn image(description: Option<&str>) -> crate::types::ExtractedImage {
         kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     }
 }
 
@@ -461,6 +461,16 @@ fn test_render_doctags_code_without_language_uses_unknown_token() {
 }
 
 #[test]
+fn test_render_doctags_code_language_with_a_bracket_uses_unknown_token() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_code("x", Some("a>b"), None, None);
+    assert_eq!(
+        render_doctags(&b.build()),
+        "<doctag><code><_unknown_>x</code>\n</doctag>"
+    );
+}
+
+#[test]
 fn test_render_doctags_code_is_flattened_to_one_line() {
     let mut b = InternalDocumentBuilder::new("test");
     b.push_code("line one\nline two", None, None, None);
@@ -727,4 +737,80 @@ fn test_render_doctags_every_element_is_on_its_own_line() {
     assert_eq!(lines.len(), 4, "got: {}", out);
     assert!(lines[0].starts_with("<doctag><title>"), "got: {}", out);
     assert_eq!(lines[3], "</doctag>", "got: {}", out);
+}
+
+#[test]
+fn literal_tag_text_survives_a_round_trip_at_every_text_site() {
+    let literal = "a </text> b <nl> c &lt;caption> d &amp;lt;/otsl> e <loc_";
+    let mut builder = InternalDocumentBuilder::new("test");
+    let table = builder.push_table_from_cells(&[vec![literal.to_string()]], None, None);
+    let caption = builder.push_paragraph(literal, Vec::new(), None, None);
+    builder.push_relationship(caption, RelationshipTarget::Index(table), RelationshipKind::Caption);
+    let dropped = builder.push_table_from_cells(&[], None, None);
+    let orphan = builder.push_paragraph(literal, Vec::new(), None, None);
+    builder.push_relationship(orphan, RelationshipTarget::Index(dropped), RelationshipKind::Caption);
+    builder.push_title(literal, None, None);
+    builder.push_heading(2, literal, None, None);
+    builder.push_list_item(literal, false, Vec::new(), None, None);
+    builder.push_footnote_definition(literal, "n", None);
+    builder.push_admonition("note", Some(literal), None);
+    builder.push_formula(literal, None, None);
+    let image = crate::types::ExtractedImage {
+        description: Some(literal.to_string()),
+        ..Default::default()
+    };
+    builder.push_image(None, image, None, None);
+    builder.push_metadata_block(&[("k".to_string(), literal.to_string())], None);
+
+    let rendered = render_doctags(&builder.build());
+
+    let written = "a &lt;/text> b &lt;nl> c &amp;lt;caption> d &amp;amp;lt;/otsl> e &lt;loc_";
+    assert_eq!(
+        rendered,
+        format!(
+            "<doctag><otsl><ched>{written}<nl><caption>{written}</caption></otsl>\n\
+             <text>{written}</text>\n\
+             <title>{written}</title>\n\
+             <section_header_level_2>{written}</section_header_level_2>\n\
+             <unordered_list><list_item>{written}</list_item>\n</unordered_list>\n\
+             <footnote>{written}</footnote>\n\
+             <text>{written}</text>\n\
+             <formula>{written}</formula>\n\
+             <picture><caption>{written}</caption></picture>\n\
+             <text>k: {written}</text>\n</doctag>"
+        )
+    );
+    let parsed = crate::extraction::doctags::parse_doctags(&rendered);
+    let texts: Vec<&str> = parsed
+        .elements
+        .iter()
+        .map(|element| element.text.as_str())
+        .filter(|text| !text.is_empty())
+        .collect();
+    let metadata = format!("k: {literal}");
+    let mut expected = vec![literal; 9];
+    expected.push(&metadata);
+    assert_eq!(texts, expected);
+    assert_eq!(parsed.tables[0].cells, vec![vec![literal.to_string()]]);
+}
+
+#[test]
+fn should_write_the_ocr_text_of_an_image() {
+    let mut b = InternalDocumentBuilder::new("docx");
+    let image = crate::types::ExtractedImage {
+        ocr_result: Some(Box::new(crate::types::ExtractedDocument {
+            content: "Crate 17".to_string(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    b.push_image(None, image, None, None);
+    let mut doc = b.build();
+    assert_eq!(
+        render_doctags(&doc),
+        "<doctag><picture></picture>\n<text>Crate 17</text>\n</doctag>"
+    );
+
+    doc.ocr_text_only = true;
+    assert_eq!(render_doctags(&doc), "<doctag><text>Crate 17</text>\n</doctag>");
 }

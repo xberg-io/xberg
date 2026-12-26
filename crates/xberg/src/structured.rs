@@ -39,11 +39,12 @@
 //!     None,
 //!     4096,
 //! );
-//! assert_eq!(prompt.user_text.as_deref(), Some("Total: 12 EUR"));
+//! // The excerpt sits between marker lines that carry a per-prompt nonce.
+//! assert!(prompt.user_text.as_deref().is_some_and(|text| text.contains("\nTotal: 12 EUR\n")));
 //!
 //! // Send `prompt` to a model, then fuse its answer with the OCR elements of the document.
 //! let answer = json!({ "total": "12 EUR" });
-//! let output = fuse(answer.clone(), &[], &[], false, 0.8, 0.9);
+//! let output = fuse(answer.clone(), &[], false, 0.8, 0.9);
 //! assert_eq!(output.structured_output_flat, answer);
 //! ```
 

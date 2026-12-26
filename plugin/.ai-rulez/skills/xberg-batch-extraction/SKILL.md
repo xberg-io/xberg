@@ -19,8 +19,11 @@ individual files do not abort the run.
 ## Basic usage
 
 ```bash
-# Glob expands to many paths; results come back in a JSON envelope (default)
+# Glob expands to many paths; documents print under headers (default)
 xberg batch *.pdf
+
+# Write results as they finish (JSON Lines with --format json)
+xberg batch *.pdf --stream --format json
 
 # Mixed formats, markdown content for LLM ingestion
 xberg batch docs/*.docx --content-format markdown
@@ -29,14 +32,13 @@ xberg batch docs/*.docx --content-format markdown
 xberg batch $(find ./corpus -name '*.pdf')
 ```
 
-`batch` defaults to `--format json` (vs `--format text` for single
-`extract`). The envelope contains `results`, `total_ms`, `per_file_ms` and, when failures
+`batch` and `extract` both default to `--format text`. With `--format json` the envelope contains `results`, `total_ms`, `per_file_ms` and, when failures
 occur, `errors`. Each `results` entry is a full extracted document. One input may produce
 multiple documents, so do not pair results with inputs by position. `per_file_ms` is
 aligned with inputs; inspect `errors` for per-input failures.
 
 ```bash
-xberg batch reports/*.pdf \
+xberg batch reports/*.pdf --format json \
   | jq '.results[] | {chars: (.content | length), mime: .mime_type}'
 ```
 
@@ -49,10 +51,10 @@ all-PDF-layout batches, 2 for mixed layout):
 
 ```bash
 # Cap at 4 concurrent extractions
-xberg batch scans/*.pdf --ocr true --max-concurrent 4
+xberg batch scans/*.pdf --ocr --max-concurrent 4
 ```
 
-`--max-threads` additionally caps *total* internal threads (Rayon, ONNX
+`--max-threads` additionally caps _total_ internal threads (Rayon, ONNX
 intra-op, the batch semaphore) for tightly constrained environments:
 
 ```bash
@@ -67,7 +69,7 @@ the shared config for that file only:
 
 ```json
 {
-  "scan.pdf": { "force_ocr": true },
+  "scan.pdf": { "ocr_mode": { "mode": "force" } },
   "report.pdf": { "output_format": "markdown" },
   "data.xlsx": { "output_format": "json" }
 }
@@ -79,25 +81,30 @@ xberg batch scan.pdf report.pdf data.xlsx --file-configs overrides.json
 
 Keys are file paths (matching the paths passed on the command line);
 values are per-file extraction config objects in snake_case, the same
-shape as a config file.
+shape as a config file. A per-file section is merged over the batch section,
+and a per-file `ocr_mode` replaces the batch mode as a whole.
+
+`--input <file> --input-format <json|jsonl>` reads the inputs from a manifest instead of the command line.
 
 ## Output layout
 
-For text/toon output with image extraction, `--output-dir` controls where
+For text/toon output with image extraction, `--image-dir` controls where
 referenced image files (e.g. `image_0.png`) are written; the directory
 must already exist. JSON output embeds image bytes inline and ignores
-`--output-dir`.
+`--image-dir`. `--output-dir` writes one file
+per extracted document.
 
 ```bash
 mkdir -p out/images
-xberg batch slides/*.pptx --extract-images true --output-dir out/images --format text
+xberg batch slides/*.pptx --extract-images --image-dir out/images
 ```
 
 ## Error recovery
 
 Batch extraction is fault-tolerant per file: one unreadable or corrupt
-document does not stop the rest. Inspect results for partial content and
-surfaced errors rather than relying on the process exit code alone. Pair
+document does not stop the rest. The exit code is 3 when some inputs failed
+and at least one result was produced, and 1 when nothing was produced or a
+local input does not exist. Inspect `errors` for the per-input failures. Pair
 with `--max-concurrent` to avoid exhausting memory when a few large files
 sit in a big batch.
 
@@ -153,14 +160,21 @@ See `../../references/python-api.md`, `../../references/nodejs-api.md`, and
 
 When the `xberg` MCP server is registered, prefer the
 `extract_batch` tool over shelling out — it takes an array of input objects
-and a config object and returns structured results directly.
+and a config object. The document content comes back in the text block, cut at
+`max_output_chars` (default 100,000, at most 1,000,000); `structured_content`
+carries the metadata, `truncated` and `total_chars`.
+
+Over the HTTP transport, `cache_clear` and `cache_warm` need the admin token.
+
+Local paths and `file://` URIs must resolve inside a root: the roots the client
+declares, else `XBERG_MCP_ROOTS`, else `[mcp] roots` of the `--config` file, else
+the server's working directory.
 
 ## Common pitfalls
 
-- **Default format differs** — `batch` defaults to `--format json`,
-  `extract` to `--format text`. Set `--format` explicitly if a script
-  depends on one shape.
-- **`--output-dir` must exist** — the CLI does not create it.
+- **Scripts need `--format json`** — the default is text for both
+  `batch` and `extract`.
+- **`--output-dir` and `--image-dir` must exist** — the CLI does not create it.
 - **Memory blowups** — large batches with OCR/layout active may need an explicit
   `--max-concurrent` ceiling.
 - **`--file-configs` path keys** — must match the paths as passed on the

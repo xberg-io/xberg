@@ -103,6 +103,14 @@ fn canonical_wire_path(path: &str) -> &str {
     }
 }
 
+/// `paddleocr` is an accepted spelling that the config stores as `paddle-ocr`.
+fn canonical_value(path: &str, value: serde_json::Value) -> serde_json::Value {
+    if path.starts_with("ocr.") && path.ends_with(".backend") && value == "paddleocr" {
+        return serde_json::json!("paddle-ocr");
+    }
+    value
+}
+
 #[test]
 fn nested_config_typos_are_rejected() {
     let cases = [
@@ -182,7 +190,7 @@ fn every_fixture_config_key_survives_a_round_trip() {
 
         for (leaf_path, wanted) in requested {
             match lookup(&round_tripped, canonical_wire_path(&leaf_path)) {
-                Some(got) if got == &wanted => {}
+                Some(got) if *got == canonical_value(&leaf_path, wanted.clone()) => {}
                 Some(got) => failures.push(format!(
                     "{}: `{leaf_path}` round-tripped to {got} instead of {wanted}",
                     path.display()
@@ -198,7 +206,7 @@ fn every_fixture_config_key_survives_a_round_trip() {
     }
 
     for message in &skipped {
-        eprintln!("SKIP (feature not enabled in this build): {message}");
+        eprintln!("not checked, feature not enabled in this build: {message}");
     }
 
     assert!(

@@ -68,17 +68,17 @@ pub fn write_text_envelope<W: Write>(
     if document.counts.images > 0 {
         writeln!(out, "images: {}", document.counts.images)?;
     }
-    if let Some(languages) = document.detected_languages.as_ref().filter(|list| !list.is_empty()) {
-        writeln!(out, "languages: {}", languages.join(", "))?;
+    if !document.detected_languages.is_empty() {
+        writeln!(out, "languages: {}", document.detected_languages.join(", "))?;
     }
     if let Some(score) = document.quality_score {
         writeln!(out, "quality score: {score:.2}")?;
     }
-    if let Some(chunks) = &document.chunks {
-        writeln!(out, "chunks: {}", chunks.len())?;
+    if !document.chunks.is_empty() {
+        writeln!(out, "chunks: {}", document.chunks.len())?;
     }
-    if let Some(entities) = &document.entities {
-        writeln!(out, "entities: {}", entities.len())?;
+    if !document.entities.is_empty() {
+        writeln!(out, "entities: {}", document.entities.len())?;
     }
     writeln!(out, "extraction time: {extraction_time_ms:.2} ms")
 }
@@ -93,13 +93,6 @@ pub fn write_text_envelope<W: Write>(
 ///
 /// - `process_init_ms` and `first_parse_ms` are measured directly at the CLI boundary and are
 ///   always accurate when this struct is present.
-/// - `ort_session_and_inference_ms` is a coarse approximation: the core library does not expose
-///   a public hook for ONNX Runtime session creation or first-inference timing (the closest
-///   internal signal, `xberg::layout::inference_timings`, is `pub(crate)` and not reachable from
-///   the CLI). When layout/OCR features that use ORT are active, this field reports the *total*
-///   extraction wall time minus `first_parse_ms` as an upper bound that includes ORT session
-///   creation, inference, and any other post-parse processing — it is not a clean sub-stage
-///   measurement. See the doc comment on the field itself for the precise caveat.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct StageTimings {
     /// Time from process start (`main()` entry) to the point the extraction call begins,
@@ -110,17 +103,6 @@ pub struct StageTimings {
     /// Named "first parse" because this is the first (and only, for `extract`) document parse
     /// performed by the process. Includes any OCR/layout/ORT work performed during extraction.
     pub first_parse_ms: f64,
-    /// Approximate ONNX Runtime session-creation-plus-first-inference cost, present only when a
-    /// layout/OCR configuration that uses ORT is active for this extraction.
-    ///
-    /// This is **not** independently measured — the core extraction API has no public timing
-    /// hook for ORT session creation or inference. It is reported as `first_parse_ms` again
-    /// (the coarsest bound available at the CLI boundary): the whole extraction call, most of
-    /// which is expected to be ORT session creation and inference on a cold-start layout
-    /// extraction. Treat it as "extraction time when ORT-backed features are active", not as an
-    /// isolated ORT sub-stage duration.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ort_session_and_inference_ms: Option<f64>,
 }
 
 /// Single-file extraction result with wall-clock timing.
@@ -238,11 +220,20 @@ mod tests {
             tables: 2,
             images: 1,
         };
-        document.detected_languages = Some(vec!["en".to_string(), "de".to_string()]);
+        document.detected_languages = vec!["en".to_string(), "de".to_string()];
         // Exactly representable, so `{:.2}` cannot land on a rounding tie.
         document.quality_score = Some(0.5);
-        document.chunks = Some(Vec::new());
-        document.entities = Some(Vec::new());
+        document.chunks = vec![
+            serde_json::from_value(serde_json::json!({
+                "content": "a",
+                "metadata": {"byte_start": 0, "byte_end": 1, "chunk_index": 0, "total_chunks": 1}
+            }))
+            .expect("a valid chunk"),
+        ];
+        document.entities = vec![
+            serde_json::from_value(serde_json::json!({"category": "person", "text": "Ada", "start": 0, "end": 3}))
+                .expect("a valid entity"),
+        ];
 
         assert_eq!(
             rendered(&document, 250.0),
@@ -253,8 +244,8 @@ mod tests {
              images: 1\n\
              languages: en, de\n\
              quality score: 0.50\n\
-             chunks: 0\n\
-             entities: 0\n\
+             chunks: 1\n\
+             entities: 1\n\
              extraction time: 250.00 ms\n"
         );
     }
@@ -263,7 +254,7 @@ mod tests {
     fn write_text_envelope_omits_sections_that_carry_no_data() {
         let mut document = ExtractedDocument::default();
         document.mime_type = "text/plain".into();
-        document.detected_languages = Some(Vec::new());
+        document.detected_languages = Vec::new();
 
         let output = rendered(&document, 1.0);
 

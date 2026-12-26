@@ -4,16 +4,19 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+use crate::core::mime::{FODS_MIME_TYPE, FODT_MIME_TYPE, ODG_MIME_TYPE, OTT_MIME_TYPE};
 use crate::extraction::office_metadata;
-use crate::extractors::security::{SecurityBudget, SecurityError, ZipBombValidator};
+use crate::extraction::package::{Package, optional};
+use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
+use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::Metadata;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
+use crate::types::metadata_keys;
 use crate::types::revisions::{DiffLine, DocumentRevision, RevisionAnchor, RevisionDelta, RevisionKind};
 use crate::types::uri::{ExtractedUri, UriKind};
-use crate::utils::xml_utils::read_package_xml;
 use ahash::AHashMap;
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -23,43 +26,6 @@ use std::io::Cursor;
 
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 const ODT_WARNING_SOURCE: &str = "odt";
-
-/// Maximum bytes read from any single ZIP member inside an ODT archive
-/// (`content.xml`, `styles.xml`, a `Pictures/*` image, or a formula
-/// sub-object's `content.xml`).
-///
-/// `ZipBombValidator::validate` (called at both archive opens in
-/// `OdtExtractor::extract_content`) already bounds every entry's *declared*
-/// uncompressed size via the central directory. That is not the same
-/// guarantee: the ZIP format's declared uncompressed-size field is metadata
-/// the decompressor never enforces while streaming (see
-/// `zip::read::find_content`, which bounds the reader by *compressed* size
-/// only), so a crafted entry can declare a tiny size while its real deflate
-/// stream expands far past it. This constant instead bounds the actual bytes
-/// pulled out via `Read::take` at every read site, independent of what the
-/// header claimed.
-///
-/// Matches DOCX's per-file cap (`crate::extraction::docx::MAX_UNCOMPRESSED_FILE_SIZE`,
-/// 100 MiB) for consistency across the codebase's ZIP-container extractors.
-/// Kept as its own constant rather than imported (mirroring EPUB's
-/// `MAX_EPUB_MEMBER_SIZE`) so this extractor does not take on a dependency on
-/// the `office`-gated `extraction::docx` module for an unrelated format.
-pub(crate) const MAX_ODT_MEMBER_SIZE: u64 = 100 * 1024 * 1024;
-
-/// Aggregate cap on bytes held resident at once across every image
-/// `pre_extract_images` reads out of `Pictures/`.
-///
-/// `MAX_ODT_MEMBER_SIZE` bounds a single entry, but every image is decoded
-/// and kept in the returned map *simultaneously* (the map is built once and
-/// handed to the whole document walk), so a `Pictures/` directory holding
-/// many images each just under the per-entry cap would otherwise have no
-/// aggregate ceiling of its own, unlike `ZipBombValidator`'s
-/// `max_archive_size`, which bounds the archive's *declared* total but not
-/// what a lying entry actually decompresses to. Once the running total of
-/// image bytes actually read exceeds this, extraction fails fast with a
-/// `SecurityError` instead of continuing to grow. Matches DOCX's aggregate
-/// cap (`crate::extraction::docx::MAX_TOTAL_UNCOMPRESSED_SIZE`, 500 MiB).
-pub(crate) const MAX_ODT_IMAGES_TOTAL_SIZE: u64 = 500 * 1024 * 1024;
 
 /// High-performance ODT extractor using native Rust XML parsing.
 ///
@@ -100,14 +66,6 @@ impl Plugin for OdtExtractor {
 
     fn shutdown(&self) -> Result<()> {
         Ok(())
-    }
-
-    fn description(&self) -> &str {
-        "Native Rust ODT (OpenDocument Text) extractor with metadata and table support"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
     }
 }
 
@@ -346,25 +304,20 @@ fn collect_region_text(node: roxmltree::Node) -> String {
 /// and builds a lookup map so that image references in content.xml can be resolved
 /// to binary data without re-borrowing the archive during XML walking.
 ///
-/// Every read is bounded per-entry by [`MAX_ODT_MEMBER_SIZE`] via `Read::take`, and
-/// the running total across every image is bounded by [`MAX_ODT_IMAGES_TOTAL_SIZE`]
-/// since all images are kept resident in the returned map at once. Exceeding the
-/// aggregate cap fails the whole extraction with a `SecurityError` rather than
-/// silently dropping the remaining images, matching how [`pre_extract_formulas`]
-/// aborts on budget exhaustion instead of truncating.
+/// Every member is read through [`Package`], so one over the configured limits fails the whole
+/// extraction with a `SecurityError` instead of being cut short or dropped. The package's total
+/// also bounds the images, which are all resident in the returned map at once.
 ///
 /// With `load_data == false` no member is inflated: each non-empty `Pictures/` member is
 /// recorded with empty bytes and its format from the extension, so image counts and
 /// descriptions match the loaded case.
 pub(crate) fn pre_extract_images<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+    package: &mut Package<R>,
     load_data: bool,
 ) -> crate::error::Result<AHashMap<String, (Bytes, String)>> {
-    use std::io::Read;
-
     let mut images = AHashMap::new();
-    let mut total_bytes: u64 = 0;
-    let names: Vec<String> = archive
+    let names: Vec<String> = package
+        .archive_mut()
         .file_names()
         .filter_map(|name| name.ok())
         .filter(|name| name.starts_with("Pictures/"))
@@ -387,24 +340,15 @@ pub(crate) fn pre_extract_images<R: std::io::Read + std::io::Seek>(
             _ => "png",
         };
         if !load_data {
-            if archive.by_name(&name).is_ok_and(|file| file.size() > 0) {
+            if package.archive_mut().by_name(&name).is_ok_and(|file| file.size() > 0) {
                 images.insert(name, (Bytes::new(), format.to_string()));
             }
             continue;
         }
-        if let Ok(file) = archive.by_name(&name) {
-            let mut buf = Vec::new();
-            if file.take(MAX_ODT_MEMBER_SIZE).read_to_end(&mut buf).is_ok() && !buf.is_empty() {
-                total_bytes = total_bytes.saturating_add(buf.len() as u64);
-                if total_bytes > MAX_ODT_IMAGES_TOTAL_SIZE {
-                    return Err(SecurityError::ContentTooLarge {
-                        size: usize::try_from(total_bytes).unwrap_or(usize::MAX),
-                        max: usize::try_from(MAX_ODT_IMAGES_TOTAL_SIZE).unwrap_or(usize::MAX),
-                    }
-                    .into());
-                }
-                images.insert(name, (Bytes::from(buf), format.to_string()));
-            }
+        if let Some(bytes) = optional(package.read_member(&name))?.flatten()
+            && !bytes.is_empty()
+        {
+            images.insert(name, (Bytes::from(bytes), format.to_string()));
         }
     }
     Ok(images)
@@ -420,13 +364,12 @@ pub(crate) fn pre_extract_images<R: std::io::Read + std::io::Seek>(
 /// formula (matching the OMML converter's untrusted-input handling); this
 /// aborts the whole extraction rather than silently truncating a formula.
 pub(crate) fn pre_extract_formulas<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+    package: &mut Package<R>,
     budget: &mut SecurityBudget,
 ) -> crate::error::Result<AHashMap<String, String>> {
-    use std::io::Read;
-
     let mut formulas = AHashMap::new();
-    let names: Vec<String> = archive
+    let names: Vec<String> = package
+        .archive_mut()
         .file_names()
         .filter_map(|name| name.ok())
         .filter(|name| name.ends_with("/content.xml") && name != "content.xml")
@@ -437,8 +380,7 @@ pub(crate) fn pre_extract_formulas<R: std::io::Read + std::io::Seek>(
         if !name.ends_with("/content.xml") || name == "content.xml" {
             continue;
         }
-        if let Ok(file) = archive.by_name(name)
-            && let Ok(xml) = read_package_xml(file.take(MAX_ODT_MEMBER_SIZE))
+        if let Some(xml) = optional(package.read_member_to_string(name))?.flatten()
             && xml.contains("math")
         {
             let text = crate::extraction::mathml::convert_mathml_str_to_latex(&xml, budget)?;
@@ -572,7 +514,8 @@ fn walk_own_line<'a, 'input>(
             }
             continue;
         }
-        if matches!(name, "note" | "annotation") || is_odf_dropped_field(name) {
+        // A text box is written as blocks of its own, so nothing in it belongs to this line. ~keep
+        if matches!(name, "note" | "annotation" | "text-box") || is_odf_dropped_field(name) {
             continue;
         }
         if name == "frame" {
@@ -581,7 +524,7 @@ fn walk_own_line<'a, 'input>(
             line.worded |= in_line && line.marks.contains([',', ';', ':']);
             line.frames.push((child, in_line));
         }
-        let child_in_line = in_line && !matches!(name, "frame" | "text-box");
+        let child_in_line = in_line && name != "frame";
         if child.children().all(|grandchild| grandchild.is_text()) {
             if child_in_line {
                 for grandchild in child.children() {
@@ -602,6 +545,43 @@ fn own_line<'a, 'input>(
     let mut line = OwnLine::default();
     walk_own_line(node, true, &mut line, budget)?;
     Ok(line)
+}
+
+/// What a paragraph or heading anchors. A text box is not entered: it is read as blocks of its own, after
+/// the paragraph or heading that anchors it.
+#[derive(Default)]
+struct Anchored<'a, 'input> {
+    frames: Vec<roxmltree::Node<'a, 'input>>,
+    /// The text boxes outside notes and comments, whose own text already holds theirs.
+    text_boxes: Vec<roxmltree::Node<'a, 'input>>,
+    notes: Vec<roxmltree::Node<'a, 'input>>,
+    annotations: Vec<roxmltree::Node<'a, 'input>>,
+}
+
+fn anchored_content<'a, 'input>(node: roxmltree::Node<'a, 'input>) -> Anchored<'a, 'input> {
+    let mut anchored = Anchored::default();
+    let mut pending: Vec<_> = node.children().rev().map(|child| (child, false)).collect();
+    while let Some((child, mut aside)) = pending.pop() {
+        match child.tag_name().name() {
+            // Inside a note or comment the box is walked on, for the frames it holds. ~keep
+            "text-box" if !aside => {
+                anchored.text_boxes.push(child);
+                continue;
+            }
+            "frame" => anchored.frames.push(child),
+            "note" => {
+                anchored.notes.push(child);
+                aside = true;
+            }
+            "annotation" => {
+                anchored.annotations.push(child);
+                aside = true;
+            }
+            _ => {}
+        }
+        pending.extend(child.children().rev().map(|grandchild| (grandchild, aside)));
+    }
+    anchored
 }
 
 /// Whether `text` is an equation number such as `(1)`, `(2.3)` or `[4]`: digits and dots in brackets.
@@ -665,17 +645,6 @@ fn handle_odt_frame(
         let extracted = href.and_then(|h| image_data.get(h).map(|(data, format)| (data.clone(), format.clone())));
 
         if let Some((data, format)) = extracted {
-            let (image_kind, kind_confidence) =
-                crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-                    bytes: &data,
-                    format: &format,
-                    width: None,
-                    height: None,
-                    colorspace: None,
-                    bits_per_component: None,
-                    is_mask: false,
-                });
-
             let image = ExtractedImage {
                 data,
                 format: Cow::Owned(format),
@@ -690,11 +659,11 @@ fn handle_odt_frame(
                 ocr_result: None,
                 bounding_box: None,
                 source_path: href.map(str::to_owned),
-                image_kind: Some(image_kind),
-                kind_confidence: Some(kind_confidence),
+                image_kind: None,
+                kind_confidence: None,
                 cluster_id: None,
                 caption: None,
-                qr_codes: None,
+                qr_codes: Vec::new(),
             };
             let idx = builder.push_image(description.as_deref(), image, None, None);
             if let Some(h) = href {
@@ -728,6 +697,65 @@ fn handle_odt_frame(
     }
 }
 
+/// A flat ODF file (`.fodt`, `.fods`) is one XML document holding what a package splits into
+/// `content.xml`, `styles.xml` and `meta.xml`, so it is read as a package with it as all three.
+fn package_flat_document(content: &[u8]) -> crate::error::Result<Vec<u8>> {
+    use std::io::Write;
+
+    let failed = |error: zip::result::ZipError| {
+        crate::error::XbergError::parsing(format!("Failed to read flat OpenDocument file: {error}"))
+    };
+    let meta = without_body(content);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (member, data) in [
+        ("content.xml", content),
+        ("styles.xml", content),
+        ("meta.xml", meta.as_ref()),
+    ] {
+        writer.start_file(member, options).map_err(failed)?;
+        writer.write_all(data)?;
+    }
+    writer.finish().map(Cursor::into_inner).map_err(failed)
+}
+
+/// The document without `office:body`, so metadata is not read from the authors and dates of body
+/// annotations. A document that does not parse is returned whole, for the content pass to report.
+fn without_body(content: &[u8]) -> Cow<'_, [u8]> {
+    let body = std::str::from_utf8(content)
+        .ok()
+        .and_then(|xml| Document::parse(xml).ok())
+        .and_then(|doc| {
+            doc.root_element()
+                .children()
+                .find(|node| node.tag_name().name() == "body")
+                .map(|node| node.range())
+        });
+    match body {
+        Some(range) => Cow::Owned([&content[..range.start], &content[range.end..]].concat()),
+        None => Cow::Borrowed(content),
+    }
+}
+
+/// Add the text of a drawing's shapes and frames, page by page in document order.
+fn push_drawing_text(
+    drawing: roxmltree::Node,
+    builder: &mut InternalDocumentBuilder,
+    budget: &mut SecurityBudget,
+) -> crate::error::Result<()> {
+    for node in drawing
+        .descendants()
+        .filter(|node| matches!(node.tag_name().name(), "p" | "h"))
+    {
+        budget.step()?;
+        if let Some(text) = extract_node_text(node).filter(|text| !text.trim().is_empty()) {
+            budget.account_text(text.len())?;
+            builder.push_paragraph(text.trim(), vec![], None, None);
+        }
+    }
+    Ok(())
+}
+
 /// Build an `InternalDocument` from ODT content.xml.
 ///
 /// Walks the XML tree and emits flat elements through `InternalDocumentBuilder`.
@@ -737,29 +765,23 @@ fn handle_odt_frame(
 /// `budget` enforces hostile-input limits (iteration count, cumulative content
 /// size). Any limit violation is converted into `XbergError::Security` via `?`.
 fn build_internal_document<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+    package: &mut Package<R>,
     budget: &mut SecurityBudget,
     load_image_data: bool,
+    include_comments: bool,
 ) -> crate::error::Result<InternalDocument> {
-    ensure_content_is_not_encrypted(archive)?;
-    let image_data = pre_extract_images(archive, load_image_data)?;
-    let formula_data = pre_extract_formulas(archive, budget)?;
+    ensure_content_is_not_encrypted(package, "odt", "OpenDocument Text")?;
+    let image_data = pre_extract_images(package, load_image_data)?;
+    let formula_data = pre_extract_formulas(package, budget)?;
 
-    let xml_content = match archive.by_name("content.xml") {
-        Ok(file) => {
-            use std::io::Read;
-            read_package_xml(file.take(MAX_ODT_MEMBER_SIZE))
-                .map_err(|e| crate::error::XbergError::parsing(format!("Failed to read content.xml: {}", e)))?
-        }
-        Err(_) => {
-            // A ZIP without content.xml is not an ODF document at all (#112):
-            // there is no body to return, so `Ok` with an empty document would
-            // silently tell the caller "this is the document" for something
-            // that isn't one. Fail loudly instead.
-            return Err(crate::error::XbergError::parsing(
-                "ODT archive is missing content.xml; this is not a valid OpenDocument Text file",
-            ));
-        }
+    let Some(xml_content) = package.read_member_to_string("content.xml")? else {
+        // A ZIP without content.xml is not an ODF document at all (#112):
+        // there is no body to return, so `Ok` with an empty document would
+        // silently tell the caller "this is the document" for something
+        // that isn't one. Fail loudly instead.
+        return Err(crate::error::XbergError::parsing(
+            "ODT archive is missing content.xml; this is not a valid OpenDocument Text file",
+        ));
     };
 
     let doc = Document::parse(&xml_content)
@@ -773,7 +795,7 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
     // (#104); merge them in without overriding a same-named style already
     // found in content.xml.
     // styles.xml is read once and shared with the header/footer pass below.
-    let styles_xml = read_styles_xml(archive);
+    let styles_xml = read_styles_xml(package)?;
     let styles_doc = match &styles_xml {
         StylesXml::Text(text) => Document::parse(text).ok(),
         _ => None,
@@ -791,7 +813,10 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
     for body_child in root.children() {
         if body_child.tag_name().name() == "body" {
             for text_elem in body_child.children() {
-                if text_elem.tag_name().name() == "text" {
+                if text_elem.tag_name().name() == "drawing" {
+                    push_drawing_text(text_elem, &mut builder, budget)?;
+                }
+                if matches!(text_elem.tag_name().name(), "text" | "spreadsheet") {
                     tracked_changes_present = text_elem.children().any(|n| n.tag_name().name() == "tracked-changes");
 
                     let change_map = parse_odt_tracked_changes(text_elem);
@@ -805,6 +830,7 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
                         budget,
                         &change_map,
                         &mut revisions,
+                        include_comments,
                     )?;
                 }
             }
@@ -820,35 +846,21 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
     Ok(internal_doc)
 }
 
-fn ensure_content_is_not_encrypted<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+/// Fail with `Encrypted` when the package's `content.xml` is encrypted. `format` is the
+/// extension and `name` the format's full name.
+pub(crate) fn ensure_content_is_not_encrypted<R: std::io::Read + std::io::Seek>(
+    package: &mut Package<R>,
+    format: &str,
+    name: &str,
 ) -> crate::error::Result<()> {
-    use std::io::Read;
-
-    let Ok(file) = archive.by_name("META-INF/manifest.xml") else {
-        return Ok(());
-    };
-    let Ok(manifest_xml) = read_package_xml(file.take(MAX_ODT_MEMBER_SIZE)) else {
-        return Ok(());
-    };
-    let Ok(manifest) = Document::parse(&manifest_xml) else {
-        return Ok(());
-    };
-
-    let encrypted = manifest.descendants().any(|entry| {
-        entry.tag_name().name() == "file-entry"
-            && entry
-                .attribute(("urn:oasis:names:tc:opendocument:xmlns:manifest:1.0", "full-path"))
-                .or_else(|| entry.attribute("manifest:full-path"))
-                .is_some_and(|path| path.trim_start_matches('/') == "content.xml")
-            && entry
-                .descendants()
-                .any(|child| child.tag_name().name() == "encryption-data")
-    });
-
-    if encrypted {
-        return Err(crate::error::XbergError::parsing(
-            "ODT content.xml is encrypted; encrypted OpenDocument Text files are not supported",
+    // The probe cuts an over-limit manifest short, so the limit is checked first. ~keep
+    optional(package.read_member("META-INF/manifest.xml"))?;
+    let member_cap = package.member_cap();
+    if crate::core::mime::odf_content_is_encrypted(package.archive_mut(), member_cap) {
+        let extension = format.to_ascii_uppercase();
+        return Err(crate::error::XbergError::encrypted(
+            format,
+            format!("{extension} content.xml is encrypted; encrypted {name} files are not supported"),
         ));
     }
 
@@ -880,6 +892,35 @@ pub(crate) fn build_internal_elements(
     budget: &mut SecurityBudget,
     change_map: &AHashMap<String, OdtChangeRegion>,
     revisions: &mut Vec<DocumentRevision>,
+    include_comments: bool,
+) -> crate::error::Result<()> {
+    build_elements(
+        parent.children(),
+        builder,
+        style_map,
+        list_style_map,
+        image_data,
+        formula_data,
+        budget,
+        change_map,
+        revisions,
+        include_comments,
+    )
+}
+
+/// [`build_internal_elements`] over a chosen run of sibling elements.
+#[allow(clippy::too_many_arguments)]
+fn build_elements<'a, 'input: 'a>(
+    nodes: impl Iterator<Item = roxmltree::Node<'a, 'input>>,
+    builder: &mut InternalDocumentBuilder,
+    style_map: &AHashMap<String, OdtStyleProps>,
+    list_style_map: &AHashMap<String, bool>,
+    image_data: &AHashMap<String, (Bytes, String)>,
+    formula_data: &AHashMap<String, String>,
+    budget: &mut SecurityBudget,
+    change_map: &AHashMap<String, OdtChangeRegion>,
+    revisions: &mut Vec<DocumentRevision>,
+    include_comments: bool,
 ) -> crate::error::Result<()> {
     use crate::types::document_structure::ContentLayer;
 
@@ -887,7 +928,7 @@ pub(crate) fn build_internal_elements(
     let mut comment_counter = 0u32;
     let mut paragraph_index: usize = 0;
 
-    for node in parent.children() {
+    for node in nodes {
         budget.step()?;
         match node.tag_name().name() {
             "change-start" | "change" => {
@@ -934,6 +975,20 @@ pub(crate) fn build_internal_elements(
             "change-end" => {}
             "h" => {
                 push_odt_heading(node, builder, style_map, formula_data, budget)?;
+                for text_box in anchored_content(node).text_boxes {
+                    build_nested_internal_elements(
+                        text_box,
+                        builder,
+                        style_map,
+                        list_style_map,
+                        image_data,
+                        formula_data,
+                        budget,
+                        change_map,
+                        revisions,
+                        include_comments,
+                    )?;
+                }
                 paragraph_index += 1;
             }
             "frame" => {
@@ -953,6 +1008,7 @@ pub(crate) fn build_internal_elements(
                         budget,
                         change_map,
                         revisions,
+                        include_comments,
                     )?;
                 }
             }
@@ -967,123 +1023,65 @@ pub(crate) fn build_internal_elements(
                     .map(|(frame, _)| frame.id())
                     .collect();
 
-                for desc in node.descendants() {
-                    if desc.tag_name().name() != "frame" {
-                        continue;
-                    }
-                    let inline = inline_formulas.filter(|_| in_line.contains(&desc.id()));
-                    match inline.and_then(|formulas| inline_frame_formula(desc, formulas)) {
+                let anchored = anchored_content(node);
+                for &frame in &anchored.frames {
+                    let inline = inline_formulas.filter(|_| in_line.contains(&frame.id()));
+                    match inline.and_then(|formulas| inline_frame_formula(frame, formulas)) {
                         // `formulas` lists these after the formula blocks (`derive_formulas`), not by position. ~keep
                         Some(latex) => builder.record_formula(latex, None),
-                        None => handle_odt_frame(desc, image_data, formula_data, builder),
+                        None => handle_odt_frame(frame, image_data, formula_data, builder),
                     }
                 }
 
-                for child in node.descendants() {
-                    if child.tag_name().name() == "note" {
-                        // The key prefix carries the note class (#118): "fn"
-                        // for a footnote, "en" for an endnote. Both ref and
-                        // definition are keyed identically so a consumer can
-                        // tell the two apart from the anchor alone, since
-                        // `ContentLayer`/`ElementKind` have no separate
-                        // endnote variant to carry that distinction. ~keep
-                        let key_prefix = if odt_note_label(child) == "endnote" { "en" } else { "fn" };
-                        let note_id = child
-                            .attribute(("urn:oasis:names:tc:opendocument:xmlns:text:1.0", "id"))
-                            .or_else(|| child.attribute("text:id"));
+                for &child in &anchored.notes {
+                    // The key prefix carries the note class (#118): "fn"
+                    // for a footnote, "en" for an endnote. Both ref and
+                    // definition are keyed identically so a consumer can
+                    // tell the two apart from the anchor alone, since
+                    // `ContentLayer`/`ElementKind` have no separate
+                    // endnote variant to carry that distinction. ~keep
+                    let key_prefix = if odt_note_label(child) == "endnote" { "en" } else { "fn" };
+                    let note_id = child
+                        .attribute(("urn:oasis:names:tc:opendocument:xmlns:text:1.0", "id"))
+                        .or_else(|| child.attribute("text:id"));
 
-                        for note_child in child.children() {
-                            if note_child.tag_name().name() == "note-citation" {
-                                let citation_text = extract_node_text(note_child).unwrap_or_default();
-                                let citation_trimmed = citation_text.trim();
-                                if !citation_trimmed.is_empty() {
-                                    footnote_counter += 1;
-                                    let key = note_id
-                                        .map(|id| format!("{key_prefix}{id}"))
-                                        .unwrap_or_else(|| format!("{key_prefix}{footnote_counter}"));
-                                    footnote_markers.push((citation_trimmed.to_string(), key));
-                                }
+                    for note_child in child.children() {
+                        if note_child.tag_name().name() == "note-citation" {
+                            let citation_text = extract_node_text(note_child).unwrap_or_default();
+                            let citation_trimmed = citation_text.trim();
+                            if !citation_trimmed.is_empty() {
+                                footnote_counter += 1;
+                                let key = note_id
+                                    .map(|id| format!("{key_prefix}{id}"))
+                                    .unwrap_or_else(|| format!("{key_prefix}{footnote_counter}"));
+                                footnote_markers.push((citation_trimmed.to_string(), key));
                             }
-                            if note_child.tag_name().name() == "note-body"
-                                && let Some(note_text) = extract_node_text(note_child)
-                            {
-                                let trimmed = note_text.trim();
-                                if !trimmed.is_empty() {
-                                    let key = note_id.map(|id| format!("{key_prefix}{id}")).unwrap_or_else(|| {
-                                        if footnote_counter == 0 {
-                                            footnote_counter += 1;
-                                        }
-                                        format!("{key_prefix}{footnote_counter}")
-                                    });
-                                    let def_idx = builder.push_footnote_definition(trimmed, &key, None);
-                                    builder.set_layer(def_idx, ContentLayer::Footnote);
-                                }
+                        }
+                        if note_child.tag_name().name() == "note-body"
+                            && let Some(note_text) = extract_node_text(note_child)
+                        {
+                            let trimmed = note_text.trim();
+                            if !trimmed.is_empty() {
+                                let key = note_id.map(|id| format!("{key_prefix}{id}")).unwrap_or_else(|| {
+                                    if footnote_counter == 0 {
+                                        footnote_counter += 1;
+                                    }
+                                    format!("{key_prefix}{footnote_counter}")
+                                });
+                                let def_idx = builder.push_footnote_definition(trimmed, &key, None);
+                                builder.set_layer(def_idx, ContentLayer::Footnote);
                             }
                         }
                     }
                 }
 
-                // Comments (`office:annotation`, #100). Structurally a comment
-                // is the same shape as a footnote (an inline marker plus an
-                // out-of-line body); reuse the footnote-ref/-definition
-                // machinery rather than adding a dedicated `ElementKind`.
-                for child in node.descendants() {
-                    if child.tag_name().name() != "annotation" {
-                        continue;
-                    }
-                    let creator = child
-                        .children()
-                        .find(|n| n.tag_name().name() == "creator")
-                        .and_then(|n| n.text())
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty());
-                    let body: String = child
-                        .children()
-                        .filter(|n| n.tag_name().name() == "p")
-                        .filter_map(extract_node_text)
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    if body.is_empty() {
-                        continue;
-                    }
-
-                    comment_counter += 1;
-                    let annotation_name = child
-                        .attribute(("urn:oasis:names:tc:opendocument:xmlns:office:1.0", "name"))
-                        .or_else(|| child.attribute("office:name"));
-                    let key = annotation_name
-                        .map(|name| format!("cmt{name}"))
-                        .unwrap_or_else(|| format!("cmt{comment_counter}"));
-                    let marker = creator.unwrap_or_else(|| format!("comment {comment_counter}"));
-                    footnote_markers.push((marker, key.clone()));
-                    let def_idx = builder.push_footnote_definition(&body, &key, None);
-                    builder.set_layer(def_idx, ContentLayer::Footnote);
+                for &child in anchored.annotations.iter().filter(|_| include_comments) {
+                    footnote_markers.extend(push_odt_comment(child, builder, &mut comment_counter, "cmt"));
                 }
 
-                let (mut text, annotations, uris) = collect_odt_annotations(node, style_map, inline_formulas, budget)?;
+                let (text, annotations, uris) = collect_odt_annotations(node, style_map, inline_formulas, budget)?;
                 for uri in uris {
                     builder.push_uri(uri);
-                }
-
-                for frame in node.children().filter(|n| n.tag_name().name() == "frame") {
-                    for text_box in frame.children().filter(|n| n.tag_name().name() == "text-box") {
-                        for nested_p in text_box.children().filter(|n| n.tag_name().name() == "p") {
-                            let (caption, _, caption_uris) =
-                                collect_odt_annotations(nested_p, style_map, None, budget)?;
-                            for uri in caption_uris {
-                                builder.push_uri(uri);
-                            }
-                            let caption_trimmed = caption.trim();
-                            if !caption_trimmed.is_empty() {
-                                if !text.is_empty() {
-                                    text.push('\n');
-                                }
-                                text.push_str(caption_trimmed);
-                            }
-                        }
-                    }
                 }
 
                 let (trimmed, annotations) = crate::types::builder::trim_text_and_annotations(&text, annotations);
@@ -1096,29 +1094,44 @@ pub(crate) fn build_internal_elements(
                 for (marker, key) in &footnote_markers {
                     builder.push_footnote_ref(marker, key, None);
                 }
+                for text_box in anchored.text_boxes {
+                    build_nested_internal_elements(
+                        text_box,
+                        builder,
+                        style_map,
+                        list_style_map,
+                        image_data,
+                        formula_data,
+                        budget,
+                        change_map,
+                        revisions,
+                        include_comments,
+                    )?;
+                }
                 paragraph_index += 1;
             }
             "table" => {
-                let (cells, first_row_is_header) = extract_table_rows(node);
+                let (cells, first_row_is_header) = extract_table_rows(node, budget)?;
                 if !cells.is_empty() {
-                    let cell_count: usize = cells.iter().map(|r| r.len()).sum();
-                    budget.add_cells(cell_count)?;
-                    if table_has_lossy_repeated_cells(node) {
-                        builder.add_warning(crate::core::diagnostics::warning(
-                            ODT_WARNING_SOURCE,
-                            "A table cell with table:number-columns-repeated and non-empty content was \
-                             collapsed to a single cell; the extracted row is narrower than the source \
-                             table and following columns may be misaligned",
-                        ));
-                    }
                     let columns = first_row_is_header.then(|| cells[0].clone());
-                    builder.push_table_from_cells_with_columns(&cells, columns, None, None);
+                    builder.push_table_from_cells_with_header(&cells, first_row_is_header, columns, None, None);
                 }
             }
             "list" => {
-                build_internal_list(node, builder, list_style_map, image_data, formula_data, budget)?;
+                build_internal_list(
+                    node,
+                    builder,
+                    style_map,
+                    list_style_map,
+                    image_data,
+                    formula_data,
+                    budget,
+                    change_map,
+                    revisions,
+                    include_comments,
+                )?;
             }
-            "section" => {
+            "section" | "numbered-paragraph" => {
                 build_nested_internal_elements(
                     node,
                     builder,
@@ -1129,6 +1142,7 @@ pub(crate) fn build_internal_elements(
                     budget,
                     change_map,
                     revisions,
+                    include_comments,
                 )?;
             }
             // Indexes (table of contents, illustration/table/object/user
@@ -1149,6 +1163,7 @@ pub(crate) fn build_internal_elements(
                         budget,
                         change_map,
                         revisions,
+                        include_comments,
                     )?;
                 }
             }
@@ -1156,6 +1171,69 @@ pub(crate) fn build_internal_elements(
         }
     }
     Ok(())
+}
+
+/// Push the body of a comment (`office:annotation`, #100) and return the marker and key of the reference to it,
+/// or `None` for a comment without text.
+///
+/// A comment is the same shape as a footnote (an inline marker plus an out-of-line body), so it reuses the
+/// footnote machinery rather than a dedicated `ElementKind`. The marker is the comment's author.
+pub(crate) fn push_odt_comment(
+    annotation: roxmltree::Node,
+    builder: &mut InternalDocumentBuilder,
+    comment_counter: &mut u32,
+    key_prefix: &str,
+) -> Option<(String, String)> {
+    let creator = annotation
+        .children()
+        .find(|n| n.tag_name().name() == "creator")
+        .and_then(|n| n.text())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let body: String = annotation
+        .children()
+        .filter(|n| n.tag_name().name() == "p")
+        .filter_map(extract_node_text)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if body.is_empty() {
+        return None;
+    }
+
+    *comment_counter += 1;
+    let annotation_name = annotation
+        .attribute(("urn:oasis:names:tc:opendocument:xmlns:office:1.0", "name"))
+        .or_else(|| annotation.attribute("office:name"));
+    let key = annotation_name
+        .map(|name| format!("{key_prefix}{name}"))
+        .unwrap_or_else(|| format!("{key_prefix}{comment_counter}"));
+    let marker = creator.unwrap_or_else(|| format!("comment {comment_counter}"));
+    let def_idx = builder.push_footnote_definition(&body, &key, None);
+    builder.set_layer(def_idx, crate::types::document_structure::ContentLayer::Footnote);
+    Some((marker, key))
+}
+
+/// The URI a `text:a` or `draw:a` element points at, labelled with `label`.
+pub(crate) fn odf_link_uri(link: roxmltree::Node, label: Option<String>) -> Option<ExtractedUri> {
+    let url = link
+        .attribute(("http://www.w3.org/1999/xlink", "href"))
+        .or_else(|| link.attribute("xlink:href"))
+        .filter(|url| !url.is_empty())?;
+    let kind = if url.starts_with('#') {
+        UriKind::Anchor
+    } else if url.starts_with("mailto:") {
+        UriKind::Email
+    } else {
+        UriKind::Hyperlink
+    };
+    Some(ExtractedUri {
+        url: url.to_string(),
+        label,
+        page: None,
+        kind,
+    })
 }
 
 /// Push a `text:h` heading. A heading with text of its own keeps an as-char formula in that text, as a
@@ -1216,6 +1294,7 @@ fn build_nested_internal_elements(
     budget: &mut SecurityBudget,
     change_map: &AHashMap<String, OdtChangeRegion>,
     revisions: &mut Vec<DocumentRevision>,
+    include_comments: bool,
 ) -> crate::error::Result<()> {
     with_nested_budget(budget, |budget| {
         build_internal_elements(
@@ -1228,6 +1307,7 @@ fn build_nested_internal_elements(
             budget,
             change_map,
             revisions,
+            include_comments,
         )
     })
 }
@@ -1252,13 +1332,18 @@ fn with_nested_budget<T>(
 /// nested `text:list` resolves its own style-name independently rather than
 /// inheriting the parent's (#104: every ODT list was previously hardcoded
 /// unordered regardless of its actual style).
+#[allow(clippy::too_many_arguments)]
 fn build_internal_list(
     list_node: roxmltree::Node,
     builder: &mut InternalDocumentBuilder,
+    style_map: &AHashMap<String, OdtStyleProps>,
     list_style_map: &AHashMap<String, bool>,
     image_data: &AHashMap<String, (Bytes, String)>,
     formula_data: &AHashMap<String, String>,
     budget: &mut SecurityBudget,
+    change_map: &AHashMap<String, OdtChangeRegion>,
+    revisions: &mut Vec<DocumentRevision>,
+    include_comments: bool,
 ) -> crate::error::Result<()> {
     let ordered = list_node
         .attribute(("urn:oasis:names:tc:opendocument:xmlns:text:1.0", "style-name"))
@@ -1266,6 +1351,25 @@ fn build_internal_list(
         .and_then(|name| list_style_map.get(name))
         .copied()
         .unwrap_or(false);
+
+    // A list header is a paragraph without a number or bullet, so it precedes the list's own items. ~keep
+    for header in list_node
+        .children()
+        .filter(|child| child.tag_name().name() == "list-header")
+    {
+        build_nested_internal_elements(
+            header,
+            builder,
+            style_map,
+            list_style_map,
+            image_data,
+            formula_data,
+            budget,
+            change_map,
+            revisions,
+            include_comments,
+        )?;
+    }
 
     builder.push_list(ordered);
     for item in list_node.children() {
@@ -1291,10 +1395,39 @@ fn build_internal_list(
                     }
                     "list" => {
                         with_nested_budget(budget, |budget| {
-                            build_internal_list(child, builder, list_style_map, image_data, formula_data, budget)
+                            build_internal_list(
+                                child,
+                                builder,
+                                style_map,
+                                list_style_map,
+                                image_data,
+                                formula_data,
+                                budget,
+                                change_map,
+                                revisions,
+                                include_comments,
+                            )
                         })?;
                     }
-                    _ => {}
+                    "number" | "soft-page-break" => {}
+                    // Indentation between the children must not spend a nesting level. ~keep
+                    _ if !child.is_element() => {}
+                    _ => {
+                        with_nested_budget(budget, |budget| {
+                            build_elements(
+                                std::iter::once(child),
+                                builder,
+                                style_map,
+                                list_style_map,
+                                image_data,
+                                formula_data,
+                                budget,
+                                change_map,
+                                revisions,
+                                include_comments,
+                            )
+                        })?;
+                    }
                 }
             }
         }
@@ -1310,15 +1443,12 @@ enum StylesXml {
     Text(String),
 }
 
-fn read_styles_xml<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>) -> StylesXml {
-    use std::io::Read;
-
-    let Ok(file) = archive.by_name("styles.xml") else {
-        return StylesXml::Missing;
-    };
-    match read_package_xml(file.take(MAX_ODT_MEMBER_SIZE)) {
-        Ok(styles_xml) => StylesXml::Text(styles_xml),
-        Err(_) => StylesXml::Unreadable,
+fn read_styles_xml<R: std::io::Read + std::io::Seek>(package: &mut Package<R>) -> crate::error::Result<StylesXml> {
+    match package.read_member_to_string("styles.xml") {
+        Ok(Some(styles_xml)) => Ok(StylesXml::Text(styles_xml)),
+        Ok(None) => Ok(StylesXml::Missing),
+        Err(error @ crate::error::XbergError::Security { .. }) => Err(error),
+        Err(_) => Ok(StylesXml::Unreadable),
     }
 }
 
@@ -1502,6 +1632,9 @@ fn collect_inline_run(
                     }
                 }
             }
+            // A frame holds no text of the line: its text box is read as blocks of its own, and its title and
+            // description describe its image. ~keep
+            "frame" => {}
             "tab" => {
                 text.push('\t');
             }
@@ -1536,30 +1669,17 @@ fn collect_inline_run(
                     collect_inline_run(child, sources, text, annotations, uris, budget)
                 })?;
                 let end = text.len() as u32;
-                if end == start {
+                // A linked frame adds nothing to the line, and its target is still a URI of the document. ~keep
+                if end == start && !child.children().any(|n| n.tag_name().name() == "frame") {
                     continue;
                 }
 
-                let url = child
-                    .attribute(("http://www.w3.org/1999/xlink", "href"))
-                    .or_else(|| child.attribute("xlink:href"))
-                    .unwrap_or("");
-                if !url.is_empty() {
-                    let link_text = text[start as usize..end as usize].to_string();
-                    annotations.push(builder::link(start, end, url, None));
-                    let kind = if url.starts_with('#') {
-                        UriKind::Anchor
-                    } else if url.starts_with("mailto:") {
-                        UriKind::Email
-                    } else {
-                        UriKind::Hyperlink
-                    };
-                    uris.push(ExtractedUri {
-                        url: url.to_string(),
-                        label: Some(link_text),
-                        page: None,
-                        kind,
-                    });
+                let link_text = (end > start).then(|| text[start as usize..end as usize].to_string());
+                if let Some(uri) = odf_link_uri(child, link_text) {
+                    if uri.label.is_some() {
+                        annotations.push(builder::link(start, end, &uri.url, None));
+                    }
+                    uris.push(uri);
                 }
             }
             _ => {
@@ -1576,14 +1696,6 @@ fn collect_inline_run(
                     // `text:bookmark-ref`): recurse rather than keep only its
                     // first text node, which drops everything after a nested
                     // element.
-                    // A formula in a text box inside the paragraph is a block of its own (`walk_own_line`). ~keep
-                    let sources = match child.tag_name().name() {
-                        "frame" | "text-box" => InlineSources {
-                            inline_formulas: None,
-                            ..sources
-                        },
-                        _ => sources,
-                    };
                     with_nested_budget(budget, |budget| {
                         collect_inline_run(child, sources, text, annotations, uris, budget)
                     })?;
@@ -1628,88 +1740,130 @@ fn is_odf_dropped_field(tag_name: &str) -> bool {
     matches!(tag_name, "page-number" | "page-count")
 }
 
-/// Extract table cells as `Vec<Vec<String>>` from an ODT table element.
-///
-/// Handles both direct `table:table-row` children and rows nested inside
-/// `table:table-header-rows` containers, which ODT uses for header rows.
-pub(crate) fn extract_table_cells(table_node: roxmltree::Node) -> Vec<Vec<String>> {
-    extract_table_rows(table_node).0
+/// ODF table namespace, used to resolve `table:*` attributes.
+const ODF_TABLE_NS: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+
+/// One `table:table-cell` or `table:covered-table-cell` as written.
+struct OdfCell {
+    text: String,
+    repeat: usize,
 }
 
-/// [`extract_table_cells`], and whether the first row lies inside `table:table-header-rows`,
-/// i.e. the document declares it a header row.
-fn extract_table_rows(table_node: roxmltree::Node) -> (Vec<Vec<String>>, bool) {
+/// The value of a `table:number-*-repeated` attribute, 1 when it is absent or not a positive number.
+fn odf_repeat(node: roxmltree::Node, name: &str) -> usize {
+    node.attribute((ODF_TABLE_NS, name))
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|&count| count > 0)
+        .unwrap_or(1)
+}
+
+/// The rows of a table in order, through its header, group and plain row containers, each flagged when
+/// it lies in `table:table-header-rows`.
+fn table_row_nodes<'a, 'input>(table_node: roxmltree::Node<'a, 'input>) -> Vec<(roxmltree::Node<'a, 'input>, bool)> {
     let mut rows = Vec::new();
-    let mut first_row_is_header = false;
-    for child in table_node.children() {
-        match child.tag_name().name() {
-            "table-row" => {
-                if let Some(row) = extract_row_cells(child) {
-                    rows.push(row);
-                }
-            }
-            "table-header-rows" => {
-                for row_node in child.children() {
-                    if row_node.tag_name().name() == "table-row"
-                        && let Some(row) = extract_row_cells(row_node)
-                    {
-                        first_row_is_header |= rows.is_empty();
-                        rows.push(row);
-                    }
-                }
+    let mut pending: Vec<_> = table_node.children().rev().map(|child| (child, false)).collect();
+    while let Some((node, in_header)) = pending.pop() {
+        match node.tag_name().name() {
+            "table-row" => rows.push((node, in_header)),
+            name @ ("table-header-rows" | "table-row-group" | "table-rows") => {
+                let in_header = in_header || name == "table-header-rows";
+                pending.extend(node.children().rev().map(|child| (child, in_header)));
             }
             _ => {}
         }
     }
-    (rows, first_row_is_header)
+    rows
 }
 
-/// Detect whether `table_node` has a `table:table-cell` whose
-/// `table:number-columns-repeated` is greater than one and whose content is
-/// non-empty.
-///
-/// [`extract_row_cells`] emits the repeated cell exactly once instead of
-/// `number-columns-repeated` times, so a repeated cell that actually carries
-/// text collapses the row width and misaligns every following column
-/// (#171). A repeated *empty* cell (by far the common case — ODT writers pad
-/// trailing blank columns this way) loses nothing worth naming, so it is
-/// deliberately excluded to avoid warning on ordinary tables.
-fn table_has_lossy_repeated_cells(table_node: roxmltree::Node) -> bool {
-    const TABLE_NS: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
-
-    let row_has_lossy_cell = |row_node: roxmltree::Node| {
-        row_node.children().any(|cell_node| {
-            if cell_node.tag_name().name() != "table-cell" {
-                return false;
-            }
-            let repeated = cell_node
-                .attribute((TABLE_NS, "number-columns-repeated"))
-                .or_else(|| cell_node.attribute("table:number-columns-repeated"))
-                .and_then(|value| value.parse::<u32>().ok())
-                .unwrap_or(1);
-            repeated > 1 && extract_node_text(cell_node).is_some_and(|text| !text.trim().is_empty())
+/// The cells of a table row. A covered cell holds its column but none of the text.
+fn extract_row_cells(row_node: roxmltree::Node, depth: usize) -> Vec<OdfCell> {
+    row_node
+        .children()
+        .filter_map(|cell_node| {
+            let text = match cell_node.tag_name().name() {
+                "table-cell" => node_text_at(cell_node, depth).unwrap_or_default().trim().to_string(),
+                "covered-table-cell" => String::new(),
+                _ => return None,
+            };
+            Some(OdfCell {
+                text,
+                repeat: odf_repeat(cell_node, "number-columns-repeated"),
+            })
         })
-    };
-
-    table_node.children().any(|child| match child.tag_name().name() {
-        "table-row" => row_has_lossy_cell(child),
-        "table-header-rows" => child
-            .children()
-            .any(|row_node| row_node.tag_name().name() == "table-row" && row_has_lossy_cell(row_node)),
-        _ => false,
-    })
+        .collect()
 }
 
-/// Extract cell text values from a single table row node.
-fn extract_row_cells(row_node: roxmltree::Node) -> Option<Vec<String>> {
-    let mut row_cells = Vec::new();
-    for cell_node in row_node.children() {
-        if cell_node.tag_name().name() == "table-cell" {
-            let cell_text = extract_node_text(cell_node).unwrap_or_default();
-            row_cells.push(cell_text.trim().to_string());
+/// The cells of an ODF table element as a grid, and whether its first row is declared a header row.
+///
+/// Repeated columns and repeated rows are written out, except a trailing run of repeated empty cells and
+/// the repeats of an empty row, which only pad a sheet to its full size. The grid is charged to `budget`
+/// before it is built.
+pub(crate) fn extract_table_rows(
+    table_node: roxmltree::Node,
+    budget: &mut SecurityBudget,
+) -> crate::error::Result<(Vec<Vec<String>>, bool)> {
+    struct Row {
+        cells: Vec<OdfCell>,
+        columns: usize,
+        copies: usize,
+    }
+
+    let mut rows = Vec::new();
+    let mut width = 1;
+    let mut first_row_is_header = false;
+    for (row_node, in_header) in table_row_nodes(table_node) {
+        let cells = extract_row_cells(row_node, 0);
+        if cells.is_empty() {
+            continue;
+        }
+        first_row_is_header |= in_header && rows.is_empty();
+        let total = |cells: &[OdfCell]| cells.iter().fold(0usize, |sum, cell| sum.saturating_add(cell.repeat));
+        let columns = total(&cells);
+        let blank_from = cells
+            .iter()
+            .rposition(|cell| !cell.text.is_empty())
+            .map_or(0, |i| i + 1);
+        let blank_tail = &cells[blank_from..];
+        let used = if blank_tail.iter().any(|cell| cell.repeat > 1) {
+            columns - total(blank_tail)
+        } else {
+            columns
+        };
+        width = width.max(used);
+        let copies = if blank_from == 0 {
+            1
+        } else {
+            odf_repeat(row_node, "number-rows-repeated")
+        };
+        rows.push(Row { cells, columns, copies });
+    }
+
+    let mut cell_count = 0usize;
+    let mut repeated_bytes = 0usize;
+    for row in &rows {
+        let mut left = row.columns.min(width);
+        cell_count = cell_count.saturating_add(left.saturating_mul(row.copies));
+        for cell in &row.cells {
+            let written = cell.repeat.min(left);
+            left -= written;
+            let repeats = written.saturating_mul(row.copies).saturating_sub(1);
+            repeated_bytes = repeated_bytes.saturating_add(cell.text.len().saturating_mul(repeats));
         }
     }
-    if row_cells.is_empty() { None } else { Some(row_cells) }
+    budget.add_cells(cell_count)?;
+    budget.account_text(repeated_bytes)?;
+
+    let mut grid = Vec::new();
+    for row in rows {
+        let length = row.columns.min(width);
+        let mut cells = Vec::with_capacity(length);
+        for cell in row.cells {
+            let written = cell.repeat.min(length - cells.len());
+            cells.extend(std::iter::repeat_n(cell.text, written));
+        }
+        grid.extend(std::iter::repeat_n(cells, row.copies));
+    }
+    Ok((grid, first_row_is_header))
 }
 
 /// Extract text from a single XML node, handling spans, formatting, and
@@ -1731,9 +1885,47 @@ fn extract_row_cells(row_node: roxmltree::Node) -> Option<Vec<String>> {
 /// # Arguments
 /// * `node` - The XML node to extract text from
 ///
+/// Elements nested past [`MAX_NODE_TEXT_NESTING`] contribute their text without its structure.
+///
 /// # Returns
 /// * `Option<String>` - The extracted text with formatting preserved
 pub(crate) fn extract_node_text(node: roxmltree::Node) -> Option<String> {
+    node_text_at(node, 0)
+}
+
+/// Deepest element nesting [`extract_node_text`] reads structurally.
+const MAX_NODE_TEXT_NESTING: usize = 128;
+
+/// Every descendant text node of `node`, one line per paragraph or heading, without recursing.
+pub(crate) fn descendant_text(node: roxmltree::Node) -> Option<String> {
+    let mut text = String::new();
+    let mut pending = vec![node];
+    while let Some(descendant) = pending.pop() {
+        // A comment's body is not document text.
+        if descendant.tag_name().name() == "annotation" {
+            continue;
+        }
+        pending.extend(descendant.children().rev());
+        if descendant.is_text() {
+            text.push_str(descendant.text().unwrap_or_default());
+            continue;
+        }
+        match descendant.tag_name().name() {
+            "p" | "h" if !text.is_empty() && !text.ends_with('\n') => text.push('\n'),
+            "s" => text.push_str(&" ".repeat(odf_space_run(descendant))),
+            "tab" => text.push('\t'),
+            "line-break" => text.push('\n'),
+            _ => {}
+        }
+    }
+    (!text.is_empty()).then_some(text)
+}
+
+fn node_text_at(node: roxmltree::Node, depth: usize) -> Option<String> {
+    if depth >= MAX_NODE_TEXT_NESTING {
+        return descendant_text(node);
+    }
+
     let mut text_parts: Vec<String> = Vec::new();
 
     for child in node.children() {
@@ -1755,17 +1947,17 @@ pub(crate) fn extract_node_text(node: roxmltree::Node) -> Option<String> {
                 // (#69).
             }
             "note" => {
-                if let Some(note_text) = extract_note_inline(child) {
+                if let Some(note_text) = extract_note_inline(child, depth + 1) {
                     push_block_text(&mut text_parts, note_text);
                 }
             }
             "p" | "h" | "list" | "list-item" => {
-                if let Some(text) = extract_node_text(child) {
+                if let Some(text) = node_text_at(child, depth + 1) {
                     push_block_text(&mut text_parts, text);
                 }
             }
             "table" => {
-                if let Some(text) = extract_table_inline(child) {
+                if let Some(text) = extract_table_inline(child, depth + 1) {
                     push_block_text(&mut text_parts, text);
                 }
             }
@@ -1773,7 +1965,7 @@ pub(crate) fn extract_node_text(node: roxmltree::Node) -> Option<String> {
                 if child.is_text() {
                     text_parts.push(child.text().unwrap_or_default().to_string());
                 } else if child.has_children()
-                    && let Some(text) = extract_node_text(child)
+                    && let Some(text) = node_text_at(child, depth + 1)
                 {
                     // A span or link is read whole: its first text node alone
                     // loses whatever follows a nested span, space or tab.
@@ -1809,19 +2001,19 @@ fn push_block_text(text_parts: &mut Vec<String>, text: String) {
 /// cell or list item (#117). Labels the aside by `text:note-class` so
 /// footnotes and endnotes remain distinguishable even when flattened
 /// (#118).
-fn extract_note_inline(note: roxmltree::Node) -> Option<String> {
+fn extract_note_inline(note: roxmltree::Node, depth: usize) -> Option<String> {
     let label = odt_note_label(note);
 
     let citation = note
         .children()
         .find(|n| n.tag_name().name() == "note-citation")
-        .and_then(extract_node_text)
+        .and_then(|n| node_text_at(n, depth))
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let body = note
         .children()
         .find(|n| n.tag_name().name() == "note-body")
-        .and_then(extract_node_text)
+        .and_then(|n| node_text_at(n, depth))
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
@@ -1847,147 +2039,199 @@ fn odt_note_label(note: roxmltree::Node) -> &'static str {
 /// Flatten a nested `text:table` (a table inside a table cell or list item)
 /// into row-per-line, cell-joined inline text (#117). The outer flat-string
 /// contexts this feeds into cannot host a real nested `Table` element.
-fn extract_table_inline(table_node: roxmltree::Node) -> Option<String> {
-    let rows = extract_table_cells(table_node);
-    if rows.is_empty() {
-        return None;
-    }
-    Some(rows.iter().map(|row| row.join(" | ")).collect::<Vec<_>>().join("\n"))
+fn extract_table_inline(table_node: roxmltree::Node, depth: usize) -> Option<String> {
+    let rows: Vec<String> = table_row_nodes(table_node)
+        .into_iter()
+        .filter_map(|(row_node, _)| {
+            let cells = extract_row_cells(row_node, depth);
+            (!cells.is_empty()).then(|| {
+                let texts: Vec<&str> = cells.iter().map(|cell| cell.text.as_str()).collect();
+                texts.join(" | ")
+            })
+        })
+        .collect();
+    (!rows.is_empty()).then(|| rows.join("\n"))
 }
 
 fn extract_odt_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
     tracing::debug!(format = "odt", size_bytes = content.len(), "extraction starting");
     let limits = config.security_limits.clone().unwrap_or_default();
 
-    let cursor = Cursor::new(content);
-    let mut archive = zip::ZipArchive::new(cursor)
-        .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive: {}", e)))?;
-    ZipBombValidator::new(limits).validate(&mut archive)?;
+    let content = if matches!(mime_type, FODT_MIME_TYPE | FODS_MIME_TYPE) {
+        Cow::Owned(package_flat_document(content)?)
+    } else {
+        Cow::Borrowed(content)
+    };
+    let mut package = Package::open(Cursor::new(content.as_ref()), &limits)?;
 
     let mut budget = SecurityBudget::from_config(config);
-    let mut doc = build_internal_document(&mut archive, &mut budget, config.needs_image_data())?;
+    let include_comments = config
+        .content_filter
+        .as_ref()
+        .is_none_or(|filter| filter.include_comments);
+    let mut doc = build_internal_document(&mut package, &mut budget, config.needs_image_data(), include_comments)?;
+    for image in &mut doc.images {
+        let (kind, confidence) = crate::extraction::image_kind::classify_extracted(
+            &image.data,
+            &image.format,
+            image.width,
+            image.height,
+            &limits,
+        );
+        image.image_kind = Some(kind);
+        image.kind_confidence = Some(confidence);
+    }
     doc.mime_type = mime_type.to_string();
 
     let mut metadata_map = AHashMap::new();
 
-    if let Ok(odt_props) = office_metadata::extract_odt_properties(&mut archive) {
+    let properties = office_metadata::read_properties(&mut package, "meta.xml", office_metadata::parse_odt_properties);
+    if let Some(odt_props) = optional(properties)? {
         if let Some(title) = odt_props.title {
-            metadata_map.insert(Cow::Borrowed("title"), serde_json::Value::String(title));
+            metadata_map.insert(Cow::Borrowed(metadata_keys::TITLE), serde_json::Value::String(title));
         }
         if let Some(creator) = odt_props.creator {
             metadata_map.insert(
-                Cow::Borrowed("authors"),
+                Cow::Borrowed(metadata_keys::AUTHORS),
                 serde_json::Value::Array(vec![serde_json::Value::String(creator.clone())]),
             );
-            metadata_map.insert(Cow::Borrowed("created_by"), serde_json::Value::String(creator));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::CREATED_BY),
+                serde_json::Value::String(creator),
+            );
         }
         if let Some(initial_creator) = odt_props.initial_creator {
             metadata_map.insert(
-                Cow::Borrowed("initial_creator"),
+                Cow::Borrowed(metadata_keys::INITIAL_CREATOR),
                 serde_json::Value::String(initial_creator),
             );
         }
         if let Some(subject) = odt_props.subject {
-            metadata_map.insert(Cow::Borrowed("subject"), serde_json::Value::String(subject));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::SUBJECT),
+                serde_json::Value::String(subject),
+            );
         }
         if let Some(keywords) = odt_props.keywords {
-            metadata_map.insert(Cow::Borrowed("keywords"), serde_json::Value::String(keywords));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::KEYWORDS),
+                serde_json::Value::String(keywords),
+            );
         }
         if let Some(description) = odt_props.description {
-            metadata_map.insert(Cow::Borrowed("description"), serde_json::Value::String(description));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::DESCRIPTION),
+                serde_json::Value::String(description),
+            );
         }
         if let Some(creation_date) = odt_props.creation_date {
-            metadata_map.insert(Cow::Borrowed("created_at"), serde_json::Value::String(creation_date));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::CREATED_AT),
+                serde_json::Value::String(creation_date),
+            );
         }
         if let Some(date) = odt_props.date {
-            metadata_map.insert(Cow::Borrowed("modified_at"), serde_json::Value::String(date));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::MODIFIED_AT),
+                serde_json::Value::String(date),
+            );
         }
         if let Some(language) = odt_props.language {
-            metadata_map.insert(Cow::Borrowed("language"), serde_json::Value::String(language));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::LANGUAGE),
+                serde_json::Value::String(language),
+            );
         }
         if let Some(generator) = odt_props.generator {
-            metadata_map.insert(Cow::Borrowed("generator"), serde_json::Value::String(generator));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::GENERATOR),
+                serde_json::Value::String(generator),
+            );
         }
         if let Some(editing_duration) = odt_props.editing_duration {
             metadata_map.insert(
-                Cow::Borrowed("editing_duration"),
+                Cow::Borrowed(metadata_keys::EDITING_DURATION),
                 serde_json::Value::String(editing_duration),
             );
         }
         if let Some(editing_cycles) = odt_props.editing_cycles {
             metadata_map.insert(
-                Cow::Borrowed("editing_cycles"),
+                Cow::Borrowed(metadata_keys::EDITING_CYCLES),
                 serde_json::Value::String(editing_cycles),
             );
         }
         if let Some(page_count) = odt_props.page_count {
             metadata_map.insert(
-                Cow::Borrowed("page_count"),
+                Cow::Borrowed(metadata_keys::PAGE_COUNT),
                 serde_json::Value::Number(page_count.into()),
             );
         }
         if let Some(word_count) = odt_props.word_count {
             metadata_map.insert(
-                Cow::Borrowed("word_count"),
+                Cow::Borrowed(metadata_keys::WORD_COUNT),
                 serde_json::Value::Number(word_count.into()),
             );
         }
         if let Some(character_count) = odt_props.character_count {
             metadata_map.insert(
-                Cow::Borrowed("character_count"),
+                Cow::Borrowed(metadata_keys::CHARACTER_COUNT),
                 serde_json::Value::Number(character_count.into()),
             );
         }
         if let Some(paragraph_count) = odt_props.paragraph_count {
             metadata_map.insert(
-                Cow::Borrowed("paragraph_count"),
+                Cow::Borrowed(metadata_keys::PARAGRAPH_COUNT),
                 serde_json::Value::Number(paragraph_count.into()),
             );
         }
         if let Some(table_count) = odt_props.table_count {
             metadata_map.insert(
-                Cow::Borrowed("table_count"),
+                Cow::Borrowed(metadata_keys::TABLE_COUNT),
                 serde_json::Value::Number(table_count.into()),
             );
         }
         if let Some(image_count) = odt_props.image_count {
             metadata_map.insert(
-                Cow::Borrowed("image_count"),
+                Cow::Borrowed(metadata_keys::IMAGE_COUNT),
                 serde_json::Value::Number(image_count.into()),
             );
         }
     }
 
     let title = metadata_map
-        .remove(&Cow::Borrowed("title"))
+        .remove(&Cow::Borrowed(metadata_keys::TITLE))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let subject = metadata_map
-        .remove(&Cow::Borrowed("subject"))
+        .remove(&Cow::Borrowed(metadata_keys::SUBJECT))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
-    let authors = metadata_map.remove(&Cow::Borrowed("authors")).and_then(|v| {
-        v.as_array()
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-    });
+    let authors = metadata_map
+        .remove(&Cow::Borrowed(metadata_keys::AUTHORS))
+        .and_then(|v| {
+            v.as_array()
+                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+        });
     let created_by = metadata_map
-        .remove(&Cow::Borrowed("created_by"))
+        .remove(&Cow::Borrowed(metadata_keys::CREATED_BY))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let created_at = metadata_map
-        .remove(&Cow::Borrowed("created_at"))
+        .remove(&Cow::Borrowed(metadata_keys::CREATED_AT))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let modified_at = metadata_map
-        .remove(&Cow::Borrowed("modified_at"))
+        .remove(&Cow::Borrowed(metadata_keys::MODIFIED_AT))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let language = metadata_map
-        .remove(&Cow::Borrowed("language"))
+        .remove(&Cow::Borrowed(metadata_keys::LANGUAGE))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
-    let keywords = metadata_map.remove(&Cow::Borrowed("keywords")).and_then(|v| {
-        v.as_str().map(|s| {
-            s.split(',')
-                .map(|k| k.trim().to_string())
-                .filter(|k| !k.is_empty())
-                .collect()
-        })
-    });
+    let keywords = metadata_map
+        .remove(&Cow::Borrowed(metadata_keys::KEYWORDS))
+        .and_then(|v| {
+            v.as_str().map(|s| {
+                s.split(',')
+                    .map(|k| k.trim().to_string())
+                    .filter(|k| !k.is_empty())
+                    .collect()
+            })
+        });
 
     doc.metadata = Metadata {
         title,
@@ -1995,12 +2239,16 @@ fn extract_odt_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
         authors,
         keywords,
         language,
-        created_at,
-        modified_at,
         created_by,
         additional: metadata_map,
         ..Default::default()
     };
+    if let Some(raw) = &created_at {
+        set_created_date(&mut doc.metadata, raw);
+    }
+    if let Some(raw) = &modified_at {
+        set_modified_date(&mut doc.metadata, raw);
+    }
 
     if let Some(ref filter) = config.content_filter {
         doc.apply_furniture_filter(filter);
@@ -2022,8 +2270,8 @@ impl InternalDocumentExtractor for OdtExtractor {
         tracing::instrument(
             skip(self, content, config),
             fields(
-                extractor.name = self.name(),
-                content.size_bytes = content.len(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+                { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
             )
         )
     )]
@@ -2056,7 +2304,13 @@ impl InternalDocumentExtractor for OdtExtractor {
     }
 
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/vnd.oasis.opendocument.text"]
+        &[
+            "application/vnd.oasis.opendocument.text",
+            OTT_MIME_TYPE,
+            FODT_MIME_TYPE,
+            FODS_MIME_TYPE,
+            ODG_MIME_TYPE,
+        ]
     }
 
     fn priority(&self) -> i32 {
@@ -2068,13 +2322,26 @@ impl InternalDocumentExtractor for OdtExtractor {
 mod tests {
     use super::*;
 
+    fn open_package(bytes: Vec<u8>) -> Package<Cursor<Vec<u8>>> {
+        Package::open(Cursor::new(bytes), &Default::default()).unwrap()
+    }
+
     #[tokio::test]
     async fn test_odt_extractor_plugin_interface() {
         let extractor = OdtExtractor::new();
         assert_eq!(extractor.name(), "odt-extractor");
         assert_eq!(extractor.version(), env!("CARGO_PKG_VERSION"));
         assert_eq!(extractor.priority(), 60);
-        assert_eq!(extractor.supported_mime_types().len(), 1);
+        assert_eq!(
+            extractor.supported_mime_types(),
+            [
+                "application/vnd.oasis.opendocument.text",
+                "application/vnd.oasis.opendocument.text-template",
+                "application/vnd.oasis.opendocument.text-flat-xml",
+                "application/vnd.oasis.opendocument.spreadsheet-flat-xml",
+                "application/vnd.oasis.opendocument.graphics",
+            ]
+        );
     }
 
     #[tokio::test]
@@ -2128,9 +2395,9 @@ mod tests {
             writer.finish().unwrap();
         }
 
-        let mut archive = zip::ZipArchive::new(Cursor::new(buffer)).unwrap();
+        let mut package = open_package(buffer);
         let mut budget = SecurityBudget::with_defaults();
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extracts");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extracts");
 
         let kinds: Vec<&crate::types::internal::ElementKind> = doc.elements.iter().map(|e| &e.kind).collect();
         let formula_at = kinds
@@ -2156,7 +2423,7 @@ mod tests {
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content {CONTENT_XML_NAMESPACES}><office:body><office:text>{body}</office:text></office:body></office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[
+        let mut package = build_odt_zip(&[
             ("content.xml", &content),
             (
                 "Object 1/content.xml",
@@ -2176,7 +2443,7 @@ mod tests {
             ),
         ]);
         let mut budget = SecurityBudget::with_defaults();
-        build_internal_document(&mut archive, &mut budget, true)
+        build_internal_document(&mut package, &mut budget, true, true)
     }
 
     fn formula_frame(anchor: &str, object: u8) -> String {
@@ -2289,9 +2556,11 @@ mod tests {
             r#"<text:p>Figure <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>where {} is small</text:p></draw:text-box></draw:frame> here.</text:p>"#,
             formula_frame("as-char", 2),
         ));
-        assert_eq!(formula_blocks(&in_caption)[0], ("formula", "y"));
-        assert!(math_spans(&in_caption).is_empty());
-        assert!(in_caption.recorded_formulas.is_empty());
+        assert_eq!(
+            formula_blocks(&in_caption),
+            [("paragraph", "Figure  here."), ("paragraph", "where $y$ is small")]
+        );
+        assert_eq!(recorded_latex(&in_caption), ["y"]);
 
         let in_list = extract_formula_odt(&format!(
             r#"<text:list><text:list-item><text:p>Item {} here</text:p></text:list-item></text:list>"#,
@@ -2409,8 +2678,9 @@ mod tests {
         let content = format!(
             r#"<office:document-content {CONTENT_XML_NAMESPACES}><office:body><office:text>{xml}</office:text></office:body></office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content)]);
-        let Err(error) = build_internal_document(&mut archive, &mut SecurityBudget::from_limits(&limits), true) else {
+        let mut package = build_odt_zip(&[("content.xml", &content)]);
+        let Err(error) = build_internal_document(&mut package, &mut SecurityBudget::from_limits(&limits), true, true)
+        else {
             panic!("nested past the cap");
         };
         assert!(error.to_string().contains("Nesting too deep"), "{error}");
@@ -2536,9 +2806,9 @@ mod tests {
             zip.finish().unwrap();
         }
 
-        let mut archive = zip::ZipArchive::new(Cursor::new(buf)).unwrap();
+        let mut package = open_package(buf);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         use crate::types::internal::ElementKind;
 
@@ -2685,7 +2955,7 @@ mod tests {
 
     /// Build an in-memory ODT ZIP archive from named text members, always
     /// including `mimetype` and `content.xml`.
-    fn build_odt_zip(text_files: &[(&str, &str)]) -> zip::ZipArchive<Cursor<Vec<u8>>> {
+    fn build_odt_zip(text_files: &[(&str, &str)]) -> Package<Cursor<Vec<u8>>> {
         use std::io::Write;
 
         let mut buf = Vec::new();
@@ -2703,7 +2973,7 @@ mod tests {
             }
             zip.finish().unwrap();
         }
-        zip::ZipArchive::new(Cursor::new(buf)).unwrap()
+        open_package(buf)
     }
 
     const CONTENT_XML_NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
@@ -2737,9 +3007,9 @@ mod tests {
   </office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         let mut previous = None;
         let mut cited = None;
@@ -2787,9 +3057,9 @@ mod tests {
   </office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         let warnings = odt_warnings(&doc);
         assert_eq!(warnings.len(), 1, "expected exactly one odt warning, got {warnings:?}");
@@ -2834,9 +3104,9 @@ mod tests {
             zip.write_all(&[0x89, b'P', b'N', b'G', 0, 0, 0, 0]).unwrap();
             zip.finish().unwrap();
         }
-        let mut archive = zip::ZipArchive::new(Cursor::new(buf)).unwrap();
+        let mut package = open_package(buf);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         assert!(
             odt_warnings(&doc).is_empty(),
@@ -2888,6 +3158,32 @@ mod tests {
         .expect("odt extracts")
     }
 
+    #[tokio::test]
+    async fn should_classify_the_pictures_it_extracts() {
+        let config = ExtractionConfig {
+            images: Some(crate::core::config::ImageExtractionConfig::default()),
+            use_cache: false,
+            ..Default::default()
+        };
+
+        let document = OdtExtractor::new()
+            .extract_content(
+                &odt_with_picture(&[0x89, b'P', b'N', b'G', 1, 2, 3, 4]),
+                "application/vnd.oasis.opendocument.text",
+                &config,
+            )
+            .await
+            .expect("odt extracts");
+
+        // The payload has no readable image header, so no size rule applies to it.
+        let kinds: Vec<_> = document
+            .images
+            .iter()
+            .map(|image| (image.image_kind, image.kind_confidence))
+            .collect();
+        assert_eq!(kinds, [(Some(crate::types::ImageKind::Unknown), Some(0.0))]);
+    }
+
     /// GH#3890: without a request for image data the picture is listed (count, format,
     /// description) but its bytes are not inflated, and Markdown links the package path.
     #[tokio::test]
@@ -2919,12 +3215,12 @@ mod tests {
     #[test]
     fn should_record_pictures_with_empty_bytes_when_not_loading_data() {
         let payload = [0x89, b'P', b'N', b'G', 1, 2, 3, 4].repeat(32);
-        let mut archive = zip::ZipArchive::new(Cursor::new(odt_with_picture(&payload))).unwrap();
-        let skipped = pre_extract_images(&mut archive, false).unwrap();
+        let mut package = open_package(odt_with_picture(&payload));
+        let skipped = pre_extract_images(&mut package, false).unwrap();
         let (data, format) = skipped.get("Pictures/photo.png").expect("picture is still listed");
         assert!(data.is_empty());
         assert_eq!(format, "png");
-        let loaded = pre_extract_images(&mut archive, true).unwrap();
+        let loaded = pre_extract_images(&mut package, true).unwrap();
         assert_eq!(loaded["Pictures/photo.png"].0.as_ref(), payload.as_slice());
     }
 
@@ -2951,9 +3247,9 @@ mod tests {
         };
         assert!(config.needs_image_data());
         let doc = {
-            let mut archive = zip::ZipArchive::new(Cursor::new(odt_with_picture(b"\x89PNGxxxxxxxx"))).unwrap();
+            let mut package = open_package(odt_with_picture(b"\x89PNGxxxxxxxx"));
             let mut budget = SecurityBudget::from_config(&config);
-            build_internal_document(&mut archive, &mut budget, config.needs_image_data()).unwrap()
+            build_internal_document(&mut package, &mut budget, config.needs_image_data(), true).unwrap()
         };
         assert_eq!(doc.images.len(), 1);
         assert!(!doc.images[0].data.is_empty());
@@ -2990,9 +3286,9 @@ mod tests {
             zip.write_all(&payload).unwrap();
             zip.finish().unwrap();
         }
-        let mut archive = zip::ZipArchive::new(Cursor::new(buf)).unwrap();
+        let mut package = open_package(buf);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         assert_eq!(doc.images.len(), 2);
         assert_eq!(&doc.images[0].data[..], &payload[..]);
@@ -3002,6 +3298,77 @@ mod tests {
             doc.images[1].data.as_ptr(),
             "both frames must share the one extracted buffer"
         );
+    }
+
+    #[test]
+    fn a_member_over_the_configured_limit_is_a_security_error() {
+        let config = ExtractionConfig {
+            security_limits: Some(crate::extractors::security::SecurityLimits {
+                max_content_size: 64,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let error = extract_odt_sync(
+            &odt_with_picture(&[0x89, b'P', b'N', b'G']),
+            "application/vnd.oasis.opendocument.text",
+            &config,
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, crate::XbergError::Security { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn an_oversized_optional_part_is_a_security_error() {
+        use crate::extraction::package::test_support::{pad_member, tight_limits};
+
+        let content_xml = format!(
+            r#"<office:document-content {CONTENT_XML_NAMESPACES}>
+  <office:body><office:text>
+    <text:p>Body</text:p>
+    <draw:frame><draw:image xlink:href="Pictures/photo.png"/></draw:frame>
+  </office:text></office:body>
+</office:document-content>"#
+        );
+        let odt = build_odt_zip(&[
+            ("content.xml", &content_xml),
+            ("META-INF/manifest.xml", "<manifest/>"),
+            ("meta.xml", "<document-meta/>"),
+            ("styles.xml", "<document-styles/>"),
+            (
+                "Object 1/content.xml",
+                r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>"#,
+            ),
+            ("Pictures/photo.png", "picture"),
+        ])
+        .into_archive()
+        .into_inner()
+        .into_inner();
+        let config = ExtractionConfig {
+            images: Some(crate::core::config::ImageExtractionConfig::default()),
+            security_limits: Some(tight_limits()),
+            ..Default::default()
+        };
+        let extract = |data: &[u8]| extract_odt_sync(data, "application/vnd.oasis.opendocument.text", &config);
+        let intact = extract(&odt).expect("the document reads under the limit");
+        assert_eq!(intact.images.len(), 1);
+
+        for part in [
+            "META-INF/manifest.xml",
+            "meta.xml",
+            "styles.xml",
+            "Object 1/content.xml",
+            "Pictures/photo.png",
+        ] {
+            let result = extract(&pad_member(&odt, part));
+            assert!(
+                matches!(result, Err(crate::XbergError::Security { .. })),
+                "{part}: {:?}",
+                result.map(|document| document.elements.len())
+            );
+        }
     }
 
     /// The metadata pass reads `meta.xml` from the archive the body was parsed from.
@@ -3016,8 +3383,8 @@ mod tests {
         let meta_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
     xmlns:dc="http://purl.org/dc/elements/1.1/"><office:meta><dc:title>Single Pass Title</dc:title></office:meta></office:document-meta>"#;
-        let archive = build_odt_zip(&[("content.xml", &content_xml), ("meta.xml", meta_xml)]);
-        let bytes = archive.into_inner().into_inner();
+        let package = build_odt_zip(&[("content.xml", &content_xml), ("meta.xml", meta_xml)]);
+        let bytes = package.into_archive().into_inner().into_inner();
 
         let doc = extract_odt_sync(
             &bytes,
@@ -3040,9 +3407,9 @@ mod tests {
   <office:body><office:text><text:p>Body</text:p></office:text></office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml), ("styles.xml", "<not valid xml")]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml), ("styles.xml", "<not valid xml")]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         let warnings = odt_warnings(&doc);
         assert_eq!(warnings.len(), 1, "expected exactly one odt warning, got {warnings:?}");
@@ -3062,9 +3429,9 @@ mod tests {
   <office:body><office:text><text:p>Body</text:p></office:text></office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         assert!(
             odt_warnings(&doc).is_empty(),
@@ -3106,9 +3473,9 @@ mod tests {
   </office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
         let result =
             crate::extraction::derive::derive_extraction_result(doc, true, crate::core::config::OutputFormat::Plain);
 
@@ -3136,35 +3503,177 @@ mod tests {
         );
     }
 
-    /// #171: a non-empty `table:table-cell` repeated via
-    /// `table:number-columns-repeated` is emitted only once by
-    /// `extract_row_cells`, narrowing the row and misaligning later columns.
-    #[tokio::test]
-    async fn should_warn_when_odt_table_collapses_nonempty_repeated_cell() {
+    fn first_table_cells(body: &str) -> Vec<Vec<String>> {
         let content_xml = format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<office:document-content {CONTENT_XML_NAMESPACES}>
-  <office:body>
-    <office:text>
-      <table:table>
-        <table:table-row>
-          <table:table-cell table:number-columns-repeated="3"><text:p>Value</text:p></table:table-cell>
-        </table:table-row>
-      </table:table>
-    </office:text>
-  </office:body>
-</office:document-content>"#
+            r#"<office:document-content {CONTENT_XML_NAMESPACES}><office:body><office:spreadsheet>{body}</office:spreadsheet></office:body></office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
+        assert_eq!(odt_warnings(&doc), Vec::<String>::new());
+        doc.tables[0].cells.clone()
+    }
 
-        let warnings = odt_warnings(&doc);
-        assert_eq!(warnings.len(), 1, "expected exactly one odt warning, got {warnings:?}");
-        assert!(
-            warnings[0].contains("number-columns-repeated"),
-            "warning must name the repeated-cell collapse, got {warnings:?}"
+    #[test]
+    fn should_keep_values_in_their_columns_beside_repeated_and_covered_cells() {
+        let cells = first_table_cells(
+            r#"<table:table>
+                <table:table-row>
+                  <table:table-cell table:number-columns-spanned="2"><text:p>Head</text:p></table:table-cell>
+                  <table:covered-table-cell/>
+                  <table:table-cell><text:p>C</text:p></table:table-cell>
+                </table:table-row>
+                <table:table-row>
+                  <table:covered-table-cell/>
+                  <table:table-cell table:number-columns-repeated="2"><text:p>v</text:p></table:table-cell>
+                </table:table-row>
+                <table:table-row>
+                  <table:table-cell><text:p>x</text:p></table:table-cell>
+                  <table:table-cell table:number-columns-repeated="3"/>
+                  <table:table-cell><text:p>y</text:p></table:table-cell>
+                  <table:table-cell table:number-columns-repeated="16000"/>
+                </table:table-row>
+              </table:table>"#,
         );
+        assert_eq!(
+            cells,
+            [vec!["Head", "", "C"], vec!["", "v", "v"], vec!["x", "", "", "", "y"],]
+        );
+    }
+
+    fn element_texts(body: &str) -> Vec<(&'static str, String)> {
+        let content_xml = format!(
+            r#"<office:document-content {CONTENT_XML_NAMESPACES}><office:body><office:text>{body}</office:text></office:body></office:document-content>"#
+        );
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
+        doc.elements
+            .iter()
+            .filter(|element| !element.text.is_empty() || element.kind.discriminant() == "table")
+            .map(|element| (element.kind.discriminant(), element.text.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn should_write_the_text_of_an_anchored_text_box_once() {
+        let elements = element_texts(
+            r#"<text:p>Before <draw:frame text:anchor-type="paragraph"><svg:title xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">Alt</svg:title><draw:text-box>
+                 <text:p>Caption</text:p>
+               </draw:text-box></draw:frame>after</text:p>
+               <text:p><text:span><draw:frame><draw:text-box><text:p>In a span</text:p></draw:text-box></draw:frame></text:span></text:p>
+               <text:h text:outline-level="1">Head<draw:frame><draw:text-box><text:p>Beside the heading</text:p></draw:text-box></draw:frame></text:h>"#,
+        );
+        assert_eq!(
+            elements,
+            [
+                ("paragraph", "Before after".to_string()),
+                ("paragraph", "Caption".to_string()),
+                ("paragraph", "In a span".to_string()),
+                ("heading", "Head".to_string()),
+                ("paragraph", "Beside the heading".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_find_frames_in_a_text_box_inside_a_note() {
+        let xml = format!(
+            r#"<text:p {CONTENT_XML_NAMESPACES}><text:note><text:note-body><text:p><draw:frame><draw:text-box><text:p><draw:frame/></text:p></draw:text-box></draw:frame></text:p></text:note-body></text:note></text:p>"#
+        );
+        let document = roxmltree::Document::parse(&xml).expect("parses");
+
+        let anchored = anchored_content(document.root_element());
+
+        assert_eq!(anchored.frames.len(), 2);
+        assert!(anchored.text_boxes.is_empty());
+    }
+
+    #[test]
+    fn should_keep_the_target_of_a_linked_frame() {
+        let content_xml = format!(
+            r#"<office:document-content {CONTENT_XML_NAMESPACES}><office:body><office:text><text:p><draw:a xlink:href="https://example.com/"><draw:frame><draw:text-box><text:p>Box</text:p></draw:text-box></draw:frame></draw:a></text:p></office:text></office:body></office:document-content>"#
+        );
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
+
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
+
+        let urls: Vec<&str> = doc.uris.iter().map(|uri| uri.url.as_str()).collect();
+        assert_eq!(urls, ["https://example.com/"]);
+    }
+
+    #[test]
+    fn should_not_spend_a_nesting_level_on_indentation_in_a_list_item() {
+        let content_xml = format!(
+            r#"<office:document-content {CONTENT_XML_NAMESPACES}><office:body><office:text><text:list><text:list-item><text:list><text:list-item>
+                 <text:p>deep</text:p>
+               </text:list-item></text:list></text:list-item></text:list></office:text></office:body></office:document-content>"#
+        );
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
+        let limits = crate::extractors::security::SecurityLimits {
+            max_nesting_depth: 1,
+            ..Default::default()
+        };
+        let mut budget = SecurityBudget::from_config(&ExtractionConfig {
+            security_limits: Some(limits),
+            ..Default::default()
+        });
+
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
+
+        assert!(doc.elements.iter().any(|element| element.text == "deep"));
+    }
+
+    #[test]
+    fn should_keep_list_headers_and_blocks_inside_list_items() {
+        let elements = element_texts(
+            r#"<text:list>
+                 <text:list-header><text:p>Deliverables:</text:p></text:list-header>
+                 <text:list-item><text:p>Report</text:p>
+                   <table:table><table:table-row><table:table-cell><text:p>cell</text:p></table:table-cell></table:table-row></table:table>
+                   <text:section><text:p>In a section</text:p></text:section>
+                 </text:list-item>
+               </text:list>"#,
+        );
+        assert_eq!(
+            elements,
+            [
+                ("paragraph", "Deliverables:".to_string()),
+                ("list_item", "Report".to_string()),
+                ("table", String::new()),
+                ("paragraph", "In a section".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_read_grouped_and_repeated_rows() {
+        let cells = first_table_cells(
+            r#"<table:table>
+                <table:table-row-group>
+                  <table:table-row-group>
+                    <table:table-row><table:table-cell><text:p>a</text:p></table:table-cell></table:table-row>
+                  </table:table-row-group>
+                  <table:table-rows>
+                    <table:table-row table:number-rows-repeated="2"><table:table-cell><text:p>b</text:p></table:table-cell></table:table-row>
+                  </table:table-rows>
+                </table:table-row-group>
+                <table:table-row table:number-rows-repeated="1000000"><table:table-cell table:number-columns-repeated="16000"/></table:table-row>
+              </table:table>"#,
+        );
+        assert_eq!(cells, [vec!["a"], vec!["b"], vec!["b"], vec![""]]);
+    }
+
+    #[test]
+    fn should_charge_repeated_cells_to_the_table_budget() {
+        let content_xml = format!(
+            r#"<office:document-content {CONTENT_XML_NAMESPACES}><office:body><office:text><table:table><table:table-row table:number-rows-repeated="1000000"><table:table-cell table:number-columns-repeated="1000000"><text:p>v</text:p></table:table-cell></table:table-row></table:table></office:text></office:body></office:document-content>"#
+        );
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
+        let error = build_internal_document(&mut package, &mut budget, true, true).unwrap_err();
+        assert!(matches!(error, crate::XbergError::Security { .. }), "{error:?}");
     }
 
     /// A repeated *empty* trailing cell (the common case for ODT writers
@@ -3186,9 +3695,9 @@ mod tests {
   </office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         assert!(
             odt_warnings(&doc).is_empty(),
@@ -3229,9 +3738,9 @@ mod tests {
             writer.finish().unwrap();
         }
 
-        let mut archive = zip::ZipArchive::new(Cursor::new(buffer)).unwrap();
+        let mut package = open_package(buffer);
         let mut budget = SecurityBudget::with_defaults();
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extracts");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extracts");
         let texts: Vec<&str> = doc.elements.iter().map(|e| e.text.as_str()).collect();
         let cells = format!("{:?}", doc.tables);
 
@@ -3286,6 +3795,7 @@ mod tests {
 </office:document-styles>"#
         );
         let bytes = build_odt_zip(&[("content.xml", &content_xml), ("styles.xml", &styles_xml)])
+            .into_archive()
             .into_inner()
             .into_inner();
         for format in [OutputFormat::Markdown, OutputFormat::Plain] {
@@ -3311,5 +3821,174 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn should_leave_a_comment_body_out_of_text_past_the_nesting_limit() {
+        let depth = MAX_NODE_TEXT_NESTING + 1;
+        let xml = format!(
+            r#"<p xmlns="urn:text" xmlns:office="urn:office">{}Body<office:annotation><p>Reviewer note</p></office:annotation> tail{}</p>"#,
+            "<span>".repeat(depth),
+            "</span>".repeat(depth),
+        );
+        let document = roxmltree::Document::parse(&xml).expect("valid XML");
+
+        let text = extract_node_text(document.root_element());
+
+        assert_eq!(text.as_deref(), Some("Body tail"));
+    }
+
+    #[tokio::test]
+    async fn should_follow_include_comments_for_annotations() {
+        let content_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {CONTENT_XML_NAMESPACES}>
+  <office:body><office:text><text:p>Body<office:annotation><text:p>Reviewer note</text:p></office:annotation></text:p></office:text></office:body>
+</office:document-content>"#
+        );
+        let bytes = build_odt_zip(&[("content.xml", &content_xml)])
+            .into_archive()
+            .into_inner()
+            .into_inner();
+        for (include_comments, expected) in [(true, 1), (false, 0)] {
+            let config = ExtractionConfig {
+                content_filter: Some(crate::core::config::ContentFilterConfig {
+                    include_comments,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let doc = OdtExtractor::new()
+                .extract_content(&bytes, "application/vnd.oasis.opendocument.text", &config)
+                .await
+                .expect("ODT extraction should succeed");
+
+            let comments = doc
+                .elements
+                .iter()
+                .filter(|element| element.text == "Reviewer note")
+                .count();
+            assert_eq!(comments, expected, "include_comments={include_comments}");
+            assert!(doc.elements.iter().any(|element| element.text == "Body"));
+        }
+    }
+
+    #[tokio::test]
+    async fn should_mark_a_header_row_only_when_the_table_declares_one() {
+        let row = |text: &str| {
+            format!("<table:table-row><table:table-cell><text:p>{text}</text:p></table:table-cell></table:table-row>")
+        };
+        let content_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {CONTENT_XML_NAMESPACES}>
+  <office:body><office:text><table:table><table:table-header-rows>{}</table:table-header-rows>{}</table:table><table:table>{}{}</table:table></office:text></office:body>
+</office:document-content>"#,
+            row("Name"),
+            row("Anna"),
+            row("Ben"),
+            row("Cleo"),
+        );
+        let bytes = build_odt_zip(&[("content.xml", &content_xml)])
+            .into_archive()
+            .into_inner()
+            .into_inner();
+
+        let doc = OdtExtractor::new()
+            .extract_content(
+                &bytes,
+                "application/vnd.oasis.opendocument.text",
+                &ExtractionConfig::default(),
+            )
+            .await
+            .expect("ODT extraction should succeed");
+
+        assert_eq!(
+            doc.tables
+                .iter()
+                .map(|table| (table.has_header, table.columns.clone()))
+                .collect::<Vec<_>>(),
+            [(true, Some(vec!["Name".to_string()])), (false, None)]
+        );
+    }
+
+    /// The dates a package states come out as RFC 3339, and text that is no date is kept apart.
+    #[tokio::test]
+    async fn should_publish_document_dates_as_rfc_3339_or_not_at_all() {
+        for (stated, published, kept) in [
+            ("2024-01-15T10:30:00", Some("2024-01-15T10:30:00Z"), None),
+            ("some Tuesday", None, Some("some Tuesday")),
+        ] {
+            let meta_xml = format!(
+                r#"<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><office:meta><meta:creation-date>{stated}</meta:creation-date><dc:date>{stated}</dc:date></office:meta></office:document-meta>"#
+            );
+            let content_xml = format!(
+                r#"<office:document-content {CONTENT_XML_NAMESPACES}><office:body><office:text/></office:body></office:document-content>"#
+            );
+            let bytes = build_odt_zip(&[("content.xml", &content_xml), ("meta.xml", &meta_xml)])
+                .into_archive()
+                .into_inner()
+                .into_inner();
+            let document = OdtExtractor::new()
+                .extract_content(
+                    &bytes,
+                    "application/vnd.oasis.opendocument.text",
+                    &ExtractionConfig::default(),
+                )
+                .await
+                .expect("extraction should succeed");
+
+            let metadata = document.metadata;
+            assert_eq!(metadata.created_at.as_deref(), published, "{stated}");
+            assert_eq!(metadata.modified_at.as_deref(), published, "{stated}");
+            for key in ["source_date", "source_modified_date"] {
+                let value = metadata.additional.get(key).and_then(|value| value.as_str());
+                assert_eq!(value, kept, "{stated} {key}");
+            }
+        }
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[tokio::test]
+    async fn should_classify_images_under_the_configured_limits() {
+        use crate::extractors::markdown_utils::classification_fixture;
+        use crate::plugins::InternalDocumentExtractor;
+        use crate::types::ImageKind;
+
+        let odt = odt_with_picture(&classification_fixture::png());
+
+        for (limits, expected) in [
+            (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+            (
+                classification_fixture::limits_refusing_the_image(),
+                (ImageKind::Unknown, 0.0),
+            ),
+        ] {
+            let config = ExtractionConfig {
+                images: Some(crate::core::config::ImageExtractionConfig::default()),
+                use_cache: false,
+                ..limits
+            };
+            let document = OdtExtractor::new()
+                .extract_content(&odt, "application/vnd.oasis.opendocument.text", &config)
+                .await
+                .expect("extraction should succeed");
+
+            let kinds: Vec<_> = document
+                .images
+                .iter()
+                .map(|image| (image.image_kind, image.kind_confidence))
+                .collect();
+            assert_eq!(kinds, [(Some(expected.0), Some(expected.1))]);
+        }
+    }
+
+    #[test]
+    fn metadata_of_a_flat_document_is_not_read_from_its_body() {
+        let flat = b"<document><meta><title>T</title></meta><body><creator>Reviewer</creator></body></document>";
+
+        assert_eq!(
+            without_body(flat).as_ref(),
+            b"<document><meta><title>T</title></meta></document>"
+        );
     }
 }

@@ -15,9 +15,15 @@ on:
       - "scripts/ci/actions/setup-onnx-runtime/stage-runtime.sh"
       - "scripts/ci/docker/**"
       - "scripts/ci/tessdata/**"
+      - "scripts/ci/install-system-deps/build-ocr-linux.sh"
+      - "scripts/ci/install-system-deps/verify-ocr-linux.py"
+      - "scripts/ci/install-system-deps/verify-ocr-fixture.sh"
+      - "scripts/ci/verify_no_gpl_codecs.py"
       - "scripts/test/test-docker-config-local.sh"
-      - "crates/xberg/Cargo.toml"
-      - "crates/xberg-cli/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      # Manifests only: matching crate sources would start the image builds on every core change. ~keep
+      - "crates/*/Cargo.toml"
       - ".github/workflows/ci-docker.yaml"
   workflow_dispatch:
 
@@ -66,12 +72,10 @@ jobs:
 
       # fetch-test-documents stages every object through `mktemp` (mode 0600) and
       # copies it into place with plain `cp`, so the corpus lands readable only by
-      # the runner user. The core and full images run as the unprivileged `xberg`
-      # user (`USER xberg`), which then cannot read the /data:ro mount at all --
-      # both failed with `Cache error: Failed to open file for hashing: Permission
-      # denied (os error 13)` while the cli image, which has no USER directive and
-      # so runs as root, passed. The durable fix belongs upstream in
-      # xberg-io/actions/fetch-test-documents; this keeps the mount readable meanwhile.
+      # the runner user. The images run as the unprivileged UID 10001, which then
+      # cannot read the /data:ro mount at all: `Cache error: Failed to open file for
+      # hashing: Permission denied (os error 13)`. The durable fix belongs upstream in
+      # xberg-io/actions/fetch-test-documents; this keeps the mount readable meanwhile. ~keep
       - name: Make fetched fixtures readable inside the container
         run: chmod -R a+rX test_documents
 
@@ -132,11 +136,13 @@ jobs:
       # The images bind 0.0.0.0, so the server refuses to start without XBERG_API_TOKEN or
       # XBERG_ALLOW_UNAUTHENTICATED, and the contract action starts the image with `docker run`
       # and no way to pass either. A one-layer derived image carries the opt-out so schemathesis
-      # reaches the spec; authentication itself is covered by scripts/ci/docker/test_docker.py. ~keep
+      # reaches the spec, and a throwaway admin token so the /admin operations reach their handlers
+      # instead of answering 403; authentication itself is covered by
+      # scripts/ci/docker/test_docker.py. ~keep
       - name: Derive the contract-test image
         if: matrix.variant != 'cli'
         run: |
-          printf 'FROM xberg:%s\nENV XBERG_ALLOW_UNAUTHENTICATED=true\n' "${{ matrix.variant }}" \
+          printf 'FROM xberg:%s\nENV XBERG_ALLOW_UNAUTHENTICATED=true XBERG_ADMIN_TOKEN=contract-test-admin\n' "${{ matrix.variant }}" \
             | docker build --tag "xberg:${{ matrix.variant }}-contract" -
 
       - name: Run API contract tests with schemathesis
@@ -145,15 +151,18 @@ jobs:
         with:
           image: xberg:${{ matrix.variant }}-contract
           port: "8000"
-          # `POST /cache/warm` eagerly DOWNLOADS models -- that is the endpoint's
+          spec-path: /v2/openapi.json
+          # `POST /admin/cache/warm` eagerly DOWNLOADS models -- that is the endpoint's
           # entire purpose, and an empty `{}` body is explicitly valid (it warms
           # the default set; see the contract unit test in api/handlers.rs). So it
           # blows straight through the 30s per-request timeout and schemathesis
           # reports a Network Error. Every other operation passes: the last run
           # was 310 generated / 310 passed with this as the only failure. Excluding
           # it keeps the contract suite meaningful rather than raising the timeout
-          # to something a cold model download might still exceed. ~keep
-          extra-args: "--exclude-path /cache/warm"
+          # to something a cold model download might still exceed.
+          # The header carries the derived image's admin token; X-Api-Key because the action
+          # splits extra-args on spaces. ~keep
+          extra-args: "--exclude-path /admin/cache/warm --header X-Api-Key:contract-test-admin"
 
       # The tessdata_best twin, core only: the `best` stage is the same in both Dockerfiles, and
       # on top of this job's cached layers it adds the model download and one more test_docker.py

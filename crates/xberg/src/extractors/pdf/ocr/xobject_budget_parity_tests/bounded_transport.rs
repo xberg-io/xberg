@@ -39,10 +39,10 @@ fn source(raw: bool) -> xberg_native_pdf::PdfDocument {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn bounded_wrapper_never_decodes_raw_pixel_images_before_backend_admission() {
-    let (_guard, calls) = observer(Reply::Text);
+    let (plugins, calls) = observer(Reply::Text);
     let (config, ocr) = config(32 * 1024, 32 * 1024);
+    let config = config.with_plugin_set(plugins);
     let doc = source(true);
     let decoded = doc.page_image_handles(0).unwrap()[0].decode().unwrap();
     assert_eq!((decoded.width(), decoded.height()), (120, 40));
@@ -59,10 +59,10 @@ async fn bounded_wrapper_never_decodes_raw_pixel_images_before_backend_admission
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn bounded_wrapper_hands_original_jpeg2000_bytes_to_the_backend() {
-    let (_guard, calls) = observer(Reply::Text);
+    let (plugins, calls) = observer(Reply::Text);
     let (config, ocr) = config(32 * 1024, 32 * 1024);
+    let config = config.with_plugin_set(plugins);
     let doc = source(false);
     let result = recover_pipeline_page_from_image_xobjects(&doc, 0, &config, &ocr, BACKEND)
         .await

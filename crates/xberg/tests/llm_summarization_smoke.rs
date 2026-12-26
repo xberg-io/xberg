@@ -13,6 +13,8 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(all(feature = "summarization-llm", not(target_os = "windows")))]
 
+mod helpers;
+
 use std::borrow::Cow;
 
 use xberg::core::config::{ExtractionConfig, LlmConfig, SummarizationConfig};
@@ -32,7 +34,7 @@ macro_rules! require_env {
         match std::env::var($var) {
             Ok(val) if !val.is_empty() => val,
             _ => {
-                eprintln!("SKIP: {} not set, skipping live abstractive summarisation test", $var);
+                helpers::require_or_skip("XBERG_REQUIRE_LLM", $var);
                 return;
             }
         }
@@ -69,7 +71,7 @@ async fn abstractive_summary_runs_against_real_provider() {
     let mut result = ExtractedDocument::default();
     result.content = FIXTURE_TEXT.to_string();
     result.mime_type = Cow::Borrowed("text/plain");
-    result.detected_languages = Some(vec!["en".to_string()]);
+    result.detected_languages = vec!["en".to_string()];
 
     processor
         .process(&mut result, &config)
@@ -82,8 +84,7 @@ async fn abstractive_summary_runs_against_real_provider() {
 
     let usage = result
         .llm_usage
-        .as_ref()
-        .expect("LLM usage recorded")
+        .as_slice()
         .iter()
         .find(|u| u.source == xberg::text::summarization::llm::USAGE_SOURCE)
         .expect("summarisation usage entry present");

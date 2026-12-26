@@ -5,6 +5,8 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+#[cfg(feature = "office")]
+use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
@@ -51,14 +53,6 @@ impl Plugin for CitationExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts and parses citation files (RIS, PubMed/MEDLINE, EndNote XML) with structured metadata"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg(feature = "office")]
@@ -66,17 +60,17 @@ impl Plugin for CitationExtractor {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for CitationExtractor {
     #[cfg_attr(feature = "otel", tracing::instrument(
-        skip(self, content, _config),
+        skip(self, content, config),
         fields(
-            extractor.name = self.name(),
-            content.size_bytes = content.len(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+            { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
         )
     ))]
     async fn extract_content(
         &self,
         content: &[u8],
         mime_type: &str,
-        _config: &ExtractionConfig,
+        config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         let citation_str = String::from_utf8_lossy(content);
 
@@ -90,7 +84,10 @@ impl InternalDocumentExtractor for CitationExtractor {
         let mut builder = InternalDocumentBuilder::new("citation");
 
         let accumulation = match parse_result {
-            Ok(citations) => process_parsed_citations(&citations, &mut builder),
+            Ok(citations) => {
+                let mut budget = SecurityBudget::from_config(config);
+                process_parsed_citations(&citations, &mut builder, &mut budget)?
+            }
             Err(_err) => {
                 #[cfg(feature = "otel")]
                 tracing::warn!("Citation parsing failed, returning raw content: {}", _err);
@@ -116,6 +113,10 @@ impl InternalDocumentExtractor for CitationExtractor {
         };
 
         Ok(doc)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -253,7 +254,11 @@ fn accumulate_citation(
 /// Walk every parsed citation, accumulating bibliography metadata and pushing each
 /// citation's detail text into `builder`.
 #[cfg(feature = "office")]
-fn process_parsed_citations(citations: &[Citation], builder: &mut InternalDocumentBuilder) -> CitationAccumulation {
+fn process_parsed_citations(
+    citations: &[Citation],
+    builder: &mut InternalDocumentBuilder,
+    budget: &mut SecurityBudget,
+) -> Result<CitationAccumulation> {
     let mut citations_vec = Vec::new();
     let mut authors_set = AHashSet::new();
     let mut years_set = AHashSet::new();
@@ -262,6 +267,7 @@ fn process_parsed_citations(citations: &[Citation], builder: &mut InternalDocume
     let mut citation_details: Vec<String> = Vec::new();
 
     for citation in citations {
+        budget.step()?;
         citations_vec.push(citation.title.clone());
         let detail = accumulate_citation(
             citation,
@@ -283,13 +289,13 @@ fn process_parsed_citations(citations: &[Citation], builder: &mut InternalDocume
         builder.push_citation(detail, &key, None);
     }
 
-    CitationAccumulation {
+    Ok(CitationAccumulation {
         citations_vec,
         authors_set,
         years_set,
         dois_vec,
         keywords_set,
-    }
+    })
 }
 
 /// Derive the final `CitationMetadata` plus the top-level author/keyword metadata lists

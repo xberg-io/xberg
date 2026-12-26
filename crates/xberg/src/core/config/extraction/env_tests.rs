@@ -1,5 +1,7 @@
 use super::*;
-use crate::core::config::processing::EmbeddingModelType;
+use crate::core::config::csv::CsvConfig;
+use crate::core::config::ocr::OcrConfig;
+use crate::core::config::processing::{ChunkingConfig, EmbeddingConfig};
 use crate::utils::test_support::{child_test_root, run_child_test};
 
 const CHILD_CASE: &str = "XBERG_EXTRACTION_ENV_CHILD_CASE";
@@ -81,12 +83,22 @@ isolated_env_test! {
     fn embedding_plugin_env_sets_chunking_embedding_to_plugin_variant [
         "XBERG_EMBEDDING_PLUGIN_NAME" => "my-embedder",
     ] {
-        let mut config = ExtractionConfig::default();
+        let mut config = ExtractionConfig {
+            chunking: Some(ChunkingConfig {
+                embedding: Some(EmbeddingConfig {
+                    batch_size: 7,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         config
             .apply_env_overrides()
             .expect("should succeed with only plugin name set");
-        let chunking = config.chunking.as_ref().expect("chunking should be created");
-        let embedding = chunking.embedding.as_ref().expect("embedding should be set");
+        let chunking = config.chunking.as_ref().expect("chunking stays configured");
+        let embedding = chunking.embedding.as_ref().expect("embedding stays configured");
+        assert_eq!(embedding.batch_size, 7);
         match &embedding.model {
             EmbeddingModelType::Plugin { name } => {
                 assert_eq!(name, "my-embedder");
@@ -202,7 +214,10 @@ isolated_env_test! {
         "XBERG_OCR_MODEL_VERSION" => "pp-ocrv5",
         "XBERG_OCR_MODEL_TIER" => "server",
     ] {
-        let mut config = ExtractionConfig::default();
+        let mut config = ExtractionConfig {
+            ocr: Some(OcrConfig::default()),
+            ..Default::default()
+        };
         config
             .apply_env_overrides()
             .expect("paddle model env vars should apply");
@@ -248,7 +263,10 @@ isolated_env_test! {
     fn csv_delimiter_env_sets_csv_config [
         "XBERG_CSV_DELIMITER" => ";",
     ] {
-        let mut config = ExtractionConfig::default();
+        let mut config = ExtractionConfig {
+            csv: Some(CsvConfig::default()),
+            ..Default::default()
+        };
         config.apply_env_overrides().expect("valid delimiter should apply");
         assert_eq!(config.csv.as_ref().unwrap().delimiter.as_deref(), Some(";"));
     }
@@ -270,7 +288,10 @@ isolated_env_test! {
     fn csv_comment_prefixes_env_sets_csv_config [
         "XBERG_CSV_COMMENT_PREFIXES" => "#, //",
     ] {
-        let mut config = ExtractionConfig::default();
+        let mut config = ExtractionConfig {
+            csv: Some(CsvConfig::default()),
+            ..Default::default()
+        };
         config
             .apply_env_overrides()
             .expect("valid comment prefixes should apply");
@@ -364,5 +385,58 @@ isolated_env_test! {
         };
         config.apply_env_overrides().unwrap();
         assert_eq!(config.ocr_mode, crate::OcrMode::Auto);
+    }
+}
+
+isolated_env_test! {
+    fn ocr_backend_override_stores_the_canonical_name ["XBERG_OCR_BACKEND" => "PaddleOCR"] {
+        let mut config = ExtractionConfig {
+            ocr: Some(OcrConfig::default()),
+            ..Default::default()
+        };
+
+        config.apply_env_overrides().expect("a built-in backend name");
+
+        assert_eq!(config.ocr.expect("the ocr section").backend, "paddle-ocr");
+    }
+}
+
+isolated_env_test! {
+    fn chunk_size_and_overlap_are_validated_as_a_pair [
+        "XBERG_CHUNKING_MAX_SIZE" => "150",
+        "XBERG_CHUNKING_OVERLAP" => "20",
+    ] {
+        let mut config = ExtractionConfig {
+            chunking: Some(ChunkingConfig {
+                max_size: 1000,
+                overlap: 200,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        config.apply_env_overrides().expect("the two values are valid together");
+
+        let chunking = config.chunking.expect("the section stays");
+        assert_eq!((chunking.max_size, chunking.overlap), (150, 20));
+    }
+}
+
+isolated_env_test! {
+    fn a_chunk_size_below_the_configured_overlap_is_rejected [
+        "XBERG_CHUNKING_MAX_SIZE" => "150",
+    ] {
+        let mut config = ExtractionConfig {
+            chunking: Some(ChunkingConfig {
+                max_size: 1000,
+                overlap: 200,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let error = config.apply_env_overrides().expect_err("the overlap is not below the size");
+
+        assert!(matches!(error, XbergError::Validation { .. }), "{error:?}");
     }
 }

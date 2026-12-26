@@ -680,6 +680,7 @@ mod tests {
             &Default::default(),
             Default::default(),
             &mut TablePagePaths::default(),
+            None,
         )
         .unwrap()
         .tables;

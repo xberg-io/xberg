@@ -135,11 +135,11 @@ fn caller_selected_policy_keeps_its_requested_densityless_jpeg_upscale() {
     assert!(error.contains("native image workspace"), "{error}");
 }
 
-/// A real colour page: the receipt is not gray, so it is charged the colour contrast peak (about 17 bytes
-/// per pixel) and an engine-selected upscale to 300 DPI cannot fit the default workspace. It shrinks to the
-/// largest size that does, instead of failing the retry as a caller-selected policy does. ~keep
+/// A real colour page whose 300 DPI upscale fits the default workspace in gray and not in colour. Under a
+/// lower limit an engine-selected upscale shrinks to the largest size that fits, where a caller-selected
+/// one is refused. ~keep
 #[test]
-fn a_real_colour_receipt_shrinks_its_engine_selected_upscale_to_the_default_workspace() {
+fn a_real_colour_receipt_keeps_its_upscale_in_gray_and_shrinks_it_under_a_lower_limit() {
     let Some(receipt) = crate::utils::read_test_fixture("images/cord_receipt_02.jpg") else {
         return;
     };
@@ -149,10 +149,13 @@ fn a_real_colour_receipt_shrinks_its_engine_selected_upscale_to_the_default_work
         binarization_method: "none".into(),
         ..Default::default()
     };
-    let prepare = |allow| {
+    let prepare = |max_content_size, allow| {
         super::encoded_image::prepare_with_dpi_policy(
             &receipt,
-            &SecurityLimits::default(),
+            &SecurityLimits {
+                max_content_size,
+                ..Default::default()
+            },
             &TesseractConfig {
                 preprocessing: Some(policy.clone()),
                 ..Default::default()
@@ -162,8 +165,13 @@ fn a_real_colour_receipt_shrinks_its_engine_selected_upscale_to_the_default_work
             allow,
         )
     };
-    let prepared = prepare(true).expect("the engine-selected upscale shrinks to fit");
     let requested = (3067, 4089);
+    let default_limit = SecurityLimits::default().max_content_size;
+    let prepared = prepare(default_limit, true).expect("the upscale fits in gray");
+    assert_eq!((prepared.width, prepared.height), requested);
+    assert!(crate::ocr::preprocessing::rgb_is_gray(&prepared.data));
+
+    let prepared = prepare(default_limit / 2, true).expect("the engine-selected upscale shrinks to fit");
     assert!(
         prepared.width > 960 && prepared.width < requested.0,
         "{}x{}",
@@ -176,11 +184,11 @@ fn a_real_colour_receipt_shrinks_its_engine_selected_upscale_to_the_default_work
         prepared.width,
         prepared.height
     );
-    let error = prepare(false)
+    let error = prepare(default_limit / 2, false)
         .err()
         .expect("a caller-selected upscale keeps its refusal")
         .to_string();
-    assert!(error.contains("native image workspace"), "{error}");
+    assert!(error.contains("DPI resize workspace"), "{error}");
 }
 
 /// Ink blocks 8 px wide and 32 px tall on the 8 px JPEG grid decode exactly, so the glyph estimator reads

@@ -6,6 +6,8 @@
 use crate::Result;
 use crate::extractors::security::SecurityBudget;
 use crate::text::utf8_validation;
+#[cfg(feature = "office")]
+use crate::types::metadata_keys;
 use crate::types::uri::ExtractedUri;
 use ahash::AHashMap;
 use std::borrow::Cow;
@@ -18,28 +20,18 @@ use serde_json;
 #[cfg(feature = "office")]
 const OPML_WARNING_SOURCE: &str = "opml";
 
-/// Extract OPML content and metadata from raw bytes.
-///
-/// Parses the XML document structure, extracts metadata from the `<head>` section,
-/// and processes the outline hierarchy in the `<body>` section.
-///
-/// # Returns
-///
-/// A tuple containing:
-/// - Extracted content as a String (outline hierarchy with indentation)
-/// - Metadata HashMap with key-value pairs from the head section
+/// Read the document metadata: the `<head>` fields and the feed URLs of the outlines.
 #[cfg(feature = "office")]
-pub(crate) fn extract_content_and_metadata(
+pub(crate) fn extract_metadata(
     content: &[u8],
     budget: &mut SecurityBudget,
-) -> Result<(String, AHashMap<Cow<'static, str>, serde_json::Value>)> {
+) -> Result<AHashMap<Cow<'static, str>, serde_json::Value>> {
     let doc = roxmltree::Document::parse(
         utf8_validation::from_utf8(content)
             .map_err(|e| crate::XbergError::Other(format!("Invalid UTF-8 in OPML: {}", e)))?,
     )
     .map_err(|e| crate::XbergError::Other(format!("Failed to parse OPML: {}", e)))?;
 
-    let mut extracted_content = String::new();
     let mut metadata = AHashMap::new();
 
     if let Some(opml) = doc.root().children().find(|n| n.tag_name().name() == "opml") {
@@ -52,29 +44,21 @@ pub(crate) fn extract_content_and_metadata(
 
         if let Some(body) = opml.children().find(|n| n.tag_name().name() == "body") {
             budget.enter()?;
-            if let Some(title) = metadata.get("title").and_then(|v| v.as_str()) {
-                budget.account_text(title.len())?;
-                extracted_content.push_str(title);
-                extracted_content.push('\n');
-                extracted_content.push('\n');
-            }
-
             let mut feed_urls = Vec::new();
             for outline in body.children().filter(|n| n.tag_name().name() == "outline") {
                 budget.step()?;
-                process_outline(outline, 0, &mut extracted_content, budget)?;
                 collect_feed_urls(outline, &mut feed_urls, budget)?;
             }
 
             if !feed_urls.is_empty() {
-                metadata.insert(Cow::Borrowed("feed_urls"), serde_json::json!(feed_urls));
+                metadata.insert(Cow::Borrowed(metadata_keys::FEED_URLS), serde_json::json!(feed_urls));
             }
             budget.leave();
         }
         budget.leave();
     }
 
-    Ok((extracted_content.trim().to_string(), metadata))
+    Ok(metadata)
 }
 
 /// Extract metadata from the OPML `<head>` section.
@@ -105,19 +89,19 @@ fn extract_metadata_from_head(
 
         match tag {
             "title" => {
-                metadata.insert(Cow::Borrowed("title"), serde_json::json!(text));
+                metadata.insert(Cow::Borrowed(metadata_keys::TITLE), serde_json::json!(text));
             }
             "dateCreated" => {
-                metadata.insert(Cow::Borrowed("dateCreated"), serde_json::json!(text));
+                metadata.insert(Cow::Borrowed(metadata_keys::DATE_CREATED), serde_json::json!(text));
             }
             "dateModified" => {
-                metadata.insert(Cow::Borrowed("dateModified"), serde_json::json!(text));
+                metadata.insert(Cow::Borrowed(metadata_keys::DATE_MODIFIED), serde_json::json!(text));
             }
             "ownerName" => {
-                metadata.insert(Cow::Borrowed("ownerName"), serde_json::json!(text));
+                metadata.insert(Cow::Borrowed(metadata_keys::OWNER_NAME), serde_json::json!(text));
             }
             "ownerEmail" => {
-                metadata.insert(Cow::Borrowed("ownerEmail"), serde_json::json!(text));
+                metadata.insert(Cow::Borrowed(metadata_keys::OWNER_EMAIL), serde_json::json!(text));
             }
             _ => {}
         }
@@ -125,46 +109,10 @@ fn extract_metadata_from_head(
     Ok(())
 }
 
-/// Process outline elements recursively.
-///
-/// Extracts text content from outline hierarchy while preserving nesting depth
-/// through indentation. URL attributes are excluded from the main content.
-///
-/// # Arguments
-///
-/// * `node` - The outline node to process
-/// * `depth` - Current nesting depth (for indentation)
-/// * `output` - Output string buffer to append content to
-#[cfg(feature = "office")]
-pub(crate) fn process_outline(
-    node: Node,
-    depth: usize,
-    output: &mut String,
-    budget: &mut SecurityBudget,
-) -> Result<()> {
-    budget.enter()?;
-    let text = node.attribute("text").unwrap_or("").trim();
-
-    if !text.is_empty() {
-        budget.check_entity(text)?;
-        budget.account_text(text.len())?;
-        let indent = "  ".repeat(depth);
-        output.push_str(&indent);
-        output.push_str(text);
-        output.push('\n');
-    }
-
-    for child in node.children().filter(|n| n.tag_name().name() == "outline") {
-        budget.step()?;
-        process_outline(child, depth + 1, output, budget)?;
-    }
-    budget.leave();
-    Ok(())
-}
-
 /// Recursively collect feed URLs (xmlUrl) from outline elements into metadata.
 #[cfg(feature = "office")]
 fn collect_feed_urls(node: Node, urls: &mut Vec<serde_json::Value>, budget: &mut SecurityBudget) -> Result<()> {
+    budget.enter()?;
     if let Some(xml_url) = node.attribute("xmlUrl") {
         let trimmed = xml_url.trim();
         if !trimmed.is_empty() {
@@ -198,6 +146,7 @@ fn collect_feed_urls(node: Node, urls: &mut Vec<serde_json::Value>, budget: &mut
         budget.step()?;
         collect_feed_urls(child, urls, budget)?;
     }
+    budget.leave();
     Ok(())
 }
 
@@ -251,10 +200,15 @@ fn convert_inline_html(text: &str) -> String {
 ///
 /// Maps the outline hierarchy to headings and paragraphs, mirroring
 /// `build_document_structure`.
+///
+/// Only the plain renderer writes heading attributes, so `prose_paragraphs` turns an outline's
+/// `description` and `_note` from attributes into paragraphs for every other output format. Keeping
+/// both would write the text twice in the plain projection of those formats.
 #[cfg(feature = "office")]
 pub(crate) fn build_internal_document(
     content: &[u8],
     budget: &mut SecurityBudget,
+    prose_paragraphs: bool,
 ) -> Result<crate::types::internal::InternalDocument> {
     use crate::types::internal_builder::InternalDocumentBuilder;
 
@@ -275,7 +229,7 @@ pub(crate) fn build_internal_document(
             Some(body) => {
                 for outline in body.children().filter(|n| n.tag_name().name() == "outline") {
                     budget.step()?;
-                    build_outline_internal(outline, 1, &mut builder, budget)?;
+                    build_outline_internal(outline, 1, &mut builder, budget, prose_paragraphs)?;
                 }
             }
             None => missing_structure = Some("<body>"),
@@ -298,6 +252,23 @@ pub(crate) fn build_internal_document(
     Ok(document)
 }
 
+/// Push an outline's `description` and `_note` as paragraphs.
+#[cfg(feature = "office")]
+fn push_outline_prose(
+    node: Node,
+    builder: &mut crate::types::internal_builder::InternalDocumentBuilder,
+    budget: &mut SecurityBudget,
+) -> Result<()> {
+    for name in ["description", "_note"] {
+        if let Some(value) = node.attribute(name).map(str::trim).filter(|v| !v.is_empty()) {
+            budget.check_attr(name, value)?;
+            budget.account_text(value.len())?;
+            builder.push_paragraph(&convert_inline_html(value), Vec::new(), None, None);
+        }
+    }
+    Ok(())
+}
+
 /// Recursively build internal document from outline nodes.
 #[cfg(feature = "office")]
 fn build_outline_internal(
@@ -305,24 +276,20 @@ fn build_outline_internal(
     depth: u8,
     builder: &mut crate::types::internal_builder::InternalDocumentBuilder,
     budget: &mut SecurityBudget,
+    prose_paragraphs: bool,
 ) -> Result<()> {
     budget.enter()?;
     let text = node.attribute("text").unwrap_or("").trim();
-    let note = node.attribute("_note").map(str::trim).filter(|n| !n.is_empty());
 
     let child_outlines: Vec<Node> = node.children().filter(|n| n.tag_name().name() == "outline").collect();
 
-    // An outline with no `text` still carries meaningful content when it has a
-    // `_note` (or other attributes/children); only truly empty nodes are skipped.
+    // An outline with no `text` has no heading to carry attributes, so its prose is written as
+    // paragraphs for every output format.
     if text.is_empty() {
-        if let Some(note) = note {
-            budget.check_attr("_note", note)?;
-            budget.account_text(note.len())?;
-            builder.push_paragraph(&convert_inline_html(note), Vec::new(), None, None);
-        }
+        push_outline_prose(node, builder, budget)?;
         for child in child_outlines {
             budget.step()?;
-            build_outline_internal(child, depth, builder, budget)?;
+            build_outline_internal(child, depth, builder, budget, prose_paragraphs)?;
         }
         budget.leave();
         return Ok(());
@@ -331,7 +298,11 @@ fn build_outline_internal(
     budget.check_entity(text)?;
     budget.account_text(text.len())?;
 
-    let attrs = extract_outline_attributes(node);
+    let mut attrs = extract_outline_attributes(node);
+    if prose_paragraphs {
+        attrs.remove("description");
+        attrs.remove("_note");
+    }
 
     let label = Some(text.to_string());
     if let Some(xml_url) = node.attribute("xmlUrl") {
@@ -355,9 +326,12 @@ fn build_outline_internal(
     if !attrs.is_empty() {
         builder.set_attributes(idx, attrs);
     }
+    if prose_paragraphs {
+        push_outline_prose(node, builder, budget)?;
+    }
     for child in child_outlines {
         budget.step()?;
-        build_outline_internal(child, depth + 1, builder, budget)?;
+        build_outline_internal(child, depth.saturating_add(1), builder, budget, prose_paragraphs)?;
     }
     budget.leave();
     Ok(())
@@ -366,6 +340,15 @@ fn build_outline_internal(
 #[cfg(all(test, feature = "office"))]
 mod tests {
     use super::*;
+
+    /// The metadata and the outline element texts, one per line.
+    fn parse_opml(content: &[u8]) -> Result<(String, AHashMap<Cow<'static, str>, serde_json::Value>)> {
+        let mut budget = SecurityBudget::with_defaults();
+        let metadata = extract_metadata(content, &mut budget)?;
+        let document = build_internal_document(content, &mut budget, false)?;
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        Ok((texts.join("\n"), metadata))
+    }
 
     #[test]
     fn test_simple_outline_parsing() {
@@ -380,8 +363,7 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (content, metadata) =
-            extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults()).expect("Should parse simple OPML");
+        let (content, metadata) = parse_opml(opml).expect("Should parse simple OPML");
 
         assert!(content.contains("Item 1"), "Should extract first item");
         assert!(content.contains("Item 2"), "Should extract second item");
@@ -408,13 +390,22 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (content, _) =
-            extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults()).expect("Should parse nested OPML");
+        let document = build_internal_document(opml, &mut SecurityBudget::with_defaults(), false)
+            .expect("Should parse nested OPML");
+        let headings: Vec<(&str, String)> = document
+            .elements
+            .iter()
+            .map(|element| (element.text.as_str(), format!("{:?}", element.kind)))
+            .collect();
 
-        assert!(content.contains("Category"), "Should contain top level");
-        assert!(content.contains("Subcategory"), "Should contain nested level");
-        assert!(content.contains("Item"), "Should contain deep item");
-        assert!(content.contains("  "), "Should have indentation for nested items");
+        assert_eq!(
+            headings,
+            [
+                ("Category", "Heading { level: 1 }".to_string()),
+                ("Subcategory", "Heading { level: 2 }".to_string()),
+                ("Item", "Heading { level: 3 }".to_string()),
+            ]
+        );
     }
 
     #[test]
@@ -432,8 +423,7 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (content, _) =
-            extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults()).expect("Should parse RSS OPML");
+        let (content, _) = parse_opml(opml).expect("Should parse RSS OPML");
 
         assert!(content.contains("Hacker News"), "Should extract feed title");
         assert!(
@@ -459,8 +449,7 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (_content, metadata) =
-            extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults()).expect("Should extract metadata");
+        let (_content, metadata) = parse_opml(opml).expect("Should extract metadata");
 
         assert_eq!(metadata.get("title").and_then(|v| v.as_str()), Some("My Feeds"));
         assert_eq!(metadata.get("ownerName").and_then(|v| v.as_str()), Some("John Doe"));
@@ -485,8 +474,7 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (content, metadata) = extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults())
-            .expect("Should handle special characters");
+        let (content, metadata) = parse_opml(opml).expect("Should handle special characters");
 
         assert!(
             content.contains("Business") && content.contains("Startups"),
@@ -507,8 +495,7 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (_content, metadata) =
-            extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults()).expect("Should handle empty body");
+        let (_content, metadata) = parse_opml(opml).expect("Should handle empty body");
 
         assert_eq!(metadata.get("title").and_then(|v| v.as_str()), Some("Empty"));
     }
@@ -525,7 +512,7 @@ mod tests {
   </body>
 </opml>"#;
 
-        let result = extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults());
+        let result = parse_opml(opml);
         assert!(result.is_err(), "Should fail to parse OPML with missing closing tags");
     }
 
@@ -540,7 +527,7 @@ mod tests {
   </body>
 </opml>"#;
 
-        let result = extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults());
+        let result = parse_opml(opml);
         assert!(result.is_err(), "Should fail to parse OPML with invalid nesting");
     }
 
@@ -561,13 +548,14 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (content, metadata) = extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults())
-            .expect("Should handle empty outline elements");
+        let (content, metadata) = parse_opml(opml).expect("Should handle empty outline elements");
 
         assert!(content.contains("Valid Item"), "Should extract valid items");
         assert!(content.contains("Another Valid"), "Should extract nested valid items");
-        let empty_count = content.matches("\n\n").count();
-        assert!(empty_count < 3, "Should skip empty outline elements");
+        assert_eq!(
+            content, "Valid Item\nAnother Valid",
+            "Should skip empty outline elements"
+        );
 
         assert_eq!(metadata.get("title").and_then(|v| v.as_str()), Some("Empty Outlines"));
     }
@@ -593,8 +581,7 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (content, _) = extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults())
-            .expect("Should handle deeply nested structures");
+        let (content, _) = parse_opml(opml).expect("Should handle deeply nested structures");
 
         assert!(content.contains("Level 1"), "Should extract top-level item");
         assert!(content.contains("Deep Item"), "Should extract deeply nested item");
@@ -615,8 +602,7 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (content, metadata) = extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults())
-            .expect("Should handle outline with missing text attribute");
+        let (content, metadata) = parse_opml(opml).expect("Should handle outline with missing text attribute");
 
         assert!(content.contains("Valid Item"), "Should extract item with text");
         assert!(!content.contains("https://"), "Should not extract URLs");
@@ -642,16 +628,13 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (content, _) = extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults())
-            .expect("Should handle whitespace-only text");
+        let (content, _) = parse_opml(opml).expect("Should handle whitespace-only text");
 
         assert!(
             content.contains("Real Content"),
             "Should extract non-whitespace content"
         );
-        let trimmed = content.trim();
-        assert!(trimmed.contains("Whitespace Test"), "Should have title");
-        assert!(trimmed.contains("Real Content"), "Should have real content");
+        assert_eq!(content, "Real Content");
     }
 
     #[test]
@@ -669,8 +652,7 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (content, metadata) = extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults())
-            .expect("Should handle HTML entities");
+        let (content, metadata) = parse_opml(opml).expect("Should handle HTML entities");
 
         assert!(
             content.contains("News") && content.contains("Updates"),
@@ -698,8 +680,7 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (content, metadata) = extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults())
-            .expect("Should handle single outline");
+        let (content, metadata) = parse_opml(opml).expect("Should handle single outline");
 
         assert!(content.contains("Only Item"), "Should extract single item");
         assert_eq!(metadata.get("title").and_then(|v| v.as_str()), Some("Single"));
@@ -714,11 +695,10 @@ mod tests {
   </head>
 </opml>"#;
 
-        let (content, metadata) = extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults())
-            .expect("Should handle OPML without body");
+        let (content, metadata) = parse_opml(opml).expect("Should handle OPML without body");
 
         assert_eq!(metadata.get("title").and_then(|v| v.as_str()), Some("No Body"));
-        assert!(content.is_empty() || content.trim() == "No Body");
+        assert_eq!(content, "");
     }
 
     #[test]
@@ -736,8 +716,7 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (_content, metadata) =
-            extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults()).expect("Should parse RSS OPML");
+        let (_content, metadata) = parse_opml(opml).expect("Should parse RSS OPML");
 
         let feed_urls = metadata.get("feed_urls");
         assert!(feed_urls.is_some(), "Should have feed_urls metadata");
@@ -791,10 +770,35 @@ mod tests {
   </body>
 </opml>"#;
 
-        let (content, metadata) = extract_content_and_metadata(opml, &mut SecurityBudget::with_defaults())
-            .expect("Should handle OPML without head");
+        let (content, metadata) = parse_opml(opml).expect("Should handle OPML without head");
 
         assert!(content.contains("Item"), "Should extract body content");
         assert!(metadata.is_empty(), "Should have no metadata without head");
+    }
+
+    #[test]
+    fn should_keep_the_heading_level_of_outlines_nested_past_the_level_counter() {
+        let depth = 300;
+        let opml = format!(
+            r#"<opml version="2.0"><body>{}{}</body></opml>"#,
+            r#"<outline text="n">"#.repeat(depth),
+            "</outline>".repeat(depth)
+        );
+
+        let document = std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || build_internal_document(opml.as_bytes(), &mut SecurityBudget::with_defaults(), false))
+            .expect("thread must start")
+            .join()
+            .expect("parsing must not panic")
+            .expect("outlines within the depth limit must parse");
+
+        let levels: Vec<String> = document
+            .elements
+            .iter()
+            .map(|element| format!("{:?}", element.kind))
+            .collect();
+        assert_eq!(levels.len(), depth);
+        assert_eq!(levels.last().map(String::as_str), Some("Heading { level: 6 }"));
     }
 }

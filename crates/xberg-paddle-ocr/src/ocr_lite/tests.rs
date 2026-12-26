@@ -1,5 +1,5 @@
 use super::*;
-use crate::ocr_result::{TextBox, TextLine};
+use crate::ocr_result::{OcrResult, TextBox, TextLine};
 
 fn make_box(x: u32, y: u32) -> TextBox {
     TextBox {
@@ -36,8 +36,7 @@ fn project_test_line(
     rotation_retained: bool,
     padded_dimensions: (u32, u32),
 ) -> Vec<Point> {
-    let crop = image::RgbImage::new(crop_dimensions.0, crop_dimensions.1);
-    let projection = CropProjectionMetadata::new(&box_points, &crop);
+    let projection = CropProjectionMetadata::new(&box_points, crop_dimensions);
     let line = make_detailed_line();
     PaddleOcrEngine::build_word_blocks(
         &line.line,
@@ -89,10 +88,7 @@ fn should_reverse_retained_180_degree_rotation_when_projecting_word() {
 }
 
 #[test]
-fn should_not_reverse_180_degree_rotation_after_angle_rollback() {
-    assert!(PaddleOcrEngine::rotation_retained(1, false));
-    assert!(!PaddleOcrEngine::rotation_retained(1, true));
-
+fn should_project_word_left_to_right_when_rotation_is_not_retained() {
     let projected = project_test_line(make_box(10, 20).points, (100, 20), false, (120, 60));
 
     assert_eq!(projected[0], Point { x: 20, y: 10 });
@@ -132,8 +128,7 @@ fn should_omit_geometry_for_degenerate_crop_projection() {
 
 #[test]
 fn should_clamp_padded_batch_columns_to_effective_timeline() {
-    let crop = image::RgbImage::new(100, 20);
-    let projection = CropProjectionMetadata::new(&make_box(10, 20).points, &crop);
+    let projection = CropProjectionMetadata::new(&make_box(10, 20).points, (100, 20));
     let mut line = make_detailed_line();
     line.words[0].columns = vec![8, 9];
     line.words[0].start_column = 8;
@@ -188,6 +183,7 @@ fn should_convert_detailed_result_to_exact_legacy_fields() {
             line_column_count: 5.0,
             rotation_retained: true,
         }],
+        omitted_regions: 0,
     };
 
     let legacy: OcrResult = detailed.into();
@@ -281,6 +277,17 @@ fn test_sort_text_boxes_single() {
     let mut boxes = vec![make_box(10, 20)];
     PaddleOcrEngine::sort_text_boxes(&mut boxes);
     assert_eq!(boxes.len(), 1);
+}
+
+#[test]
+fn a_read_that_is_already_stopped_does_not_start_detection() {
+    let options = DetectOptions::new(0, 0, 0.5, 0.3, 1.5);
+
+    let error = PaddleOcrEngine::new()
+        .detect_detailed(&image::RgbImage::new(32, 32), &options, &|| true)
+        .expect_err("a stopped read");
+
+    assert!(matches!(error, OcrError::Cancelled), "{error:?}");
 }
 
 #[test]

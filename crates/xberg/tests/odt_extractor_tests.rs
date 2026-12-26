@@ -104,21 +104,20 @@ async fn test_odt_table_with_caption_extraction() {
     };
 
     let config = ExtractionConfig::default();
-    let result = extract_uri_document(&test_file, None, &config).await;
+    let result = extract_uri_document(&test_file, None, &config)
+        .await
+        .expect("ODT extraction");
 
-    if let Ok(result) = result {
-        if !result.content.is_empty() {
-            let content_lower = result.content.to_lowercase();
-            assert!(
-                content_lower.contains("content") || content_lower.contains("table") || !result.tables.is_empty(),
-                "Should either extract table content or structured tables"
-            );
-        }
-        println!("✅ ODT table with caption extraction test passed!");
-        println!("   Extracted {} tables", result.tables.len());
-    } else {
-        println!("⚠️  ODT table extraction not fully supported yet (Pandoc integration needed)");
-    }
+    assert!(!result.content.is_empty(), "Content should not be empty");
+
+    let content_lower = result.content.to_lowercase();
+    assert!(
+        content_lower.contains("content") || content_lower.contains("table") || !result.tables.is_empty(),
+        "Should either extract table content or structured tables"
+    );
+
+    println!("✅ ODT table with caption extraction test passed!");
+    println!("   Extracted {} tables", result.tables.len());
 }
 
 /// Tests extraction of basic tables without captions
@@ -131,20 +130,19 @@ async fn test_odt_simple_table_extraction() {
     };
 
     let config = ExtractionConfig::default();
-    let result = extract_uri_document(&test_file, None, &config).await;
+    let result = extract_uri_document(&test_file, None, &config)
+        .await
+        .expect("ODT extraction");
 
-    if let Ok(result) = result {
-        if !result.content.is_empty() {
-            let content_lower = result.content.to_lowercase();
-            assert!(
-                content_lower.contains("content") || !result.tables.is_empty(),
-                "Table should either contain 'content' text or be in structured tables"
-            );
-        }
-        println!("✅ ODT simple table extraction test passed!");
-    } else {
-        println!("⚠️  ODT table extraction not fully supported yet");
-    }
+    assert!(!result.content.is_empty(), "Content should not be empty");
+
+    let content_lower = result.content.to_lowercase();
+    assert!(
+        content_lower.contains("content") || !result.tables.is_empty(),
+        "Table should either contain 'content' text or be in structured tables"
+    );
+
+    println!("✅ ODT simple table extraction test passed!");
 }
 
 /// Tests extraction of document heading hierarchy
@@ -273,23 +271,22 @@ async fn test_odt_image_with_caption_extraction() {
     };
 
     let config = ExtractionConfig::default();
-    let result = extract_uri_document(&test_file, None, &config).await;
+    let result = extract_uri_document(&test_file, None, &config)
+        .await
+        .expect("ODT extraction");
 
-    if let Ok(result) = result {
-        if !result.content.is_empty() {
-            let content_lower = result.content.to_lowercase();
-            assert!(
-                content_lower.contains("image")
-                    || content_lower.contains("caption")
-                    || content_lower.contains("!")
-                    || result.images.is_some(),
-                "Should reference image or caption or have extracted images"
-            );
-        }
-        println!("✅ ODT image with caption extraction test passed!");
-    } else {
-        println!("⚠️  ODT image extraction not fully supported yet");
-    }
+    assert!(!result.content.is_empty(), "Content should not be empty");
+
+    let content_lower = result.content.to_lowercase();
+    assert!(
+        content_lower.contains("image")
+            || content_lower.contains("caption")
+            || content_lower.contains("!")
+            || result.images.is_some(),
+        "Should reference image or caption or have extracted images"
+    );
+
+    println!("✅ ODT image with caption extraction test passed!");
 }
 
 /// Tests extraction of mathematical formulas

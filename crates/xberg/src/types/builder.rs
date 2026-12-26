@@ -44,10 +44,10 @@ use super::extraction::BoundingBox;
 pub(crate) struct DocumentStructureBuilder {
     doc: DocumentStructure,
     section_stack: Vec<(u8, NodeIndex)>,
-    /// Stack of active container nodes (Quote, Admonition, Slide, etc.).
-    /// When non-empty, body nodes are parented under the top container
-    /// instead of the section stack.
-    container_stack: Vec<NodeIndex>,
+    /// Open container nodes (Quote, Admonition, Slide, etc.), each with the number of
+    /// sections that were already open when it was entered. Body nodes go to the innermost
+    /// section opened inside the top container, or else to the container itself.
+    container_stack: Vec<(NodeIndex, usize)>,
     node_count: u32,
 }
 
@@ -94,7 +94,9 @@ impl DocumentStructureBuilder {
         page: Option<u32>,
         bbox: Option<BoundingBox>,
     ) -> NodeIndex {
-        while self.section_stack.last().is_some_and(|(l, _)| *l >= level) {
+        // A heading inside a container leaves the sections around that container open. ~keep
+        let outer_sections = self.container_stack.last().map_or(0, |&(_, open)| open);
+        while self.section_stack.len() > outer_sections && self.section_stack.last().is_some_and(|(l, _)| *l >= level) {
             self.section_stack.pop();
         }
 
@@ -106,10 +108,8 @@ impl DocumentStructureBuilder {
 
         let group_idx = self.push_node_raw(group_content, page, bbox, ContentLayer::Body, vec![]);
 
-        if let Some((_, parent_idx)) = self.section_stack.last() {
-            self.doc.add_child(*parent_idx, group_idx);
-        } else if let Some(container_idx) = self.container_stack.last() {
-            self.doc.add_child(*container_idx, group_idx);
+        if let Some(parent_idx) = self.current_parent() {
+            self.doc.add_child(parent_idx, group_idx);
         }
 
         let heading_content = NodeContent::Heading {
@@ -205,23 +205,6 @@ impl DocumentStructureBuilder {
         self.push_body_node(content, page, None, vec![])
     }
 
-    /// Push an image reference node.
-    #[cfg(feature = "office")]
-    pub(crate) fn push_image(
-        &mut self,
-        description: Option<&str>,
-        image_index: Option<u32>,
-        page: Option<u32>,
-        bbox: Option<BoundingBox>,
-    ) -> NodeIndex {
-        let content = NodeContent::Image {
-            description: description.map(|s| s.to_string()),
-            image_index,
-            src: None,
-        };
-        self.push_body_node(content, page, bbox, vec![])
-    }
-
     /// Push an image node with source URL.
     pub(crate) fn push_image_with_src(
         &mut self,
@@ -246,7 +229,17 @@ impl DocumentStructureBuilder {
     pub(crate) fn push_quote(&mut self, page: Option<u32>) -> NodeIndex {
         let content = NodeContent::Quote;
         let idx = self.push_body_node(content, page, None, vec![]);
-        self.container_stack.push(idx);
+        self.open_container(idx);
+        idx
+    }
+
+    /// Push a block quote as a child of an existing node and enter it, as a quote written inside
+    /// a list item needs.
+    #[cfg(any(feature = "office", feature = "email"))]
+    pub(crate) fn push_nested_quote(&mut self, parent: NodeIndex, page: Option<u32>) -> NodeIndex {
+        let idx = self.push_node_raw(NodeContent::Quote, page, None, ContentLayer::Body, vec![]);
+        self.doc.add_child(parent, idx);
+        self.open_container(idx);
         idx
     }
 
@@ -263,7 +256,7 @@ impl DocumentStructureBuilder {
     /// fresh. Subsequent body nodes will be parented under this slide
     /// until [`exit_container`](Self::exit_container) is called or a new
     /// slide is pushed.
-    #[cfg(any(feature = "office", test))]
+    #[cfg(test)]
     pub(crate) fn push_slide(&mut self, number: u32, title: Option<&str>) -> NodeIndex {
         self.section_stack.clear();
         self.container_stack.clear();
@@ -273,7 +266,7 @@ impl DocumentStructureBuilder {
             title: title.map(|s| s.to_string()),
         };
         let idx = self.push_node_raw(content, None, None, ContentLayer::Body, vec![]);
-        self.container_stack.push(idx);
+        self.open_container(idx);
         idx
     }
 
@@ -300,34 +293,18 @@ impl DocumentStructureBuilder {
         idx
     }
 
-    /// Push a citation / bibliographic reference.
-    #[expect(
-        dead_code,
-        reason = "called from citation/bibtex/rst extractors behind the office feature gate"
-    )]
-    pub(crate) fn push_citation(&mut self, key: &str, text: &str, page: Option<u32>) -> NodeIndex {
-        let content = NodeContent::Citation {
-            key: key.to_string(),
-            text: text.to_string(),
-        };
-        self.push_body_node(content, page, None, vec![])
-    }
-
     /// Push an admonition container (note, warning, tip, etc.) and enter it.
     ///
     /// Subsequent body nodes will be parented under this admonition until
     /// [`exit_container`](Self::exit_container) is called.
-    #[allow(
-        dead_code,
-        reason = "kept for API parity with InternalDocumentBuilder; reserved for future structured extractors"
-    )]
+    #[cfg(test)]
     pub(crate) fn push_admonition(&mut self, kind: &str, title: Option<&str>, page: Option<u32>) -> NodeIndex {
         let content = NodeContent::Admonition {
             kind: kind.to_string(),
             title: title.map(|s| s.to_string()),
         };
         let idx = self.push_body_node(content, page, None, vec![]);
-        self.container_stack.push(idx);
+        self.open_container(idx);
         idx
     }
 
@@ -372,10 +349,8 @@ impl DocumentStructureBuilder {
                     self.push_node_raw(content, page, bbox, layer, annotations)
                 } else {
                     let idx = self.push_node_raw(content, page, bbox, layer, annotations);
-                    if let Some((_, parent_idx)) = self.section_stack.last() {
-                        self.doc.add_child(*parent_idx, idx);
-                    } else if let Some(container_idx) = self.container_stack.last() {
-                        self.doc.add_child(*container_idx, idx);
+                    if let Some(parent_idx) = self.current_parent() {
+                        self.doc.add_child(parent_idx, idx);
                     }
                     idx
                 }
@@ -390,20 +365,33 @@ impl DocumentStructureBuilder {
     /// until [`exit_container`](Self::exit_container) is called.
     #[cfg(test)]
     pub(crate) fn enter_container(&mut self, container: NodeIndex) {
-        self.container_stack.push(container);
+        self.open_container(container);
     }
 
-    /// Pop the most recent container from the container stack.
+    /// Pop the most recent container and close the sections opened inside it.
     ///
-    /// Body nodes will resume parenting under the next container on the
-    /// stack, or under the section stack if the container stack is empty.
+    /// Body nodes resume under whatever parent was current when the container was entered.
     pub(crate) fn exit_container(&mut self) {
-        self.container_stack.pop();
+        if let Some((_, outer_sections)) = self.container_stack.pop() {
+            self.section_stack.truncate(outer_sections);
+        }
     }
 
-    /// Push a body-layer node, nesting under the current section first
-    /// (for heading-driven nesting), then falling back to the active
-    /// container, then root-level.
+    fn open_container(&mut self, container: NodeIndex) {
+        self.container_stack.push((container, self.section_stack.len()));
+    }
+
+    /// The node a new body node belongs under, or `None` at root level.
+    fn current_parent(&self) -> Option<NodeIndex> {
+        let section = self.section_stack.last().map(|&(_, idx)| idx);
+        match self.container_stack.last() {
+            Some(&(container, outer_sections)) if self.section_stack.len() <= outer_sections => Some(container),
+            Some(&(container, _)) => section.or(Some(container)),
+            None => section,
+        }
+    }
+
+    /// Push a body-layer node under [`Self::current_parent`].
     fn push_body_node(
         &mut self,
         content: NodeContent,
@@ -412,10 +400,8 @@ impl DocumentStructureBuilder {
         annotations: Vec<TextAnnotation>,
     ) -> NodeIndex {
         let idx = self.push_node_raw(content, page, bbox, ContentLayer::Body, annotations);
-        if let Some((_, parent_idx)) = self.section_stack.last() {
-            self.doc.add_child(*parent_idx, idx);
-        } else if let Some(container_idx) = self.container_stack.last() {
-            self.doc.add_child(*container_idx, idx);
+        if let Some(parent_idx) = self.current_parent() {
+            self.doc.add_child(parent_idx, idx);
         }
         idx
     }
@@ -448,13 +434,6 @@ impl DocumentStructureBuilder {
         };
 
         self.doc.push_node(node)
-    }
-}
-
-#[cfg(any(feature = "office", feature = "email"))]
-impl Default for DocumentStructureBuilder {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -953,6 +932,58 @@ mod tests {
         assert!(doc.validate().is_ok());
         assert_eq!(doc.body_roots().count(), 2);
         assert_eq!(doc.nodes[q.0 as usize].children.len(), 1);
+    }
+
+    fn parent_of(doc: &DocumentStructure, index: NodeIndex) -> Option<NodeIndex> {
+        doc.nodes[index.0 as usize].parent
+    }
+
+    #[test]
+    fn should_give_a_quote_under_a_heading_its_own_children() {
+        let mut b = DocumentStructureBuilder::new();
+        let section = b.push_heading(1, "Title", None, None);
+        let quote = b.push_quote(None);
+        let quoted = b.push_paragraph("Quoted.", vec![], None, None);
+        let list = b.push_list(false, None);
+        b.exit_container();
+        let after = b.push_paragraph("After.", vec![], None, None);
+        let doc = b.build();
+
+        assert!(doc.validate().is_ok());
+        assert_eq!(parent_of(&doc, quote), Some(section));
+        assert_eq!(doc.nodes[quote.0 as usize].children, [quoted, list]);
+        assert_eq!(parent_of(&doc, after), Some(section));
+    }
+
+    #[test]
+    fn should_give_a_note_under_a_heading_its_own_children() {
+        let mut b = DocumentStructureBuilder::new();
+        let section = b.push_heading(1, "Title", None, None);
+        let note = b.push_admonition("note", None, None);
+        let body = b.push_paragraph("Note body.", vec![], None, None);
+        b.exit_container();
+        let doc = b.build();
+
+        assert!(doc.validate().is_ok());
+        assert_eq!(parent_of(&doc, note), Some(section));
+        assert_eq!(doc.nodes[note.0 as usize].children, [body]);
+    }
+
+    #[test]
+    fn should_keep_the_outer_section_open_across_a_heading_inside_a_quote() {
+        let mut b = DocumentStructureBuilder::new();
+        let section = b.push_heading(2, "Outer", None, None);
+        let quote = b.push_quote(None);
+        let inner = b.push_heading(1, "Inner", None, None);
+        let quoted = b.push_paragraph("Quoted.", vec![], None, None);
+        b.exit_container();
+        let after = b.push_paragraph("After.", vec![], None, None);
+        let doc = b.build();
+
+        assert!(doc.validate().is_ok());
+        assert_eq!(parent_of(&doc, inner), Some(quote));
+        assert_eq!(parent_of(&doc, quoted), Some(inner));
+        assert_eq!(parent_of(&doc, after), Some(section));
     }
 
     #[test]

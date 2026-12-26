@@ -35,16 +35,16 @@ Node.js 22+ is required. Prebuilt binaries ship for Linux (x64/arm64, glibc or m
 
 The node has one resource, **Document**, with three operations.
 
-| Operation | Description |
-| ------------- | ------------------------------------------------------------------------------------------ |
-| Extract       | Extract text, tables, and metadata from one document per item.                             |
-| Extract Batch | Extract every incoming item in a single batch call instead of looping.                     |
-| Map URL       | List the URLs reachable from a web page or sitemap without extracting them.                 |
+| Operation     | Description                                                                 |
+| ------------- | --------------------------------------------------------------------------- |
+| Extract       | Extract text, tables, and metadata from one document per item.              |
+| Extract Batch | Extract every incoming item in a single batch call instead of looping.      |
+| Map URL       | List the URLs reachable from a web page or sitemap without extracting them. |
 
 **Extract** and **Extract Batch** accept either uploaded binary data or a URL/local path via the **Input Source** parameter, and expose the key `ExtractionConfig` options: output format (Markdown, plain, HTML, Djot, JSON tree, or DocTags), OCR (enable, force, languages), chunking (size and overlap), image extraction, and quality processing. Per-item failures respect n8n's **Continue On Fail** setting.
 
 ## Output
 
-Each Extract output item's JSON holds the extracted content (default field `text`), plus `mimeType`, `extractionMethod`, `detectedLanguages`, and `counts` (pages, tables, images). `metadata`, `tables`, and `chunks` are attached when their toggles are set, and `formattedContent`, `qualityScore`, `entities`, and `summary` appear when populated. Enabling **Return As Binary** also attaches the content as a binary property.
+Each Extract output item's JSON holds the extracted content (default field `text`), plus `mimeType`, `extractionMethod`, `detectedLanguages`, and `counts` (pages, tables, images). `metadata`, `tables`, and `chunks` are attached when their toggles are set, and `qualityScore`, `entities`, and `summary` appear when populated. With **Extract Images** on, each image is attached as a binary property (`image_0`, `image_1`, ...) and listed under `images` with its format, page number and size. Enabling **Return As Binary** also attaches the content as a binary property.
 
 For the full parameter reference and workflow examples, see the [package readme](https://github.com/xberg-io/xberg/tree/main/integrations/node/n8n-nodes-xberg). For the list of supported file types, see [format support](/reference/formats/).

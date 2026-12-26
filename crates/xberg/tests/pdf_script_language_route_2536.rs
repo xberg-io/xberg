@@ -606,7 +606,7 @@ fn a_khmer_stage_before_an_english_stage_keeps_page_one_and_reads_the_scanned_pa
 #[allow(clippy::print_stderr)]
 fn a_khmer_stage_before_an_english_stage_keeps_the_complete_page_when_the_khmer_model_is_installed() {
     let Some(models) = khmer_model_dir() else {
-        eprintln!("skipped: khm.traineddata is not installed");
+        helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "khm.traineddata");
         return;
     };
     let native = extract(COMPLETE, models.path(), |config| {
@@ -622,7 +622,7 @@ fn a_khmer_stage_before_an_english_stage_keeps_the_complete_page_when_the_khmer_
 #[allow(clippy::print_stderr)]
 fn a_khmer_stage_before_an_english_stage_sends_the_scanned_page_to_the_khmer_stage() {
     let Some(models) = khmer_model_dir() else {
-        eprintln!("skipped: khm.traineddata is not installed");
+        helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "khm.traineddata");
         return;
     };
     let automatic = extract(KHMER_THEN_SCANNED_ENGLISH, models.path(), khm_then_eng);
@@ -641,7 +641,7 @@ fn a_khmer_stage_before_an_english_stage_sends_the_scanned_page_to_the_khmer_sta
 #[allow(clippy::print_stderr)]
 fn a_khmer_stage_before_an_english_stage_reads_a_page_that_lost_glyphs_with_ocr() {
     let Some(models) = khmer_model_dir() else {
-        eprintln!("skipped: khm.traineddata is not installed");
+        helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "khm.traineddata");
         return;
     };
     let native = extract(PARTIAL, models.path(), |config| {

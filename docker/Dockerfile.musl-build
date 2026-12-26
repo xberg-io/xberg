@@ -22,9 +22,7 @@ RUN apk add --no-cache \
     perl linux-headers git file patchelf && \
     apk add --no-cache \
         gcc g++ libstdc++ libstdc++-dev \
-        onnxruntime-dev \
-    --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community \
-    --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main
+        onnxruntime-dev
 
 # The pins come from the matching rustup-init.sha256 files in Rust's release archive. ~keep
 RUN RUSTUP_VERSION=1.29.3 && \
@@ -149,7 +147,7 @@ RUN set -eu; \
 
 RUN mv /build/xberg /build/xberg.bin && \
     INTERP_NAME=$(basename /lib/ld-musl-*.so.1) && \
-    printf '#!/bin/sh\nSCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"\nexport PDFIUM_DYNAMIC_LIB_PATH="$SCRIPT_DIR/lib"\nif [ -z "${MIMALLOC_PURGE_DELAY+x}${MIMALLOC_RESET_DELAY+x}" ]; then export MIMALLOC_PURGE_DELAY=0; fi\nexport MIMALLOC_ALLOW_THP="${MIMALLOC_ALLOW_THP-0}"\nexec "$SCRIPT_DIR/lib/%s" --library-path "$SCRIPT_DIR/lib" "$SCRIPT_DIR/xberg.bin" "$@"\n' \
+    printf '#!/bin/sh\nSCRIPT_DIR="$(dirname "$(readlink -f "$0")")"\nexport PDFIUM_DYNAMIC_LIB_PATH="$SCRIPT_DIR/lib"\nif [ -z "${MIMALLOC_PURGE_DELAY+x}${MIMALLOC_RESET_DELAY+x}" ]; then export MIMALLOC_PURGE_DELAY=0; fi\nexport MIMALLOC_ALLOW_THP="${MIMALLOC_ALLOW_THP-0}"\nexec "$SCRIPT_DIR/lib/%s" --library-path "$SCRIPT_DIR/lib" "$SCRIPT_DIR/xberg.bin" "$@"\n' \
         "$INTERP_NAME" > /build/xberg && \
     chmod +x /build/xberg
 

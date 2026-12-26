@@ -12,15 +12,33 @@ import { Content as Snip_typescript_redaction_custom_terms } from "../../../snip
 import { Content as Snip_rust_redaction_custom_terms } from "../../../snippets/rust/redaction/custom_terms.md";
 import { Content as Snip_python_redaction_with_ner } from "../../../snippets/python/redaction/with_ner.md";
 
-Strip PII from extracted documents before they leave your system—emails, phone numbers, credit cards, names, organizations, and custom patterns you define. Redacted results stay locally processed with no network calls; an audit trail preserves what was redacted and where.
+Strip PII from extracted documents before they leave your system—emails, phone numbers, credit cards, names, organizations, and custom patterns you define. The pattern engine runs locally with no network calls, and an audit trail records what was redacted and where.
 
 :::note[Feature gate]
-Requires the `redaction` Cargo feature (pattern engine only; ships in `no-ort-target`, `wasm-target`, `android-target`, `full`). Enable `redaction-ml` to add the NER backend for name/organisation/location categories.
+Requires the `redaction` Cargo feature (pattern engine only; ships in `no-ort-target`, `wasm-target`, `android-target`, `full`). Name, organisation and location categories also need the `ner` feature (`redaction-ml` enables both) and a backend (`ner-onnx` or `ner-llm`). A build without the required feature rejects the configuration with an error instead of ignoring it.
 :::
 
-:::caution[Original text never leaves the pipeline]
-Redaction runs as the Late stage. After it runs, the original content is dropped. Only `result.redaction_report` carries byte offsets back into the original — use it to build audit logs, not to recover the source.
+:::caution[Redaction applies to the returned result]
+Redaction runs as the Late stage and rewrites the text of the result you get back. It does not limit what earlier stages send to a model provider; see [What redaction does not cover](#what-redaction-does-not-cover). `result.redaction_report` carries byte offsets into the original text of each field — use it to build audit logs, not to recover the source.
 :::
+
+## What Redaction Does Not Cover
+
+Redaction governs the returned result, not the traffic to a model provider. A hosted LLM, VLM or embedding provider configured for the same extraction receives unredacted text or images from these steps:
+
+- VLM OCR (including the VLM fallback), the VLM reads of PDF regions and formulas (`layout.vlm_regions`, `layout.formula_model: vlm`) and image captioning. VLM OCR and the PDF reads run while the document is read, and image captioning right after it, before any post-processor.
+- The NER, summarisation, translation, page classification, chunk classification and image classification post-processors, which run before the Late stage.
+- `redaction.ner` with the LLM backend, which has to read the original text to find the names.
+- Embeddings for the semantic chunker (`chunker_type = "semantic"`), which are computed before redaction to place chunk boundaries. The chunk vectors in the result come from the redacted text.
+
+Custom post-processors in the Early or Middle stage also see the original text. Structured extraction runs after redaction and receives the redacted text.
+
+The result itself keeps two things unchanged:
+
+- Image bytes (`images[].data`). Text visible in a picture stays visible.
+- Map keys, for example in `metadata` and `structured_output`. Only the values are rewritten.
+
+If the original text must not leave the process, configure only local models. If only the text enrichment steps (NER, summarisation, translation, page and chunk classification) use a hosted provider, run one extraction with redaction and without those steps, then run them over the redacted result. Image captioning and image classification read the image bytes, which redaction does not rewrite, so they send the original pictures even in a second step.
 
 ## When to Use
 
@@ -31,7 +49,7 @@ Redaction runs as the Late stage. After it runs, the original content is dropped
 ## When Not to Use
 
 - You need to keep PII in the result for downstream NER or analytics. Run NER first and store the entities; redact in a second pass.
-- You need to redact free-form names and your build doesn't include `redaction-ml`. The pattern engine cannot find arbitrary names — it covers only regex-detectable categories.
+- You need to redact free-form names and your build has no NER backend. The pattern engine cannot find arbitrary names — it covers only regex-detectable categories.
 
 ## Configuration
 
@@ -216,9 +234,13 @@ The US Social Security number keeps its own `Ssn` category.
 | `RedactionStrategy` | Output | Use when |
 |---|---|---|
 | `Mask` (default) | `[REDACTED]` | You only need PII gone. |
-| `Hash` | `[HASH:<16hex>]` — SHA-256 truncated to 16 hex chars, wrapped | You need equality joins downstream without recovering the source. |
+| `Hash` | `[HASH:<16hex>]` — SHA-256 truncated to 16 hex chars, wrapped | You need equality joins downstream and pseudonymisation is enough. |
 | `TokenReplace` | `[PERSON_1]`, `[PERSON_2]`, … per category | You need to preserve co-reference inside the document. |
 | `Drop` | empty string | You need the span gone with no marker. |
+
+:::caution[Hash is not anonymisation]
+The digest takes no key or salt, and the same value gives the same digest everywhere. A value from a small set, such as an identification number, a phone number or a date of birth, can be matched against it. Use `Mask` or `Drop` when the value must not be recoverable.
+:::
 
 ## User-Supplied Terms and Patterns
 
@@ -244,7 +266,7 @@ The most-used surface in production. Pass literal strings or regex patterns the 
 
 `RedactionTerm.value` is regex-escaped before matching — pass literal text without escaping. `RedactionPattern.pattern` uses the Rust `regex` crate dialect (no look-around). Case-insensitive by default; set `case_sensitive = true` for exact-byte match. Patterns are validated at config-construction time via `RedactionConfig::validate()`.
 
-User hits always surface as `PiiCategory::Custom(label)` and are retained even when `RedactionConfig.categories` filters out the built-in detectors.
+User hits surface as `PiiCategory::Custom(label)` and are retained even when `RedactionConfig.categories` filters out the built-in detectors. A term whose label contains its value (compared case-insensitively, as for a term built with no label of its own) is reported as `custom`, so the value does not appear in the report.
 
 ## Pairing with NER
 
@@ -300,14 +322,14 @@ let output = xberg::extract_with_external_redaction(
 }
 ```
 
-Offsets refer to the ORIGINAL pre-redaction content. Use them only for audit-trail reconstruction — the original bytes are gone by the time the result reaches the caller.
+A finding without `surface` is in `content`, and its offsets refer to the ORIGINAL pre-redaction content. A finding with `surface` (`"metadata"`, `"chunks"`, `"tables"` and so on) is in that field, and its offsets count within one string of the field, not within `content`. To log only the spans of `content`, keep the findings without `surface`. Use offsets only for audit-trail reconstruction — the original bytes are gone by the time the result reaches the caller.
 
 ## Data Handling
 
 The redaction post-processor:
 
 - Runs locally. The pattern engine makes no network calls.
-- Drops the original text. Only `redaction_report` carries spans back to the original — and only as numeric offsets, never as the original characters.
+- Replaces the original text in the returned result. `redaction_report` carries spans back to the original only as numeric offsets, never as the original characters.
 - Adjusts chunk byte ranges in place when `preserve_offsets = true` (default). Set `false` to keep chunk offsets pointing at the original document.
 
 The NER backend, when enabled, follows whichever backend you configure — see [NER](/guides/ner/) for the network-call surface of `ner-llm`.
@@ -321,16 +343,18 @@ Redaction does not stop at `content`. It rewrites every text-bearing field on th
 - NER `entities` text and page-classification labels
 - `tables` — cell values and markdown — including per-page tables
 - Per-page `content`, `elements`, and `ocr_elements` text
-- `djot_content` plain text
 - `images` — captions, descriptions, and nested OCR sub-documents (recursively)
 - `uris` — URL and label (so an always-on `Email` match cannot leak via a `mailto:` link)
 - `annotations` (PDF comment text)
 - `form_fields` — name, value, default value, and tooltip
 - `extracted_keywords` (with `keywords-yake` / `keywords-rake`)
 - `metadata` — title, subject, authors, keywords
-- `structured_output`, and `code_intelligence` (with `tree-sitter`) — string values in the JSON tree; object keys are left alone
+- `structured_output` and `metadata.additional` — string and number values in the JSON tree; a number that matches is replaced by a string. The built-in detectors read whole numbers only, so a fraction is matched by custom terms, patterns and findings alone. Object keys, the extractor's own counts and measurements (such as `word_count` or OCR page sizes) and archive file sizes are left alone
+- `code_intelligence` (with `tree-sitter`) — string values in the JSON tree; its numbers are positions and metrics, and object keys are left alone
 
-The secondary surfaces are re-scanned by the pattern engine (and custom terms/patterns), not the NER backend — NER runs once, over `content`. `redaction_report.total_redacted` and `findings` count only the `content` pass; secondary surfaces are still rewritten but do not add to the report totals.
+For a result that was read from a URL, the source address is not masked: `metadata.source`, the crawl URL lists and the `source` of an error keep it, so you can tell which page a result came from. Remove these fields before you share a result if its address holds personal data.
+
+The secondary surfaces are re-scanned by the pattern engine (and custom terms/patterns), not the NER backend — NER reads `content` and the annotation text. `redaction_report.total_redacted` and `findings` cover every field, so a value that is in `content` and also in a chunk counts twice.
 
 ## Rehydration (Reversible Redaction)
 
@@ -432,9 +456,9 @@ deleting these entries satisfies an erasure request in your jurisdiction is your
 ## Known Limitations
 
 - **SWIFT/BIC over-matches plain English words.** The current regex (`[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?`) accepts arbitrary 8/11-letter all-caps tokens after the engine uppercases the input. Until a country-allowlist lands, scope `RedactionConfig.categories` to the subset you actually need rather than redacting everything.
-- **PERSON / ORGANIZATION / LOCATION require NER.** Without `RedactionConfig.ner`, those categories are silently skipped.
+- **PERSON / ORGANIZATION / LOCATION require NER.** Selecting any of these categories without `RedactionConfig.ner` is a validation error.
 - **`DateOfBirth` needs a birth keyword.** A date without a keyword before it on the same line is not reported, so a bare date in a table cell stays.
-- **Redaction fails closed.** An extraction that sets `redaction` returns a validation error when the redaction post-processor will not run (`postprocessor.enabled = false`, `redaction` in `disabled_processors`, an `enabled_processors` list without it, or the processor unregistered); it never returns the original text. Leave `redaction` unset to turn it off.
+- **Redaction fails closed.** An extraction that sets `redaction` returns a validation error when the redaction post-processor will not run (`postprocessor.enabled = false`, `redaction` in `disabled_processors`, an `enabled_processors` list without it, or the processor unregistered); it never returns the original text. Leave `redaction` unset to turn it off. A build without the `redaction` feature, `redaction.ner` in a build without `ner`, a term or pattern that cannot be compiled, and a structured data tree nested more than 32 levels deep are errors too.
 
 ## Related
 

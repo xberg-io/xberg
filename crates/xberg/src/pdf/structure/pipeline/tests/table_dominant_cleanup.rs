@@ -1522,3 +1522,84 @@ fn should_preserve_lexical_hyphen_true_for_a_witnessed_pair_not_in_the_static_li
 
     assert!(should_preserve_lexical_hyphen("price", "determining", &witnesses));
 }
+
+#[test]
+fn run_in_list_split_keeps_inline_formatting_and_item_boxes() {
+    let lines = [
+        ("The board is authorised to exclude subscription rights:", false, 700.0),
+        ("to exclude fractional amounts from the rights;", true, 680.0),
+        ("where new shares are issued against cash.", false, 660.0),
+    ];
+    let mut source = para(
+        lines
+            .iter()
+            .map(|&(text, is_bold, y)| {
+                let mut segment = seg(text, 50.0, 300.0);
+                segment.y = y;
+                segment.baseline_y = y;
+                segment.height = 10.0;
+                segment.is_bold = is_bold;
+                line(vec![segment])
+            })
+            .collect(),
+    );
+    source.block_bbox = Some((50.0, 660.0, 350.0, 710.0));
+    let mut pages = vec![vec![source]];
+
+    split_colon_semicolon_run_in_lists(&mut pages);
+
+    assert_eq!(pages[0].len(), 3);
+    assert_eq!(
+        pages[0]
+            .iter()
+            .map(|fragment| fragment
+                .lines
+                .iter()
+                .flat_map(|line| &line.segments)
+                .map(|s| s.text.as_str())
+                .collect())
+            .collect::<Vec<Vec<&str>>>(),
+        lines.map(|(text, ..)| vec![text])
+    );
+    assert!(pages[0].iter().all(|fragment| fragment.text.is_empty()));
+    assert!(pages[0][1].lines[0].segments[0].is_bold);
+    assert_eq!(pages[0][1].block_bbox, Some((50.0, 680.0, 350.0, 690.0)));
+    assert_eq!(pages[0][2].block_bbox, Some((50.0, 660.0, 350.0, 670.0)));
+}
+
+#[test]
+fn run_in_list_split_keeps_the_recorded_text_when_the_segments_differ_from_it() {
+    let mut segment = seg("The board is authorised to exclude subscription rights:", 50.0, 300.0);
+    segment.is_bold = true;
+    let tail = seg(
+        "to exclude frac- tions from the rights; where shares are issued for cash.",
+        50.0,
+        300.0,
+    );
+    let mut source = para(vec![line(vec![segment]), line(vec![tail])]);
+    source.text = "The board is authorised to exclude subscription rights: to exclude fractions from the \
+                   rights; where shares are issued for cash."
+        .to_string();
+    source.block_bbox = Some((50.0, 660.0, 350.0, 710.0));
+    let mut pages = vec![vec![source]];
+
+    split_colon_semicolon_run_in_lists(&mut pages);
+
+    assert_eq!(
+        pages[0]
+            .iter()
+            .map(|fragment| fragment.text.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "The board is authorised to exclude subscription rights:",
+            "to exclude fractions from the rights;",
+            "where shares are issued for cash."
+        ]
+    );
+    assert!(pages[0].iter().all(|fragment| fragment.lines.is_empty()));
+    assert!(
+        pages[0]
+            .iter()
+            .all(|fragment| fragment.block_bbox == Some((50.0, 660.0, 350.0, 710.0)))
+    );
+}

@@ -4,8 +4,40 @@
 //! results are formatted (plain text, markdown, HTML, etc.) and provides
 //! serialization/deserialization support.
 
+use serde::de::value::{Error as ValueError, StrDeserializer};
+use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
+
+/// Parse a config enum by its serde names, so `str::parse` accepts exactly the strings
+/// deserialization accepts. `message` describes a rejected value.
+pub(crate) fn parse_serde_name<T: DeserializeOwned>(name: &str, message: impl FnOnce() -> String) -> crate::Result<T> {
+    let deserializer: StrDeserializer<'_, ValueError> = name.into_deserializer();
+    T::deserialize(deserializer).map_err(|_| crate::XbergError::validation(message()))
+}
+
+/// Assert that `str::parse` and deserialization agree: both accept every `accepted` name with the
+/// same value, and both reject every `rejected` one.
+#[cfg(test)]
+pub(crate) fn assert_parse_matches_serde<T>(accepted: &[&str], rejected: &[&str])
+where
+    T: FromStr + DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let both = |name: &str| {
+        (
+            name.parse::<T>().ok(),
+            serde_json::from_value::<T>(serde_json::Value::from(name)).ok(),
+        )
+    };
+    for name in accepted {
+        let (parsed, deserialized) = both(name);
+        assert!(parsed.is_some(), "{name} must parse");
+        assert_eq!(parsed, deserialized, "{name}");
+    }
+    for name in rejected {
+        assert_eq!(both(name), (None, None), "{name} must be rejected");
+    }
+}
 
 /// Output format for extraction results.
 ///
@@ -14,11 +46,14 @@ use std::str::FromStr;
 /// `Plain` returns the raw extracted text.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum OutputFormat {
     /// Plain text content only
+    #[serde(alias = "text")]
     Plain,
     /// Markdown format (default)
     #[default]
+    #[serde(alias = "md")]
     Markdown,
     /// Djot markup format
     Djot,
@@ -34,20 +69,44 @@ pub enum OutputFormat {
     Custom(String),
 }
 
-#[cfg(test)]
 impl OutputFormat {
-    /// Get the renderer name for this format.
-    /// Returns `None` for formats that don't use the renderer registry
-    /// (Plain and Json are handled differently).
+    /// The name of this format's renderer in the registry, or `None` for `Plain`, whose output is
+    /// the plain `content` itself.
     pub(crate) fn renderer_name(&self) -> Option<&str> {
         match self {
-            OutputFormat::Plain | OutputFormat::Json => None,
+            OutputFormat::Plain => None,
             OutputFormat::Markdown => Some("markdown"),
             OutputFormat::Djot => Some("djot"),
             OutputFormat::Html => Some("html"),
+            OutputFormat::Json => Some("json"),
             OutputFormat::DocTags => Some("doctags"),
             OutputFormat::Custom(name) => Some(name.as_str()),
         }
+    }
+
+    /// Whether a renderer registered in `plugins` has taken this format's name from the built-in
+    /// one.
+    pub(crate) fn uses_replaced_renderer(&self, plugins: &crate::plugins::set::PluginSet) -> bool {
+        self.renderer_name()
+            .is_some_and(|name| plugins.renderers().read().is_replaced(name))
+    }
+
+    /// Reject a [`OutputFormat::Custom`] name that no renderer of `plugins` is registered under.
+    pub(crate) fn require_renderer(&self, plugins: &crate::plugins::set::PluginSet) -> crate::Result<()> {
+        let OutputFormat::Custom(name) = self else {
+            return Ok(());
+        };
+        crate::plugins::ensure_renderers_initialized(plugins);
+        let mut registered = plugins.renderers().read().list();
+        if registered.contains(name) {
+            return Ok(());
+        }
+        registered.sort_unstable();
+        Err(crate::XbergError::validation(format!(
+            "unknown output format `{name}`; register a renderer under that name before extracting. \
+             Registered renderers: {}",
+            registered.join(", ")
+        )))
     }
 }
 
@@ -65,19 +124,13 @@ impl std::fmt::Display for OutputFormat {
     }
 }
 
+/// Names are matched exactly, as in a config file. Any other string is a [`OutputFormat::Custom`]
+/// renderer name, which extraction rejects unless a renderer is registered under it.
 impl FromStr for OutputFormat {
-    type Err = String;
+    type Err = crate::XbergError;
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "plain" | "text" => Ok(OutputFormat::Plain),
-            "markdown" | "md" => Ok(OutputFormat::Markdown),
-            "djot" => Ok(OutputFormat::Djot),
-            "html" => Ok(OutputFormat::Html),
-            "json" => Ok(OutputFormat::Json),
-            "doctags" => Ok(OutputFormat::DocTags),
-            other => Ok(OutputFormat::Custom(other.to_string())),
-        }
+        parse_serde_name(s, || format!("invalid output format `{s}`"))
     }
 }
 
@@ -128,15 +181,12 @@ impl std::fmt::Display for JupyterCellRendering {
 }
 
 impl FromStr for JupyterCellRendering {
-    type Err = String;
+    type Err = crate::XbergError;
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "source" | "code" => Ok(JupyterCellRendering::Source),
-            "outputs" | "output" => Ok(JupyterCellRendering::Outputs),
-            "both" => Ok(JupyterCellRendering::Both),
-            other => Err(format!("unknown Jupyter cell rendering: {other}")),
-        }
+        parse_serde_name(s, || {
+            format!("unknown Jupyter cell rendering: {s}; expected: source, outputs, both")
+        })
     }
 }
 
@@ -162,12 +212,12 @@ mod tests {
             JupyterCellRendering::Source
         );
         assert_eq!(
-            "code".parse::<JupyterCellRendering>().unwrap(),
-            JupyterCellRendering::Source
-        );
-        assert_eq!(
-            "OUTPUTS".parse::<JupyterCellRendering>().unwrap(),
+            "outputs".parse::<JupyterCellRendering>().unwrap(),
             JupyterCellRendering::Outputs
+        );
+        assert_parse_matches_serde::<JupyterCellRendering>(
+            &["source", "outputs", "both"],
+            &["code", "output", "OUTPUTS", "Source"],
         );
         assert_eq!(
             "both".parse::<JupyterCellRendering>().unwrap(),
@@ -185,39 +235,34 @@ mod tests {
     }
 
     #[test]
-    fn test_output_format_from_str_plain() {
-        assert_eq!("plain".parse::<OutputFormat>().unwrap(), OutputFormat::Plain);
-        assert_eq!("PLAIN".parse::<OutputFormat>().unwrap(), OutputFormat::Plain);
-        assert_eq!("text".parse::<OutputFormat>().unwrap(), OutputFormat::Plain);
-        assert_eq!("TEXT".parse::<OutputFormat>().unwrap(), OutputFormat::Plain);
-    }
-
-    #[test]
-    fn test_output_format_from_str_markdown() {
-        assert_eq!("markdown".parse::<OutputFormat>().unwrap(), OutputFormat::Markdown);
-        assert_eq!("MARKDOWN".parse::<OutputFormat>().unwrap(), OutputFormat::Markdown);
-        assert_eq!("md".parse::<OutputFormat>().unwrap(), OutputFormat::Markdown);
-        assert_eq!("MD".parse::<OutputFormat>().unwrap(), OutputFormat::Markdown);
-    }
-
-    #[test]
-    fn test_output_format_from_str_djot() {
-        assert_eq!("djot".parse::<OutputFormat>().unwrap(), OutputFormat::Djot);
-        assert_eq!("DJOT".parse::<OutputFormat>().unwrap(), OutputFormat::Djot);
-        assert_eq!("Djot".parse::<OutputFormat>().unwrap(), OutputFormat::Djot);
-    }
-
-    #[test]
-    fn test_output_format_from_str_html() {
-        assert_eq!("html".parse::<OutputFormat>().unwrap(), OutputFormat::Html);
-        assert_eq!("HTML".parse::<OutputFormat>().unwrap(), OutputFormat::Html);
-        assert_eq!("Html".parse::<OutputFormat>().unwrap(), OutputFormat::Html);
-    }
-
-    #[test]
-    fn test_output_format_from_str_json() {
-        assert_eq!("json".parse::<OutputFormat>().unwrap(), OutputFormat::Json);
-        assert_eq!("JSON".parse::<OutputFormat>().unwrap(), OutputFormat::Json);
+    fn output_format_names_and_aliases_are_exact() {
+        for (name, expected) in [
+            ("plain", OutputFormat::Plain),
+            ("text", OutputFormat::Plain),
+            ("markdown", OutputFormat::Markdown),
+            ("md", OutputFormat::Markdown),
+            ("djot", OutputFormat::Djot),
+            ("html", OutputFormat::Html),
+            ("json", OutputFormat::Json),
+            ("doctags", OutputFormat::DocTags),
+        ] {
+            assert_eq!(name.parse::<OutputFormat>().unwrap(), expected, "{name}");
+        }
+        for name in [
+            "PLAIN", "TEXT", "MARKDOWN", "MD", "DJOT", "Djot", "HTML", "Html", "JSON", "DOCTAGS", "DocTags",
+        ] {
+            assert_eq!(
+                name.parse::<OutputFormat>().unwrap(),
+                OutputFormat::Custom(name.to_string()),
+                "{name}"
+            );
+        }
+        assert_parse_matches_serde::<OutputFormat>(
+            &[
+                "plain", "text", "markdown", "md", "djot", "html", "json", "doctags", "PLAIN", "DocTags", "docx",
+            ],
+            &[],
+        );
     }
 
     #[test]
@@ -249,8 +294,6 @@ mod tests {
     #[test]
     fn should_parse_doctags_to_the_doctags_variant_not_custom() {
         assert_eq!("doctags".parse::<OutputFormat>().unwrap(), OutputFormat::DocTags);
-        assert_eq!("DOCTAGS".parse::<OutputFormat>().unwrap(), OutputFormat::DocTags);
-        assert_eq!("DocTags".parse::<OutputFormat>().unwrap(), OutputFormat::DocTags);
         assert_ne!(
             "doctags".parse::<OutputFormat>().unwrap(),
             OutputFormat::Custom("doctags".to_string())
@@ -324,7 +367,7 @@ mod tests {
         assert_eq!(OutputFormat::Markdown.renderer_name(), Some("markdown"));
         assert_eq!(OutputFormat::Html.renderer_name(), Some("html"));
         assert_eq!(OutputFormat::Djot.renderer_name(), Some("djot"));
-        assert_eq!(OutputFormat::Json.renderer_name(), None);
+        assert_eq!(OutputFormat::Json.renderer_name(), Some("json"));
         assert_eq!(OutputFormat::DocTags.renderer_name(), Some("doctags"));
         assert_eq!(OutputFormat::Custom("docx".to_string()).renderer_name(), Some("docx"));
     }

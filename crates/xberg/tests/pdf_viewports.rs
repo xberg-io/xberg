@@ -61,7 +61,7 @@ fn page_viewports_reach_the_public_page_result() {
     let document =
         extract_bytes_document_blocking(&viewport_fixture(), PDF_MIME, &config).expect("the fixture extracts");
     let pages = document.pages.expect("pages are tracked");
-    let viewports = pages[0].viewports.as_ref().expect("the page defines a viewport");
+    let viewports = &pages[0].viewports;
     assert_eq!(viewports.len(), 1);
     let viewport = &viewports[0];
     assert_eq!(
@@ -103,5 +103,5 @@ fn a_page_without_a_viewport_reports_none() {
     };
     let document = extract_bytes_document_blocking(&fixture, PDF_MIME, &config).expect("the fixture extracts");
     let pages = document.pages.expect("pages are tracked");
-    assert!(pages[0].viewports.is_none());
+    assert!(pages[0].viewports.is_empty());
 }

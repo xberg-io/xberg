@@ -226,7 +226,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 1,
         pages: 2,
-        digest: "5e2450c06d26be78a2014bb9eaee54495412ce73e68122dc427dfccdaa877260",
+        digest: "ab0a64228e674e17a026a6360282871ef5f96f9854de10862051daeba295db18",
     },
     Case {
         fixture: "docx/sample_document.docx",
@@ -246,7 +246,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 1,
         pages: 2,
-        digest: "883510a5cd03d37adf561777ff49aa6fbf103aedabd69b93548fa142370d126c",
+        digest: "8d016a6d02ff47658936cdf2d111227c83456d957d59a5492d60ebe4115428d2",
     },
     Case {
         fixture: "docx/sample_document.docx",
@@ -266,7 +266,7 @@ const CASES: &[Case] = &[
         images: 3,
         tables: 0,
         pages: 1,
-        digest: "452d17da3f4c2b12001d2ecba833f64e818665ffb50d05e8deb4a32033818a2c",
+        digest: "4dfef86639df42e13abb71dfab82e5fb5d49eddca1a1cacf54a31b2c8892a685",
     },
     Case {
         fixture: "docx/word_image_anchors.docx",
@@ -286,7 +286,7 @@ const CASES: &[Case] = &[
         images: 3,
         tables: 0,
         pages: 1,
-        digest: "36940f8fe011674f88c1e3aa1a01fa582bd38dfa310a97a270c4def8137db864",
+        digest: "2320010a9bc5b2185a1d2a13be0ebe8da978a3ef63f7354e1985842010b4b3a5",
     },
     Case {
         fixture: "docx/word_image_anchors.docx",

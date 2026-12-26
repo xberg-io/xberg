@@ -1998,3 +1998,109 @@ fn should_keep_the_wrapped_bold_lines_of_a_column_head_together() {
         ["Merrimack River / Ward Brook / Sewage Brook"]
     );
 }
+
+#[test]
+fn stitching_keeps_the_rows_and_annotations_of_a_multi_row_table() {
+    use crate::types::{AnnotationKind, TableCellAnnotation, TextAnnotation};
+
+    let bold = |row, col| TableCellAnnotation {
+        row,
+        col,
+        annotation: TextAnnotation {
+            start: 0,
+            end: 1,
+            kind: AnnotationKind::Bold,
+        },
+    };
+    let mut top = cell_table(
+        1,
+        (0.0, 90.0, 100.0, 190.0),
+        &[&["H1", "H2"], &["a", "1"], &["b", "2"], &["c", "3"]],
+    );
+    top.has_header = false;
+    top.cell_annotations = vec![bold(2, 0)];
+    let mut bottom = cell_table(1, (0.0, 67.0, 100.0, 87.0), &[&["d", "4"], &["e", "5"]]);
+    bottom.cell_annotations = vec![bold(1, 1)];
+
+    let stitched = stitch_fragmented_tables(&[top, bottom], &[], 0, &[]);
+
+    assert_eq!(stitched.len(), 1);
+    assert_eq!(
+        stitched[0].cells,
+        [["H1", "H2"], ["a", "1"], ["b", "2"], ["c", "3"], ["d", "4"], ["e", "5"]]
+    );
+    assert_eq!(stitched[0].cell_annotations, [bold(2, 0), bold(5, 1)]);
+    assert!(!stitched[0].has_header);
+}
+
+#[test]
+fn stitching_moves_annotations_into_the_collapsed_cell() {
+    use crate::types::{AnnotationKind, TableCellAnnotation, TextAnnotation};
+
+    let bold = |row, col, start, end| TableCellAnnotation {
+        row,
+        col,
+        annotation: TextAnnotation {
+            start,
+            end,
+            kind: AnnotationKind::Bold,
+        },
+    };
+    let top = cell_table(1, (0.0, 90.0, 100.0, 110.0), &[&["Revenue", "Year"]]);
+    let mut bottom = cell_table(1, (0.0, 70.0, 100.0, 89.0), &[&["net", "1"], &[" income", "2"]]);
+    bottom.cell_annotations = vec![bold(1, 0, 1, 7)];
+
+    let stitched = stitch_fragmented_tables(&[top, bottom], &[], 0, &[]);
+
+    assert_eq!(stitched[0].cells, [["Revenue", "Year"], ["net income", "1 2"]]);
+    assert_eq!(stitched[0].cell_annotations, [bold(1, 0, 4, 10)]);
+}
+
+#[test]
+fn trailing_recovery_leaves_text_far_below_the_table() {
+    let top = cell_table(1, (0.0, 90.0, 100.0, 110.0), &[&["H1", "H2"], &["a", "b"]]);
+    let bottom = cell_table(1, (0.0, 70.0, 100.0, 90.0), &[&["c", "d"], &["e", "f"]]);
+    let stitch_over = |y: f32| {
+        let mut line = printed_at("12 34", 10.0, y);
+        line.width = 80.0;
+        line.height = 10.0;
+        stitch_fragmented_tables(&[top.clone(), bottom.clone()], &[vec![line]], 0, &[])
+    };
+
+    let near = stitch_over(50.0);
+    assert_eq!(near[0].cells.len(), 3, "control: a row just below continues the table");
+
+    let far = stitch_over(20.0);
+    assert_eq!(far[0].cells, [["H1 a", "H2 b"], ["c e", "d f"]]);
+    assert_eq!(far[0].bounding_box.map(|bbox| bbox.y0), Some(70.0));
+}
+
+#[test]
+fn trailing_recovery_keeps_the_rows_of_a_long_band() {
+    let top = cell_table(1, (0.0, 90.0, 100.0, 110.0), &[&["H1", "H2"], &["a", "b"]]);
+    let bottom = cell_table(1, (0.0, 70.0, 100.0, 90.0), &[&["c", "d"], &["e", "f"]]);
+    // One run per cell: a column gap inside one run of this width reads as a word space. ~keep
+    let lines: Vec<SegmentData> = [
+        ("11", "12", 55.0),
+        ("21", "22", 41.0),
+        ("31", "32", 27.0),
+        ("41", "42", 13.0),
+    ]
+    .into_iter()
+    .flat_map(|(left, right, y)| {
+        [(left, 10.0), (right, 70.0)].map(|(text, x)| {
+            let mut cell = printed_at(text, x, y);
+            cell.width = 20.0;
+            cell.height = 10.0;
+            cell
+        })
+    })
+    .collect();
+
+    let stitched = stitch_fragmented_tables(&[top, bottom], &[lines], 0, &[]);
+
+    assert_eq!(
+        stitched[0].cells[2..],
+        [["11", "12"], ["21", "22"], ["31", "32"], ["41", "42"]]
+    );
+}

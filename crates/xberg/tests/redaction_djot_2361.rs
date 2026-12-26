@@ -386,11 +386,14 @@ async fn should_accept_a_custom_processor_named_redaction_without_the_builtin() 
 #[serial_test::serial]
 async fn should_reject_an_opaque_djot_prerender_from_a_public_document() {
     use xberg::core::pipeline::run_pipeline;
-    use xberg::types::internal_builder::InternalDocumentBuilder;
+    use xberg::types::internal::{ElementKind, InternalDocument, InternalElement};
 
-    let mut builder = InternalDocumentBuilder::new("html");
-    builder.push_paragraph("different safe paragraph", vec![], None, None);
-    let mut doc = builder.build();
+    let mut doc = InternalDocument::new("html");
+    doc.push_element(InternalElement::text(
+        ElementKind::Paragraph,
+        "different safe paragraph",
+        0,
+    ));
     doc.metadata.output_format = Some("djot".into());
     doc.pre_rendered_content = Some("Jane *Doe* end\n".into());
 

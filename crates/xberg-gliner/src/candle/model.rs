@@ -179,7 +179,7 @@ impl Gliner2Candle {
     }
 
     /// Load from a local directory with an explicit Candle device.
-    pub fn from_local_with_device(model_dir: &Path, device: &Device) -> Result<Self> {
+    fn from_local_with_device(model_dir: &Path, device: &Device) -> Result<Self> {
         let tokenizer_path = model_dir.join("tokenizer.json");
         let weights_path = model_dir.join("model.safetensors");
         let config_path = resolve_encoder_config_path(model_dir);

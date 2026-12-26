@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 description = "WordPerfect (.wpd) text extraction for Xberg via libwpd + librevenge, built from vendored source (MPL-2.0 arm)"
-license = "MIT"
+license = "MIT AND MPL-2.0 AND BSD-3-Clause AND BSL-1.0"
 repository.workspace = true
 homepage = "https://xberg.io"
 readme = "README.md"
@@ -15,6 +15,7 @@ build = "build.rs"
 links = "xberg_libwpd"
 
 include = [
+  "/source_hash.rs",
   "/src/**",
   "/Cargo.toml",
   "/Cargo.lock",

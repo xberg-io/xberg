@@ -212,7 +212,8 @@ impl PageRenderer {
             .flatten();
         let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, gs_clone, own_colour);
         if let Err(error) = self.render_image(pixmap, synthetic, None, transform, doc, clip, None, None, gs_clone) {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
+                operation = "render_image",
                 error_code = error.telemetry_code(),
                 error_offset = ?error.telemetry_offset(),
                 "skipping unrenderable inline image"
@@ -290,7 +291,8 @@ impl PageRenderer {
             spliced.as_ref().unwrap_or(gs_clone),
             (base_transform, resources),
         ) {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
+                operation = "render_image",
                 error_code = error.telemetry_code(),
                 error_offset = ?error.telemetry_offset(),
                 "skipping unrenderable inline ImageMask"

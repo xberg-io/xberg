@@ -1452,6 +1452,8 @@ mod route_witnesses {
 #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
 mod ocr_threshold_pages {
     use super::*;
+    use crate::helpers::extract_uri_document_with_options_blocking;
+    use xberg::cancellation::ExtractOptions;
     use xberg::types::ExtractionMethod;
 
     /// Under 104 MiB the 4050 x 2700 progressive JPEG render is refused (it needs about 118 MB of
@@ -1471,14 +1473,23 @@ mod ocr_threshold_pages {
                 "quality_thresholds": {"discard_suspected_ocr_noise": discard_suspected_ocr_noise},
             },
             "pages": {"extract_pages": true},
-            "concurrency": {"max_threads": 1},
         }))
-        .expect("one-thread Tesseract configuration");
+        .expect("Tesseract configuration");
         config
             .security_limits
             .get_or_insert_with(Default::default)
             .max_content_size = RETRY_BUDGET;
         config
+    }
+
+    /// Reads `page` with a one-thread fan-out, the budget the retry assertions were written for.
+    fn read(page: &Path, discard_suspected_ocr_noise: bool) -> xberg::Result<xberg::ExtractedDocument> {
+        extract_uri_document_with_options_blocking(
+            page,
+            Some("application/pdf"),
+            &config(discard_suspected_ocr_noise),
+            &ExtractOptions::new().with_max_threads(1),
+        )
     }
 
     fn warnings_containing<'a>(document: &'a xberg::ExtractedDocument, part: &str) -> Vec<&'a str> {
@@ -1510,7 +1521,7 @@ mod ocr_threshold_pages {
             .0;
         assert_eq!(sha256_hex(&page), digest);
 
-        let kept = extract_uri_document_blocking(&page, Some("application/pdf"), &config(false))
+        let kept = read(&page, false)
             .unwrap_or_else(|error| panic!("{file_name}: discard=false failed: {error}. {FETCH_HINT}"));
         assert_eq!(kept.extraction_method, Some(ExtractionMethod::Ocr));
         assert!(!kept.content.trim().is_empty(), "{file_name}: kept read has no text");
@@ -1520,7 +1531,7 @@ mod ocr_threshold_pages {
         assert_eq!(noise.len(), 1, "{:?}", kept.processing_warnings);
         assert!(noise[0].contains("its text was retained"), "{}", noise[0]);
 
-        let error = extract_uri_document_blocking(&page, Some("application/pdf"), &config(true))
+        let error = read(&page, true)
             .expect_err("discard_suspected_ocr_noise = true must refuse the noisy embedded-image retry")
             .to_string();
         assert!(error.contains("All OCR pipeline backends failed"), "{error}");

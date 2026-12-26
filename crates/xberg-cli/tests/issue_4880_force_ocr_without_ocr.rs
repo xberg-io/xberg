@@ -40,10 +40,10 @@ fn extract_rejects_force_ocr_flag_without_ocr_support() {
         return;
     }
     let output = xberg()
-        .args(["extract", &fixture(), "--force-ocr", "true", "--no-config-discovery"])
+        .args(["extract", &fixture(), "--force-ocr", "--no-config-discovery"])
         .output()
         .expect("run xberg");
-    assert_rejected(&output, "--force-ocr true");
+    assert_rejected(&output, "--force-ocr");
 }
 
 #[test]
@@ -77,18 +77,18 @@ fn extract_rejects_config_file_force_ocr_without_ocr_support() {
 }
 
 #[test]
-fn extract_allows_force_ocr_false_without_ocr_support() {
+fn extract_allows_no_force_ocr_without_ocr_support() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let note = dir.path().join("note.txt");
     std::fs::write(&note, "hello from native text\n").expect("write text fixture");
     let note = note.to_string_lossy().into_owned();
     let output = xberg()
-        .args(["extract", &note, "--force-ocr", "false", "--no-config-discovery"])
+        .args(["extract", &note, "--no-force-ocr", "--no-config-discovery"])
         .output()
         .expect("run xberg");
     assert!(
         output.status.success(),
-        "--force-ocr false must not force OCR: {}",
+        "--no-force-ocr must not force OCR: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -101,7 +101,7 @@ fn extract_rejects_forced_ocr_on_stdin_without_ocr_support() {
         return;
     }
     let mut child = xberg()
-        .args(["extract", "--stdin", "--force-ocr", "true", "--no-config-discovery"])
+        .args(["extract", "--stdin", "--force-ocr", "--no-config-discovery"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -114,7 +114,7 @@ fn extract_rejects_forced_ocr_on_stdin_without_ocr_support() {
         .write_all(b"hello")
         .expect("write stdin");
     let output = child.wait_with_output().expect("wait for xberg");
-    assert_rejected(&output, "--stdin --force-ocr true");
+    assert_rejected(&output, "--stdin --force-ocr");
 }
 
 #[test]

@@ -7,10 +7,13 @@ use std::path::Path;
 use xberg_tesseract::{TessPageSegMode, TesseractAPI};
 
 use super::api_pool::{RetryApiPools, RetryStage};
+use super::config::tesseract_variable_set;
 use super::validation::{SearchDir, TessdataEnv, first_directory_holding, retry_search_dirs};
 use crate::core::extractor::cacheability;
 use crate::ocr::error::OcrError;
 use crate::ocr::hocr_parser::RetainedWordConfidenceStats;
+pub(super) use crate::table_core::keep_left_to_right_phrases;
+use crate::table_core::{HocrWord, hocr_words_are_rtl};
 
 /// The margin by which the mean word confidence of a retry line must exceed the first read's on
 /// the same line. ~keep
@@ -31,13 +34,6 @@ fn supports_vertical_japanese(language: &str, psm: u8) -> bool {
 pub(super) const KHMER_MODEL: &str = "khm";
 pub(crate) const KHMER_SUPPLEMENT_KEY: &str = "xberg_mixed_pdf_khmer_supplement";
 
-tokio::task_local! {
-    pub(crate) static MIXED_PDF_KHMER_RETRY: bool;
-}
-pub(crate) fn mixed_pdf_khmer_retry_requested() -> bool {
-    MIXED_PDF_KHMER_RETRY.try_with(|enabled| *enabled).unwrap_or(false)
-}
-
 pub(super) const METADATA_KEY: &str = "script_retry";
 
 /// Tesseract OSD script names the retry knows a model for.
@@ -45,10 +41,9 @@ fn model_for_script(script: &str) -> Option<&'static str> {
     (script == "Han").then_some(HAN_MODEL)
 }
 
-pub(super) fn supports_retry(config: &crate::ocr::types::TesseractConfig) -> bool {
+pub(super) fn supports_retry(config: &crate::ocr::types::TesseractConfig, khmer_retry: bool) -> bool {
     supports_retry_format(&config.output_format)
-        && (supports_retry_language(&config.language)
-            || (mixed_pdf_khmer_retry_requested() && may_retry_khmer(&config.language)))
+        && (supports_retry_language(&config.language) || (khmer_retry && may_retry_khmer(&config.language)))
 }
 
 pub(crate) fn supports_retry_format(format: &str) -> bool {
@@ -743,10 +738,15 @@ impl RetryModels {
     }
 
     #[cfg(test)]
-    fn resolve(directories: &[SearchDir], language: &str, psm: u8) -> Result<Option<Self>, OcrError> {
+    fn resolve(
+        directories: &[SearchDir],
+        language: &str,
+        psm: u8,
+        khmer_retry: bool,
+    ) -> Result<Option<Self>, OcrError> {
         Ok(Self::from_snapshots(
             Self::resolve_han(directories, language, psm, |_| {})?,
-            Self::resolve_requested_khmer(directories, language, psm)?,
+            Self::resolve_requested_khmer(directories, language, psm, khmer_retry)?,
         ))
     }
 
@@ -754,8 +754,9 @@ impl RetryModels {
         directories: &[SearchDir],
         language: &str,
         psm: u8,
+        khmer_retry: bool,
     ) -> Result<Option<ModelSet>, OcrError> {
-        if mixed_pdf_khmer_retry_requested() && may_retry_khmer(language) {
+        if khmer_retry && may_retry_khmer(language) {
             Self::resolve_khmer(directories, language, psm)
         } else {
             Ok(None)
@@ -936,11 +937,10 @@ fn osd_script(image: &xberg_tesseract::Pix, pass: &Pass<'_>, models: &ModelSet) 
     if cacheability::ocr_stop_requested() {
         return Ok(None);
     }
-    pass.pool.with_engine(RetryStage::Osd, models, 3, |osd| {
+    pass.pool.with_engine(RetryStage::Osd, models, 3, Vec::new(), |osd| {
         osd.set_page_seg_mode(TessPageSegMode::PSM_OSD_ONLY)
             .map_err(|e| engine_error("OSD mode", e))?;
-        osd.set_image_2(image.as_ptr())
-            .map_err(|e| engine_error("OSD image", e))?;
+        osd.set_image_2(image).map_err(|e| engine_error("OSD image", e))?;
         osd.set_source_resolution(pass.source_dpi)
             .map_err(|e| engine_error("OSD resolution", e))?;
         retry_stage(|| {
@@ -1174,27 +1174,26 @@ fn read_retry_words(
     if cacheability::ocr_stop_requested() {
         return Ok(None);
     }
-    pass.pool.with_engine(stage, models, pass.config.oem, |retry| {
-        retry
-            .set_page_seg_mode(TessPageSegMode::from_int(i32::from(psm)))
-            .map_err(|e| engine_error("retry mode", e))?;
-        super::config::apply_tesseract_variables(retry, pass.config)?;
-        retry
-            .set_image_2(image.as_ptr())
-            .map_err(|e| engine_error("retry image", e))?;
-        retry
-            .set_source_resolution(pass.source_dpi)
-            .map_err(|e| engine_error("retry resolution", e))?;
-        if retry_stage(|| {
-            super::execution::recognize_until_stop(retry).map_err(|e| engine_error("retry recognize", e))
-        })?
-        .is_none()
-        {
-            return Ok(None);
-        }
-        let tsv = retry.get_tsv_text(0).map_err(|e| engine_error("retry word table", e))?;
-        Ok(Some(parse_words(&tsv)))
-    })
+    let variables = tesseract_variable_set(pass.config);
+    pass.pool
+        .with_engine(stage, models, pass.config.oem, variables, |retry| {
+            retry
+                .set_page_seg_mode(TessPageSegMode::from_int(i32::from(psm)))
+                .map_err(|e| engine_error("retry mode", e))?;
+            retry.set_image_2(image).map_err(|e| engine_error("retry image", e))?;
+            retry
+                .set_source_resolution(pass.source_dpi)
+                .map_err(|e| engine_error("retry resolution", e))?;
+            if retry_stage(|| {
+                super::execution::recognize_until_stop(retry).map_err(|e| engine_error("retry recognize", e))
+            })?
+            .is_none()
+            {
+                return Ok(None);
+            }
+            let tsv = retry.get_tsv_text(0).map_err(|e| engine_error("retry word table", e))?;
+            Ok(Some(parse_words(&tsv)))
+        })
 }
 
 /// Record the outcome in the result metadata: the merge counts and, for a page that took the
@@ -1353,10 +1352,33 @@ struct Line {
     words: Vec<TsvWord>,
 }
 
-/// Put the words of one line in reading order: by left edge, then top. The word tables list
-/// words in the order the engines found them, which the merged page must not depend on. ~keep
+/// Put the words of one line in reading order: by left edge, then top, and from the right on a
+/// right-to-left line. The word tables list words in the order the engines found them, which the
+/// merged page must not depend on. ~keep
 fn reading_order(words: &mut [TsvWord]) {
     words.sort_by_key(|word| (word.left, word.top));
+    let spots = words
+        .iter()
+        .map(|word| (word.text.as_str(), u32::try_from(word.left).unwrap_or(0)));
+    if reads_right_to_left(spots) {
+        words.reverse();
+        keep_left_to_right_phrases(words, |word| &word.text);
+    }
+}
+
+/// Whether words, each given with its left edge, are read right to left.
+pub(super) fn reads_right_to_left<'a>(words: impl Iterator<Item = (&'a str, u32)>) -> bool {
+    let words: Vec<HocrWord> = words
+        .map(|(text, left)| HocrWord {
+            text: text.to_owned(),
+            left,
+            top: 0,
+            width: 0,
+            height: 0,
+            confidence: 0.0,
+        })
+        .collect();
+    hocr_words_are_rtl(words.iter())
 }
 
 /// Tesseract lines of a word table, in reading order: by top edge, then left edge, each line's
@@ -2369,6 +2391,33 @@ mod tests {
         assert_eq!(merged.text(), "标题\n\n今天天气");
     }
 
+    #[test]
+    fn a_left_to_right_phrase_keeps_its_order_in_a_right_to_left_line() {
+        let words = line(
+            &[
+                ("עולם", 90.0, 0, 90),
+                ("iPhone", 90.0, 100, 90),
+                ("15", 90.0, 200, 90),
+                ("Pro", 90.0, 300, 90),
+                ("שלום", 90.0, 400, 90),
+                ("טוב", 90.0, 500, 90),
+            ],
+            1,
+            100,
+        );
+        let lines = lines_of(words);
+        let texts: Vec<&str> = lines[0].words.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(texts, ["טוב", "שלום", "iPhone", "15", "Pro", "עולם"]);
+    }
+
+    #[test]
+    fn a_right_to_left_line_of_a_word_table_is_read_from_the_right() {
+        let words = line(&[("עולם", 90.0, 0, 90), ("שלום", 90.0, 100, 90)], 1, 100);
+        let lines = lines_of(words);
+        let texts: Vec<&str> = lines[0].words.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(texts, ["שלום", "עולם"]);
+    }
+
     /// Han words a glyph height or more apart keep their space; adjacent ones and Latin do not change.
     #[test]
     fn merged_text_joins_adjacent_han_words_without_a_space() {
@@ -2587,11 +2636,14 @@ mod tests {
         for table_detection in [true, false] {
             for (format, supported) in [("text", true), ("markdown", true), ("hocr", false), ("tsv", false)] {
                 assert_eq!(
-                    supports_retry(&TesseractConfig {
-                        enable_table_detection: table_detection,
-                        output_format: format.into(),
-                        ..Default::default()
-                    }),
+                    supports_retry(
+                        &TesseractConfig {
+                            enable_table_detection: table_detection,
+                            output_format: format.into(),
+                            ..Default::default()
+                        },
+                        false
+                    ),
                     supported
                 );
             }
@@ -2642,8 +2694,12 @@ mod tests {
             write(&last, language);
         }
         let directories = [&absent, &first, &second, &last].map(|dir| SearchDir::as_given(dir.to_str().unwrap()));
-        assert!(RetryModels::resolve(&directories[..2], "eng+deu", 3).unwrap().is_none());
-        let models = RetryModels::resolve(&directories, "eng+deu", 3)
+        assert!(
+            RetryModels::resolve(&directories[..2], "eng+deu", 3, false)
+                .unwrap()
+                .is_none()
+        );
+        let models = RetryModels::resolve(&directories, "eng+deu", 3, false)
             .unwrap()
             .unwrap()
             .han
@@ -3014,18 +3070,18 @@ mod tests {
         for name in ["eng", "osd", "chi_sim"] {
             std::fs::write(root.path().join(format!("{name}.traineddata")), name).unwrap();
         }
-        MIXED_PDF_KHMER_RETRY.sync_scope(true, || {
-            let missing = RetryModels::resolve(&directories, "eng", 3).unwrap().unwrap();
-            assert!(missing.khmer.is_none());
-            assert_eq!(
-                missing.han.as_ref().unwrap().horizontal.as_ref().unwrap().1.languages,
-                "chi_sim"
-            );
-            std::fs::write(root.path().join("khm.traineddata"), b"khm").unwrap();
-            let installed = RetryModels::resolve(&directories, "eng", 3).unwrap().unwrap();
-            assert_eq!(installed.khmer.unwrap().languages, "eng+khm");
-            assert_eq!(installed.han, missing.han);
-        });
+        let missing = RetryModels::resolve(&directories, "eng", 3, true).unwrap().unwrap();
+        assert!(missing.khmer.is_none());
+        assert_eq!(
+            missing.han.as_ref().unwrap().horizontal.as_ref().unwrap().1.languages,
+            "chi_sim"
+        );
+        std::fs::write(root.path().join("khm.traineddata"), b"khm").unwrap();
+        let installed = RetryModels::resolve(&directories, "eng", 3, true).unwrap().unwrap();
+        assert_eq!(installed.khmer.unwrap().languages, "eng+khm");
+        assert_eq!(installed.han, missing.han);
+        let unrequested = RetryModels::resolve(&directories, "eng", 3, false).unwrap().unwrap();
+        assert!(unrequested.khmer.is_none());
     }
 
     #[test]

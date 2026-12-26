@@ -85,10 +85,11 @@ async fn run_case(schema: Value, text: &str, strict: bool) -> xberg::ExtractionR
     assert_eq!(request["model"], "openai/gpt-4o-mini");
     assert_eq!(request["response_format"]["json_schema"]["schema"], schema);
     assert_eq!(request["response_format"]["json_schema"]["strict"], strict);
+    assert_eq!(request["messages"][0]["role"], "system");
     assert!(
-        request["messages"][0]["content"]
+        request["messages"][1]["content"]
             .as_str()
-            .expect("prompt")
+            .expect("document message")
             .contains(DOCUMENT)
     );
     server.verify().await;
@@ -143,10 +144,7 @@ async fn strict_output_accepts_valid_values_and_null() {
         let output = run_case(schema(), &format!("```json\n{value}\n```"), true).await;
         assert_eq!(output.results[0].structured_output, Some(value));
         assert!(output.results[0].processing_warnings.is_empty());
-        assert_eq!(
-            output.results[0].llm_usage.as_ref().expect("usage")[0].total_tokens,
-            Some(15)
-        );
+        assert_eq!(output.results[0].llm_usage.as_slice()[0].total_tokens, Some(15));
     }
 }
 
@@ -244,15 +242,17 @@ async fn invalid_json_warning_does_not_disclose_response_content() {
 }
 
 #[tokio::test]
-async fn shared_loose_json_helper_retains_existing_behavior() {
+async fn shared_json_helper_checks_the_reply_without_provider_strict_mode() {
     let server = MockServer::start().await;
     let value = json!({"invoice_number":17});
     mount_response(&server, &value.to_string()).await;
-    let (actual, _) =
+    let error =
         xberg::llm::structured::complete_with_json_schema(&llm(&server), DOCUMENT, "invoice", &schema(), "control")
             .await
-            .expect("helper deliberately uses provider strict=false");
-    assert_eq!(actual, value);
+            .expect_err("the reply does not match the schema");
+    assert!(error.to_string().contains("does not match the schema"), "{error}");
+    let usage = xberg::llm::usage::usage_from_error(&error).expect("usage of the rejected reply");
+    assert_eq!(usage.total_tokens, Some(15));
     let requests = server.received_requests().await.expect("requests");
     assert_eq!(requests.len(), 1);
     let request: Value = serde_json::from_slice(&requests[0].body).expect("JSON");

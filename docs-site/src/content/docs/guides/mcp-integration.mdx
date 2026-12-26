@@ -126,11 +126,15 @@ Precedence (highest to lowest):
 4. Default: loopback only
 
 ```bash title="Terminal"
+# A host beyond loopback needs a token
+export XBERG_API_TOKEN="$(openssl rand -hex 32)"
 xberg mcp --transport http --host 0.0.0.0 --port 8001 \
   --allowed-host xberg.internal.example.com --allowed-host xberg.internal.example.com:8001
 ```
 
 ```bash title="Terminal (env var)"
+# A host beyond loopback needs a token
+export XBERG_API_TOKEN="$(openssl rand -hex 32)"
 export XBERG_MCP_ALLOWED_HOSTS="xberg.internal.example.com,xberg.internal.example.com:8001"
 xberg mcp --transport http --host 0.0.0.0 --port 8001
 ```
@@ -140,9 +144,33 @@ xberg mcp --transport http --host 0.0.0.0 --port 8001
 allowed_hosts = ["xberg.internal.example.com", "xberg.internal.example.com:8001"]
 ```
 
+#### Request limits
+
+`/mcp` has the request limits of the REST API, read from the same variables:
+
+- A body over `XBERG_MAX_REQUEST_BODY_BYTES` (default 100 MiB) gets `413`.
+- At most `XBERG_MAX_CONCURRENT_REQUESTS` requests are admitted at once. A request that is still queued at the deadline
+  gets `503`, and one whose response has not started by then gets `504`. A call of `extract`, `extract_batch` or
+  `cache_warm` counts as a request only while its body is received; the tool limits below apply from then on.
+- At most `XBERG_MAX_CONCURRENT_REQUESTS` `extract`, `extract_batch` and `cache_warm` calls run at once, counted across
+  all sessions, including calls run as tasks.
+- At most twice that many such calls run or wait to run. A further call gets the error
+  `server is busy; try again later` at once.
+- An `extract` or `extract_batch` call, including its wait for a slot, ends after `XBERG_REQUEST_TIMEOUT_SECS` (default
+  300) with a tool error. `cache_warm` has no deadline, because a model download can take minutes.
+- Request headers must arrive within 30 seconds, which also closes an idle keep-alive connection, and shutdown waits at
+  most 30 seconds for open connections.
+
+`/mcp` takes the API token or the admin token (`XBERG_ADMIN_TOKEN`). `cache_clear` and `cache_warm`, also as tasks,
+need the admin token on the calling request and otherwise fail with `admin token required`, also when the server has no
+token at all. `cache_stats` and `cache_manifest` do not need it.
+
+Cross-origin browser requests are not allowed. The stdio transport has none of these limits except
+`XBERG_MAX_INPUTS_PER_REQUEST`.
+
 #### Local file inputs
 
-The HTTP transport rejects local paths and `file://` URIs: `extract` and `extract_batch` accept only bytes and HTTP(S) URLs, and `detect_mime_type` is unavailable. Set `XBERG_MCP_ALLOW_LOCAL_URI_INPUTS=1` to let HTTP clients read files from the server's filesystem. The stdio transport always accepts local paths.
+The HTTP transport rejects local paths and `file://` URIs: `extract` and `extract_batch` accept only bytes and HTTP(S) URLs, and `detect_mime_type` is unavailable. Set `XBERG_MCP_ALLOW_LOCAL_URI_INPUTS=1`, or `allow_local_uri_inputs = true` under `[mcp]` in a file passed with `--config`, to let HTTP clients read files from the server's filesystem, inside the [roots](#roots). The stdio transport always accepts local paths inside the roots.
 
 Over HTTP the server also keeps its filesystem layout private: file I/O and cache errors in tool errors and per-input extraction results get a fixed message such as `IO error: file not found`, other messages show `<path>` in place of a server path (the full error is logged), and `cache_stats`, `cache_clear` and `cache_warm` report the cache directory as `<path>`. A request config that adds an LLM stage, changes any setting of one the server config defines, or changes a setting that decides whether it runs, is rejected unless `XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1` is set. stdio is unaffected.
 
@@ -150,6 +178,33 @@ Over HTTP the server also keeps its filesystem layout private: file I/O and cach
 export XBERG_MCP_ALLOW_LOCAL_URI_INPUTS=1
 xberg mcp --transport http --host 127.0.0.1 --port 8001
 ```
+
+---
+
+## Roots
+
+A local path or `file://` URI, in `extract`, `extract_batch` or `detect_mime_type`, must resolve inside a root. Symlinks and `..` are resolved before the comparison. The roots are, in this order:
+
+1. Over stdio, the roots the client declares through the MCP `roots` capability, even when the list is empty.
+2. The directories in `XBERG_MCP_ROOTS`, separated like `PATH`.
+3. The `[mcp] roots` list of the config file passed with `--config` (not of an auto-discovered one).
+4. The server's working directory. A working directory that is the filesystem root grants nothing.
+
+If the declared roots cannot be listed (an error, or no answer within 10 seconds), the configured roots or the working directory apply.
+
+A missing file and a file outside the roots are rejected with the same message, `path is outside the MCP roots; set XBERG_MCP_ROOTS or [mcp] roots`. A batch with one such input fails as a whole. The HTTP transport never asks the client for roots.
+
+```bash title="Terminal (env var)"
+export XBERG_MCP_ROOTS="/srv/documents:/srv/inbox"
+xberg mcp
+```
+
+```toml title="xberg.toml, passed with --config"
+[mcp]
+roots = ["/srv/documents", "/srv/inbox"]
+```
+
+The same file can hold extraction settings. An unknown key in `[mcp]` is an error. If `xberg mcp` runs without `--config` and the discovered file sets something in `[mcp]`, it stops and names the file.
 
 ---
 
@@ -161,7 +216,9 @@ Xberg exposes MCP tools for extraction, cache operations, and metadata. All extr
 **Cache:** `cache_stats`, `cache_clear`, `cache_manifest`, `cache_warm`
 **Metadata:** `list_formats`, `get_version`
 
-`extract` takes a unified `input` object — `{"kind": "uri", "uri": "<path-or-url>"}` for a local path, `file://` URI, or HTTP(S) URL, or `{"kind": "bytes", "bytes": [...], "mime_type": "<mime>"}` for raw bytes. `extract_batch` takes an `inputs` array of the same objects; `XBERG_MAX_INPUTS_PER_REQUEST` caps how many, matching the REST API. Both also accept optional `pdf_password` and `response_format` (`"json"` default, or `"toon"`). `detect_mime_type` takes a `path` string.
+`extract` takes a unified `input` object — `{"kind": "uri", "uri": "<path-or-url>"}` for a local path, `file://` URI, or HTTP(S) URL, or `{"kind": "bytes", "bytes": "<base64>", "mime_type": "<mime>"}` for raw bytes (an array of integers is also accepted). `extract_batch` takes an `inputs` array of the same objects; `XBERG_MAX_INPUTS_PER_REQUEST` caps how many, matching the REST API. Both also accept optional `pdf_password` and `response_format` (`"json"` default, or `"toon"`). `detect_mime_type` takes a `path` string.
+
+`extract` and `extract_batch` return the result, document content included, in one text block in the requested format. The text is cut after `max_output_chars` characters (default 100,000, at most 1,000,000; `0` is rejected), so a cut block is not valid JSON. `structured_content` carries the errors, the summary and each result's metadata without its content (for source code, `metadata.format` without `chunks` and `data`), plus `truncated` and `total_chars`, the length before any cut. Neither tool is annotated read-only: both write the extraction cache and may download models.
 
 Full parameter schemas are discoverable at runtime via the MCP client's `list_tools` call.
 
@@ -173,7 +230,7 @@ The server registers three guided-workflow prompts, discoverable via `list_promp
 
 - `extract_document` — build an `extract` call for a document. Arguments: `path` (required), `output_format` (`json` default, or `toon`).
 - `extract_with_ocr` — extract with explicit OCR configuration. Arguments: `path` (required), `languages` (comma-separated ISO 639 codes, e.g. `eng,deu`), `force_ocr` (`true` to force OCR even when native text exists).
-- `semantic_search` — prepare a document for semantic search. Arguments: `path` (required), `preset` (`speed`, `balanced` default, or `quality`), `chunker_type` (`text` default, `markdown`, `yaml`, or `semantic`), `max_size` (default `2000`).
+- `semantic_search` — prepare a document for semantic search. Arguments: `path` (required), `preset` (an embedding preset name; the configured model, `gte-modernbert-base` unless the server config sets another, when omitted), `chunker_type` (`text` default, `markdown`, `yaml`, or `semantic`), `max_size` (a whole number, default `2000`).
 
 ---
 
@@ -193,7 +250,7 @@ Static metadata is exposed at well-known `xberg://` URIs, discoverable via `list
 The server declares the completions capability and returns argument suggestions for prompt arguments via `complete`:
 
 - `languages` (comma-separated; completes the last segment against OCR language codes)
-- `preset` (`speed`, `balanced`, `quality`)
+- `preset` (the embedding preset names, when embedding presets are built in)
 - `chunker_type` (`text`, `markdown`, `yaml`, `semantic`)
 - `output_format` (`json`, `toon`)
 
@@ -275,18 +332,29 @@ xberg mcp --config xberg.toml
 
 Individual tool calls override file defaults via a `config` parameter. See [ExtractionConfig Reference](/reference/configuration/) for all available fields.
 
+Some settings, such as `cache_namespace`, credentials, model directories and resource limits, are refused or can only be made stricter by a tool call. See [Settings a request can change](/guides/api-server/#settings-a-request-can-change).
+
 ---
 
 ## Running in Docker
 
-```bash title="Terminal"
-docker run ghcr.io/xberg-io/xberg:latest mcp
+The stdio server reads its requests from stdin, so pass `-i`. The image's health check probes the REST API, so turn it off
+with `--no-healthcheck`.
 
-docker run \
-  -v $(pwd)/xberg.toml:/config/xberg.toml \
+```bash title="Terminal"
+docker run -i --no-healthcheck ghcr.io/xberg-io/xberg:latest mcp
+
+# With a config file and local documents
+docker run -i --no-healthcheck \
+  -v "$(pwd)/xberg.toml:/config/xberg.toml:ro" \
+  -v "$(pwd)/documents:/data:ro" \
+  -e XBERG_MCP_ROOTS=/data \
   ghcr.io/xberg-io/xberg:latest \
   mcp --config /config/xberg.toml
 ```
+
+The server reads a local file only if it resolves inside an MCP [root](#roots). Without roots from the client or the
+configuration, the root is the working directory, `/app` in the images.
 
 For production, use Compose with a persistent cache volume so embedding models don't re-download on restart:
 
@@ -295,8 +363,14 @@ services:
   xberg-mcp:
     image: ghcr.io/xberg-io/xberg:latest
     command: mcp --config /config/xberg.toml
+    stdin_open: true
+    healthcheck:
+      disable: true
+    environment:
+      XBERG_MCP_ROOTS: /data
     volumes:
       - ./xberg.toml:/config/xberg.toml:ro
+      - ./documents:/data:ro
       - cache-data:/app/.xberg
     restart: unless-stopped
 

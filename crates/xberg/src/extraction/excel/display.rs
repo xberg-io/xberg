@@ -33,7 +33,9 @@ const WEEKDAYS: [&str; 7] = [
 
 /// Render a cell value with its saved number format.
 pub(super) fn display_cell(value: &Data, format_code: Option<&str>, show_zeros: bool) -> String {
-    let code = format_code.filter(|code| !code.is_empty() && !code.eq_ignore_ascii_case("General"));
+    let code = format_code.filter(|code| {
+        !code.is_empty() && !code.eq_ignore_ascii_case("General") && code.chars().nth(MAX_FORMAT_CODE_LEN).is_none()
+    });
     match value {
         Data::Float(number) => {
             if !show_zeros && *number == 0.0 {
@@ -369,6 +371,12 @@ fn suffix_and_scale(chars: &[(char, bool)], start: usize) -> (u32, String) {
     (scale, render_literal(&chars[index..]))
 }
 
+/// Excel shows at most 30 decimal places.
+const MAX_DECIMAL_PLACES: usize = 30;
+/// The longest number format code Excel accepts. A longer one is not applied: it is parsed and
+/// padded out again for every cell that uses it.
+const MAX_FORMAT_CODE_LEN: usize = 255;
+
 /// Count the fractional placeholders and the position of the last required (`0`) one.
 ///
 /// Required placeholders occupy positions: `0.#0` keeps the final zero even though
@@ -382,7 +390,10 @@ fn fractional_placeholders(fraction: &str) -> (usize, usize) {
             required_decimals = decimals;
         }
     }
-    (decimals, required_decimals)
+    (
+        decimals.min(MAX_DECIMAL_PLACES),
+        required_decimals.min(MAX_DECIMAL_PLACES),
+    )
 }
 
 /// Round a non-negative value to `decimals` places on its decimal string.
@@ -690,7 +701,16 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
                 .collect(),
         );
     }
-    let (year, month, day, hour, minute, second, millis) = value.to_ymd_hms_milli();
+    // A format that shows fractions of a second needs the stored value; the others round it to the second.
+    let shows_fraction = tokens
+        .iter()
+        .any(|token| matches!(token, DateToken::FractionalSecond(_)));
+    let shown = if shows_fraction {
+        *value
+    } else {
+        super::datetime::round_to_second(value)
+    };
+    let (year, month, day, hour, minute, second, millis) = shown.to_ymd_hms_milli();
     let meridiem = tokens.iter().any(|token| matches!(token, DateToken::Meridiem(_)));
     let mut result = String::with_capacity(code.len() + 8);
     for token in tokens {
@@ -766,6 +786,29 @@ mod tests {
     #[test]
     fn should_apply_percentage_formats() {
         assert_eq!(format_number(0.125, "0.0%"), Some("12.5%".to_string()));
+    }
+
+    #[test]
+    fn should_cap_the_decimal_places_a_format_can_ask_for() {
+        let decimals = format!("0.{}", "0".repeat(200));
+        assert_eq!(format_number(1.0, &decimals), Some(format!("1.{}", "0".repeat(30))));
+    }
+
+    #[test]
+    fn should_apply_a_format_code_only_up_to_the_length_excel_accepts() {
+        let longest = "0".repeat(255);
+        assert_eq!(
+            display_cell(&Data::Float(1.0), Some(&longest), true),
+            format!("{}1", "0".repeat(254))
+        );
+
+        let zeros = "0".repeat(10_000);
+        let split_by_a_literal = format!("0-{zeros}");
+        let padded_with_spaces = "?".repeat(10_000);
+        let literal_only = format!("\"{}\"", "x".repeat(10_000));
+        for code in [&zeros, &split_by_a_literal, &padded_with_spaces, &literal_only] {
+            assert_eq!(display_cell(&Data::Float(1.0), Some(code), true), "1");
+        }
     }
 
     #[test]
@@ -979,7 +1022,7 @@ mod tests {
             format_datetime(&timestamp, "h:mm:ss.000"),
             Some("12:34:56.750".to_string())
         );
-        assert_eq!(format_datetime(&timestamp, "h:mm:ss"), Some("12:34:56".to_string()));
+        assert_eq!(format_datetime(&timestamp, "h:mm:ss"), Some("12:34:57".to_string()));
     }
 
     #[test]

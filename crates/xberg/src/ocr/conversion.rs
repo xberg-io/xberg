@@ -4,18 +4,6 @@
 //! - PaddleOCR `TextBlock` → `OcrElement`
 //! - Tesseract TSV rows → `OcrElement`
 //! - `OcrElement` → `HocrWord` (for table reconstruction)
-//!
-//! # Example
-//!
-//! ```rust,ignore
-//! use xberg::ocr::conversion::{text_block_to_element, element_to_hocr_word};
-//!
-//! // Convert PaddleOCR result to unified element (with error handling)
-//! let element = text_block_to_element(&text_block)?;
-//!
-//! // Convert back to HocrWord for table detection
-//! let hocr_word = element_to_hocr_word(&element);
-//! ```
 
 #[cfg(paddle_ocr)]
 use crate::types::OcrRotation;
@@ -340,6 +328,7 @@ fn running_median(sorted: &[f64]) -> f64 {
 /// TSV format includes hierarchical information (block, paragraph, line, word)
 /// along with bounding boxes and confidence scores.
 #[cfg_attr(alef, alef(skip))]
+#[cfg(feature = "ocr")]
 #[derive(Debug, Clone)]
 pub struct TsvRow {
     /// Hierarchical level (1=block, 2=para, 3=line, 4=word, 5=symbol)

@@ -15,6 +15,8 @@ const MAX_SHARED_TERM_BYTES: usize = 256;
 pub(super) struct LiteralMatcher<'a> {
     automaton: AhoCorasick,
     terms: &'a [RedactionTerm],
+    /// The category name of each term, in the order of `terms`.
+    labels: Vec<&'a str>,
     unicode_fallback: OnceLock<Vec<(String, regex::Regex)>>,
     case_sensitive: bool,
 }
@@ -55,6 +57,7 @@ impl<'a> LiteralMatcher<'a> {
         Some(Self {
             automaton,
             terms,
+            labels: terms.iter().map(RedactionTerm::category_label).collect(),
             unicode_fallback: OnceLock::new(),
             case_sensitive,
         })
@@ -63,9 +66,12 @@ impl<'a> LiteralMatcher<'a> {
     pub(super) fn append_matches(&self, text: &str, matches: &mut Vec<PatternMatch>) {
         if !self.case_sensitive && !text.is_ascii() {
             // Unicode simple case folding can match ASCII values against non-ASCII text. ~keep
-            let regexes = self
-                .unicode_fallback
-                .get_or_init(|| self.terms.iter().filter_map(compile_literal).collect());
+            let regexes = self.unicode_fallback.get_or_init(|| {
+                self.terms
+                    .iter()
+                    .filter_map(|term| compile_literal(term).expect("an escaped literal of at most 256 bytes compiles"))
+                    .collect()
+            });
             for (label, regex) in regexes {
                 for matched in regex.find_iter(text) {
                     append_match(matches, text, matched.start(), matched.end(), label);
@@ -75,8 +81,8 @@ impl<'a> LiteralMatcher<'a> {
         }
 
         for matched in self.automaton.find_overlapping_iter(text) {
-            let term = &self.terms[matched.pattern().as_usize()];
-            append_match(matches, text, matched.start(), matched.end(), &term.label);
+            let label = self.labels[matched.pattern().as_usize()];
+            append_match(matches, text, matched.start(), matched.end(), label);
         }
     }
 }
@@ -87,9 +93,10 @@ fn has_self_overlap(term: &[u8]) -> bool {
     (1..term.len()).any(|start| term.starts_with(&term[start..]))
 }
 
-pub(super) fn compile_literal(term: &RedactionTerm) -> Option<(String, regex::Regex)> {
+/// The label and matcher of a term, or `None` for an empty value.
+pub(super) fn compile_literal(term: &RedactionTerm) -> Result<Option<(String, regex::Regex)>, regex::Error> {
     if term.value.is_empty() {
-        return None;
+        return Ok(None);
     }
     let escaped = regex::escape(&term.value);
     let pattern = if term.case_sensitive {
@@ -97,8 +104,8 @@ pub(super) fn compile_literal(term: &RedactionTerm) -> Option<(String, regex::Re
     } else {
         format!("(?i){escaped}")
     };
-    let regex = regex::Regex::new(&pattern).ok()?;
-    Some((term.label.clone(), regex))
+    let regex = regex::Regex::new(&pattern)?;
+    Ok(Some((term.category_label().to_owned(), regex)))
 }
 
 fn append_match(matches: &mut Vec<PatternMatch>, text: &str, start: usize, end: usize, label: &str) {
@@ -177,6 +184,40 @@ mod tests {
         );
         let too_many = project_terms(MAX_SHARED_TERMS + 1).collect::<Vec<_>>();
         assert!(LiteralMatcher::build(&too_many, SMOKE_TEXT).is_none(), "too many terms");
+    }
+
+    #[test]
+    fn longest_shared_term_matches_through_the_unicode_fallback() {
+        let mut terms = smoke_terms();
+        let longest = "k".repeat(MAX_SHARED_TERM_BYTES - 1) + "!";
+        terms[1] = RedactionTerm::labeled("longest", longest.clone());
+        let matcher = LiteralMatcher::build(&terms, SMOKE_TEXT).expect("builds");
+        let text = format!("é {longest}");
+
+        let mut matches = Vec::new();
+        matcher.append_matches(&text, &mut matches);
+
+        assert_eq!(
+            matches.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>(),
+            vec![(3, 3 + MAX_SHARED_TERM_BYTES)]
+        );
+    }
+
+    #[test]
+    fn shared_matches_name_a_term_without_its_own_label_custom() {
+        let terms = smoke_terms();
+        let matcher = LiteralMatcher::build(&terms, "kilo Project-0003").expect("builds");
+
+        let mut matches = Vec::new();
+        matcher.append_matches("kilo Project-0003", &mut matches);
+
+        assert_eq!(
+            matches.into_iter().map(|m| m.category).collect::<Vec<_>>(),
+            vec![
+                PiiCategory::Custom("code".to_string()),
+                PiiCategory::Custom("custom".to_string()),
+            ]
+        );
     }
 
     #[test]

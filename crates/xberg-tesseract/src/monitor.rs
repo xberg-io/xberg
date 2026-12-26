@@ -17,12 +17,23 @@ impl TessMonitor {
     /// # Returns
     ///
     /// Returns the new instance of the TessMonitor.
-    pub fn new() -> Self {
-        // SAFETY: The constructor takes no arguments and returns an owned ETEXT_DESC allocation. ~keep
-        let handle = unsafe { TessMonitorCreate() };
-        TessMonitor {
-            handle: Arc::new(Mutex::new(handle)),
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TesseractError::NullPointerError`] when the native allocation fails.
+    pub fn new() -> Result<Self> {
+        // SAFETY: The constructor takes no arguments and returns null or an owned ETEXT_DESC allocation. ~keep
+        Self::from_handle(unsafe { TessMonitorCreate() })
+    }
+
+    /// Takes ownership of `handle`, which is null or an owned ETEXT_DESC allocation.
+    fn from_handle(handle: *mut c_void) -> Result<Self> {
+        if handle.is_null() {
+            return Err(TesseractError::NullPointerError);
         }
+        Ok(TessMonitor {
+            handle: Arc::new(Mutex::new(handle)),
+        })
     }
 
     /// Sets the deadline for the monitor.
@@ -39,21 +50,6 @@ impl TessMonitor {
         // SAFETY: The monitor owns its native allocation and the guard serializes writes to the deadline. ~keep
         unsafe { TessMonitorSetDeadlineMSecs(*handle, deadline) };
         Ok(())
-    }
-
-    /// Gets the progress of the monitor.
-    ///
-    /// # Returns
-    ///
-    /// Returns the progress as an `i32` if successful, otherwise returns an error.
-    ///
-    /// # Errors
-    ///
-    /// Returns a `TesseractError::MutexLockError` if the mutex lock fails.
-    pub fn get_progress(&self) -> Result<i32> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: Read progress from the owned monitor under the same lock used for native recognition. ~keep
-        Ok(unsafe { TessMonitorGetProgress(*handle) })
     }
 
     pub(crate) fn with_handle<T>(&self, action: impl FnOnce(*mut c_void) -> T) -> Result<T> {
@@ -103,6 +99,19 @@ impl Drop for TessMonitor {
     }
 }
 
+#[cfg(all(test, any(feature = "build-tesseract", feature = "build-tesseract-wasm")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_native_allocation_is_an_error() {
+        assert!(matches!(
+            TessMonitor::from_handle(std::ptr::null_mut()),
+            Err(TesseractError::NullPointerError)
+        ));
+    }
+}
+
 ffi_extern! {
     pub fn TessMonitorCreate() -> *mut c_void;
     pub fn TessMonitorDelete(monitor: *mut c_void);
@@ -111,5 +120,4 @@ ffi_extern! {
     fn TessMonitorSetCancelFunc(monitor: *mut c_void, callback: Option<unsafe extern "C" fn(*mut c_void, c_int) -> bool>);
     #[cfg(not(target_arch = "wasm32"))]
     fn TessMonitorSetCancelThis(monitor: *mut c_void, data: *mut c_void);
-    pub fn TessMonitorGetProgress(monitor: *mut c_void) -> c_int;
 }

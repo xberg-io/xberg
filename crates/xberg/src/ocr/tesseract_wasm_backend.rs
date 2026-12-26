@@ -17,6 +17,7 @@
 //! `OcrConfig::tessdata_model` of `best`, which needs caller-supplied bytes.
 
 use crate::Result;
+use crate::core::config::ocr::options::{TesseractOptions, parse_backend_options};
 use crate::core::config::{OcrConfig, TessdataModel};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::{ExtractedDocument, FormatMetadata, Metadata, OcrElement, OcrMetadata};
@@ -63,12 +64,18 @@ impl TesseractWasmBackend {
         Ok(Self)
     }
 
-    /// Resolve tessdata bytes for a language: the bytes the caller supplied in the `OcrConfig`,
-    /// else the compile-time bundled English model. Both are borrowed, so a model of several
+    /// Resolve tessdata bytes for a model: the bytes the caller supplied in the `OcrConfig`, keyed
+    /// by the model name or by an alias of it, else the compile-time bundled English model. Both are borrowed, so a model of several
     /// megabytes is never copied per request.
     fn resolve_tessdata<'a>(&self, language: &str, config: &'a OcrConfig) -> Result<Cow<'a, [u8]>> {
         if let Some(ref user_supplied) = config.tessdata_bytes
-            && let Some(bytes) = user_supplied.get(language)
+            && let Some(bytes) = user_supplied.get(language).or_else(|| {
+                user_supplied
+                    .iter()
+                    .filter(|(key, _)| crate::ocr_language::tesseract_name(key) == language)
+                    .min_by_key(|(key, _)| *key)
+                    .map(|(_, bytes)| bytes)
+            })
         {
             return Ok(Cow::Borrowed(bytes.as_ref()));
         }
@@ -119,9 +126,9 @@ impl OcrBackend for TesseractWasmBackend {
             });
         }
 
-        // Reconciled with `tesseract_config.language` the same way the native backend does
-        // (#1572), so the two Tesseract backends agree on which field wins.
-        let languages = config.effective_tesseract_language();
+        parse_backend_options::<TesseractOptions>("tesseract", config.backend_options.as_ref(), config.call_context)?;
+
+        let languages = config.tesseract_languages();
         let language = languages[0].clone();
         if languages.len() > 1 {
             tracing::warn!(
@@ -178,6 +185,7 @@ impl OcrBackend for TesseractWasmBackend {
         crate::plugins::OcrCapabilities {
             // The WASM Tesseract backend reports no page-level confidence.
             confidence_semantics: crate::plugins::ConfidenceSemantics::None,
+            stock_tesseract_profile: true,
             ..Default::default()
         }
     }
@@ -223,10 +231,7 @@ fn resolve_psm(config: &OcrConfig) -> TessPageSegMode {
 }
 
 fn resolve_preprocessing(config: &OcrConfig) -> Option<&crate::types::ImagePreprocessingConfig> {
-    config
-        .tesseract_config
-        .as_ref()
-        .and_then(|tesseract| tesseract.preprocessing.as_ref())
+    config.preprocessing.as_ref()
 }
 
 fn decode_wasm_ocr_image(image_bytes: &[u8]) -> Result<image::DynamicImage> {
@@ -288,7 +293,7 @@ fn run_tesseract_recognition(
         source: Some(Box::new(e)),
     })?;
 
-    api.init_5(tessdata, tessdata.len() as i32, language, OEM_LSTM_ONLY, &[])
+    api.init_5(tessdata, language, OEM_LSTM_ONLY, &[])
         .map_err(|e| crate::XbergError::Ocr {
             message: format!("Failed to init Tesseract with bundled tessdata: {e}"),
             source: Some(Box::new(e)),
@@ -299,12 +304,15 @@ fn run_tesseract_recognition(
         source: Some(Box::new(e)),
     })?;
 
-    api.set_image_2(pix.as_ptr()).map_err(|e| crate::XbergError::Ocr {
+    api.set_image_2(pix).map_err(|e| crate::XbergError::Ocr {
         message: format!("Failed to set image on Tesseract API: {e}"),
         source: Some(Box::new(e)),
     })?;
 
-    let monitor = TessMonitor::new();
+    let monitor = TessMonitor::new().map_err(|e| crate::XbergError::Ocr {
+        message: format!("Failed to create Tesseract recognition monitor: {e}"),
+        source: Some(Box::new(e)),
+    })?;
     monitor
         .set_deadline(RECOGNITION_DEADLINE_MS)
         .map_err(|e| crate::XbergError::Ocr {
@@ -419,6 +427,24 @@ mod tests {
     }
 
     #[test]
+    fn should_refuse_an_unknown_backend_option_before_reading() {
+        let config = OcrConfig {
+            backend_options: Some(serde_json::json!({ "use_cahce": false })),
+            ..Default::default()
+        };
+        let backend = TesseractWasmBackend::new().unwrap();
+
+        let error = futures::executor::block_on(backend.process_image(b"png", &config))
+            .expect_err("an unknown option must not be ignored");
+
+        assert!(
+            matches!(&error, crate::XbergError::Validation { message, .. }
+                if message.starts_with("invalid tesseract backend_options: unknown field `use_cahce`")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
     fn should_refuse_the_bundled_fast_model_for_a_best_request() {
         let best = OcrConfig {
             tessdata_model: Some(crate::core::config::TessdataModel::Best),
@@ -499,6 +525,24 @@ mod tests {
     }
 
     #[test]
+    fn should_use_caller_supplied_bytes_keyed_by_an_alias() {
+        let config = OcrConfig {
+            language: vec!["de".to_string()],
+            tessdata_bytes: Some(
+                std::collections::HashMap::from([("de".to_string(), bytes::Bytes::from_static(&[7_u8; 3]))]).into(),
+            ),
+            ..Default::default()
+        };
+
+        let bytes = TesseractWasmBackend::new()
+            .unwrap()
+            .resolve_tessdata("deu", &config)
+            .unwrap();
+
+        assert_eq!(&*bytes, [7, 7, 7]);
+    }
+
+    #[test]
     fn should_never_resolve_to_psm_auto_when_config_has_no_tesseract_config() {
         let config = OcrConfig {
             tesseract_config: None,
@@ -509,16 +553,14 @@ mod tests {
     }
 
     #[test]
-    fn should_resolve_wasm_preprocessing_from_tesseract_config() {
+    fn should_resolve_wasm_preprocessing_from_the_ocr_config() {
         let preprocessing = crate::types::ImagePreprocessingConfig {
             denoise: true,
             ..Default::default()
         };
         let config = OcrConfig {
-            tesseract_config: Some(crate::types::TesseractConfig {
-                preprocessing: Some(preprocessing),
-                ..Default::default()
-            }),
+            tesseract_config: Some(crate::types::TesseractConfig::default()),
+            preprocessing: Some(preprocessing),
             ..Default::default()
         };
 

@@ -39,14 +39,25 @@ impl HocrWord {
     /// Get the right edge position.
     #[inline]
     pub(crate) fn right(&self) -> u32 {
-        self.left + self.width
+        self.left.saturating_add(self.width)
     }
 
     /// Get the bottom edge position.
-    #[cfg(test)]
     #[inline]
     pub(crate) fn bottom(&self) -> u32 {
-        self.top + self.height
+        self.top.saturating_add(self.height)
+    }
+
+    /// Horizontal midpoint in whole pixels, rounded down.
+    #[inline]
+    pub(crate) fn mid_x(&self) -> u32 {
+        self.left.saturating_add(self.width / 2)
+    }
+
+    /// Vertical midpoint in whole pixels, rounded down.
+    #[inline]
+    pub(crate) fn mid_y(&self) -> u32 {
+        self.top.saturating_add(self.height / 2)
     }
 
     /// Get the vertical center position.
@@ -1146,8 +1157,8 @@ fn rows_crossing_edge(rows: &[Vec<&HocrWord>], low: u32, high: u32, tolerance: u
     rows.iter()
         .filter(|row_words| {
             row_words.iter().any(|word| {
-                word.left + tolerance < low
-                    && word.right() > high + tolerance
+                word.left.saturating_add(tolerance) < low
+                    && word.right() > high.saturating_add(tolerance)
                     && word.text.chars().any(char::is_alphanumeric)
                     && !text_is_value(&word.text)
                     && row_words.len() > 1
@@ -1214,7 +1225,7 @@ fn allowed_merge_gap(
 ) -> (f64, bool) {
     if is_pure_punctuation(&word.text) {
         let bridges_forward = next_word.is_some_and(|next| {
-            let gap_to_next = next.left as f64 - (word.left + word.width) as f64;
+            let gap_to_next = next.left as f64 - word.right() as f64;
             gap_to_next <= base_gap * PUNCTUATION_GLUE_GAP_MULTIPLIER
         });
         return if bridges_forward {
@@ -1254,12 +1265,12 @@ fn merge_row_into_cell_tokens<'a>(
                 } else {
                     0.0
                 };
-                let gap = word.left as f64 - (token.left + token.width) as f64 - space_share;
+                let gap = word.left as f64 - token.right() as f64 - space_share;
                 let (allowed_gap, is_connector) = allowed_merge_gap(word, next_word, merge_gap, previous_was_connector);
                 if gap <= allowed_gap && !column_edges.contains(&std::ptr::from_ref(word)) {
                     let unspaced = crate::table_core::word_spacing::hocr_words_join_without_space(&token, word);
-                    let new_right = (word.left + word.width).max(token.left + token.width);
-                    let new_bottom = (word.top + word.height).max(token.top + token.height);
+                    let new_right = word.right().max(token.right());
+                    let new_bottom = word.bottom().max(token.bottom());
                     token.top = token.top.min(word.top);
                     token.width = new_right.saturating_sub(token.left);
                     token.height = new_bottom.saturating_sub(token.top);
@@ -1331,6 +1342,26 @@ pub(crate) fn reconstruct_table_with_columns(
     reconstruct_table_with_columns_mode(words, column_threshold, row_threshold_ratio, false, false)
 }
 
+/// Most columns a reconstructed grid may hold.
+const MAX_GRID_COLUMNS: usize = 512;
+
+/// Most cells (rows times columns) a reconstructed grid may hold.
+const MAX_GRID_CELLS: usize = 2_000_000;
+
+/// Whether a grid of `rows` by `columns` is too large to allocate. Such a region is reported as
+/// holding no table.
+fn grid_exceeds_bound(rows: usize, columns: usize) -> bool {
+    let exceeds = columns > MAX_GRID_COLUMNS || rows.saturating_mul(columns) > MAX_GRID_CELLS;
+    if exceeds {
+        tracing::warn!(
+            rows,
+            columns,
+            "table grid is over the size bound; no table reconstructed"
+        );
+    }
+    exceeds
+}
+
 /// [`reconstruct_table_with_columns`] with the column tracks fixed by the caller, as for a
 /// monospaced Fortran fixed-width record whose field boundaries are known from its character grid.
 #[cfg(feature = "pdf")]
@@ -1345,6 +1376,9 @@ pub(crate) fn reconstruct_table_with_fixed_columns(
     let median_height = median_word_height(words);
     let (row_positions, stacked_header) =
         collapse_stacked_header_band(words, detect_rows(words, row_threshold_ratio), median_height);
+    if grid_exceeds_bound(row_positions.len(), columns.len()) {
+        return (Vec::new(), Vec::new());
+    }
     let groups = group_words_into_cell_tokens(words, &row_positions, false, false);
     let tracks: Vec<ColumnTrack> = columns.iter().copied().map(ColumnTrack::left_aligned).collect();
     let result = assign_grouped_words_to_cells(&groups, &row_positions, median_height, &tracks, stacked_header);
@@ -1399,7 +1433,7 @@ fn reconstruct_table_with_columns_mode(
     let cell_tokens: Vec<HocrWord> = groups.iter().map(|(token, _)| token.clone()).collect();
     let columns = detect_columns(&cell_tokens, &row_positions, column_threshold);
 
-    if columns.is_empty() || row_positions.is_empty() {
+    if columns.is_empty() || row_positions.is_empty() || grid_exceeds_bound(row_positions.len(), columns.len()) {
         return (Vec::new(), Vec::new());
     }
 
@@ -1479,6 +1513,36 @@ pub(crate) fn hocr_words_are_rtl<'a>(words: impl Iterator<Item = &'a HocrWord>) 
         return rtl_count > ltr_count;
     }
     rtl_count > 0 && rtl_x * ltr_count as u64 > ltr_x * rtl_count as u64
+}
+
+/// Restore the order of each left-to-right phrase of a line ordered from the right: the words from a
+/// left-to-right word to the last one before the next right-to-left word, numbers between included.
+pub(crate) fn keep_left_to_right_phrases<T>(words: &mut [T], text: impl Fn(&T) -> &str) {
+    let is_right_to_left = |word: &T| {
+        text(word).chars().any(|c| {
+            matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
+                && c.is_alphabetic()
+        })
+    };
+    let is_left_to_right = |word: &T| !is_right_to_left(word) && text(word).chars().any(char::is_alphabetic);
+    let mut start = 0;
+    while start < words.len() {
+        if !is_left_to_right(&words[start]) {
+            start += 1;
+            continue;
+        }
+        let mut end = start;
+        for (index, word) in words.iter().enumerate().skip(start + 1) {
+            if is_right_to_left(word) {
+                break;
+            }
+            if is_left_to_right(word) {
+                end = index;
+            }
+        }
+        words[start..=end].reverse();
+        start = end + 1;
+    }
 }
 
 #[cfg(any(feature = "ocr", test))]
@@ -1690,6 +1754,7 @@ fn order_cell_words_in_reading_order(mut cell_words: Vec<&HocrWord>) -> Vec<&Hoc
     for line in &mut lines {
         if hocr_words_are_rtl(line.iter().copied()) {
             line.sort_by_key(|word| std::cmp::Reverse(word.left));
+            keep_left_to_right_phrases(line, |word| &word.text);
         } else {
             line.sort_by_key(|word| word.left);
         }
@@ -1952,12 +2017,12 @@ fn is_bridging_decimal_separator(previous: &HocrWord, separator: &HocrWord, next
 
     let rounding = NUMERIC_CONTINUATION_ROUNDING_TOLERANCE;
     let band_top = previous.top.saturating_sub(rounding);
-    let band_bottom = previous.top + previous.height + rounding;
+    let band_bottom = previous.bottom().saturating_add(rounding);
     let tolerance = numeric_gap_tolerance(previous, next);
     previous.top.abs_diff(next.top) <= rounding
         && previous.height.abs_diff(next.height) <= rounding
         && separator.top >= band_top
-        && separator.top + separator.height <= band_bottom
+        && separator.bottom() <= band_bottom
         && horizontal_gap(previous, separator).abs() <= tolerance
         && horizontal_gap(separator, next).abs() <= tolerance
 }
@@ -2066,10 +2131,11 @@ pub(crate) fn cluster_word_indices_into_table_regions(words: &[HocrWord]) -> Vec
     sorted.sort_by(|&a, &b| words[a].top.cmp(&words[b].top).then(words[a].left.cmp(&words[b].left)));
 
     let avg_height: u32 = {
-        let total: u32 = words.iter().map(|w| w.height).sum();
-        (total / words.len() as u32).max(1)
+        // Summed in `u64`: the mean of `u32` heights fits, their sum may not. ~keep
+        let total: u64 = words.iter().map(|w| u64::from(w.height)).sum();
+        u32::try_from(total / words.len() as u64).map_or(u32::MAX, |mean| mean.max(1))
     };
-    let region_gap_threshold = avg_height * TABLE_REGION_GAP_HEIGHT_MULTIPLIER;
+    let region_gap_threshold = avg_height.saturating_mul(TABLE_REGION_GAP_HEIGHT_MULTIPLIER);
 
     let mut regions: Vec<Vec<usize>> = Vec::new();
     let mut current_region: Vec<usize> = Vec::new();
@@ -2077,7 +2143,7 @@ pub(crate) fn cluster_word_indices_into_table_regions(words: &[HocrWord]) -> Vec
 
     for index in sorted {
         let word = &words[index];
-        let word_bottom = word.top + word.height;
+        let word_bottom = word.bottom();
         let is_new_region =
             !current_region.is_empty() && word.top.saturating_sub(current_bottom) > region_gap_threshold;
 
@@ -2123,7 +2189,7 @@ fn merge_aligned_regions(regions: &mut Vec<Vec<usize>>, words: &[HocrWord], tole
         if merged[index].len() < MIN_TABLE_CANDIDATE_WORDS
             && columns_align(&merged[index + 1], &merged[index], words, tolerance, 2)
             && region_gap(&merged[index + 1], &merged[index], words)
-                <= tolerance.saturating_mul(MAX_ALIGNED_FRAGMENT_GAP_HEIGHT_MULTIPLIER)
+                <= tolerance.saturating_mul(fragment_gap_multiplier(&merged[index], words))
         {
             let fragment = merged.remove(index);
             merged[index].extend(fragment);
@@ -2139,7 +2205,7 @@ fn regions_continue(first: &[usize], second: &[usize], words: &[HocrWord], toler
     let small = second.len() < MIN_TABLE_CANDIDATE_WORDS;
     let min_columns = if small { 2 } else { 3 };
     let max_gap = if small {
-        MAX_ALIGNED_FRAGMENT_GAP_HEIGHT_MULTIPLIER
+        fragment_gap_multiplier(first, words)
     } else {
         MAX_ALIGNED_FULL_REGION_GAP_HEIGHT_MULTIPLIER
     };
@@ -2148,6 +2214,31 @@ fn regions_continue(first: &[usize], second: &[usize], words: &[HocrWord], toler
     (small || first_row_has_two_values(second, words, tolerance))
         && columns_align(first, second, words, tolerance, min_columns)
         && region_gap(first, second, words) <= tolerance.saturating_mul(max_gap)
+}
+
+/// The widest gap, in word heights, across which a fragment may join a table. The word starts of one
+/// line of running text line up with columns by chance, so such a line joins only a table close by.
+#[cfg(any(feature = "ocr", paddle_ocr))]
+fn fragment_gap_multiplier(fragment: &[usize], words: &[HocrWord]) -> u32 {
+    if is_one_phrase(fragment, words) {
+        MAX_ALIGNED_FULL_REGION_GAP_HEIGHT_MULTIPLIER
+    } else {
+        MAX_ALIGNED_FRAGMENT_GAP_HEIGHT_MULTIPLIER
+    }
+}
+
+/// Whether `region` is two or more words on one line with only word spaces between them.
+#[cfg(any(feature = "ocr", paddle_ocr))]
+fn is_one_phrase(region: &[usize], words: &[HocrWord]) -> bool {
+    let mut line: Vec<&HocrWord> = region.iter().map(|&index| &words[index]).collect();
+    line.sort_by_key(|word| word.left);
+    line.len() >= 2
+        && line.windows(2).all(|pair| {
+            let height = pair[0].height.max(pair[1].height);
+            let same_line = (pair[0].y_center() - pair[1].y_center()).abs() <= f64::from(height) / 2.0;
+            let gap = pair[1].left.saturating_sub(pair[0].right());
+            same_line && f64::from(gap) <= f64::from(height) * CELL_MERGE_GAP_HEIGHT_RATIO
+        })
 }
 
 #[cfg(any(feature = "ocr", paddle_ocr))]
@@ -2248,6 +2339,24 @@ fn has_no_alphanumeric(cell: &str) -> bool {
     !cell.chars().any(char::is_alphanumeric)
 }
 
+/// Whether `cell` is nothing but a sign that changes what the number behind it says.
+#[cfg(feature = "ocr")]
+fn is_lone_value_sign(cell: &str) -> bool {
+    matches!(
+        cell,
+        ">" | "<" | "+" | "~" | "\u{b1}" | "\u{2264}" | "\u{2265}" | "\u{2248}"
+    )
+}
+
+/// Whether the first letter or digit of `cell` is a digit, so any currency mark, sign or bracket may
+/// precede the number and a unit or a note may follow it.
+#[cfg(feature = "ocr")]
+fn starts_with_number(cell: &str) -> bool {
+    cell.chars()
+        .find(|ch| ch.is_alphanumeric())
+        .is_some_and(char::is_numeric)
+}
+
 /// Count of header rows above the data: row 0, plus every following row up to the first row that
 /// holds an amount in any column. A scanned header band can leave a stray glyph in a row of its
 /// own under the header text, and that row is part of the header, not data.
@@ -2324,7 +2433,8 @@ fn at_most_one_column_has_its_own_header(table: &[Vec<String>], header_rows: usi
 /// Fold column `right` into column `left` in place, then drop column `right` from every row.
 ///
 /// When only one of a row's two cells carries a letter or digit, that cell wins and the other
-/// (empty, or a rule mark such as `-` or `:`) is dropped. Callers only reach here after
+/// (empty, or a rule mark such as `-` or `:`) is dropped. A value sign in front of a number
+/// ([`is_lone_value_sign`]) is part of the value and stays. Callers only reach here after
 /// [`columns_are_disjoint_and_numeric`] and [`at_most_one_column_has_its_own_header`] confirm
 /// that no row, header included, has a value on both sides. When neither cell has a letter or
 /// digit, their non-empty text joins with a space (order preserved), so a lone `-` nil marker
@@ -2337,7 +2447,9 @@ fn merge_column_into(table: &mut [Vec<String>], left: usize, right: usize) {
         let left_cell = row[left].trim();
         row[left] = match (has_no_alphanumeric(left_cell), has_no_alphanumeric(right_cell)) {
             (false, true) => left_cell.to_string(),
-            (true, false) => right_cell.to_string(),
+            (true, false) if !(is_lone_value_sign(left_cell) && starts_with_number(right_cell)) => {
+                right_cell.to_string()
+            }
             _ => [left_cell, right_cell]
                 .into_iter()
                 .filter(|cell| !cell.is_empty())
@@ -2540,6 +2652,51 @@ mod tests {
     }
 
     #[test]
+    fn should_return_no_grid_when_the_columns_exceed_the_bound() {
+        // Two words on each of 2,048 rows, every word on a left edge of its own.
+        let words: Vec<HocrWord> = (0..4096)
+            .map(|index| word("ab", index * 100, index / 2 * 30, 10, 10))
+            .collect();
+
+        let (table, columns) = reconstruct_table_with_columns(&words, 20, 0.5);
+
+        assert_eq!(table, Vec::<Vec<String>>::new());
+        assert_eq!(columns, Vec::<u32>::new());
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn should_return_no_grid_when_the_fixed_columns_exceed_the_bound() {
+        let lefts: Vec<u32> = (0..513).map(|column| column * 100).collect();
+        let words: Vec<HocrWord> = lefts.iter().map(|&left| word("ab", left, 0, 10, 10)).collect();
+
+        let result = reconstruct_table_with_fixed_columns(&words, &lefts, 0.5);
+
+        assert_eq!(result, (Vec::<Vec<String>>::new(), Vec::<u32>::new()));
+    }
+
+    #[test]
+    fn should_keep_every_cell_of_a_200_by_30_grid() {
+        let words: Vec<HocrWord> = (0..200 * 30)
+            .map(|index| word("ab", index % 30 * 100, index / 30 * 30, 10, 10))
+            .collect();
+
+        let (table, columns) = reconstruct_table_with_columns(&words, 20, 0.5);
+
+        assert_eq!(table, vec![vec!["ab".to_string(); 30]; 200]);
+        assert_eq!(columns, (0..30).map(|column| column * 100).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn should_bound_a_grid_by_columns_and_by_cells() {
+        assert!(!grid_exceeds_bound(1, 512));
+        assert!(grid_exceeds_bound(1, 513));
+        assert!(!grid_exceeds_bound(4_000, 500));
+        assert!(grid_exceeds_bound(4_001, 500));
+        assert!(grid_exceeds_bound(usize::MAX, 2));
+    }
+
+    #[test]
     fn detect_rows_and_find_row_index_match_their_linear_scans() {
         let mut rng = Xorshift(0x2545_f491_4f6c_dd1d);
         let mut multi_row_cases = 0;
@@ -2683,6 +2840,24 @@ mod tests {
         assert_eq!(
             ordered.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
             ["שלבי", "הבדיקה"]
+        );
+    }
+
+    #[test]
+    fn a_left_to_right_phrase_in_a_right_to_left_cell_keeps_its_order() {
+        let words = [
+            word("גרסה", 100, 0, 40, 20),
+            word("Windows", 200, 0, 80, 20),
+            word("Server", 300, 0, 60, 20),
+            word("מערכת", 400, 0, 50, 20),
+            word("שם", 500, 0, 30, 20),
+        ];
+
+        let ordered = order_cell_words_in_reading_order(words.iter().collect());
+
+        assert_eq!(
+            ordered.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
+            ["שם", "מערכת", "Windows", "Server", "גרסה"]
         );
     }
 
@@ -4142,6 +4317,66 @@ mod tests {
         }
     }
 
+    /// The word boxes Tesseract returns for a column that holds `> 2.45` in every other row: the
+    /// sign stands just beyond the cell-merge gap from its number, so the two start as columns.
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn a_value_sign_read_apart_from_its_number_stays_with_it() {
+        for sign in [">", "+", "~"] {
+            let mut words = vec![word("Mark", 1765, 286, 98, 32)];
+            let mut expected = vec![vec!["Mark".to_string(), String::new()]];
+            for row in 0..17_u32 {
+                let top = 336 + 50 * row;
+                let turn = format!("2.{:02}", 10 + row);
+                let number = format!("8.{:02}", 10 + row);
+                words.push(word(&turn, 1764, top, 88, 32));
+                if row % 2 == 0 {
+                    words.push(word(sign, 2041, top + 8, 26, 21));
+                    words.push(word(&number, 2087, top, 87, 32));
+                    expected.push(vec![turn, format!("{sign} {number}")]);
+                } else {
+                    words.push(word(&number, 2039, top, 87, 32));
+                    expected.push(vec![turn, number]);
+                }
+            }
+
+            let (mut table, mut positions) = reconstruct_table_with_columns(&words, 50, 0.5);
+            merge_disjoint_numeric_columns(&mut table, &mut positions, median_word_height(&words));
+
+            assert_eq!(table, expected, "{sign:?}");
+        }
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn a_lone_sign_stays_with_a_number_and_not_with_a_label() {
+        let mut table: Vec<Vec<String>> = [
+            ["Item", "~", "Column B"],
+            ["a", ">", "2.45 mm"],
+            ["b", "<", "$5"],
+            ["c", "+", "n/a"],
+            ["d", "~", "\u{20b9}500"],
+            ["e", ">", "\u{b1}0.5"],
+        ]
+        .iter()
+        .map(|row| row.iter().map(ToString::to_string).collect())
+        .collect();
+
+        merge_column_into(&mut table, 1, 2);
+
+        assert_eq!(
+            table,
+            [
+                ["Item", "Column B"],
+                ["a", "> 2.45 mm"],
+                ["b", "< $5"],
+                ["c", "n/a"],
+                ["d", "~ \u{20b9}500"],
+                ["e", "> \u{b1}0.5"],
+            ]
+        );
+    }
+
     /// Rule marks do not count as support: the merged column keeps the position of the track that
     /// holds more values, not the one that holds more marks.
     #[cfg(feature = "ocr")]
@@ -5301,6 +5536,17 @@ mod tests {
         assert_eq!(rows_crossing_edge(&rows, 200, 200, 6), 12);
     }
 
+    #[test]
+    fn column_edge_sums_saturate_at_the_coordinate_limit() {
+        let words = [
+            word("wide", 10, 100, u32::MAX, 32),
+            word("last", u32::MAX - 2, 100, 60, 32),
+        ];
+        let rows: Vec<Vec<&HocrWord>> = vec![words.iter().collect()];
+
+        assert_eq!(rows_crossing_edge(&rows, 100, u32::MAX - 2, 6), 0);
+    }
+
     /// A chart legend: a marker glyph, then its label, whose left edge repeats in ten rows. The
     /// `•` markers' boxes reach past that edge in six rows, but a glyph is not text running across
     /// a column, so the label edge stays blocked even in a ledger.
@@ -5622,6 +5868,58 @@ mod tests {
             }
         }
         false
+    }
+
+    /// A report's opening line, a table title and a table, the way a 300 dpi scan reads them.
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    fn opening_line_title_and_table() -> Vec<HocrWord> {
+        let mut words = vec![
+            word("Quarterly", 202, 73, 290, 73),
+            word("report", 515, 85, 190, 61),
+            word("introduction", 728, 73, 400, 60),
+            word("Six-Year", 283, 496, 210, 47),
+            word("Summary", 512, 496, 240, 47),
+            word("(synthetic,", 770, 496, 270, 47),
+            word("in", 1060, 496, 40, 35),
+            word("thousands)", 1118, 496, 290, 47),
+        ];
+        for row in 0..8 {
+            let top = 655 + row * 42;
+            words.push(word("Label", 283, top, 126, 27));
+            for column in 0..6 {
+                words.push(word("48,210", 1120 + column * 200, top, 116, 27));
+            }
+        }
+        words
+    }
+
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    #[test]
+    fn a_line_of_prose_far_above_a_table_stays_out_of_it_and_a_near_title_joins() {
+        let words = opening_line_title_and_table();
+        let regions = cluster_word_indices_into_table_regions(&words);
+        assert_eq!(regions.len(), 2, "{regions:?}");
+        let mut prose = regions[0].clone();
+        prose.sort_unstable();
+        assert_eq!(prose, [0, 1, 2]);
+        assert!((3..words.len()).all(|index| regions[1].contains(&index)));
+    }
+
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    #[test]
+    fn words_of_the_largest_height_share_one_region() {
+        let words = vec![word("a", 0, 0, 10, u32::MAX), word("b", 100, 0, 10, u32::MAX)];
+        assert_eq!(cluster_word_indices_into_table_regions(&words), [[0, 1]]);
+    }
+
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    #[test]
+    fn a_far_row_of_separate_cells_still_joins_its_table() {
+        let mut words = opening_line_title_and_table();
+        words.drain(..8);
+        words.push(word("Label", 283, 1300, 126, 27));
+        words.push(word("48,210", 1120, 1300, 116, 27));
+        assert_eq!(cluster_word_indices_into_table_regions(&words).len(), 1);
     }
 
     #[cfg(any(feature = "ocr", paddle_ocr))]

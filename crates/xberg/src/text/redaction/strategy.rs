@@ -9,11 +9,11 @@ use crate::types::redaction::{PiiCategory, RedactionStrategy};
 use ahash::AHashMap;
 use sha2::{Digest, Sha256};
 
-/// Per-category running counter for [`RedactionStrategy::TokenReplace`].
+/// Running counter per token label for [`RedactionStrategy::TokenReplace`].
 #[derive(Debug, Default, Clone)]
 pub struct TokenCounter {
     counts: AHashMap<String, u32>,
-    /// Per-category memoization so the same original value yields the same token
+    /// Memoization per token label so the same original value yields the same token
     /// twice in the same document.
     cache: AHashMap<(String, String), String>,
 }
@@ -25,17 +25,19 @@ impl TokenCounter {
     }
 
     /// Allocate the next token for `category` and `original`. If the original
-    /// has been seen before in this category, the same token is reused.
+    /// has been seen before under the same token label, the same token is reused.
+    /// The token label is the upper-cased category name, so categories whose names
+    /// differ only in case share one numbering.
     #[cfg_attr(alef, alef(skip))]
     pub fn next_token(&mut self, category: &PiiCategory, original: &str) -> String {
-        let cat_label = category_label(category);
+        let cat_label = category_label_str(category).to_ascii_uppercase();
         let key = (cat_label.clone(), original.to_string());
         if let Some(existing) = self.cache.get(&key) {
             return existing.clone();
         }
         let count = self.counts.entry(cat_label.clone()).or_insert(0);
         *count += 1;
-        let token = format!("[{}_{}]", cat_label.to_ascii_uppercase(), count);
+        let token = format!("[{cat_label}_{count}]");
         self.cache.insert(key, token.clone());
         token
     }
@@ -79,13 +81,7 @@ pub fn apply_strategy(
     }
 }
 
-/// Stable lower-case label for a category used to build token names.
-fn category_label(category: &PiiCategory) -> String {
-    category_label_str(category).to_owned()
-}
-
-/// [`category_label`] without the allocation: a built-in category's wire name,
-/// or the custom label.
+/// A built-in category's wire name, or the custom label.
 pub(super) fn category_label_str(category: &PiiCategory) -> &str {
     match category {
         PiiCategory::Email => "email",
@@ -173,7 +169,7 @@ mod tests {
     #[test]
     fn builtin_labels_round_trip_through_the_wire_name() {
         for category in builtin_categories() {
-            let label = category_label(&category);
+            let label = category_label_str(&category).to_owned();
             assert_eq!(PiiCategory::from(label.clone()), category, "{label}");
             assert_eq!(
                 serde_json::to_value(&category).expect("category serializes"),
@@ -238,6 +234,25 @@ mod tests {
         assert_eq!(t1, "[EMAIL_1]");
         assert_eq!(t2, "[EMAIL_1]");
         assert_eq!(t3, "[EMAIL_2]");
+    }
+
+    #[test]
+    fn should_number_labels_that_differ_only_in_case_together() {
+        let mut counter = TokenCounter::new();
+        let tokens: Vec<String> = [
+            (PiiCategory::Email, "a@b.com"),
+            (PiiCategory::Custom("Email".into()), "Project Falcon"),
+            (PiiCategory::Custom("project".into()), "Osprey"),
+            (PiiCategory::Custom("Project".into()), "Heron"),
+            (PiiCategory::Custom("PROJECT".into()), "Osprey"),
+        ]
+        .iter()
+        .map(|(category, original)| counter.next_token(category, original))
+        .collect();
+        assert_eq!(
+            tokens,
+            ["[EMAIL_1]", "[EMAIL_2]", "[PROJECT_1]", "[PROJECT_2]", "[PROJECT_1]"]
+        );
     }
 
     #[test]

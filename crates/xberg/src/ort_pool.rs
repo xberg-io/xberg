@@ -33,12 +33,12 @@ pub(crate) struct SessionPool {
 #[cfg(any(onnx_retrieval, feature = "transcription", test))]
 impl SessionPool {
     /// Pool over `sessions`, which must not be empty.
-    #[cfg(test)]
+    #[cfg(all(test, onnx_retrieval))]
     pub(crate) fn new(sessions: Vec<Session>) -> Self {
         Self::from_parts(sessions, None, Vec::new())
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, onnx_retrieval))]
     pub(crate) fn with_weights(sessions: Vec<Session>, weights: Option<PrepackedWeights>) -> Self {
         Self::from_parts(sessions, weights, Vec::new())
     }
@@ -170,12 +170,12 @@ thread_local! {
     static SHARED_INITIALIZERS_APPLIED: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-#[cfg(test)]
+#[cfg(all(test, onnx_retrieval))]
 pub(crate) fn clear_applied_shared_initializer_ptrs() {
     SHARED_INITIALIZERS_APPLIED.with(|applied| applied.borrow_mut().clear());
 }
 
-#[cfg(test)]
+#[cfg(all(test, onnx_retrieval))]
 pub(crate) fn applied_shared_initializer_ptrs() -> Vec<usize> {
     SHARED_INITIALIZERS_APPLIED.with(|applied| applied.borrow().clone())
 }

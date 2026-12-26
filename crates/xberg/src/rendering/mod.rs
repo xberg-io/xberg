@@ -19,7 +19,7 @@ mod docx;
 mod dot;
 mod html;
 #[cfg(feature = "html")]
-pub mod html_styled;
+pub(crate) mod html_styled;
 #[cfg(any(feature = "office", feature = "pdf", feature = "redaction", feature = "html"))]
 mod inline_html;
 mod json;
@@ -42,7 +42,7 @@ pub(crate) use docx::render_docx;
 pub(crate) use dot::render_dot;
 pub(crate) use html::{render_html, render_html_checked, render_html_paged};
 #[cfg(feature = "html")]
-pub use html_styled::StyledHtmlRenderer;
+pub(crate) use html_styled::StyledHtmlRenderer;
 #[cfg(feature = "html")]
 pub(crate) use inline_html::split_script_tags;
 #[cfg(feature = "redaction")]

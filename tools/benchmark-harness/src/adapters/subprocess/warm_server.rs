@@ -16,6 +16,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
 use super::SubprocessAdapter;
+use super::support::extractor_failure;
 
 /// How long the server may take to print its readiness marker. Model loading happens on the first
 /// request, so this covers interpreter and import time only.
@@ -255,7 +256,7 @@ impl WarmSession {
                 let detail = self.failure_detail(adapter).await;
                 self.kill();
                 let _ = monitor.stop().await;
-                return Err(Error::Benchmark(format!(
+                return Err(extractor_failure(format!(
                     "Failed to send {operation} to {} warm server: {error}{detail}",
                     adapter.name
                 )));
@@ -313,7 +314,7 @@ impl WarmSession {
                 Ok(Ok(None)) => {
                     let detail = self.failure_detail(adapter).await;
                     self.kill();
-                    return Err(Error::Benchmark(format!(
+                    return Err(extractor_failure(format!(
                         "{} warm server closed its stdout during a request (process died?); \
                          no further requests are attributed a time{detail}",
                         adapter.name
@@ -322,7 +323,7 @@ impl WarmSession {
                 Ok(Err(error)) => {
                     let detail = self.failure_detail(adapter).await;
                     self.kill();
-                    return Err(Error::Benchmark(format!(
+                    return Err(extractor_failure(format!(
                         "Failed to read {operation} from {} warm server: {error}{detail}",
                         adapter.name
                     )));

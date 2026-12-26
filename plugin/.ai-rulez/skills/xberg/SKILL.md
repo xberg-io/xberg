@@ -1,7 +1,7 @@
 ---
 type: Playbook
 title: Xberg
-description: Extract text, tables, metadata, and images from 116 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins.
+description: Extract text, tables, metadata, and images from 134 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins.
 x-ai-rulez:
   kind: skill
   id: xberg
@@ -16,7 +16,7 @@ x-ai-rulez:
 
 # Xberg Document Extraction
 
-Xberg is a document intelligence library with a Rust core and bindings for Python, TypeScript/Node.js, Ruby, PHP, Go, Java, C#, Elixir, WebAssembly, Dart, Kotlin Android, Swift, Zig, and C. It extracts text, tables, metadata, and images from 116 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases, including PDF, Office documents, images, HTML, email, archives, and academic formats.
+Xberg is a document intelligence library with a Rust core and bindings for Python, TypeScript/Node.js, Ruby, PHP, Go, Java, C#, Elixir, WebAssembly, Dart, Kotlin Android, Swift, Zig, and C. It extracts text, tables, metadata, and images from 134 formats across 165 unique file extensions and accepts 66 compatibility MIME aliases, including PDF, Office documents, images, HTML, email, archives, and academic formats.
 
 Use this skill when writing code that:
 
@@ -51,7 +51,7 @@ cargo add xberg
 ```toml
 # Cargo.toml
 [dependencies]
-xberg = { version = "1.1.0", features = ["full"] }
+xberg = { version = "2.0.0", features = ["full"] }
 tokio = { version = "1", features = ["full"] }
 # feature flags: pdf, ocr, chunking, embeddings, language-detection, keywords, api, mcp
 #                (or "formats" / "full" aggregates); tokio-runtime is on by default
@@ -117,12 +117,13 @@ async fn main() -> xberg::Result<()> {
 ```bash
 xberg extract document.pdf
 xberg extract document.pdf --format json
-xberg extract document.pdf --content-format markdown
+xberg extract document.pdf --content-format plain
 ```
 
 ## Configuration
 
 All languages use the same configuration structure with language-appropriate naming conventions.
+`content` is Markdown unless `output_format` says otherwise.
 
 ### Python (snake_case)
 
@@ -139,7 +140,7 @@ config = ExtractionConfig(
         tesseract_config=TesseractConfig(psm=6, enable_table_detection=True),
     ),
     pdf_options=PdfConfig(passwords=["secret123"]),
-    chunking=ChunkingConfig(max_characters=1000, overlap=200),
+    chunking=ChunkingConfig(max_size=1000, overlap=200),
     output_format=OutputFormat("markdown"),
 )
 
@@ -154,7 +155,7 @@ import { extract, type ExtractionConfig } from "@xberg-io/xberg";
 const config: ExtractionConfig = {
   ocr: { backend: "tesseract", language: ["eng"] },
   pdfOptions: { passwords: ["secret123"] },
-  chunking: { maxCharacters: 1000, overlap: 200 },
+  chunking: { maxSize: 1000, overlap: 200 },
   outputFormat: "markdown",
 };
 
@@ -173,7 +174,7 @@ let config = ExtractionConfig {
         ..Default::default()
     }),
     chunking: Some(ChunkingConfig {
-        max_characters: 1000,
+        max_size: 1000,
         overlap: 200,
         ..Default::default()
     }),
@@ -194,7 +195,7 @@ backend = "tesseract"
 language = "eng"
 
 [chunking]
-max_characters = 1000
+max_size = 1000
 overlap = 200
 
 [pdf_options]
@@ -202,7 +203,7 @@ passwords = ["secret123"]
 ```
 
 ```bash
-# CLI: auto-discovers xberg.toml/yaml/yml/json in current/parent directories
+# CLI: auto-discovers xberg.toml/yaml/yml/json up to the repository root or home directory
 xberg extract doc.pdf
 # or explicit:
 xberg extract doc.pdf --config xberg.toml
@@ -285,26 +286,29 @@ config = ExtractionConfig(ocr=OcrConfig(language=["eng", "deu"]))   # Multiple
 
 ### Force OCR
 
+`ocr_mode` says when OCR runs: `auto` (default, only where the native text fails a quality check), `scanned_pages`,
+`force_pages`, `force` or `disabled`.
+
 ```python
-config = ExtractionConfig(force_ocr=True)  # OCR even if text is extractable
+config = ExtractionConfig(ocr_mode="force")  # OCR even if text is extractable
 ```
 
 ## Result Envelope and Document Fields
 
 `extract` / `extract_batch` return an `ExtractionResult` envelope: `results` (list of documents), `errors` (per-input failures), and `summary` (counts). Per-document fields live on each document in `results` — bind `doc = result.results[0]` (Python/Node) or `&output.results[0]` (Rust) first.
 
-| Field        | Python (`doc.`)        | Node.js (`doc.`)      | Rust (`document.`)      | Description                                   |
-| ------------ | ---------------------- | --------------------- | ----------------------- | --------------------------------------------- |
-| Text content | `content`              | `content`             | `content`               | Extracted text (str/String)                   |
-| MIME type    | `mime_type`            | `mimeType`            | `mime_type`             | Input document MIME type                      |
-| Metadata     | `metadata`             | `metadata`            | `metadata`              | Document metadata (flat mapping)              |
-| Tables       | `tables`               | `tables`              | `tables`                | Extracted tables with cells (render with `table_to_markdown`)        |
-| Languages    | `detected_languages`   | `detectedLanguages`   | `detected_languages`    | Detected languages (if enabled)               |
-| Chunks       | `chunks`               | `chunks`              | `chunks`                | Text chunks (if chunking enabled)             |
-| Images       | `images`               | `images`             | `images`                | Extracted images (if enabled)                 |
-| Elements     | `elements`             | `elements`            | `elements`              | Semantic elements (if element_based format)   |
-| Pages        | `pages`                | `pages`               | `pages`                 | Per-page content (if page extraction enabled) |
-| Keywords     | `extracted_keywords`   | `extractedKeywords`   | `extracted_keywords`    | Extracted keywords (if enabled)               |
+| Field        | Python (`doc.`)      | Node.js (`doc.`)    | Rust (`document.`)   | Description                                                   |
+| ------------ | -------------------- | ------------------- | -------------------- | ------------------------------------------------------------- |
+| Text content | `content`            | `content`           | `content`            | Extracted text (str/String)                                   |
+| MIME type    | `mime_type`          | `mimeType`          | `mime_type`          | Input document MIME type                                      |
+| Metadata     | `metadata`           | `metadata`          | `metadata`           | Document metadata (flat mapping)                              |
+| Tables       | `tables`             | `tables`            | `tables`             | Extracted tables with cells (render with `table_to_markdown`) |
+| Languages    | `detected_languages` | `detectedLanguages` | `detected_languages` | Detected languages (if enabled)                               |
+| Chunks       | `chunks`             | `chunks`            | `chunks`             | Text chunks (if chunking enabled)                             |
+| Images       | `images`             | `images`            | `images`             | Extracted images (if enabled)                                 |
+| Elements     | `elements`           | `elements`          | `elements`           | Semantic elements (if element_based format)                   |
+| Pages        | `pages`              | `pages`             | `pages`              | Per-page content (if page extraction enabled)                 |
+| Keywords     | `extracted_keywords` | `extractedKeywords` | `extracted_keywords` | Extracted keywords (if enabled)                               |
 
 ## Error Handling
 
@@ -362,29 +366,30 @@ match extract(ExtractInput::from_uri("file.pdf"), &config).await {
 1. **Result is an envelope**: `extract` / `extract_batch` return `ExtractionResult` with `results`, `errors`, and `summary`. Per-document fields (`content`, `tables`, `chunks`, …) are on `result.results[i]`, NOT on the top-level return.
 2. **Async-only**: Python and Node have no sync variants — always `await extract(...)`. Rust `extract` is async; use `#[tokio::main]` or an async context.
 3. **Build the input**: pass an `ExtractInput`, not a bare path. Use `ExtractInput(uri=...)` / `ExtractInput::from_uri(...)` (Python/Rust) or `{ kind: "uri", uri: "..." }` (Node); for bytes use `kind="bytes"` with `bytes`/`mime_type`.
-4. **Python ChunkingConfig fields**: construct with `max_characters` and `overlap` (defaults 1000 / 200); these are also the readable attributes. When passing config as a dict/JSON, the `max_chars` / `max_overlap` aliases are also accepted. Node uses `maxCharacters` / `overlap`; Rust struct fields are `max_characters` / `overlap`.
+4. **Chunking fields**: `max_size` and `overlap` (defaults 1000 / 200) in Python, Rust and config files; Node uses `maxSize` / `overlap`.
 5. **Python errors**: catch `XbergError` or a specific exported subclass for `extract` / `extract_batch` failures, including calls with `on_progress`. Node throws plain `Error` (no typed error subclasses).
 6. **Rust extract signature**: `extract(input, &config)` — the config is a reference. Use `&ExtractionConfig::default()` for defaults.
-7. **CLI --format vs --content-format**: `--format` controls CLI output (`text`, `json`, or `toon`). `--content-format` controls content rendering (`plain`, `markdown`, `djot`, `html`, `json`, or `doctags`).
-8. **Config file field names**: Use snake_case in TOML/YAML/JSON config files — `[chunking]` fields are `max_characters` and `overlap`; other fields use names like `output_format`, `pdf_options`.
+7. **CLI --format vs --content-format**: `--format` controls CLI output (`text`, `json`, or `toon`). `--content-format` controls content rendering (`markdown` by default, `plain`, `djot`, `html`, `json`, `doc-tags`, `docx`, or `pdf`).
+8. **Config file field names**: Use snake_case in TOML/YAML/JSON config files — `[chunking]` fields are `max_size` and `overlap`; other fields use names like `output_format`, `pdf_options`.
 
 ## Supported Formats (Summary)
 
-| Category          | Extensions                                                                                                                                                  |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **PDF**           | `.pdf`                                                                                                                                                      |
-| **Word**          | `.docx`, `.docm`, `.doc`, `.dotx`, `.dotm`, `.dot`, `.odt`, `.pages`, `.wpd`, `.wp`, `.wp5`, `.wp6`, `.hwp`, `.hwpx`                                       |
-| **Spreadsheets**  | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.xla`, `.xlam`, `.xltm`, `.xltx`, `.xlt`, `.ods`, `.numbers`                                                            |
-| **Presentations** | `.pptx`, `.pptm`, `.ppt`, `.pps`, `.ppsx`, `.potx`, `.potm`, `.pot`, `.odp`, `.key`                                                                         |
-| **eBooks**        | `.epub`, `.fb2`                                                                                                                                             |
+| Category          | Extensions                                                                                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **PDF**           | `.pdf`                                                                                                                                                                                                                               |
+| **Word**          | `.docx`, `.docm`, `.doc`, `.dotx`, `.dotm`, `.dot`, `.odt`, `.fodt`, `.ott`, `.pages`, `.wpd`, `.wp`, `.wp5`, `.wp6`, `.hwp`, `.hwpx`                                                                                                |
+| **Spreadsheets**  | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.xla`, `.xlam`, `.xltm`, `.xltx`, `.xlt`, `.ods`, `.fods`, `.numbers`                                                                                                                            |
+| **Presentations** | `.pptx`, `.pptm`, `.ppt`, `.pps`, `.ppsx`, `.potx`, `.potm`, `.pot`, `.odp`, `.key`                                                                                                                                                  |
+| **Drawings**      | `.odg`, `.fodg`                                                                                                                                                                                                                      |
+| **eBooks**        | `.epub`, `.fb2`                                                                                                                                                                                                                      |
 | **Images**        | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.tiff`, `.tif`, `.jp2`, `.jpg2`, `.j2c`, `.j2k`, `.jpc`, `.jbig2`, `.jb2`, `.pnm`, `.pbm`, `.pgm`, `.ppm`, `.heic`, `.heics`, `.heif`, `.heifs`, `.hif`, `.avif`, `.avcs`, `.svg` |
-| **Markup**        | `.html`, `.htm`, `.xhtml`, `.xht`, `.xml`, `.kml`                                                                                                           |
-| **Data**          | `.json`, `.geojson`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`, `.dbf`, `.sqlite`, `.sqlite3`, `.db`, `.gpkg`, `.gpkx`                  |
-| **Text**          | `.txt`, `.adoc`, `.asciidoc`, `.vtt`, `.md`, `.markdown`, `.commonmark`, `.qmd`, `.rmd`, `.mdx`, `.djot`, `.dj`, `.doctags`, `.rst`, `.org`, `.rtf`       |
-| **Email**         | `.eml`, `.msg`, `.pst`                                                                                                                                      |
-| **Archives**      | `.zip`, `.tar`, `.tgz`, `.gz`, `.7z`                                                                                                                        |
-| **Audio/Video**   | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.webm`, `.mp4`, `.mpg4`, `.mp4v`, `.m4v`, `.mpeg`, `.mpg`, `.mpe`, `.m1v`, `.m2v`                                     |
-| **Academic**      | `.bib`, `.ris`, `.nbib`, `.enw`, `.tex`, `.latex`, `.typ`, `.typst`, `.jats`, `.nxml`, `.ipynb`, `.docbook`, `.dbk`, `.docbook4`, `.docbook5`, `.opml`      |
+| **Markup**        | `.html`, `.htm`, `.xhtml`, `.xht`, `.xml`, `.kml`                                                                                                                                                                                    |
+| **Data**          | `.json`, `.geojson`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`, `.dbf`, `.sqlite`, `.sqlite3`, `.db`, `.gpkg`, `.gpkx`                                                                                           |
+| **Text**          | `.txt`, `.adoc`, `.asciidoc`, `.vtt`, `.md`, `.markdown`, `.commonmark`, `.qmd`, `.rmd`, `.mdx`, `.djot`, `.dj`, `.doctags`, `.rst`, `.org`, `.rtf`                                                                                  |
+| **Email**         | `.eml`, `.msg`, `.pst`                                                                                                                                                                                                               |
+| **Archives**      | `.zip`, `.tar`, `.tgz`, `.tbz2`, `.txz`, `.tzst`, `.gz`, `.7z`                                                                                                                                                                       |
+| **Audio/Video**   | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm`, `.mp4`, `.mpg4`, `.mp4v`, `.m4v`, `.mpeg`, `.mpg`, `.mpe`                                                                                                         |
+| **Academic**      | `.bib`, `.ris`, `.nbib`, `.enw`, `.tex`, `.latex`, `.typ`, `.typst`, `.jats`, `.nxml`, `.ipynb`, `.docbook`, `.dbk`, `.docbook4`, `.docbook5`, `.opml`                                                                               |
 
 CSL JSON is supported through an explicit MIME type but does not have a registered file extension.
 

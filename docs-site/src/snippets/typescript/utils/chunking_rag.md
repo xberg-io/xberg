@@ -3,7 +3,7 @@ import { ExtractInputKind, extract, type ExtractionConfig } from "@xberg-io/xber
 
 const config: ExtractionConfig = {
   chunking: {
-    maxCharacters: 500,
+    maxSize: 500,
     overlap: 50,
     embedding: {
       model: { type: "preset", name: "balanced" },

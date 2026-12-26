@@ -47,11 +47,22 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ProbeDecisions {
     }
 }
 
+/// Keeps a second dispatcher alive for the whole process. While only one exists, `tracing` asks the
+/// default of the thread that first runs a log statement whether it is wanted. A thread of another test
+/// has no default, so its answer would turn the statement off for the capturing test too (#5146). ~keep
+fn keep_log_statements_enabled() {
+    static GLOBAL: std::sync::Once = std::sync::Once::new();
+    GLOBAL.call_once(|| {
+        let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+    });
+}
+
 pub(super) async fn capture<F: Future>(
     extraction: F,
     field: &'static str,
     on_first_decision: Option<Box<dyn FnOnce() + Send>>,
 ) -> (F::Output, Vec<Decision>) {
+    keep_log_statements_enabled();
     let decisions = Arc::new(Mutex::new(Vec::new()));
     let subscriber = tracing_subscriber::registry().with(ProbeDecisions {
         field,
@@ -81,6 +92,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for EventCounter {
 
 /// Counts log events with the given `message` field while polling `future`.
 pub(super) async fn count_events<F: Future>(future: F, message: &'static str) -> (F::Output, usize) {
+    keep_log_statements_enabled();
     let count = Arc::new(AtomicUsize::new(0));
     let subscriber = tracing_subscriber::registry().with(EventCounter {
         message,

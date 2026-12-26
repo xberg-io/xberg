@@ -5,7 +5,6 @@ from xberg import (
     extract,
     ExtractionConfig,
     OcrConfig,
-    TesseractConfig,
     ImagePreprocessingConfig,
 )
 
@@ -13,9 +12,7 @@ async def main() -> None:
     config: ExtractionConfig = ExtractionConfig(
         ocr=OcrConfig(
             backend="tesseract",
-            tesseract_config=TesseractConfig(
-                preprocessing=ImagePreprocessingConfig(target_dpi=300),
-            ),
+            preprocessing=ImagePreprocessingConfig(target_dpi=300),
         ),
     )
 

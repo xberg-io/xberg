@@ -64,12 +64,7 @@ macro_rules! reads {
 }
 
 reads! {
-    words: TesseractAPI::get_words;
-    regions: TesseractAPI::get_regions;
-    textlines: TesseractAPI::get_textlines;
-    component_images: |api: &TesseractAPI| api.get_component_images(TessPageIteratorLevel::RIL_WORD, true);
     utf8_text: TesseractAPI::get_utf8_text;
     mean_confidence: TesseractAPI::mean_text_conf;
-    word_confidences: TesseractAPI::get_word_confidences;
     all_word_confidences: TesseractAPI::all_word_confidences;
 }
