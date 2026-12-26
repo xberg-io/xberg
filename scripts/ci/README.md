@@ -283,10 +283,18 @@ A word has no sign and no separator, so the words of `-5.40`, `5.40` and `5,40` 
 compares each number as it is printed, with its sign and its separators. A lost number counts, fails and closes as a lost
 word does, and a ledger line accepts it in the same way. `numbers/` holds the numbers of each document, beside `words/`.
 
-- A minus sign (U+2212) and an en dash are read as `-`, and a currency sign is left out.
-- A dash is a sign only when no letter, digit, dash or closing bracket stands before it. A range, a code and a date have none.
+- A minus sign (U+2212) and an en dash are read as `-`, a plus sign stays `+`, and a currency sign is left out.
+- A dash or a plus is a sign only when no letter, digit, dash, plus or closing bracket stands before it. A range, a
+  code and a date have none.
 - One space may follow the sign, except at the start of a line, where the dash is a bullet.
-- A number whose digits are a counted lost word is not listed a second time.
+- The digits of a number with no sign and no separator are a word already. When they get a sign, `42` to `-42`, the
+  lost number is `unsigned 42`.
+- A dash that is no sign, as in `8.5-1.5`, can become one when a build puts the missing space back, `8.5 -1.5`. That is
+  no loss.
+- A number is not named when all its digits are lost words of the same run. Each lost copy of the digits stands for one
+  number, so the loss of `-5.40` does not hide that `-6.40` lost its sign.
+- A ledger line accepts only the word or the number that it names. To accept that `-5.40` left the document, write a line
+  for `5`, one for `40` and one for `-5.40`.
 
 #### Repeated text
 

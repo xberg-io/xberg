@@ -200,17 +200,22 @@ class NumberTests(BlindSpots):
             "at -1125.40 euro": ["-1125.40"],
             "at \u22121125.40 euro": ["-1125.40"],
             "at \u20131125.40 euro": ["-1125.40"],
-            "REF 4574 -28,801.00 DR": ["-28,801.00"],
+            "REF 4574 -28,801.00 DR": ["unsigned 4574", "-28,801.00"],
             "NEX-Act: - 10.7": ["-10.7"],
             "( \u2212 7+14x)": ["-7"],
             "-$5.00": ["-5.00"],
             "1'234.50 and 1\u2019234.50": ["1'234.50", "1'234.50"],
-            "2.5kg": [],
-            "pages 10-20, A-12, 2024-01-02": [],
-            "- 7 apples": [],  # a bullet
-            "x\n- 7.5 pears": ["7.5"],
-            "(a)-7": [],
-            "plain 42": [],
+            "at +5.40 euro": ["+5.40"],
+            "at (+ 7)": ["+7"],
+            "10+20 and C++11": ["unsigned 10", "unsigned 20", "open 20", "unsigned 11", "open 11"],
+            "2.5kg": ["unsigned 2"],
+            "pages 10-20, A-12": ["unsigned 10", "unsigned 20", "open 20", "unsigned 12", "open 12"],
+            "2024-01-02": ["unsigned 2024", "unsigned 01", "open 01", "unsigned 02", "open 02"],
+            "- 7 apples": ["unsigned 7", "open 7"],  # a bullet
+            "4c - 1 and 4c -$1": ["unsigned 1", "open 1", "-1"],
+            "x\n- 7.5 pears": ["7.5", "open 7.5"],
+            "(a)-7": ["unsigned 7", "open 7"],
+            "plain 42": ["unsigned 42"],
             "v1.2": [],
         }.items():
             with self.subTest(text=text):
@@ -246,11 +251,139 @@ class NumberTests(BlindSpots):
         _, _, data = self.night()
         assert self.rows(data)[TEXT]["real_words"] == [["1125", 1], ["40", 1]]
 
-    def test_should_accept_a_lost_number_when_ledger_lines_accept_its_digits(self) -> None:
+    def test_should_accept_a_lost_number_only_when_a_ledger_line_names_it_beside_its_digits(self) -> None:
         self.reads(TEXT, [LINES[0].replace("-1125.40 ", ""), *LINES[1:]])
-        self.ledger(f"{TEXT}\t1125\t1\t0\tintended", f"{TEXT}\t40\t12\t11\tintended")
+        digits = (f"{TEXT}\t1125\t1\t0\tintended", f"{TEXT}\t40\t12\t11\tintended")
+        self.ledger(*digits)
+        code, _, data = self.night()
+        assert (code, self.rows(data)[TEXT]["real_words"]) == (1, [["-1125.40", 1]])
+        self.ledger(*digits, f"{TEXT}\t-1125.40\t1\t0\tintended")
         code, text, data = self.night()
-        assert (code, data["rows"], text.count(f"ACCEPTED {TEXT} ")) == (0, [], 2), text
+        assert (code, data["rows"], text.count(f"ACCEPTED {TEXT} ")) == (0, [], 3), text
+
+    def lost_in(self, before: str, after: str, *accepted: str) -> list[str]:
+        """The losses that a run names when a document that held `before` now reads as `after`."""
+        rel = "b/signs.txt"
+        self.stage({rel: (before, after, before)})
+        self.ledger(*(f"{rel}\t{line}\tintended" for line in accepted))
+        code, text, _ = self.night()
+        lines = [ln.removeprefix(f"LOST {rel} ") for ln in text.splitlines() if ln.startswith(f"LOST {rel} ")]
+        assert code == bool(lines), text
+        return sorted(ln.rsplit(" x", 1)[0] for ln in lines)
+
+    def test_should_find_a_sign_that_is_lost_added_or_changed(self) -> None:
+        for before, after, lost in (
+            ("+5.40", "5.40", ["+5.40"]),
+            ("+5.40", "-5.40", ["+5.40"]),
+            ("42", "-42", ["unsigned 42"]),
+            ("42", "+42", ["unsigned 42"]),
+            ("-42", "42", ["-42"]),
+            ("42 42", "-42", ["42", "unsigned 42"]),  # one copy is gone and the other one has a sign now
+            ("42 42", "42", ["42"]),
+            ("42 and 7", "42 and 7 and -7.5", []),
+        ):
+            with self.subTest(before=before, after=after):
+                assert self.lost_in(f"amount {before} euro", f"amount {after} euro") == lost
+
+    def test_should_not_let_the_digits_of_one_number_excuse_another_number(self) -> None:
+        before, after = "amount -5.40 and -6.40", "amount and 6.40"
+        digits = ("5\t1\t0", "40\t2\t1")
+        for accepted, lost in (
+            ((), ["-6.40", "40", "5"]),
+            (digits, ["-5.40", "-6.40"]),
+            ((*digits, "-5.40\t1\t0"), ["-6.40"]),
+            ((*digits, "-6.40\t1\t0"), ["-5.40"]),
+            ((*digits, "-5.40\t1\t0", "-6.40\t1\t0"), []),
+        ):
+            with self.subTest(accepted=accepted):
+                assert self.lost_in(before, after, *accepted) == lost
+
+    def test_should_take_the_number_that_the_ledger_names_as_the_one_that_left_with_its_digits(self) -> None:
+        # the digits alone do not say which of the two numbers left, and `-40.5` comes first in the order ~keep
+        accepted = ("5\t2\t1", "40\t2\t1", "-5.40\t1\t0")
+        assert self.lost_in("amount -40.5 -5.40", "amount 40.5", *accepted) == ["-40.5"]
+
+    def test_should_not_let_an_accepted_word_excuse_a_number_that_holds_it(self) -> None:
+        for before, after, accepted, lost in (
+            ("-5.40 for 40", "5.40 for", ["40\t2\t1"], ["-5.40"]),
+            ("-5.40 for 5", "5.40 for", ["5\t2\t1"], ["-5.40"]),
+            ("5.40 for 40", "5,40 for", ["40\t2\t1"], ["5.40"]),
+            ("-5.40 for 40", "5 40 for", ["40\t2\t1"], ["-5.40"]),
+            ("-5.40 for 5 or 40", "5.40 for or", ["5\t2\t1", "40\t2\t1"], ["-5.40"]),
+            ("-42 for 42", "42 for", ["42\t2\t1"], ["-42"]),
+            ("1125.40 for", "1125 for", ["40\t1\t0"], ["1125.40"]),
+        ):
+            with self.subTest(before=before, after=after):
+                assert self.lost_in(f"pay {before} pears", f"pay {after} pears", *accepted) == lost
+
+    def test_should_leave_out_a_number_only_when_all_its_digits_are_findings(self) -> None:
+        for before, after, lost in (
+            ("-5.40 for", "for", ["40", "5"]),
+            ("1125.40 for", "1125 for", ["1125.40", "40"]),
+            ("-1.40 -7.40 for", "1.40 for", ["-1.40", "40", "7"]),
+            ("+5.40 -5.40 for", "5.40 for", ["-5.40", "40", "5"]),
+            ("+5.5 -5.5 for 5", "5.5 for", ["-5.5", "5"]),
+        ):
+            with self.subTest(before=before, after=after):
+                assert self.lost_in(f"pay {before} pears", f"pay {after} pears") == lost
+
+    def test_should_not_take_a_space_that_comes_back_before_a_dash_for_a_new_sign(self) -> None:
+        for before, after, lost in (
+            ("8.5-1", "8.5 -1", []),
+            ("8.5-1.5", "8.5 -1.5", []),
+            ("8.5\u22121.5", "8.5 \u22121.5", []),
+            ("7-1,200", "7 -1,200", []),
+            ("7-$1.50", "7 -$1.50", []),
+            ("(a)-7", "(a) -7", []),
+            ("8.5-1-2", "8.5 -1 -2", []),
+            ("10+20", "10 +20", []),
+            ("4c - 1.5", "4c -1.5", []),
+            ("4c -  1", "4c -1", []),
+            ("4c -\u00a01", "4c -1", []),
+            ("4c -\n1", "4c -1", []),
+            ("8.5 -1.5", "8.5 1.5", ["-1.5"]),
+            ("8.5-1.5 and 3.5", "8.5 -1.5 and -3.5", ["3.5"]),
+            ("8.5-1 and 1", "8.5 -1 and -1", ["unsigned 1"]),
+            ("8.5-1.5 and 1.5", "8.5 -1.5 and -1.5", ["1.5"]),
+            ("1.5 and 8.5-1.5", "-1.5 and 8.5-1.5", ["1.5"]),
+            ("8.5-1.5", "8.5-1,5", ["1.5"]),
+        ):
+            with self.subTest(before=before, after=after):
+                assert self.lost_in(f"at {before} euro", f"at {after} euro") == lost
+
+    def test_should_count_a_changed_number_only_when_the_other_reading_holds_it(self) -> None:
+        rel = "b/signs.txt"
+        for reading, lost in (("-5.40", ["LOST b/signs.txt -5.40 x1"]), ("5.40", [])):
+            with self.subTest(reading=reading):
+                self.stage({rel: ("amount -5.40 euro", "amount 5.40 euro", f"amount {reading} euro")})
+                code, text, _ = self.night()
+                assert (code, [ln for ln in text.splitlines() if ln.startswith("LOST ")]) == (bool(lost), lost), text
+
+    def test_should_count_a_number_that_gets_a_sign_as_a_number_in_its_row(self) -> None:
+        rel = "b/signs.txt"
+        self.stage({rel: ("amount 42 euro", "amount -42 euro", "amount 42 euro")})
+        _, _, data = self.night()
+        row = self.rows(data)[rel]
+        assert (row["real_words"], row["lost_real"], row["lost_numbers"]) == ([["unsigned 42", 1]], 1, 1)
+
+    def test_should_not_let_digits_that_were_lost_earlier_excuse_a_number(self) -> None:
+        def lists(text: str) -> Any:
+            return CORPUS.Lists(CORPUS.words_of(text), CORPUS.other_readings(text), CORPUS.numbers_of(text))
+
+        row = {"ocr": 0, "mime": "text/plain", "words": 1}
+        old, base = "5 and 40 then -5.40", "and then -5.40"
+        grade = CORPUS.grade_document(
+            TEXT,
+            {TEXT: row},
+            row,
+            lists("and then 5.40"),
+            old=lists(old),
+            base=lists(base),
+            ledger=set(),
+            read=lambda: ("source", old),
+            scan=None,
+        )
+        assert grade.found == [f"LOST {TEXT} {word} x1" for word in ("-5.40", "40", "5")]
 
     def test_should_accept_a_lost_number_that_a_ledger_line_names(self) -> None:
         self.reads(TEXT, [LINES[0].replace("-", ""), *LINES[1:]])
@@ -435,6 +568,22 @@ class FirstNightTests(BlindSpots):
         _, text, _ = self.night(commit=FLOW.H2)
         assert f"LOST {SCAN} ten x1" in text
         assert not [w for w in ("eleven", "twelve") if f"LOST {SCAN} {w} " in text], text
+
+    def test_should_fail_a_scan_that_loses_again_a_word_that_a_red_run_recovered(self) -> None:
+        rel, whole = "b/back.scan", "\n".join(LINES)
+        without = [LINES[0].replace("one ", ""), *LINES[1:]]  # a word and no number
+        self.put(f"{rel}.ocr", whole)
+        lossy = (" ".join(NAMES), " ".join(NAMES[1:]), " ".join(NAMES))
+        self.stage({rel: ("\n".join(without), whole, None), "b/lossy.txt": lossy})
+        self.old_reference()
+        self.second_night()
+        self.reads(rel, without)
+        _, text, data = self.night(commit=FLOW.H2)
+        assert f"LOST {rel} one x1" in text, text
+        assert rel in self.rows(data)
+        (self.root / f"{rel}.ocr").unlink()
+        _, text, _ = self.night(commit=FLOW.H3)
+        assert f"UNCONFIRMED {rel} reading=none" in text, text
 
     def test_should_change_nothing_when_the_reference_has_its_lists(self) -> None:
         self.second_night()

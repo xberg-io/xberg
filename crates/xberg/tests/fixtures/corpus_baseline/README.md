@@ -7,7 +7,7 @@ No word list is stored in the repository. The reference is the newest live artif
 ## When CI runs
 
 The workflow runs nightly and on a manual dispatch from main, in two shards. It has no pull request trigger and no push trigger.
-Each run downloads that artifact and compares its new lists with it. The newest artifact wins, so a rebaseline run becomes the reference. A manual check run uploads nothing, so it is never the reference.
+Each run downloads that artifact and compares its new lists with it. The newest artifact wins, so a rebaseline run becomes the reference. A re-run of an older run uploads nothing when the reference is of a newer commit. A manual check run uploads nothing, so it is never the reference.
 Only the nightly run and a manual run with the `rebaseline` input upload lists. The artifact holds the commit in `commit.txt`, and it expires after 90 days. A red nightly run uploads the old lists again, unchanged, when they lack the lists of a newer rule, with the lists of the run in the folder `since/` (`scripts/ci/README.md`, "A reference from before a rule").
 A `rebaseline` run compares nothing: it judges its lists against the floors alone and publishes them as the new reference.
 If no live artifact exists, because none was published or every one expired, the run compares nothing and judges its lists against the floors alone. It prints `no reference existed`. A nightly run or a rebaseline run then publishes its lists as the reference.
@@ -27,7 +27,7 @@ The step that joins the shards stops when a shard holds fewer rows than its head
 | `manifest.tsv` | `path status words ocr noise cost_s mime` per document, and header lines (commits, `# documents`, `# words-format <n>`, `# grading <n>`, `# output-format <name>`) |
 | `words/<path>.tsv` | `count<TAB>word`, sorted; one file for each document that reads `ok` |
 | `other/<path>.tsv` | the other reading of each hyphen between two words of the document, in the form of `words/` |
-| `numbers/<path>.tsv` | the numbers of the document that have a sign or a separator, in the form of `words/` |
+| `numbers/<path>.tsv` | the numbers of the document as they are printed, in the form of `words/`; `unsigned ` stands before one with no sign and no separator, and `open ` before the second entry of one that follows a dash that is no sign |
 | `since/` | the lists of a later run, for the rules that the lists above do not serve; most references have none |
 | `commit.txt` | the commit of the run that wrote the lists |
 
@@ -51,7 +51,7 @@ the text option values that the extractor prints (`scripts/ci/README.md`, "Which
 
 | line | fails the run | meaning |
 |---|---|---|
-| `LOST <path> <word> x<n>` | yes | the document has fewer copies of the word than the reference, and `n` of the missing copies count: the independent reading holds them, or the document has no reading and no OCR read it. A number with a sign or a separator is compared in the same way |
+| `LOST <path> <word> x<n>` | yes | the document has fewer copies of the word than the reference, and `n` of the missing copies count: the independent reading holds them, or the document has no reading and no OCR read it. A number is compared in the same way, with its sign and its separators |
 | `REPEATED <path> ...` | yes | more than 30% of the text of the document is a second copy that neither the reference nor the independent reading holds |
 | `FORMAT ...` | yes | the reference names another output format than `config.json`, or none: no word is graded |
 | `NOTCOMPARED ...` | no | the word lists of the reference are of an older format: no word is graded, and every other finding stays |

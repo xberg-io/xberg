@@ -704,7 +704,8 @@ FAKE_GH = (
     '  api) test -z "$FAKE_API_FAILS" || exit 1\n'
     "    expr=. pages=payload.json slurp=\n"
     '    while [ $# -gt 0 ]; do case "$1" in --jq) expr="$2" ;; --slurp) slurp=-s ;;\n'
-    '      --paginate) test ! -e page-2.json || pages="payload.json page-2.json" ;; esac; shift; done\n'
+    '      --paginate) test ! -e page-2.json || pages="payload.json page-2.json" ;;\n'
+    "      */compare/*) pages=compare.json ;; esac; shift; done\n"
     '    jq -r $slurp "$expr" $pages ;;\n'
     "esac\n"
 )
@@ -730,7 +731,7 @@ def artifact(
         "name": "corpus-words",
         "expired": expired,
         "created_at": created,
-        "workflow_run": {"id": run, "head_branch": branch, **origin},
+        "workflow_run": {"id": run, "head_branch": branch, "head_sha": f"sha-{run}", **origin},
     }
 
 
@@ -940,6 +941,43 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             with self.subTest(job=job, newest="one of its own on each page"):
                 assert downloaded([artifact(8, later)], [own]) == ["8"]
                 assert downloaded([own], [artifact(8, later)]) == ["8"]
+
+    def test_publish_keeps_a_reference_of_a_newer_commit(self) -> None:
+        steps = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())["jobs"]["publish"]["steps"]
+        upload = next(s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
+        assert upload.get("if") == "${{ steps.newer.outputs.newer == 'false' }}"
+        step = next(s for s in steps if s.get("id") == "newer")
+        assert steps.index(step) < steps.index(upload)
+
+        def newer(status: str, *pages: list[dict], **env: str) -> tuple[int, str, list[str]]:
+            """The exit code, the output and the comparisons, when the newest reference is `status` of this commit."""
+            files = {"bin/gh": FAKE_GH, "compare.json": json.dumps({"status": status})}
+            for file, page in zip(("payload.json", "page-2.json"), pages, strict=False):
+                files[file] = json.dumps({"artifacts": page})
+            done, root = self.run_script(step["run"], files, {"GITHUB_SHA": "own", "GITHUB_OUTPUT": "out", **env})
+            self.addCleanup(shutil.rmtree, root)
+            out = (root / "out").read_text().strip() if (root / "out").exists() else ""
+            calls = (root / "calls").read_text().splitlines()
+            return done.returncode, out, [c.split("/compare/")[1].split()[0] for c in calls if "/compare/" in c]
+
+        old, late = artifact(7, "2026-12-09T03:20:00Z"), artifact(8, "2026-12-10T10:00:00Z")
+        # a re-run of an older run must not replace the reference of a later commit
+        assert newer("ahead", [old, late]) == (0, "newer=true", ["own...sha-8"])
+        assert newer("ahead", [old], [late]) == (0, "newer=true", ["own...sha-8"])
+        for status in ("identical", "behind", "diverged"):
+            assert newer(status, [late, old]) == (0, "newer=false", ["own...sha-8"]), status
+        # an artifact that is no reference stops nothing, so a rebaseline can always replace a lost reference
+        assert newer("ahead", []) == (0, "newer=false", [])
+        for other in (
+            artifact(9, "2026-12-11T10:00:00Z", expired=True),
+            artifact(9, "2026-12-11T10:00:00Z", branch="feature"),
+            artifact(9, "2026-12-11T10:00:00Z", head_repository=2),
+            artifact(9, "2026-12-11T10:00:00Z", repository=None, head_repository=None),
+        ):
+            assert newer("ahead", [other]) == (0, "newer=false", [])
+        # a failed lookup publishes nothing
+        code, out, _ = newer("ahead", [late], FAKE_API_FAILS="1")
+        assert (code != 0, out) == (True, "")
 
     def test_no_other_step_reads_the_reference(self) -> None:
         readers = [

@@ -174,25 +174,35 @@ def other_readings(text: str) -> Counter[str]:
     return found
 
 
-# A number as it is printed: its sign and its digits with their separators. A dash is a sign when no letter, digit, dash
-# or closing bracket stands before it, so a range, a code and a date have none. One space may follow the sign, except at
-# the start of a line, where the dash is a bullet. ~keep
-DASH = "-\u2212\u2013"
+# A number as it is printed: its sign and its digits with their separators. A dash or a plus is a sign when no letter,
+# digit, dash, plus or closing bracket stands before it, so a range, a code and a date have none. One space may follow the
+# sign, except at the start of a line, where the dash is a bullet. ~keep
+SIGN = "-+\u2212\u2013"
 NUMBER = re.compile(
-    rf"(?<![\w.,])(?P<sign>(?<![-\u2010-\u2015\u2212)\]])[{DASH}]"
-    rf"|(?<=[^\w\s)\]}}.,\-\u2010-\u2015\u2212][ ])[{DASH}][ ]|(?<=[(\[=:;<>])[{DASH}][ ])?"
+    rf"(?<![\w.,])(?P<sign>(?<![-+\u2010-\u2015\u2212)\]])[{SIGN}]"
+    rf"|(?<=[^\w\s)\]}}.,\-\u2010-\u2015\u2212][ ])[{SIGN}][ ]|(?<=[(\[=:;<>])[{SIGN}][ ])?"
     r"[$\u20ac\u00a3\u00a5]?(?P<body>\d+(?:[.,'\u2019]\d+)*)(?!\w)"
 )
-PRINTED_NUMBER = re.compile(r"-?\d+(?:[.,']\d+)*")
+# Stands before a number that has no sign and no separator, because the bare digits are a word already. ~keep
+UNSIGNED = "unsigned "
+# Stands before a number that is listed a second time, because a dash or a plus stands before it and is no sign, as in
+# `8.5-1.5` and `4c - 1`. A build that puts the missing space back prints that sign (`missing_numbers`). ~keep
+OPEN = "open "
+OPEN_SIGN = re.compile(r"[-+\u2010-\u2015\u2212]\s{0,2}[$\u20ac\u00a3\u00a5]?\Z")
+PRINTED_NUMBER = re.compile(rf"(?:[-+]|{UNSIGNED})?\d+(?:[.,']\d+)*")
+DIGITS = re.compile(r"\d+")
 
 
 def numbers_of(text: str) -> Counter[str]:
-    """The numbers of a text that `words_of` cannot tell apart: those with a sign or a separator. No word is one."""
+    """The numbers of a text as they are printed, which `words_of` cannot tell apart. No word is one."""
     found: Counter[str] = Counter()
-    for m in NUMBER.finditer(unicodedata.normalize("NFC", text)):
-        token = ("-" if m["sign"] else "") + m["body"].replace("\u2019", "'")
-        if not token.isdigit():
-            found[token] += 1
+    text = unicodedata.normalize("NFC", text)
+    for m in NUMBER.finditer(text):
+        sign = "" if not m["sign"] else "+" if "+" in m["sign"] else "-"
+        token = sign + m["body"].replace("\u2019", "'")
+        found[UNSIGNED + token if token.isdigit() else token] += 1
+        if not sign and OPEN_SIGN.search(text, max(0, m.start("body") - 4), m.start("body")):
+            found[OPEN + token] += 1
     return found
 
 
@@ -1985,14 +1995,50 @@ def lost_words(
     return lost
 
 
-def lost_numbers(f: str, want: Counter[str], now: Counter[str], ledger: Ledger, accepted: list[str]) -> dict[str, int]:
-    """The numbers that the document now prints fewer times, by how many copies; a ledger line accepts one as a word."""
+def missing_numbers(want: Counter[str], now: Counter[str]) -> Counter[str]:
+    """The numbers that the document now prints fewer times, by how many copies.
+
+    A number with no sign and no separator is missing only when its digits now stand there with a sign. Any other
+    loss of it is a lost word. A number with an open dash (`OPEN`) that now has a sign is not missing.
+    """
+    lost, new = want - now, now - want
+    missing: Counter[str] = Counter()
+    for number, n in lost.items():
+        if number.startswith(OPEN):
+            continue
+        body = number.removeprefix(UNSIGNED)
+        signed = new[f"-{body}"] + new[f"+{body}"]
+        missing[number] = (n if body == number else min(n, signed)) - min(lost[OPEN + body], signed)
+    return +missing
+
+
+def beyond_digits(missing: dict[str, int], told: Counter[str]) -> Counter[str]:
+    """The missing numbers, less the copies whose digits are all findings of this run (`told`, the lost words).
+
+    Such a copy left the document with its digits, so it is not named a second time. Each lost copy of the digits stands
+    for one number. An accepted word is no finding, so a ledger line never excuses another number.
+    """
+    left, told = Counter(missing), Counter(told)
+    for number in sorted(left):
+        if number.startswith(UNSIGNED):
+            continue  # its digits are still there, with a sign
+        digits = Counter(DIGITS.findall(number))
+        copies = min(left[number], *(told[d] // n for d, n in digits.items()))
+        left[number] -= copies
+        told.subtract({d: n * copies for d, n in digits.items()})
+    return +left
+
+
+def lost_numbers(
+    f: str, missing: Counter[str], want: Counter[str], now: Counter[str], ledger: Ledger, accepted: list[str]
+) -> dict[str, int]:
+    """The missing numbers that no ledger line accepts; a line accepts a number as it accepts a word."""
     lost = {}
-    for number, missing in sorted((want - now).items()):
+    for number, n in sorted(missing.items()):
         if (f, number, want[number], now[number]) in ledger:
             accepted.append(f"ACCEPTED {f} {number} {want[number]}->{now[number]} (ledger line)")
         else:
-            lost[number] = missing
+            lost[number] = n
     return lost
 
 
@@ -2033,36 +2079,39 @@ def grade_document(
 
     `read` makes the independent reading and `scan` the one of Tesseract, for a scan that has no other. Both cost time,
     so a document that lost nothing and did not grow is not read. A loss that only Tesseract can confirm is a newer
-    rule, so it is a loss against `base`.
+    rule, so it is a loss against `base`, which can hold words that `old` lacks.
     """
     accepted: list[str] = []
     lost = lost_words(f, old.words, now.words, (old.other, now.other), ledger, accepted)
-    gone = lost_numbers(f, base.numbers, now.numbers, ledger, accepted) if base else {}
+    absent = missing_numbers(base.numbers, now.numbers) if base else Counter()
+    gone = lost_numbers(f, absent, base.numbers, now.numbers, ledger, accepted) if base else {}
+    again: list[str] = []
+    newly = lost_words(f, base.words, now.words, (base.other, now.other), ledger, again) if base and scan else {}
     # no document that grew by less can hold more extra copies than the limit
     grown = base is not None and (now.words - base.words).total() > REPEAT_LIMIT * base.words.total()
-    if not (lost or gone or grown):
+    if not (lost or gone or grown or newly):
         return Grade([], [], accepted, None)
     tokens = sum(lost.values()) or sum(gone.values())
     want = old
     source, text = read()
     reading = words_of(text)
     if source == NO_READING and base and scan:
-        again: list[str] = []
-        missing = lost_words(f, base.words, now.words, (base.other, now.other), ledger, again)
-        if (missing or gone or grown) and (seen := scan_words(text := scan())):
-            source, reading, lost, want = TESSERACT, seen, missing, base
+        tokens = tokens or sum(newly.values())
+        if (newly or gone or grown) and (seen := scan_words(text := scan())):
+            source, reading, lost, want = TESSERACT, seen, newly, base
             accepted += [line for line in again if line not in accepted]
     ocr = bool(first["ocr"] or ref[f]["ocr"])
     counted = counted_loss(lost, now.words, reading, source, ocr)
-    # a number whose digits are a counted or an accepted loss is that loss, not a second one
-    told = counted.keys() | {w for p, w, was, is_now in ledger if (p, was, is_now) == (f, want.words[w], now.words[w])}
-    printed = counted_loss(gone, now.numbers, numbers_of(text), source, ocr)
-    counted |= {number: n for number, n in printed.items() if not told & words_of(number).keys()}
+    if base:
+        told = +Counter({w: min(n, base.words[w] - now.words[w]) for w, n in counted.items()})
+        changed = dict(beyond_digits(gone, told))
+        counted |= counted_loss(changed, now.numbers, numbers_of(text), source, ocr)
     found = [f"LOST {f} {w} x{n}" for w, n in sorted(counted.items())]
     notes, row = [], None
     if counted:
         held = want.words + base.numbers if base else want.words
-        row = regression_row(f, ref, first, "lost", counted, copies_back(held, want.other, {**lost, **gone}, counted))
+        less = {**lost, **(base.numbers - now.numbers)} if base else lost
+        row = regression_row(f, ref, first, "lost", counted, copies_back(held, want.other, less, counted))
     elif tokens:
         notes.append(f"UNCONFIRMED {f} reading={source}: {tokens} lost tokens, none counted")
     if base and grown and source != NO_READING:

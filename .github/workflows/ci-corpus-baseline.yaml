@@ -270,9 +270,33 @@ jobs:
       - name: Join the lists of the shards
         run: python3 scripts/ci/corpus-baseline.py merge --out corpus-words --commit "$GITHUB_SHA" parts/*
 
+      # The newest artifact is the reference, so a re-run of an older run must not write one over the reference of a
+      # later commit. The listing names the commit of the run that wrote each artifact. A new run on main is never
+      # older, so a new rebaseline run always publishes. ~keep
+      - name: Look for a reference of a newer commit
+        id: newer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pages="$(gh api --paginate --slurp "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100")"
+          newest="$(jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
+            and .head_repository_id != null and .head_repository_id == .repository_id))]
+            | sort_by(.created_at) | reverse | .[0].workflow_run.head_sha // empty' <<<"$pages")"
+          newer=false
+          if [ -n "$newest" ]; then
+            status="$(gh api "repos/$GH_REPO/compare/$GITHUB_SHA...$newest" --jq .status)"
+            if [ "$status" = ahead ]; then
+              echo "The reference is of the newer commit $newest, so this run publishes no lists."
+              newer=true
+            fi
+          fi
+          echo "newer=$newer" >> "$GITHUB_OUTPUT"
+
       # The artifact is the reference of the next run. It carries the commit in commit.txt and in the manifest. It
       # replaces the one of the job `complete` when a failed shard passes in a re-run of the same run. ~keep
       - uses: actions/upload-artifact@v7
+        if: ${{ steps.newer.outputs.newer == 'false' }}
         with:
           name: corpus-words
           path: corpus-words
