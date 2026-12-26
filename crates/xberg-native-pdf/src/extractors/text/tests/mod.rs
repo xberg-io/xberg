@@ -30,6 +30,7 @@ mod space_span_weight;
 mod style_marks;
 mod style_redraw;
 mod tj_array_scans;
+mod tracking_word_gaps;
 mod turned_runs;
 mod turned_text_matrix_extents;
 pub(in crate::extractors::text) mod utf8_cmap_advance;

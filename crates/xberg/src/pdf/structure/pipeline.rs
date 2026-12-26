@@ -33,7 +33,7 @@ use super::constants::{
     FULL_LINE_FRACTION, MAX_HEADING_WORD_COUNT, MIN_BLOCKS_FOR_FONT_HEADING, MIN_HEADING_FONT_GAP,
     MIN_HEADING_FONT_RATIO,
 };
-use super::lines::{crosses_visual_line_break, is_cjk_char, segments_need_space};
+use super::lines::{crosses_visual_line_break, is_cjk_char, is_kerned_pair, segments_need_space};
 use super::paragraphs::{
     accent_letter_over_formula_start, merge_continuation_paragraphs, merge_continuation_paragraphs_keeping_apart,
     source_bullet_glyphs, split_embedded_list_items_with_sources,
