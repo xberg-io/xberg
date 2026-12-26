@@ -1496,6 +1496,8 @@ batch. Pass `NoopCache` to keep an engine from caching.
 | `xberg::presets`, including the `generic_document` preset                                                                                      | Nothing: pass the schema and prompt to structured extraction                                                                                                                                                                           |
 | The chunk-plan functions and types of `xberg::heuristics` (`analyze_document`, `calculate_chunk_plan`, `HeuristicsConfig` and related)         | Nothing: keep your own copy                                                                                                                                                                                                            |
 | `StructuredInput::{text_coverage, embedded_image_count}`                                                                                       | Nothing                                                                                                                                                                                                                                |
+| `xberg::model_cache`                                                                                                                           | `xberg::models::cache`                                                                                                                                                                                                                 |
+| `xberg::ort_discovery`                                                                                                                         | `xberg::inference::discovery`                                                                                                                                                                                                          |
 | `xberg::enrichment`                                                                                                                            | `xberg::enrich`                                                                                                                                                                                                                        |
 | `PostProcessorConfig::{enabled_set, disabled_set}`                                                                                             | `enabled_processors`, `disabled_processors`                                                                                                                                                                                            |
 | `Plugin::description`, `Plugin::author`, `PostProcessor::estimated_duration_ms`                                                                | Nothing                                                                                                                                                                                                                                |
@@ -1692,7 +1694,10 @@ item; the metadata moved from the third item into `data`.
 - **ONNX Runtime 1.24 or newer** is required if you load your own, through the `ort-dynamic` feature or
   `ORT_DYLIB_PATH`. The runtimes bundled with the packages, CLI archives and Docker images already fit.
 - **HEIC, HEIF and AVIF** are decoded without a native library. `XBERG_LIBHEIF_PATH` is gone, the `heic-dynamic` feature
-  is an alias of `heic` and the `xberg-libheif` crate is no longer published.
+  is removed (use `heic`) and the `xberg-libheif` crate is no longer published.
+- **`tree-sitter-wasm`, `enrichment`, `bedrock` and `coreml`** are removed from the features of the `xberg` crate. Use
+  `tree-sitter` for `tree-sitter-wasm`, and drop the others: Bedrock routing is part of `liter-llm` on native targets, and
+  CoreML is compiled in on macOS.
 - **`paddle-ocr-types`** is removed from the features of the `xberg` crate. It did nothing since 1.x, so delete it from your
   `features` list.
 - **Rust 1.100** is the minimum supported Rust version.

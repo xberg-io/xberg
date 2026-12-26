@@ -178,6 +178,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **native-pdf:** semantic versioning covers only the crate-root re-exports and the modules `content`, `diagnostics`, `document`, `elements`, `error`, `extractors`, `fonts`, `geometry`, `layout`, `limits`, `object`, `optional_content`, `pipeline`, `rendering`, `structure`, `text` and `xfa`, and the `search`, `api`, `fdf`, `redaction` and `parser_config` modules are no longer available. `crates/xberg-native-pdf/CHANGELOG.md` lists every change. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#direct-users-of-xberg-native-pdf))
 - **engine:** the `ModelProvider`, `DefaultModelProvider`, `ModelId`, `StructuredPolicy`, `DefaultStructuredPolicy`, `PresetResolver` and `CorePresetResolver` Rust traits and types in `xberg::engine::seams` are removed; nothing in xberg consulted them, and `Engine` offers no way to inject them. Use `LayoutModelManager` and `heuristics::choose_call_mode` directly; the preset resolvers have no replacement. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#removed-items))
 - **rust:** `PostProcessorConfig::enabled_set` and `disabled_set` (use `enabled_processors` and `disabled_processors`), the `xberg::enrichment` module, `Plugin::description`, `Plugin::author` and `PostProcessor::estimated_duration_ms` are removed. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#removed-items))
+- **rust:** `xberg::model_cache` is now `xberg::models::cache`, and `xberg::ort_discovery` is now `xberg::inference::discovery`. The `OrtSessionOptions` functions stay at the crate root. Log filters that name `xberg::ort_discovery` or `xberg::onnx` need the new module paths; the `xberg::model_download` target is unchanged (#5075).
+- **features:** the `heic-dynamic`, `tree-sitter-wasm`, `enrichment`, `bedrock` and `coreml` features of the `xberg` crate are removed, `heic-dynamic` and `legacy-base` (now `cli-base`) of `xberg-cli` too. Use `heic` and `tree-sitter`; Bedrock routing is part of `liter-llm` on native targets, and CoreML is compiled in on macOS (#5071, #5086).
 - **rust:** the tower `ExtractionService`, its builder, layers (`MetricsLayer`, `TracingLayer`), request types and `ApiState.extraction_service` are removed, and the `xberg.service` span is no longer emitted. Call `Engine::extract` or `extract_with_options`, wrapped in your own `tower::Service` if you need one. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#removed-items))
 - **engine:** `xberg::engine::parsed::ParsedDocument` is removed. Call `xberg::structured::rasterize::pages_for_call_with_options` and keep the returned pages. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#removed-items))
 - **rust:** `run_pipeline_sync`, present only in builds without `tokio-runtime` such as WebAssembly, is removed. Await `run_pipeline`. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#removed-items))
@@ -1013,10 +1015,15 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** a short line set apart above a paragraph, such as a name or a date, stays on its own instead of joining the paragraph (#5160).
 - **pdf:** two numbers that stand close together on a slightly skewed row are no longer printed as one number (#5009).
 - **ocr:** a table that OCR reads on a page replaces only the native tables whose place it covers by half or more; the other tables of the page are kept (#5159).
+- **pdf:** a page that automatic OCR replaces keeps its native tables also when other pages of the document keep their text, and prints each in place of the OCR lines of that table (#5159, #5163).
+- **pdf:** a fraction drawn with a bar in a table is one `a/b` cell instead of two rows, and no longer prints again below the table (#5164).
+- **pdf:** whole numbers set as separate runs a narrow gap apart, such as the bit numbers of a register diagram, are no longer joined into one number (#4623).
+- **pdf:** lines larger than the body size but set in the same size as the running text of their page are no longer headings, such as the notation list of a page that is mostly a small-type table (#5009).
 - **ci:** The word check fails when a number loses or gets a sign or changes its separator, and when a document prints much of its text twice. A scan with no other reading fails when it loses a word that Tesseract reads with a confidence of 90 or more (#5147).
 - **ocr:** a slightly tilted scan no longer prints words and table cells twice (#5153).
 - **pdf:** Markdown keeps the figures at the foot of a page when their labels repeat on each page (#5157).
 - **pdf:** a run of four or more short lines that each end in an end mark keeps each line on its own (#4609).
+- **pdf:** a one-column list of very short lines that end in commas or in no mark keeps each line, and list entries stay apart when the list goes on in a second column (#4609).
 - **pdf:** table stitching keeps the rows, cell annotations, cell styles and header flag of multi-row table fragments, and no longer pulls text far below a table into its last row.
 - **pdf:** page furniture is placed on the header or footer layer by its position on the page, also on offset, tall and OCR pages.
 - **pdf:** lists split out of a paragraph keep bold and italic text, and each item has its own bounding box.
@@ -1384,7 +1391,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **transcription:** audio windows end in a pause near the 30-second mark where there is one.
 - **late-interaction:** the `colbert` and `gte-moderncolbert` presets mark queries and documents with the tokens their models were trained with, so their vectors change. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#embeddings-and-reranking))
 - **structured-extraction:** every frame of a multi-frame TIFF is rendered.
-- **ort:** with `sceptre-ocr-ort` enabled, Whisper and GLiNER sessions honour `OrtSessionOptions::max_threads` (#5093).
+- **ort:** with `sceptre-ocr-ort` enabled, Whisper, GLiNER, layout, table, formula and orientation sessions honour `OrtSessionOptions::max_threads` (#5093).
 
 #### Redaction
 

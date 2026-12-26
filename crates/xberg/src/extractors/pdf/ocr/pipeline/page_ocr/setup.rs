@@ -188,19 +188,21 @@ pub(super) async fn prepare<'a>(
     // through `spawn_blocking`, mirroring the boundary already used for the RT-DETR layout
     // engine in `layout_runner::run_layout_for_pdf_pages_async`. ~keep
     #[cfg(feature = "layout-detection")]
-    context.tatr_model = if pdf_ocr_needs_table_model(config, layout_detections) {
-        let tatr_acceleration = config.resolved_layout_acceleration().cloned();
-        let tatr_thread_budget = config.thread_budget();
-        let span = tracing::Span::current();
-        tokio::task::spawn_blocking(move || {
-            let _entered = span.entered();
-            crate::layout::take_or_create_tatr(tatr_acceleration.as_ref(), tatr_thread_budget)
-        })
-        .await
-        .map_err(crate::core::runtime::join_error)?
-    } else {
-        None
-    };
+    {
+        context.tatr_model = if pdf_ocr_needs_table_model(config, layout_detections) {
+            let tatr_acceleration = config.resolved_layout_acceleration().cloned();
+            let tatr_thread_budget = config.thread_budget();
+            let span = tracing::Span::current();
+            tokio::task::spawn_blocking(move || {
+                let _entered = span.entered();
+                crate::layout::take_or_create_tatr(tatr_acceleration.as_ref(), tatr_thread_budget)
+            })
+            .await
+            .map_err(crate::core::runtime::join_error)?
+        } else {
+            None
+        };
+    }
 
     #[cfg(feature = "layout-detection")]
     if let Some(warning) = tatr_unavailable_warning(config, layout_detections, context.tatr_model.is_some()) {

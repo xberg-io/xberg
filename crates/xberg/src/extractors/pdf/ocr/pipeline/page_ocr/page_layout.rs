@@ -213,7 +213,7 @@ impl PageOcrContext<'_> {
         #[cfg(feature = "pdf")]
         let mut margin_filtered_content: Option<String> = None;
         #[cfg(feature = "pdf")]
-        let mut margin_filter_complete = false;
+        let margin_filter_complete;
         let &PageSlot {
             offset,
             page_idx,
