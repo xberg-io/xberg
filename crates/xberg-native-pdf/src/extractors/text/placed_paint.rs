@@ -718,10 +718,13 @@ impl<'doc> TextExtractor<'doc> {
                     .and_then(&load)
                     .and_then(|value| value.as_real().or_else(|| value.as_integer().map(|value| value as f64)))
             };
-            let blend = dict
-                .get("BM")
-                .and_then(&load)
-                .and_then(|value| value.as_name().map(str::to_string));
+            let blend = dict.get("BM").and_then(&load).and_then(|value| match value.as_array() {
+                Some(modes) => modes
+                    .first()
+                    .and_then(&load)
+                    .and_then(|mode| mode.as_name().map(str::to_string)),
+                None => value.as_name().map(str::to_string),
+            });
             Some((number("LW"), number("ca"), number("CA"), blend))
         });
         let Some((width, fill, stroke, blend)) = read else {

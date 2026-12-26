@@ -135,10 +135,12 @@ fn placed_text_under_a_later_paint_is_not_added() {
 /// leave the word. ~keep
 #[test]
 fn placed_text_that_a_later_paint_does_not_take_out_is_added() {
-    let resources = "/ExtGState << /Half << /ca 0.5 >> /Multiply << /BM /Multiply >> >>";
+    let resources = "/ExtGState << /Half << /ca 0.5 >> /Multiply << /BM /Multiply >> \
+                     /Array << /BM [/Multiply] >> >>";
     for paint in [
         "/Half gs 1 1 0 rg 0 80 600 40 re f",
         "/Multiply gs 1 1 0 rg 0 80 600 40 re f",
+        "/Array gs 1 1 0 rg 0 80 600 40 re f",
         "1 g 0 80 m 600 80 l 600 120 l h f",
         "1 g 0 80 600 40 re 15 85 500 30 re f*",
         "q 0.7071 0.7071 -0.7071 0.7071 161 90 cm 1 g 0 0 200 200 re f Q",
@@ -1151,5 +1153,23 @@ fn a_fill_without_area_hides_nothing() {
         let lines = added(build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", ""));
         assert_count(&lines, "Z", count);
         assert_count(&lines, HIDDEN, 1);
+    }
+}
+
+/// Text shows when one of the paints of its render mode has an alpha above 0.
+#[test]
+fn placed_text_drawn_with_alpha_0_is_not_added() {
+    let resources = "/ExtGState << /Fill << /ca 0 >> /Stroke << /CA 0 >> /Both << /ca 0 /CA 0 >> >>";
+    for (state, mode, count) in [
+        ("/Fill", 0, 0),
+        ("/Stroke", 1, 0),
+        ("/Both", 2, 0),
+        ("/Fill", 1, 1),
+        ("/Stroke", 0, 1),
+        ("/Fill", 2, 1),
+    ] {
+        let stream = placed(&format!("{state} gs {mode} Tr\n{}", target_at(100)));
+        let out = page(&stream, resources);
+        assert_eq!(out.matches(HIDDEN).count(), count, "{state} {mode}: {out:?}");
     }
 }
