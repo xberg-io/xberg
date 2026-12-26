@@ -37,6 +37,8 @@ struct AutoGate {
     failing_pages: Vec<u32>,
     fallback: bool,
     native_script_pages: Vec<u32>,
+    /// Pages whose read proved the text layer wrong: no route may print their layer. ~keep
+    refused_layer_pages: Vec<u32>,
     total_chars: usize,
     alnum_ws_chars: usize,
     alnum_ws_ratio: f64,
@@ -185,6 +187,7 @@ async fn evaluate_auto_gate(
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
     let mut script = ScriptProbe {
         native_script_pages: Vec::new(),
+        refused_layer_pages: Vec::new(),
     };
     if scope == GateScope::Full {
         union_flagged_pages(
@@ -226,6 +229,7 @@ async fn evaluate_auto_gate(
             failing_pages: decision.failing_pages,
             fallback: decision.fallback,
             native_script_pages: script.native_script_pages,
+            refused_layer_pages: script.refused_layer_pages,
             total_chars,
             alnum_ws_chars,
             alnum_ws_ratio,
@@ -311,6 +315,7 @@ pub(crate) fn layer_holds_no_text(layer: &str) -> bool {
 
 struct ScriptProbe {
     native_script_pages: Vec<u32>,
+    refused_layer_pages: Vec<u32>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     probe_reads: Option<std::sync::Arc<ocr::read_reuse::ProbeReads>>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -332,6 +337,7 @@ async fn probe_native_script(
         route.boundaries,
     );
     let mut picture_candidates = Vec::new();
+    let refused_layer_pages;
     let probe_reads = {
         let layer = unreadable_script::NativeLayer {
             text: native_text,
@@ -346,12 +352,14 @@ async fn probe_native_script(
             &mut routing.fallback_warnings,
             unreadable_script::retain_unreadable_script_pages(decision, layer, content, config, &ink.contradicted),
         );
+        refused_layer_pages = ink.refuted;
         reads
     };
     let native_script_pages =
         unreadable_script::native_script_pages(decision, native_text, boundaries, content, config);
     Ok(ScriptProbe {
         native_script_pages,
+        refused_layer_pages,
         probe_reads,
         picture_candidates,
     })
@@ -644,11 +652,7 @@ async fn read_whole_document(
 
 /// The hints of the whole-document read. The margin-only pages that keep their native band lines come
 /// from the route itself, so no caller can hand the read another list.
-fn whole_read_hints(
-    route: &OcrRouteInputs<'_>,
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))] gate: &AutoGate,
-    native_text: &str,
-) -> Option<ocr::PageOcrHints> {
+fn whole_read_hints(route: &OcrRouteInputs<'_>, gate: &AutoGate, native_text: &str) -> Option<ocr::PageOcrHints> {
     #[allow(unused_mut)]
     let mut hints = whole_document_ocr_hints(
         route.pdf_metadata,
@@ -657,6 +661,17 @@ fn whole_read_hints(
         route.config,
         &route.outlined_ocr_pages.band_kept,
     );
+    if !gate.refused_layer_pages.is_empty()
+        && let Some(hints) = &mut hints
+    {
+        hints.native_page_layers =
+            ocr::layers_without_refused(hints.native_page_layers.take(), &gate.refused_layer_pages);
+        // Set only for a one-page document, so a refused page is that page. ~keep
+        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        {
+            hints.single_native_type0_page = None;
+        }
+    }
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     if let Some(reads) = &gate.probe_reads {
         hints.get_or_insert_with(Default::default).probe_reads = Some(std::sync::Arc::clone(reads));
@@ -804,6 +819,7 @@ async fn targeted_script_retry(
                     preserve_native: outlined_ocr_pages,
                     native_script: &gate.native_script_pages,
                     band_kept,
+                    refused_layer: &gate.refused_layer_pages,
                 },
             )
             .await,
@@ -830,6 +846,7 @@ fn settle_whole_read(
                 pdf_metadata,
                 native_text,
                 read,
+                &gate.refused_layer_pages,
             ))
         }
         Ok(read) => Ok(discard_whole_read(routing, boundaries, native_text, gate, read)),
@@ -884,6 +901,7 @@ fn adopt_whole_read(
     pdf_metadata: &crate::pdf::metadata::PdfExtractionMetadata,
     native_text: String,
     read: WholePageOcr,
+    refused_layer_pages: &[u32],
 ) -> (String, ExtractionMethod) {
     let WholePageOcr {
         text: mut ocr_text,
@@ -922,6 +940,7 @@ fn adopt_whole_read(
         .into_iter()
         .flatten()
         .flatten()
+        .chain(refused_layer_pages)
         .copied()
         .collect();
     let preserve_native_after_discard = (discarded_visible_native_page || ocr_read_is_blank)
@@ -1082,6 +1101,7 @@ async fn run_targeted_pages_ocr(
                 preserve_native: outlined_ocr_pages,
                 native_script: &gate.native_script_pages,
                 band_kept,
+                refused_layer: &gate.refused_layer_pages,
             },
             gate.probe_reads.clone(),
         ),
@@ -1099,6 +1119,7 @@ async fn run_targeted_pages_ocr(
             preserve_native: outlined_ocr_pages,
             native_script: &gate.native_script_pages,
             band_kept,
+            refused_layer: &gate.refused_layer_pages,
         },
     )
     .await;
@@ -1612,6 +1633,7 @@ mod held_inputs_tests {
             failing_pages: Vec::new(),
             fallback: false,
             native_script_pages,
+            refused_layer_pages: Vec::new(),
             total_chars: 0,
             alnum_ws_chars: 0,
             alnum_ws_ratio: 0.0,

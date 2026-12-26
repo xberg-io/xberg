@@ -1004,7 +1004,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** improved stream reading and the recovery of damaged files.
 - **pdf:** images inside Forms report where the page paints them.
 - **pdf:** headers and footers that differ in amounts or other figures that are not page counters are no longer removed as running furniture.
-- **ocr:** a colour page that has to be enlarged for OCR and does not fit the memory limit in colour is enlarged in gray. The small print of a large scanned page was garbled with the default limit (#5151).
+- **ocr:** a colour page of known resolution that has to be enlarged for OCR and does not fit the memory limit in colour is enlarged in gray. The small print of a large scanned page was garbled with the default limit (#5151).
+- **pdf:** a text layer that an OCR read of the page proved wrong is no longer printed beside the OCR text (#2830).
 - **ocr:** when the two reads of a scanned page read different numbers at one place, both are printed side by side, the first read first, because a wrong digit does not show in the confidence. A second reading that only lost digits is left out when it is unsure and the first read is sure, or when it lost the first digits and the first read is surer (#4963).
 - **ocr:** a paragraph of three or more lines with wide word spaces is no longer returned as a table (#4816).
 - **docbook:** the volume of a manual page is printed in brackets after its name, as in `ls(1)`.

@@ -81,6 +81,7 @@ async fn a_selected_page_whose_marked_layer_is_kept_warns_of_its_lost_glyphs() {
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -124,6 +125,7 @@ async fn a_caller_supplied_layer_warns_of_the_glyphs_its_page_lost() {
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            refused_layer: &[],
             native_layers: Some(Arc::new(ahash::AHashMap::from([(1, layer.to_owned())]))),
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -224,6 +226,7 @@ async fn the_mixed_route_drops_a_misread_ocr_row_on_a_plain_page_only() {
                 preserve_native: &[],
                 native_script: &[],
                 band_kept: &[],
+                refused_layer: &[],
                 native_layers: None,
                 hidden_layer_backend: None,
                 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -323,6 +326,7 @@ async fn recovered_number_cannot_confirm_the_native_layer() {
         "",
         &boundaries,
         MixedOcrPageSelection {
+            refused_layer: &[],
             native_layers: Some(Arc::new(ahash::AHashMap::from([(1, layer)]))),
             ocr: &[1],
             single_block: &[],
@@ -381,4 +385,22 @@ fn noise_verdict_retains_the_same_native_row_with_a_recovered_number() {
         let output = text_with_layer_first(read, &first);
         assert_eq!(output, format!("{layer}\n\n{read}"));
     }
+}
+
+#[test]
+fn a_refused_page_has_no_layer_and_the_other_pages_keep_theirs() {
+    let layers = Arc::new(ahash::AHashMap::from([
+        (1, "wrong layer".to_owned()),
+        (2, "true layer".to_owned()),
+    ]));
+    assert_eq!(
+        layers_without_refused(Some(Arc::clone(&layers)), &[1]).as_deref(),
+        Some(&ahash::AHashMap::from([(2, "true layer".to_owned())]))
+    );
+    assert_eq!(
+        layers_without_refused(Some(Arc::clone(&layers)), &[]),
+        Some(Arc::clone(&layers))
+    );
+    assert_eq!(layers_without_refused(Some(layers), &[1, 2]), None);
+    assert_eq!(layers_without_refused(None, &[1]), None);
 }
