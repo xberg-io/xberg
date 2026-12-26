@@ -65,7 +65,7 @@ jobs:
           python3 -m unittest scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_only.py
           scripts/ci/test_corpus_reach.py scripts/ci/test_corpus_report.py scripts/ci/test_corpus_report_flow.py
           scripts/ci/test_corpus_baseline_retry.py scripts/ci/test_corpus_grading.py
-          scripts/ci/test_corpus_grading_inputs.py scripts/ci/test_corpus_blind_spots.py
+          scripts/ci/test_corpus_grading_inputs.py scripts/ci/test_corpus_blind_spots.py scripts/ci/test_corpus_readings.py
 
   build-cli:
     if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
@@ -192,9 +192,34 @@ jobs:
           test -s reference/commit.txt
           echo "Reference: run $run_id, commit $(cat reference/commit.txt)"
 
+      # What Tesseract read on the scans in the runs before, so that a run goes on where the one before stopped. Each
+      # shard keeps its own artifact, also after a red run, and a document can change its shard. So the step takes the
+      # newest live one of each shard from main of this repository, and the newer one wins. None is no error: the run
+      # then reads the scans itself. ~keep
+      - name: Download the readings of the scans
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p readings
+          for part in 0 1; do
+            pages="$(gh api --paginate --slurp \
+              "repos/$GH_REPO/actions/artifacts?name=corpus-readings-$part&per_page=100")"
+            jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
+              and .head_repository_id != null and .head_repository_id == .repository_id))]
+              | sort_by(.created_at) | reverse | .[0] | select(.)
+              | "\(.created_at) \(.workflow_run.id) \(.name)"' <<<"$pages" >> readings.txt
+          done
+          sort -o readings.txt readings.txt
+          while read -r _ run_id name; do
+            gh run download "$run_id" --name "$name" --dir "parts/$name" </dev/null
+            cp -R "parts/$name/." readings/
+          done < readings.txt
+
       # Every run reads each document twice (the script default), so a run tells a stable word from a noisy one. The
       # second reads of failed documents share --time-limit with the main reads: 5400 s leaves 30 minutes of the
-      # 120-minute job limit for the checkout, the corpus fetch, the downloads and the upload. ~keep
+      # 120-minute job limit. The scans have 600 s of them, and the page under way at that limit 630 s at most, so 9
+      # minutes stay for the checkout, the corpus fetch, the downloads and the upload. ~keep
       - name: Read the documents of shard ${{ matrix.shard }} and compare them with the reference
         id: read
         run: |
@@ -208,7 +233,7 @@ jobs:
           fi
           python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --root test_documents \
             --out "$RUNNER_TEMP/words" --reference reference --shard "${{ matrix.shard }}" --jobs "$(nproc)" \
-            --time-limit 5400
+            --time-limit 5400 --scan-limit 600 --readings readings
 
       - name: Upload the lists of this shard
         if: ${{ github.event_name == 'schedule' || inputs.rebaseline }}
@@ -245,6 +270,17 @@ jobs:
           name: corpus-findings-part-${{ strategy.job-index }}
           path: ${{ runner.temp }}/words
           retention-days: 1
+          if-no-files-found: ignore
+          overwrite: true
+
+      # A red run uploads them too: at the limit for scans the run is red, and the next one goes on from here. ~keep
+      - name: Upload the readings of the scans of this shard
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: corpus-readings-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/words/readings
+          retention-days: 90
           if-no-files-found: ignore
           overwrite: true
 

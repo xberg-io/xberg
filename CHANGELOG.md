@@ -1000,6 +1000,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** two numbers that stand close together on a slightly skewed row are no longer printed as one number (#5009).
 - **ocr:** a table that OCR reads on a page replaces only the native tables whose place it covers by half or more; the other tables of the page are kept (#5159).
 - **ci:** The word check fails when a number loses or gets a sign or changes its separator, and when a document prints much of its text twice. A scan with no other reading fails when it loses a word that Tesseract reads with a confidence of 90 or more (#5147).
+- **ci:** The word check stops reading scans after a set time, names each scan that it did not read, and fails. It keeps the pages that it read, and the next run goes on from there (#5154).
 - **ocr:** a slightly tilted scan no longer prints words and table cells twice (#5153).
 - **pdf:** Markdown keeps the figures at the foot of a page when their labels repeat on each page (#5157).
 - **pdf:** a run of four or more short lines that each end in an end mark keeps each line on its own (#4609).
