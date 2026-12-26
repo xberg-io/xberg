@@ -3772,6 +3772,7 @@ module = "xberg"
 returns_result = true
 
 [crates.e2e.calls.list_renderers.overrides.go]
+result_is_array = true
 result_is_simple = true
 returns_result = true
 
