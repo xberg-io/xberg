@@ -570,6 +570,7 @@ mod tests {
         (172, "e58154fc88f374dfa084b51882a096ba8bc6686123797b81bf3de67b1d573fcc"),
         (183, "4031fd9ba18d2e7266bfbd1473cbb3c2b521447f82dd2567c0fce348dd04a688"),
         (223, "ea32a79efa6c1c5b1c16963e09929fe7102cd9aee07f762c5020d84aa5a2f30a"),
+        (227, "249a5ad036d49350651a1cdf4b71bba3ea23e474a096ef844bcfe4ed9952bdde"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

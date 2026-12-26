@@ -71,6 +71,9 @@ const MIN_LONG_TOKEN_SHARE_DIVISOR: usize = 4;
 /// stand at least one size apart.
 const MAX_PIECE_DRIFT_IN_EM: f32 = 0.5;
 
+/// The widest gap or overlap, in font sizes, between two pieces of one word.
+const MAX_WORD_SEAM_IN_EM: f32 = 0.15;
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PageMarginFractions {
     pub(crate) top: f32,
@@ -701,15 +704,18 @@ fn strings_are_words(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
 /// Puts the pieces of words of one printed line on one baseline, on a page that the plain pass rebuilds
 /// from positions. A producer that places each piece on its own can leave them a few points apart, and
 /// the structured path reads such a step as a new line. A page whose strings are words is left alone:
-/// there the step tells two strings that touch apart. A run of another size, such as a script, keeps its
-/// place, so the line takes the baseline that holds most of its characters: a raised run of the same size
-/// comes down to it and does not lift the line away from its scripts.
+/// there the step tells two strings that touch apart. So is a line without a word whose own pieces step: two
+/// rows of a formula or of two columns can stand a few points apart too. The line takes the baseline that holds most of its
+/// characters: a raised run of the same size comes down to it and does not lift the line away from its
+/// scripts. A script moves with its base, because its height above the base makes it a power or an index.
 pub(super) fn level_uneven_pieces(spans: &mut [xberg_native_pdf::layout::TextSpan]) {
     if !is_fragmented_span_list(spans) || strings_are_words(spans) {
         return;
     }
+    let bases = script_bases(spans);
+    let heights: Vec<f32> = spans.iter().map(|span| span.bbox.y).collect();
     let mut order: Vec<usize> = (0..spans.len())
-        .filter(|&index| spans[index].wmode == 0 && is_unrotated(&spans[index]))
+        .filter(|&index| spans[index].wmode == 0 && is_unrotated(&spans[index]) && bases[index].is_none())
         .collect();
     order.sort_by(|&a, &b| {
         let by_size = spans[a].font_size.total_cmp(&spans[b].font_size);
@@ -726,12 +732,66 @@ pub(super) fn level_uneven_pieces(spans: &mut [xberg_native_pdf::layout::TextSpa
             .count()
             .max(1);
         let line = &order[start..start + length];
+        start += length;
+        if !has_a_stepped_word(spans, line) {
+            continue;
+        }
         let baseline = commonest_baseline(spans, line);
         for &index in line {
             spans[index].bbox.y = baseline;
         }
-        start += length;
     }
+    // Largest first, so that the script of a script follows a base that has already moved. ~keep
+    let mut scripts: Vec<(usize, usize)> = (0..spans.len())
+        .filter_map(|index| Some((index, bases[index]?)))
+        .collect();
+    scripts.sort_by(|a, b| spans[b.0].font_size.total_cmp(&spans[a.0].font_size));
+    for (index, base) in scripts {
+        spans[index].bbox.y += spans[base].bbox.y - heights[base];
+    }
+}
+
+/// Whether two pieces of `line` that touch inside a word stand at different heights.
+fn has_a_stepped_word(spans: &[xberg_native_pdf::layout::TextSpan], line: &[usize]) -> bool {
+    let mut along: Vec<&TextSpan> = line.iter().map(|&index| &spans[index]).collect();
+    along.sort_by(|a, b| a.bbox.x.total_cmp(&b.bbox.x));
+    along.windows(2).any(|pair| {
+        let gap = pair[1].bbox.x - pair[0].bbox.right();
+        pair[0].bbox.y != pair[1].bbox.y
+            && gap.abs() <= pair[1].font_size * MAX_WORD_SEAM_IN_EM
+            && pair[0].text.ends_with(char::is_alphabetic)
+            && pair[1].text.starts_with(char::is_alphabetic)
+    })
+}
+
+/// For each level string that is set as a script beside a larger one on its line, that larger string: the
+/// one nearest to it along the line.
+fn script_bases(spans: &[xberg_native_pdf::layout::TextSpan]) -> Vec<Option<usize>> {
+    let mut by_height: Vec<usize> = (0..spans.len())
+        .filter(|&index| spans[index].wmode == 0 && is_unrotated(&spans[index]))
+        .collect();
+    by_height.sort_by(|&a, &b| spans[a].bbox.y.total_cmp(&spans[b].bbox.y));
+    let mut nearest: Vec<Option<(f32, usize)>> = vec![None; spans.len()];
+    for &position in &by_height {
+        let base = &spans[position];
+        let first = by_height.partition_point(|&index| spans[index].bbox.y <= base.bbox.y - base.font_size);
+        for &index in by_height[first..]
+            .iter()
+            .take_while(|&&index| spans[index].bbox.y < base.bbox.y + base.font_size)
+        {
+            let script = &spans[index];
+            if !is_script_of(base, script) || !script_pair_horizontally_near(base, script) {
+                continue;
+            }
+            let after = (script.bbox.x - base.bbox.right()).abs();
+            let before = (base.bbox.x - script.bbox.right()).abs();
+            let distance = after.min(before);
+            if nearest[index].is_none_or(|(least, _)| distance < least) {
+                nearest[index] = Some((distance, position));
+            }
+        }
+    }
+    nearest.into_iter().map(|base| base.map(|(_, base)| base)).collect()
 }
 
 /// The baseline that holds most characters of `line`, whose runs are ordered from the highest down; the
@@ -5462,6 +5522,30 @@ mod tests {
     }
 
     #[test]
+    fn only_a_line_with_a_stepped_word_is_levelled_and_scripts_follow_their_base() {
+        let piece = |text: &str, x: f32, y: f32, size: f32| span_with_width(text, x, y, size * 0.6, size, size);
+        let levelled = |last: &str| {
+            let mut spans: Vec<_> = (0..40)
+                .map(|index| piece("ab", 900.0 - index as f32 * 12.0, 600.0, 10.0))
+                .collect();
+            let first = spans.len();
+            spans.extend([
+                piece("z", 40.0, 500.0, 10.0),
+                piece("2", 46.0, 503.6, 7.0),
+                piece("c", 200.0, 497.5, 10.0),
+                piece(last, 206.0, 498.5, 10.0),
+                piece("a", 220.0, 497.5, 10.0),
+                piece("2", 226.0, 501.1, 7.0),
+            ]);
+            assert!(is_fragmented_span_list(&spans));
+            level_uneven_pieces(&mut spans);
+            spans[first..].iter().map(|span| span.bbox.y).collect::<Vec<f32>>()
+        };
+        assert_eq!(levelled("+"), [500.0, 503.6, 497.5, 498.5, 497.5, 501.1]);
+        assert_eq!(levelled("d"), [497.5, 501.1, 497.5, 497.5, 497.5, 501.1]);
+    }
+
+    #[test]
     fn uneven_pieces_of_one_line_take_one_baseline() {
         let piece = |text: &str, x: f32, y: f32| span_with_width(text, x, y, 10.0, 9.0, 9.0);
         let mut spans = vec![
@@ -5470,12 +5554,12 @@ mod tests {
             piece("Cl", 0.0, 500.0),
             piece("os", 10.0, 499.4),
             span_with_width("2", 90.0, 498.0, 4.0, 6.0, 6.0),
-            piece("se", 40.0, 485.0),
+            piece("se", 10.0, 485.0),
             piece("to", 0.0, 484.0),
         ];
         level_uneven_pieces(&mut spans);
-        let baselines: Vec<f32> = spans.iter().map(|span| span.bbox.y).collect();
-        assert_eq!(baselines, [501.8, 501.8, 501.8, 501.8, 498.0, 485.0, 485.0]);
+        let baselines: Vec<f32> = spans.iter().map(|span| (span.bbox.y * 10.0).round() / 10.0).collect();
+        assert_eq!(baselines, [501.8, 501.8, 501.8, 501.8, 498.8, 485.0, 485.0]);
     }
 
     #[test]
@@ -5487,7 +5571,7 @@ mod tests {
             piece("Cl", 0.0, 500.0),
             piece("po", 40.0, 500.0),
             piece("os", 10.0, 500.0),
-            piece("n", 90.0, 504.0),
+            piece("n", 50.0, 504.0),
             span_with_width("2", 100.0, 498.0, 4.0, 6.0, 6.0),
             piece("se", 40.0, 485.0),
             piece("to", 0.0, 485.0),

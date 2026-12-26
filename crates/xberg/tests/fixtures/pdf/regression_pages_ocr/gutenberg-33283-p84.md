@@ -26,7 +26,7 @@ $$
 
 1 t 7x<sup>2</sup> $dv.$
 
-- (2) If t = √ ; x = t<sup>3</sup> + ; v = √ , find <sub>3</sub> 5 θ 2 x − 1 dθ dv 7x(5x − 6) dt 1 = √ ;
+- (2) If t = √ ; x = t<sup>3</sup> + ; v = √ , find 3 5 θ 2 x − 1 dθ dv 7x(5x − 6) dt 1 = √ ;
 
 $$
 \frac{dx}{dt}=3t^{2}+\frac{1}{2};
@@ -36,7 +36,7 @@ $$
 
 3
 
-dx 3 (x − 1) dθ <sup>4</sup> 10 θ<sup>3</sup>
+dx 3 (x − 1)<sup>4</sup> dθ 10 θ<sup>3</sup>
 
 1
 
@@ -66,7 +66,7 @@ $$
 3a^{2}
 $$
 
-dω 1 = − √ ; = − √ dx 2 x dθ <sup>3</sup> (1 + θ) 1 − θ<sup>2</sup> (see example 5, p. 68); and
+dω 1 = − √ ; = − √ dx 2 x<sup>3</sup> dθ (1 + θ) 1 − θ<sup>2</sup> (see example 5, p. 68); and
 
 $$
 \frac{d\phi}{d\omega}=\sqrt{2\omega^{2}1}.
