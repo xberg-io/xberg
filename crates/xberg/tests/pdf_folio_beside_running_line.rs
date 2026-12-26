@@ -200,6 +200,26 @@ fn should_not_remove_a_lone_number_because_of_the_numbers_beside_the_line() {
 }
 
 #[test]
+fn should_print_each_figure_with_its_label_when_the_figures_do_not_follow_the_pages() {
+    let figures = [139, 512, 207, 860, 333, 478, 261, 905];
+    let pages: Vec<String> = (1..=PAGES)
+        .map(|number| {
+            page(
+                number,
+                Some((568.0, figures[number - 1].to_string())),
+                Some((243.0, "Households counted")),
+            )
+        })
+        .collect();
+    let content = extract(&pages, false);
+    for figure in figures {
+        let printed = content.matches(&figure.to_string()).count();
+        let with_label = content.matches(&format!("Households counted {figure}")).count();
+        assert_eq!(printed, with_label, "{content}");
+    }
+}
+
+#[test]
 fn should_leave_a_line_whole_on_a_page_too_short_to_lose_it() {
     // With its number, the line is too large a share of this page to remove, so it stays as one line. ~keep
     let pages: Vec<String> = (1..=PAGES)

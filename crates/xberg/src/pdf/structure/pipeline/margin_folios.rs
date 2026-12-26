@@ -322,6 +322,36 @@ mod tests {
         vec![PageBandFrame::from_height(FRAME_HEIGHT)]
     }
 
+    /// Whether one labelled figure at the foot of each page is split off its label.
+    fn splits_figures(figures: &[&str]) -> bool {
+        let mut pages: Vec<Vec<PdfParagraph>> = figures
+            .iter()
+            .map(|figure| {
+                vec![paragraph(vec![
+                    segment("Households counted", 100.0, 15.0),
+                    segment(figure, 560.0, 15.0),
+                ])]
+            })
+            .collect();
+        let frames = vec![PageBandFrame::from_height(FRAME_HEIGHT); figures.len()];
+        split_margin_folios(
+            &mut pages,
+            &frames,
+            |_| {},
+            |removed| removed.iter_mut().for_each(Vec::clear),
+        )
+    }
+
+    #[test]
+    fn should_not_split_a_figure_off_a_label_when_the_figures_do_not_follow_the_pages() {
+        assert!(!splits_figures(&["140", "178", "218", "260"]));
+    }
+
+    #[test]
+    fn should_split_off_a_number_that_goes_up_with_the_pages() {
+        assert!(splits_figures(&["12", "13", "14", "15"]));
+    }
+
     #[test]
     fn should_not_split_a_paragraph_that_holds_two_baselines() {
         let two_lines = paragraph(vec![
