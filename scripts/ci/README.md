@@ -208,6 +208,9 @@ The reading is the first of these that exists:
    `text/plain` that holds text). An error output gives its name, its message and its traceback. The codes that
    colour a terminal text are removed, and the text after a carriage return overwrites the start of its line, as a
    terminal shows it. Image data and attachments are not read.
+6. For an image or a PDF that OCR read, what Tesseract alone reads on it (`tesseract`), at 300 dpi for a PDF. The reading
+   holds only the words that Tesseract gives a confidence of 90 or more, and no single letter. A page where fewer than
+   half of the words reach 90 has no reading. The run makes this reading only for a scan that lost something or grew.
 
 Where a reading exists, it decides. A word that the reading lacks does not count, so a short ground truth hides it.
 A word is a run of Unicode letters, digits and underscores in NFC. There is no case folding, no word list and no length floor.
@@ -240,10 +243,10 @@ as UTF-16 in a page of single bytes.
 A document with no reading counts all its lost words, unless OCR read it in the reference or in the new build. An OCR
 document with no reading counts none. When a document lost words and none of them counts, the run prints
 `UNCONFIRMED <path> reading=<source>: <n> lost tokens, none counted` and goes on. The source is `ground-truth`,
-`text-layer`, `source` or `none`. An `UNCONFIRMED` document never fails the run and files no issue.
+`text-layer`, `source`, `tesseract` or `none`. An `UNCONFIRMED` document never fails the run and files no issue.
 
-A reading that cannot be made is no reading. If `pdftotext` times out, exits with an error or finds no PDF, the
-document has no reading, and the two rules above apply. A text format that writes a character as an escape (`html`,
+A reading that cannot be made is no reading. If `pdftotext` or `tesseract` times out, exits with an error or
+finds no PDF, the document has no reading, and the two rules above apply. A text format that writes a character as an escape (`html`,
 `htm`, `xml`: character references; `json`: string escapes) is read after its escapes are decoded.
 
 The manifest of a reference names the format of its word lists in a `# words-format <n>` line. A reference without the
@@ -267,11 +270,52 @@ reference names another format, or none, the run prints one `FORMAT` finding, gr
 names the finding in the run issue, and that issue stays open. `merge` refuses parts of two formats.
 
 `pdftotext` is part of poppler. Run `apt-get install poppler-utils` or `brew install poppler` before `corpus-baseline.py run`.
-Then run `pip install -r scripts/ci/corpus-baseline/python-requirements.txt` for the encoding detector. The run stops
-with the install command if either is missing. The workflows install both. A counted lost word fails the run.
+Then run `pip install -r scripts/ci/corpus-baseline/python-requirements.txt` for the encoding detector. Run
+`apt-get install tesseract-ocr` or `brew install tesseract` for the reading of scans. The run stops with the install
+command if one is missing. The workflows install all three. A counted lost word fails the run.
 
 The example words in the table are the most lost words of a document: words of 4 or more letters first, then shorter
 words, then numbers. `findings.json` holds the counted words of each document only.
+
+#### Numbers
+
+A word has no sign and no separator, so the words of `-5.40`, `5.40` and `5,40` are the same. The run therefore also
+compares each number as it is printed, with its sign and its separators. A lost number counts, fails and closes as a lost
+word does, and a ledger line accepts it in the same way. `numbers/` holds the numbers of each document, beside `words/`.
+
+- A minus sign (U+2212) and an en dash are read as `-`, and a currency sign is left out.
+- A dash is a sign only when no letter, digit, dash or closing bracket stands before it. A range, a code and a date have none.
+- One space may follow the sign, except at the start of a line, where the dash is a bullet.
+- A number whose digits are a counted lost word is not listed a second time.
+
+#### Repeated text
+
+A document that prints much of its text twice prints `REPEATED <path>` and fails. The run counts the copies of each word
+of the reading that neither the reference nor the reading holds, less the words that are new to both. The document fails
+when that is more than 30% of its text. Between two builds of the public corpus, every true repeat was at 35% or more and
+every other document was under 25%. A document with no reading is not graded. To accept a repeat, write a ledger line
+with the word `*`, the word total of the reference and the word total now.
+
+#### A reference from before a rule
+
+The manifest of a reference names the rules that its lists serve in a `# grading <n>` line. A reference with no such line
+has no lists for the scans that only Tesseract reads, the numbers and the repeats. The run then prints one `NOTGRADED`
+line and grades the words as before. No difference from before the rules becomes an issue.
+
+- A green nightly run publishes its own lists, and the next run grades by every rule.
+- A red nightly run publishes no lists. The job `complete` then publishes the old reference again, with the same words
+  and the same commit, and puts the lists of the run in its folder `since/`. The next run compares the words with the old
+  lists, so every open issue stays open, and grades the newer rules against `since/`.
+- `complete` writes nothing when the reference serves every rule, and nothing after a run that failed as a whole.
+
+An issue names the commit of the reference as the last one without the loss. For a newer rule graded against `since/`,
+that commit can be older than the run that wrote `since/`.
+
+#### What the check does not see
+
+- The order of the text. A document whose halves change places passes.
+- A lost word of a scanned page in a PDF that has a text layer of 10 or more words: the layer is its reading.
+- A fault of Tesseract itself, because the extractor uses it too.
 
 #### Tokens
 

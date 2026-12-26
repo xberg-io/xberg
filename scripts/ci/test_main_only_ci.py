@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 WORKFLOWS = Path(__file__).parents[2] / ".github" / "workflows"
 MAIN_GUARD = ast.dump(ast.parse("github.ref == 'refs/heads/main'", mode="eval").body)
 EXPECTED_WORKFLOWS = 20
-EXPECTED_JOBS = 93
-EXPECTED_CHECKOUTS = 92
+EXPECTED_JOBS = 94
+EXPECTED_CHECKOUTS = 93
 # Focused regression tests on main pushes and main dispatches; tested separately for its dispatch modes.
 FOCUSED_PR_WORKFLOW = "ci-focused-pr.yaml"
 ACTIONS_BUMP_WORKFLOW = "maintenance-actions-bump.yaml"
@@ -570,6 +570,12 @@ CORPUS_BASELINE_WORKFLOW = "ci-corpus-baseline.yaml"
 PUBLISHING_RUN = "github.event_name == 'schedule' || inputs.rebaseline"
 # A manual run without rebaseline is a complete run that compares with the reference, so it reports like the nightly run.
 COMPLETE_MANUAL_RUN = "github.event_name == 'workflow_dispatch' && !inputs.rebaseline"
+# This job writes an old reference again, unchanged, with the lists of a red nightly run beside it for the newer rules.
+COMPLETE_JOB = "complete"
+COMPLETE_CONDITION = (
+    "${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && "
+    "github.event_name == 'schedule' && needs.check.result == 'failure' }}"
+)
 
 
 REQUIRE_REFERENCE = "--require-reference"
@@ -627,6 +633,8 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
                 violations.append(f"{name}: the library check must run after the system libraries are installed")
             publishes = str(step.get("uses", "")).startswith("actions/upload-artifact@")
             keeps_to_publishing_run = PUBLISHING_RUN in (job.get("if", "") + step.get("if", ""))
+            if name == COMPLETE_JOB:
+                keeps_to_publishing_run = job.get("if") == COMPLETE_CONDITION and job.get("needs") == ["check"]
             if publishes and step["with"]["name"].startswith("corpus-words") and not keeps_to_publishing_run:
                 violations.append(f"{name}: only the nightly run and a rebaseline run may upload word lists")
             findings = publishes and step["with"]["name"].startswith("corpus-findings")
@@ -934,6 +942,14 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             job = workflow["jobs"]["publish"]
             job["if"] = job["if"].replace("inputs.rebaseline", "github.event_name == 'workflow_dispatch'")
 
+        def complete_from_a_manual_run(workflow: dict) -> None:
+            job = workflow["jobs"][COMPLETE_JOB]
+            job["if"] = job["if"].replace("github.event_name == 'schedule'", "github.event_name != 'push'")
+
+        def complete_after_a_green_check(workflow: dict) -> None:
+            job = workflow["jobs"][COMPLETE_JOB]
+            job["if"] = job["if"].replace(" && needs.check.result == 'failure'", "")
+
         def rebaseline_by_default(workflow: dict) -> None:
             workflow[True]["workflow_dispatch"]["inputs"]["rebaseline"]["default"] = True
 
@@ -1006,6 +1022,8 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             grant_write_to_a_job,
             publish_from_a_manual_run,
             publish_from_every_manual_run,
+            complete_from_a_manual_run,
+            complete_after_a_green_check,
             rebaseline_by_default,
             take_a_second_manual_input,
             drop_the_rebaseline_input,
