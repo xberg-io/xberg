@@ -7,7 +7,8 @@ use std::borrow::Borrow;
 
 /// What a walk does at a `Q` that no `q` of its stream matches.
 pub(crate) enum UnmatchedRestore {
-    /// The state stays as it is.
+    /// The walk goes on. The state stays as it is unless it keeps its own stack (see
+    /// [`WalkState::restore_unmatched`]).
     Ignore,
     /// The walk stops before the visitor sees the `Q`.
     Stop,
@@ -28,6 +29,10 @@ pub(crate) trait WalkState {
 
     /// Takes back what the matching [`Self::save`] returned.
     fn restore(&mut self, saved: Self::Saved);
+
+    /// A `Q` that no `q` of this walk matches, under [`UnmatchedRestore::Ignore`]. Only a state whose
+    /// own stack outlives the walk has anything to take back.
+    fn restore_unmatched(&mut self) {}
 }
 
 impl<T: Clone> WalkState for T {
@@ -82,7 +87,7 @@ impl<S: WalkState> ContentWalk<S> {
             Operator::RestoreState => match self.saved.pop() {
                 Some(saved) => self.state.restore(saved),
                 None if matches!(V::UNMATCHED_RESTORE, UnmatchedRestore::Stop) => return false,
-                None => {}
+                None => self.state.restore_unmatched(),
             },
             _ => {}
         }

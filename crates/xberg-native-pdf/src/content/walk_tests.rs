@@ -133,3 +133,49 @@ fn should_refuse_an_open_form_before_counting_the_depth() {
     forms.pop();
     assert_eq!(forms.entry(second, 0), FormEntry::TooDeep);
 }
+
+/// Counts the restores that reach a state keeping its own stack.
+#[derive(Default)]
+struct OwnStack {
+    matched: u32,
+    unmatched: u32,
+}
+
+impl WalkState for OwnStack {
+    type Saved = ();
+
+    fn save(&mut self) {}
+
+    fn restore(&mut self, (): ()) {
+        self.matched += 1;
+    }
+
+    fn restore_unmatched(&mut self) {
+        self.unmatched += 1;
+    }
+}
+
+struct Ignoring;
+
+impl ContentVisitor for Ignoring {
+    type State = OwnStack;
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, _state: &mut OwnStack, _depth: usize, _operator: Operator) -> bool {
+        true
+    }
+}
+
+#[test]
+fn should_tell_the_state_of_a_restore_that_no_save_of_the_walk_matches() {
+    let mut walk = ContentWalk::new(OwnStack::default());
+    for operator in [
+        Operator::RestoreState,
+        Operator::SaveState,
+        Operator::RestoreState,
+        Operator::RestoreState,
+    ] {
+        assert!(walk.step(&mut Ignoring, operator));
+    }
+    assert_eq!((walk.state.matched, walk.state.unmatched), (1, 2));
+}
