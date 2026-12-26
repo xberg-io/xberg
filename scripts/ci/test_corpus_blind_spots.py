@@ -132,7 +132,8 @@ class ScanTests(BlindSpots):
         assert (code, data["rows"]) == (0, [])
         assert f"UNCONFIRMED {SCAN} reading=none" in text
 
-    def test_should_read_every_page_of_a_scanned_pdf(self) -> None:
+    def scanned_pdf(self) -> dict[str, str]:
+        """Put a scan of two pages in the reference as b/two.pdf; the return value makes a run read it by OCR."""
         pages = self.tmp / "pages"
         pages.mkdir()
         for n, half in ((1, LINES[:6]), (2, LINES[6:])):
@@ -143,11 +144,22 @@ class ScanTests(BlindSpots):
         subprocess.run(["git", "-C", str(self.root), "add", "b/two.pdf"], check=True)
         self.reads("b/two.pdf", LINES)
         assert self.cli(self.ref, "--noise-passes", "1", env=env)[0] == 0
+        return env
+
+    def test_should_read_every_page_of_a_scanned_pdf(self) -> None:
+        env = self.scanned_pdf()
         for gone in (0, -1):
             with self.subTest(line=gone):
                 self.reads("b/two.pdf", [ln for ln in LINES if ln is not LINES[gone]])
                 code, text, data = self.night(env=env)
                 assert (code, list(self.rows(data))) == (1, ["b/two.pdf"]), text
+
+    def test_should_fail_a_scan_that_the_new_build_no_longer_reads_by_ocr(self) -> None:
+        env = self.scanned_pdf()
+        self.reads("b/two.pdf", [])
+        code, text, data = self.night(env={**env, "XBERG_FAKE_OCR": ""})
+        assert (code, list(self.rows(data))) == (1, ["b/two.pdf"]), text
+        assert "LOST b/two.pdf Account x12" in text, text
 
     def test_should_stop_before_it_reads_when_tesseract_is_missing(self) -> None:
         bare = self.tmp / "bare"
@@ -440,6 +452,14 @@ class FirstNightTests(BlindSpots):
         assert (self.since(out, part)[0], out.exists()) == (0, False)
         findings.unlink()
         assert (self.since(out, part)[0], out.exists()) == (0, False)
+
+    def test_should_change_nothing_when_the_run_lacks_a_shard(self) -> None:
+        _, _, part = self.first_night()
+        findings = part / "findings.json"
+        findings.write_text(json.dumps({**json.loads(findings.read_text()), "shard": "0/2"}))
+        out = self.tmp / "completed"
+        code, text = self.since(out, part)
+        assert (code, "SKIP the run is not whole" in text, out.exists()) == (0, True, False), text
 
     def test_should_change_nothing_when_the_run_compared_no_words(self) -> None:
         manifest = self.ref / "manifest.tsv"
