@@ -1046,12 +1046,8 @@ fn extract_para_with_annotations(
             Ok(Event::CData(t)) => {
                 let decoded_str = t.as_ref();
                 budget.check_entity(decoded_str)?;
-                let trimmed = decoded_str.trim();
-                if !trimmed.is_empty() {
-                    budget.account_text(trimmed.len())?;
-                    push_collapsed(&mut text, " ");
-                    text.push_str(trimmed);
-                }
+                budget.account_text(decoded_str.trim().len())?;
+                push_collapsed(&mut text, decoded_str);
             }
             Ok(Event::Eof) => break,
             Err(e) => {
@@ -1169,8 +1165,7 @@ fn extract_text_parts(
                     if verbatim {
                         text.push_str(decoded_str);
                     } else {
-                        push_collapsed(text, " ");
-                        text.push_str(trimmed);
+                        push_collapsed(text, decoded_str);
                     }
                 }
             }
@@ -1770,6 +1765,16 @@ mod tests {
                 "like nix.conf(5)"
             ]
         );
+    }
+
+    #[test]
+    fn should_print_character_data_like_the_text_it_stands_for() {
+        let page = "nix.conf<manvolnum><![CDATA[5]]></manvolnum>";
+        let docbook = format!("<article><title>{page}</title><para>See {page} and <![CDATA[a < b]]>.</para></article>");
+        let mut budget = SecurityBudget::with_defaults();
+        let document = build_docbook_internal_document(&docbook, true, &mut budget).expect("parse");
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, ["nix.conf(5)", "See nix.conf(5) and a < b."]);
     }
 
     #[test]

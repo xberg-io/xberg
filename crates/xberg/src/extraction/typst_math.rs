@@ -333,6 +333,21 @@ fn environment(name: &str, rows: &[Vec<String>]) -> String {
     format!("\\begin{{{name}}}{body}\\end{{{name}}}")
 }
 
+/// The characters of `args` when it holds letters and escapes alone, which `\text` then escapes once.
+fn plain_text(args: &SyntaxNode) -> Option<String> {
+    let mut text = String::new();
+    for child in args.children() {
+        match child.kind() {
+            SyntaxKind::LeftParen | SyntaxKind::RightParen => {}
+            SyntaxKind::Escape => text.push(parse_escape(child.leaf_text())?.0),
+            SyntaxKind::MathText | SyntaxKind::Text => text.push_str(child.leaf_text()),
+            SyntaxKind::Space => text.push(' '),
+            _ => return None,
+        }
+    }
+    Some(text.trim().to_string())
+}
+
 fn render_call(node: &SyntaxNode) -> String {
     let mut children = node.children();
     let Some(callee) = children.next() else {
@@ -362,7 +377,9 @@ fn render_call(node: &SyntaxNode) -> String {
         "underbrace" if flat.len() == 1 => format!("\\underbrace{{{}}}", flat[0]),
         "overbrace" if flat.len() == 2 => format!("\\overbrace{{{}}}^{{{}}}", flat[0], flat[1]),
         "overbrace" if flat.len() == 1 => format!("\\overbrace{{{}}}", flat[0]),
-        "text" if flat.len() == 1 => text_command(&flat[0]),
+        "text" if flat.len() == 1 => {
+            plain_text(args).map_or_else(|| text_command(&flat[0]), |text| text_command(&text))
+        }
         "op" if flat.len() == 1 => format!("\\operatorname{{{}}}", flat[0]),
         _ => match WRAPPERS.iter().find(|(typst, _)| *typst == name) {
             Some((_, command)) if flat.len() == 1 => format!("{command}{{{}}}", flat[0]),
@@ -519,6 +536,12 @@ mod tests {
         assert_eq!(convert_typst_math_to_latex("alpha + beta"), "\\alpha + \\beta");
         assert_eq!(convert_typst_math_to_latex("nabla dot v"), "\\nabla \\cdot v");
         assert_eq!(convert_typst_math_to_latex("a times b"), "a \\times b");
+    }
+
+    #[test]
+    fn should_escape_a_character_in_text_once() {
+        assert_eq!(convert_typst_math_to_latex(r"text(\%)"), r"\text{\%}");
+        assert_eq!(convert_typst_math_to_latex(r"text(\_)"), r"\text{\_}");
     }
 
     #[test]

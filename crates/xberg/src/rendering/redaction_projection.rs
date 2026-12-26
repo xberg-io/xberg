@@ -725,10 +725,10 @@ fn respelled_values<'m>(
                 values.insert(title.to_owned());
             }
         }
-        NodeValue::CodeBlock(block) if !block.info.is_empty() => {
-            if !raw().lines().next().is_some_and(|fence| fence.contains(&block.info)) {
-                values.insert(block.info.clone());
-            }
+        NodeValue::CodeBlock(block)
+            if !block.info.is_empty() && !raw().lines().next().is_some_and(|fence| fence.contains(&block.info)) =>
+        {
+            values.insert(block.info.clone());
         }
         _ => {}
     }
