@@ -1180,23 +1180,98 @@ fn the_pages_that_the_search_refuses_share_a_work_limit() {
     }
 }
 
-/// Each form finds the first form in the list of the page.
+/// A form with the pictures and forms `entries`.
+fn form_with(entries: &str, content: &str) -> String {
+    let resources = format!("/Resources << /XObject << {entries} >> >>");
+    stream(
+        &format!("/Type /XObject /Subtype /Form /BBox [0 0 9 9] {resources}"),
+        content,
+    )
+}
+
+/// Two forms draw one form that takes more than half of the work of a page.
 #[test]
 fn the_search_for_unlisted_pictures_opens_a_form_once() {
-    let all: String = (0..5_000).map(|at| format!("/G{at} Do ")).collect();
-    // The data of the inline picture looks like a name with an escape, so the form may use each name. ~keep
-    let inline = "BI /W 16 /H 1 /BPC 1 /CS /G ID /# EI";
-    for (forms, form, more) in [
-        (1, "/F0 Do", 1),
-        (2, "/F0 Do /F1 Do", 1),
-        (1, inline, 1),
-        (1, all.as_str(), 5_000),
+    let long = " ".repeat(40 << 20);
+    let outer = form_with("/S 7 0 R", "/S Do");
+    let forms = [outer.clone(), outer, form_with("", &long)];
+    let page = "/Resources << /XObject << /A 5 0 R /B 6 0 R >> >>";
+    assert!(admits(&pdf_of_objects(&page_and_objects(page, "/A Do /B Do", &forms))));
+}
+
+/// The page draws a form that also fills the cell of a pattern. The list holds the picture of the form, but not
+/// that of the pattern.
+#[test]
+fn the_search_for_unlisted_pictures_opens_a_listed_form_again_in_a_pattern() {
+    let cell = "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 9 9] /XStep 9 /YStep 9";
+    let cell = stream(&format!("{cell} /Resources << /XObject << /F 5 0 R >> >>"), "/F Do");
+    let page = "/Resources << /XObject << /F 5 0 R >> /Pattern << /T 6 0 R >> >>";
+    for (filter, content, admitted) in [
+        ("/AHx", "/F Do /Pattern cs /T scn 0 0 9 9 re f", true),
+        ("[/AHx /CCF]", "/F Do", true),
+        ("[/AHx /CCF]", "/F Do /Pattern cs /T scn 0 0 9 9 re f", false),
     ] {
-        assert!(
-            admits(&page_of_forms(forms, form, more)),
-            "{forms} forms, {more} more names"
-        );
+        let picture = small_picture(&format!("/Filter {filter}"));
+        let objects = [form_with("/P 7 0 R", "/P Do"), cell.clone(), picture];
+        let doc = pdf_of_objects(&page_and_objects(page, content, &objects));
+        assert_eq!(admits(&doc), admitted, "{filter}, {content}");
     }
+}
+
+/// The page draws form 5. The check does not measure a page with a form that draws itself; the page keeps its old
+/// result.
+#[test]
+fn a_page_with_a_form_that_draws_itself_is_not_measured() {
+    let all = "/A 5 0 R /B 6 0 R /C 7 0 R";
+    let page = format!("/Resources << /XObject << {all} >> >>");
+    for (case, contents, admitted) in [
+        ("a form in a form", ["/B Do", "/C Do", ""], true),
+        ("a form that draws another one twice", ["/B Do /B Do", "", ""], true),
+        ("two ways to one form", ["/B Do /C Do", "/C Do", ""], true),
+        ("a form in itself", ["/A Do", "", ""], false),
+        (
+            "a form in itself under a name with an escape",
+            ["/#41 Do", "", ""],
+            false,
+        ),
+        ("a form in the form that it draws", ["/B Do", "/A Do", ""], false),
+        (
+            "two forms in one another, both in a third",
+            ["/B Do /C Do", "/C Do", "/B Do"],
+            false,
+        ),
+    ] {
+        let forms = contents.map(|content| form_with(all, content));
+        let doc = pdf_of_objects(&page_and_objects(&page, "/A Do", &forms));
+        assert_eq!(admits(&doc), admitted, "{case}");
+    }
+}
+
+/// The work of the pages that the search refuses is limited for a document. Two thousand pages with a form that
+/// draws itself leave enough of it for the last page.
+#[test]
+fn a_page_with_a_form_that_draws_itself_takes_little_work() {
+    const PAGES: usize = 2_000;
+    let kids: String = (0..=PAGES).map(|at| format!("{} 0 R ", at + 6)).collect();
+    let drawing = |form: usize| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R \
+             /Resources << /XObject << /A {form} 0 R >> >> >>"
+        )
+    };
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", PAGES + 1),
+        form_with("/A 3 0 R", "/A Do"),
+        form_with("", ""),
+        stream("", "/A Do"),
+    ];
+    objects.extend(std::iter::repeat_n(drawing(3), PAGES));
+    objects.push(drawing(4));
+    let doc = pdf_of_objects(&objects);
+    let mut admission = super::super::ocr::PageAdmission::new(&ocr_config());
+    let admitted: Vec<usize> = (0..=PAGES).filter(|&page| admission.admits(&doc, page)).collect();
+    assert_eq!(admitted, [PAGES]);
 }
 
 /// Two forms draw one form that inherits its resources, and only those of the second hold a CCITT picture.

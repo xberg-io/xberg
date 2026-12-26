@@ -3,7 +3,7 @@
 //! The list holds the pictures of the page content, of its forms and of their masks. A render also draws the
 //! appearance of an annotation, a tiling pattern, the group of a soft mask and the glyphs of a Type 3 font.
 
-use ahash::AHashSet;
+use ahash::{AHashMap, AHashSet};
 use std::collections::HashMap;
 use std::rc::Rc;
 use xberg_native_pdf::PdfDocument;
@@ -19,9 +19,11 @@ const WORK_PER_ITEM: usize = 64;
 /// The owner of the resources of the page. No object has the number 0. ~keep
 const PAGE: ObjectRef = ObjectRef { id: 0, generation: 0 };
 
-/// Whether page `index` may draw a CCITT picture that `page_image_handles` does not list. A page that cannot be
-/// read counts as one that may. The work for a page that may is taken from `left_for_refused`, which the pages of
-/// a document share.
+/// Whether page `index` may draw a CCITT picture that `page_image_handles` does not list. The work for a page that
+/// may is taken from `left_for_refused`, which the pages of a document share.
+///
+/// A page that cannot be read counts as one that may. The check does not measure a page with a form that draws
+/// itself; the page keeps its old result.
 pub(super) fn may_draw_unlisted_ccitt(doc: &PdfDocument, index: usize, left_for_refused: &mut usize) -> bool {
     let limit = MAX_WORK.min(*left_for_refused);
     let mut search = Search::new(doc, limit);
@@ -39,7 +41,12 @@ struct Resources {
     owner: Option<ObjectRef>,
 }
 
+/// An opened stream, the owner of its resources, and whether the list holds its pictures.
+type Opened = (ObjectRef, ObjectRef, bool);
+
 struct Content {
+    /// `None` for the content of the page, and for a stream or resources without a number.
+    key: Option<Opened>,
     /// The names that the stream uses. `None` when they are not known, so that each name may be used.
     names: Option<AHashSet<Vec<u8>>>,
     resources: Resources,
@@ -56,9 +63,12 @@ struct Search<'a> {
     doc: &'a PdfDocument,
     left: usize,
     open: Vec<Content>,
-    /// The streams opened so far, each with the owner of its resources and with `listed`. A form that draws
-    /// itself is opened once. ~keep
-    opened: AHashSet<(ObjectRef, ObjectRef, bool)>,
+    /// The streams opened so far. Each one is opened once. ~keep
+    opened: AHashSet<Opened>,
+    /// The stream that the search looks through.
+    current: Option<Opened>,
+    /// Each opened stream with the streams that it draws.
+    draws: AHashMap<Opened, Vec<Opened>>,
 }
 
 impl<'a> Search<'a> {
@@ -68,6 +78,8 @@ impl<'a> Search<'a> {
             left,
             open: Vec::new(),
             opened: AHashSet::new(),
+            current: None,
+            draws: AHashMap::new(),
         }
     }
 
@@ -77,6 +89,7 @@ impl<'a> Search<'a> {
             owner: Some(PAGE),
         };
         self.open.push(Content {
+            key: None,
             names: names_in(&self.doc.get_page_content_shared(index).ok()?),
             resources: resources.clone(),
             listed: true,
@@ -85,6 +98,7 @@ impl<'a> Search<'a> {
             self.open(at, &appearance, &resources, false)?;
         }
         while let Some(content) = self.open.pop() {
+            self.current = content.key;
             if !content.listed && (content.uses("CCF") || content.uses("CCITTFaxDecode")) {
                 return Some(true);
             }
@@ -127,7 +141,34 @@ impl<'a> Search<'a> {
                 }
             }
         }
-        Some(false)
+        Some(self.has_ring())
+    }
+
+    /// Whether a stream draws itself, directly or through others. Takes away each stream that no other one draws,
+    /// until none is left or each one that is left is drawn by another.
+    fn has_ring(&mut self) -> bool {
+        let mut drawn: AHashMap<Opened, usize> = AHashMap::new();
+        for &stream in self.draws.values().flatten() {
+            *drawn.entry(stream).or_default() += 1;
+        }
+        let mut free: Vec<Opened> = self
+            .draws
+            .keys()
+            .filter(|key| !drawn.contains_key(key))
+            .copied()
+            .collect();
+        while let Some(stream) = free.pop() {
+            for inner in self.draws.remove(&stream).into_iter().flatten() {
+                if let Some(times) = drawn.get_mut(&inner) {
+                    *times -= 1;
+                    if *times == 0 {
+                        drawn.remove(&inner);
+                        free.push(inner);
+                    }
+                }
+            }
+        }
+        !drawn.is_empty()
     }
 
     /// Takes `work` from what is left. `None` when less is left, and then nothing is left.
@@ -167,10 +208,14 @@ impl<'a> Search<'a> {
     /// Opens the stream `at`, unless it was opened before with the same resources.
     fn open(&mut self, at: Option<ObjectRef>, stream: &Object, inherited: &Resources, listed: bool) -> Option<()> {
         let resources = self.resources_of(at, stream, inherited)?;
-        if let (Some(at), Some(owner)) = (at, resources.owner)
-            && !self.opened.insert((at, owner, listed))
-        {
-            return Some(());
+        let key = at.zip(resources.owner).map(|(at, owner)| (at, owner, listed));
+        if let Some(key) = key {
+            if let Some(current) = self.current {
+                self.draws.entry(current).or_default().push(key);
+            }
+            if !self.opened.insert(key) {
+                return Some(());
+            }
         }
         self.spend(WORK_PER_STREAM)?;
         let names = if matches!(stream, Object::Stream { .. }) {
@@ -183,6 +228,7 @@ impl<'a> Search<'a> {
             Some(AHashSet::new())
         };
         self.open.push(Content {
+            key,
             names,
             resources,
             listed,
