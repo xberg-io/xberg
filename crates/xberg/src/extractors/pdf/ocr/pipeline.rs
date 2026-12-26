@@ -1102,7 +1102,7 @@ struct MixedOcrPageSelection<'a> {
     single_native_type0_page: Option<&'a str>,
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 impl MixedOcrPageSelection<'_> {
     /// Whether the native lines of a page read without its glyphs go back by position. A page kept for its
     /// native script has its own rule.
@@ -2054,6 +2054,7 @@ impl<'a> MixedOcrContext<'a> {
                 .filter(|_| self.page_count == 1 && idx == 0)
                 .map(std::sync::Arc::from),
             band_kept: self.pages.band_kept.to_vec(),
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             textless: self.pages.joined_by_place(),
             ..Default::default()
         }
@@ -3566,6 +3567,7 @@ impl MixedOcrContext<'_> {
                     .single_native_type0_page
                     .filter(|_| self.page_count == 1 && *page_idx == 0)
                     .map(std::sync::Arc::from),
+                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                 textless: self.pages.joined_by_place(),
                 ..Default::default()
             };
@@ -7230,6 +7232,7 @@ pub(crate) struct PageOcrHints {
     /// which of its rows redraw the text layer.
     pub(crate) band_kept: Vec<u32>,
     /// The pages read without their native glyphs.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) textless: Vec<u32>,
     /// The layers the mixed route's page decision compares each page's OCR text with, for the
     /// per-page calls that carry no `native_page_layers`.
