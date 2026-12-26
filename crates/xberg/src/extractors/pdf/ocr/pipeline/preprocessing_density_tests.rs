@@ -339,7 +339,7 @@ async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&Pre
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]
         match layout {
-            Some(prepared) => MixedLayoutInputs::Prepared(Some(prepared)),
+            Some(prepared) => MixedLayoutInputs::Prepared(Some(prepared), None),
             None => MixedLayoutInputs::Resolve(None),
         },
     )
