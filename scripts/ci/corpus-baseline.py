@@ -2074,12 +2074,15 @@ def regression_row(
 
     `lost` holds the words that count, as `counted_loss` grades them. A word that the reading does not hold is no part
     of any row. `back_at` (`copies_back`) gives, for each listed word, the copies that mean the loss is back, so a
-    later run can grade the loss against any reference.
+    later run can grade the loss against any reference. It can hold numbers that `lost` names by their digits alone.
     """
+    also = sorted(set(back_at or {}) - set(lost))
+    if len(also) > WORDS_PER_ROW:
+        back_at = None  # a list that is cut would let the issue close too early
     mime = next((m for m in (now and now["mime"], ref[f]["mime"]) if m and m != NO_MIME), None)
     top = sorted(lost.items(), key=lambda kv: (-kv[1], kv[0]))[:WORDS_PER_ROW]
     return {
-        "back_at": [[w, *back_at[w]] for w, _ in top] if back_at else [],
+        "back_at": [[w, *back_at[w]] for w in (*dict(top), *also)] if back_at else [],
         "path": f,
         "mime": mime,
         "kind": kind,
@@ -2303,10 +2306,12 @@ def grade_document(
     named = beyond_target_lines(lost, want.words, now.words, reading) if f.lower().endswith(".rst") else lost
     counted = counted_loss(named, now.words, reading, source, ocr)
     unsure = sum(max(0, n - counted.get(w, 0)) for w, n in newly.items()) if missing else 0
+    copies: dict[str, int] = {}  # each lost copy of a number, also one that is gone with its digits and no finding
     if base:
         told = +Counter({w: min(n, base.words[w] - now.words[w]) for w, n in counted.items()})
         changed = dict(beyond_digits(gone, told))
         counted |= counted_loss(changed, now.numbers, numbers_of(text), source, ocr)
+        copies = counted_loss(gone, now.numbers, numbers_of(text), source, ocr)
         unsure = unsure or (sum(max(0, n - counted.get(w, 0)) for w, n in changed.items()) if missing else 0)
     found = [f"LOST {f} {w} x{n}" for w, n in sorted(counted.items())]
     if unsure:
@@ -2315,9 +2320,11 @@ def grade_document(
     if counted:
         held = want.words + base.numbers if base else want.words
         less = {**lost, **(base.numbers - now.numbers)} if base else lost
-        row = regression_row(f, ref, first, "lost", counted, copies_back(held, want.other, less, counted))
+        back_at = copies_back(held, want.other, less, {**counted, **copies})
+        row = regression_row(f, ref, first, "lost", counted, back_at)
     elif tokens and not unsure:
         notes.append(f"UNCONFIRMED {f} reading={source}: {tokens} lost tokens, none counted")
+    repeat_open = bool(grown and missing)  # a page that is not read can hold the text that stands there twice
     if base and grown and source != NO_READING:
         share, was, is_now = repeated_share(base.words, now.words, reading), base.words.total(), now.words.total()
         if share > REPEAT_LIMIT and (f, "*", was, is_now) in ledger:
@@ -2325,7 +2332,9 @@ def grade_document(
         elif share > REPEAT_LIMIT:
             found.append(f"REPEATED {f} prints {share:.0%} of its text twice: {was} words before, {is_now} now")
             row = {**row, "twice": True} if row else regression_row(f, ref, first, "repeated", {})
-    return Grade(found, notes, accepted, row, unread=bool(unsure))
+    if repeat_open and row:
+        row = {**row, "repeat_open": True}
+    return Grade(found, notes, accepted, row, unread=bool(unsure) or repeat_open)
 
 
 def word_comparability(a: argparse.Namespace) -> tuple[bool, list[str], list[str]]:
@@ -2825,7 +2834,7 @@ def back_of(rows: list[Record]) -> dict[str, list[list[Any]]]:
     return {
         r["path"]: r["back_at"]
         for r in rows
-        if r["kind"] == "lost" and "back_at" in r and r["real_distinct"] <= len(r["back_at"])
+        if r["kind"] == "lost" and "back_at" in r and r["real_distinct"] <= min(len(r["real_words"]), len(r["back_at"]))
     }
 
 
@@ -2979,6 +2988,11 @@ def twice_of(state: Record) -> set[str]:
     return set(state.get("twice", []))
 
 
+def repeats_of(state: Record) -> set[str]:
+    """Every document of a group that prints its text twice, with lost words or without."""
+    return twice_of(state) | {p for p, kind in state["docs"].items() if kind == "repeated"}
+
+
 def held_count(state: Record, path: str) -> int | None:
     """The real words that a document of a group lost, as its state records them; none when it records none."""
     held = state.get("counts", {}).get(path)
@@ -3063,6 +3077,9 @@ def note_changes(
     for p in touched - set(gone):
         before, after = held_count(old, p) if was[p] not in UNREAD_NOW else None, held_count(new, p)
         name = code_span(label[p], cell=True)
+        ended = now[p] == "lost" and p in repeats_of(old) - repeats_of(new)
+        if ended:
+            once.append((-(after or 0), p, code_span(label[p]) + (f" ({after})" if after else "")))
         if now[p] == "repeated":
             twice.append((0, p, code_span(label[p]) + (f" ({before} lost words before)" if before else "")))
         elif now[p] != "lost":
@@ -3079,10 +3096,8 @@ def note_changes(
             worse.append((-after, p, name, str(before), f"**{after}**"))
         elif after < before:
             better.append((-before, p, name, str(before), f"**{after}**"))
-        else:
-            (once if p in twice_of(old) - twice_of(new) else same).append(
-                (-after, p, f"{code_span(label[p])} ({after})")
-            )
+        elif not ended:
+            same.append((-after, p, f"{code_span(label[p])} ({after})"))
     return [
         *note_section("Worse", worse, table=True),
         *note_section("Prints its text twice", twice, table=False),
@@ -3513,6 +3528,9 @@ class Reporter:
             r["path"]: r["kind"] for r in mine if r["kind"] in UNREAD_NOW and state["docs"][r["path"]] in GRADED_KINDS
         }
         mine = [r for r in mine if r["path"] not in failed]
+        # a run that could not read every page does not say that a repeat is gone ~keep
+        still = {r["path"] for r in mine if r.get("repeat_open")} & repeats_of(state)
+        mine = [{**r, "twice": True} if r["path"] in still else r for r in mine]
         legacy = "oracle" not in state
         graded = {
             p
@@ -3603,7 +3621,7 @@ class Reporter:
         low = counted if counted != commit and not old.get("unread") else None
         was, now = shown_kinds(old), shown_kinds(new)
         label = short_labels(sorted(was.keys() | now.keys()))
-        newly_unread = [p for p in touched if was[p] == "lost" and now.get(p, "lost") in UNREAD_NOW]
+        newly_unread = [p for p in touched if was[p] in GRADED_KINDS and now.get(p, "lost") in UNREAD_NOW]
         uncounted = {p for p in lost_now if held_count(new, p) is None} | {
             p for p in lost_was if held_count(old, p) is None
         }

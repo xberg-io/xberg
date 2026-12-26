@@ -341,7 +341,8 @@ with the word `*`, the word total of the reference and the word total now.
 
 The issue of a document that prints its text twice says so, also when the document loses words. After a rebaseline
 no run can show that the repeat is gone, so the issue stays open until a person closes it. A run that cannot
-read the document does not change this.
+read the document does not change this. A scan that grew by more than the limit while one of its pages cannot be
+read can hold a repeat on that page. Its issue stays open until every page is read, also when its lost words are back.
 
 #### A reference from before a rule
 
