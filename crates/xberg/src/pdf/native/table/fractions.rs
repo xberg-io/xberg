@@ -28,6 +28,9 @@ const MAX_NUMBER_TO_TEXT_SIZE: f32 = 0.8;
 /// Distance from the middle of a pair within which a baseline counts as text around it, in ems of
 /// the numbers.
 const TEXT_REACH_EM: f32 = 3.0;
+/// Largest difference between the line step above a pair and the pair's own step, as a share of the
+/// latter, for the pair to be the last two lines of a column of figures.
+const LINE_STEP_TOLERANCE: f32 = 0.15;
 
 /// A thin horizontal line or bar, in page space.
 #[derive(Debug, Clone, Copy)]
@@ -112,6 +115,18 @@ fn stacked_pairs(mut numbers: Vec<Number>) -> Vec<(Number, Number)> {
     pairs
 }
 
+/// Whether the column of `pair` goes on above it in the same line step. Such a pair is an amount and the
+/// total under its rule, not a fraction.
+fn ends_a_column(pair: &(Number, Number), numbers: &[Number]) -> bool {
+    let (upper, lower) = pair;
+    let step = upper.baseline - lower.baseline;
+    numbers.iter().any(|above| {
+        above.left < upper.right
+            && above.right > upper.left
+            && (above.baseline - upper.baseline - step).abs() <= LINE_STEP_TOLERANCE * step
+    })
+}
+
 /// Keep the pairs set clearly smaller than the median size of the text around them. The numbers of
 /// all pairs are left out of that text, and a pair with no text around it is dropped.
 fn retain_small_pairs(pairs: &mut Vec<(Number, Number)>, spans: &[TextSpan], baselines: &RawBaselines) {
@@ -177,12 +192,13 @@ pub(in crate::pdf::native) fn join_drawn_fractions(
     baselines: &RawBaselines,
     bars: impl FnOnce() -> Vec<FractionBar>,
 ) {
-    let numbers = spans
+    let numbers: Vec<Number> = spans
         .iter()
         .enumerate()
         .filter_map(|(index, span)| number(index, span, baselines))
         .collect();
-    let mut pairs = stacked_pairs(numbers);
+    let mut pairs = stacked_pairs(numbers.clone());
+    pairs.retain(|pair| !ends_a_column(pair, &numbers));
     retain_small_pairs(&mut pairs, spans, baselines);
     if pairs.is_empty() {
         return;

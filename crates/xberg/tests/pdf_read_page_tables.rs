@@ -248,7 +248,7 @@ fn markdown_tables(content: &str) -> usize {
 fn assert_two_ruled_tables_are_printed(ocr_mode: OcrMode) {
     let pdf = two_ruled_tables();
 
-    let elements = extract(&pdf, ocr_mode, OutputFormat::Plain, ResultFormat::ElementBased);
+    let elements = extract(&pdf, ocr_mode.clone(), OutputFormat::Plain, ResultFormat::ElementBased);
     let markdown = extract(&pdf, ocr_mode, OutputFormat::Markdown, ResultFormat::Unified);
 
     assert!(elements.metadata.ocr_used, "OCR reads the page");
