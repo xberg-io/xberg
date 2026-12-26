@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1026557185; // alef:dart-schema-salt original=-782147959
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1720622062; // alef:dart-schema-salt original=-782147959
 
 // Section: executor
 
@@ -14577,12 +14577,12 @@ const _: fn() = || {
         let _: Vec<String> = ExtractedDocument.detected_languages;
         let _: Vec<crate::LanguageConfidence> = ExtractedDocument.detected_language_confidences;
         let _: Vec<crate::Chunk> = ExtractedDocument.chunks;
-        let _: Option<Vec<crate::ExtractedImage>> = ExtractedDocument.images;
-        let _: Option<Vec<crate::PageContent>> = ExtractedDocument.pages;
+        let _: Vec<crate::ExtractedImage> = ExtractedDocument.images;
+        let _: Vec<crate::PageContent> = ExtractedDocument.pages;
         let _: Vec<crate::PdfPageCoordinateFrame> = ExtractedDocument.pdf_page_coordinate_frames;
         let _: Vec<crate::OcrPageCoordinateFrame> = ExtractedDocument.ocr_page_coordinate_frames;
         let _: Vec<crate::Element> = ExtractedDocument.elements;
-        let _: Option<Vec<crate::OcrElement>> = ExtractedDocument.ocr_elements;
+        let _: Vec<crate::OcrElement> = ExtractedDocument.ocr_elements;
         let _: Option<crate::DocumentStructure> = ExtractedDocument.document;
         let _: Vec<crate::Keyword> = ExtractedDocument.extracted_keywords;
         let _: Option<f64> = ExtractedDocument.quality_score;
@@ -15898,8 +15898,8 @@ const _: fn() = || {
         let PageStructure = None::<crate::PageStructure>.unwrap();
         let _: i64 = PageStructure.total_count;
         let _: crate::PageUnitType = PageStructure.unit_type;
-        let _: Option<Vec<crate::PageBoundary>> = PageStructure.boundaries;
-        let _: Option<Vec<crate::PageInfo>> = PageStructure.pages;
+        let _: Vec<crate::PageBoundary> = PageStructure.boundaries;
+        let _: Vec<crate::PageInfo> = PageStructure.pages;
     }
     {
         let PageViewport = None::<crate::PageViewport>.unwrap();
@@ -20033,12 +20033,12 @@ impl SseDecode for crate::ExtractedDocument {
         let mut var_detectedLanguages = <Vec<String>>::sse_decode(deserializer);
         let mut var_detectedLanguageConfidences = <Vec<crate::LanguageConfidence>>::sse_decode(deserializer);
         let mut var_chunks = <Vec<crate::Chunk>>::sse_decode(deserializer);
-        let mut var_images = <Option<Vec<crate::ExtractedImage>>>::sse_decode(deserializer);
-        let mut var_pages = <Option<Vec<crate::PageContent>>>::sse_decode(deserializer);
+        let mut var_images = <Vec<crate::ExtractedImage>>::sse_decode(deserializer);
+        let mut var_pages = <Vec<crate::PageContent>>::sse_decode(deserializer);
         let mut var_pdfPageCoordinateFrames = <Vec<crate::PdfPageCoordinateFrame>>::sse_decode(deserializer);
         let mut var_ocrPageCoordinateFrames = <Vec<crate::OcrPageCoordinateFrame>>::sse_decode(deserializer);
         let mut var_elements = <Vec<crate::Element>>::sse_decode(deserializer);
-        let mut var_ocrElements = <Option<Vec<crate::OcrElement>>>::sse_decode(deserializer);
+        let mut var_ocrElements = <Vec<crate::OcrElement>>::sse_decode(deserializer);
         let mut var_document = <Option<crate::DocumentStructure>>::sse_decode(deserializer);
         let mut var_extractedKeywords = <Vec<crate::Keyword>>::sse_decode(deserializer);
         let mut var_qualityScore = <Option<f64>>::sse_decode(deserializer);
@@ -25568,17 +25568,6 @@ impl SseDecode for Option<Vec<crate::DocumentRevision>> {
     }
 }
 
-impl SseDecode for Option<Vec<crate::ExtractedImage>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        if (<bool>::sse_decode(deserializer)) {
-            return Some(<Vec<crate::ExtractedImage>>::sse_decode(deserializer));
-        } else {
-            return None;
-        }
-    }
-}
-
 impl SseDecode for Option<Vec<Vec<String>>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -25650,39 +25639,6 @@ impl SseDecode for Option<Vec<crate::OcrElement>> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<Vec<crate::OcrElement>>::sse_decode(deserializer));
-        } else {
-            return None;
-        }
-    }
-}
-
-impl SseDecode for Option<Vec<crate::PageBoundary>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        if (<bool>::sse_decode(deserializer)) {
-            return Some(<Vec<crate::PageBoundary>>::sse_decode(deserializer));
-        } else {
-            return None;
-        }
-    }
-}
-
-impl SseDecode for Option<Vec<crate::PageContent>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        if (<bool>::sse_decode(deserializer)) {
-            return Some(<Vec<crate::PageContent>>::sse_decode(deserializer));
-        } else {
-            return None;
-        }
-    }
-}
-
-impl SseDecode for Option<Vec<crate::PageInfo>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        if (<bool>::sse_decode(deserializer)) {
-            return Some(<Vec<crate::PageInfo>>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -26141,8 +26097,8 @@ impl SseDecode for crate::PageStructure {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_totalCount = <i64>::sse_decode(deserializer);
         let mut var_unitType = <crate::PageUnitType>::sse_decode(deserializer);
-        let mut var_boundaries = <Option<Vec<crate::PageBoundary>>>::sse_decode(deserializer);
-        let mut var_pages = <Option<Vec<crate::PageInfo>>>::sse_decode(deserializer);
+        let mut var_boundaries = <Vec<crate::PageBoundary>>::sse_decode(deserializer);
+        let mut var_pages = <Vec<crate::PageInfo>>::sse_decode(deserializer);
         return crate::PageStructure {
             total_count: var_totalCount,
             unit_type: var_unitType,
@@ -39453,12 +39409,12 @@ impl SseEncode for crate::ExtractedDocument {
         <Vec<String>>::sse_encode(self.detected_languages, serializer);
         <Vec<crate::LanguageConfidence>>::sse_encode(self.detected_language_confidences, serializer);
         <Vec<crate::Chunk>>::sse_encode(self.chunks, serializer);
-        <Option<Vec<crate::ExtractedImage>>>::sse_encode(self.images, serializer);
-        <Option<Vec<crate::PageContent>>>::sse_encode(self.pages, serializer);
+        <Vec<crate::ExtractedImage>>::sse_encode(self.images, serializer);
+        <Vec<crate::PageContent>>::sse_encode(self.pages, serializer);
         <Vec<crate::PdfPageCoordinateFrame>>::sse_encode(self.pdf_page_coordinate_frames, serializer);
         <Vec<crate::OcrPageCoordinateFrame>>::sse_encode(self.ocr_page_coordinate_frames, serializer);
         <Vec<crate::Element>>::sse_encode(self.elements, serializer);
-        <Option<Vec<crate::OcrElement>>>::sse_encode(self.ocr_elements, serializer);
+        <Vec<crate::OcrElement>>::sse_encode(self.ocr_elements, serializer);
         <Option<crate::DocumentStructure>>::sse_encode(self.document, serializer);
         <Vec<crate::Keyword>>::sse_encode(self.extracted_keywords, serializer);
         <Option<f64>>::sse_encode(self.quality_score, serializer);
@@ -43900,16 +43856,6 @@ impl SseEncode for Option<Vec<crate::DocumentRevision>> {
     }
 }
 
-impl SseEncode for Option<Vec<crate::ExtractedImage>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.is_some(), serializer);
-        if let Some(value) = self {
-            <Vec<crate::ExtractedImage>>::sse_encode(value, serializer);
-        }
-    }
-}
-
 impl SseEncode for Option<Vec<Vec<String>>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -43976,36 +43922,6 @@ impl SseEncode for Option<Vec<crate::OcrElement>> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <Vec<crate::OcrElement>>::sse_encode(value, serializer);
-        }
-    }
-}
-
-impl SseEncode for Option<Vec<crate::PageBoundary>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.is_some(), serializer);
-        if let Some(value) = self {
-            <Vec<crate::PageBoundary>>::sse_encode(value, serializer);
-        }
-    }
-}
-
-impl SseEncode for Option<Vec<crate::PageContent>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.is_some(), serializer);
-        if let Some(value) = self {
-            <Vec<crate::PageContent>>::sse_encode(value, serializer);
-        }
-    }
-}
-
-impl SseEncode for Option<Vec<crate::PageInfo>> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.is_some(), serializer);
-        if let Some(value) = self {
-            <Vec<crate::PageInfo>>::sse_encode(value, serializer);
         }
     }
 }
@@ -44355,8 +44271,8 @@ impl SseEncode for crate::PageStructure {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i64>::sse_encode(self.total_count, serializer);
         <crate::PageUnitType>::sse_encode(self.unit_type, serializer);
-        <Option<Vec<crate::PageBoundary>>>::sse_encode(self.boundaries, serializer);
-        <Option<Vec<crate::PageInfo>>>::sse_encode(self.pages, serializer);
+        <Vec<crate::PageBoundary>>::sse_encode(self.boundaries, serializer);
+        <Vec<crate::PageInfo>>::sse_encode(self.pages, serializer);
     }
 }
 

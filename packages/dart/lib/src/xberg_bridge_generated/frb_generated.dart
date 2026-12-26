@@ -70,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1026557185; // alef:dart-schema-salt original=-782147959
+  int get rustContentHash => -1720622062; // alef:dart-schema-salt original=-782147959
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -21713,8 +21713,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       detectedLanguages: dco_decode_list_String(arr[6]),
       detectedLanguageConfidences: dco_decode_list_language_confidence(arr[7]),
       chunks: dco_decode_list_chunk(arr[8]),
-      images: dco_decode_opt_list_extracted_image(arr[9]),
-      pages: dco_decode_opt_list_page_content(arr[10]),
+      images: dco_decode_list_extracted_image(arr[9]),
+      pages: dco_decode_list_page_content(arr[10]),
       pdfPageCoordinateFrames: dco_decode_list_pdf_page_coordinate_frame(
         arr[11],
       ),
@@ -21722,7 +21722,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         arr[12],
       ),
       elements: dco_decode_list_element(arr[13]),
-      ocrElements: dco_decode_opt_list_ocr_element(arr[14]),
+      ocrElements: dco_decode_list_ocr_element(arr[14]),
       document: dco_decode_opt_box_autoadd_document_structure(arr[15]),
       extractedKeywords: dco_decode_list_keyword(arr[16]),
       qualityScore: dco_decode_opt_box_autoadd_f_64(arr[17]),
@@ -25548,12 +25548,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<ExtractedImage>? dco_decode_opt_list_extracted_image(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return raw == null ? null : dco_decode_list_extracted_image(raw);
-  }
-
-  @protected
   List<List<String>>? dco_decode_opt_list_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_list_String(raw);
@@ -25599,24 +25593,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<OcrElement>? dco_decode_opt_list_ocr_element(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_ocr_element(raw);
-  }
-
-  @protected
-  List<PageBoundary>? dco_decode_opt_list_page_boundary(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return raw == null ? null : dco_decode_list_page_boundary(raw);
-  }
-
-  @protected
-  List<PageContent>? dco_decode_opt_list_page_content(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return raw == null ? null : dco_decode_list_page_content(raw);
-  }
-
-  @protected
-  List<PageInfo>? dco_decode_opt_list_page_info(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return raw == null ? null : dco_decode_list_page_info(raw);
   }
 
   @protected
@@ -25958,8 +25934,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return PageStructure(
       totalCount: dco_decode_i_64(arr[0]),
       unitType: dco_decode_page_unit_type(arr[1]),
-      boundaries: dco_decode_opt_list_page_boundary(arr[2]),
-      pages: dco_decode_opt_list_page_info(arr[3]),
+      boundaries: dco_decode_list_page_boundary(arr[2]),
+      pages: dco_decode_list_page_info(arr[3]),
     );
   }
 
@@ -31692,8 +31668,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_chunks = sse_decode_list_chunk(deserializer);
-    var var_images = sse_decode_opt_list_extracted_image(deserializer);
-    var var_pages = sse_decode_opt_list_page_content(deserializer);
+    var var_images = sse_decode_list_extracted_image(deserializer);
+    var var_pages = sse_decode_list_page_content(deserializer);
     var var_pdfPageCoordinateFrames = sse_decode_list_pdf_page_coordinate_frame(
       deserializer,
     );
@@ -31701,7 +31677,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_elements = sse_decode_list_element(deserializer);
-    var var_ocrElements = sse_decode_opt_list_ocr_element(deserializer);
+    var var_ocrElements = sse_decode_list_ocr_element(deserializer);
     var var_document = sse_decode_opt_box_autoadd_document_structure(
       deserializer,
     );
@@ -37617,19 +37593,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<ExtractedImage>? sse_decode_opt_list_extracted_image(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    if (sse_decode_bool(deserializer)) {
-      return (sse_decode_list_extracted_image(deserializer));
-    } else {
-      return null;
-    }
-  }
-
-  @protected
   List<List<String>>? sse_decode_opt_list_list_String(
     SseDeserializer deserializer,
   ) {
@@ -37715,43 +37678,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_list_ocr_element(deserializer));
-    } else {
-      return null;
-    }
-  }
-
-  @protected
-  List<PageBoundary>? sse_decode_opt_list_page_boundary(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    if (sse_decode_bool(deserializer)) {
-      return (sse_decode_list_page_boundary(deserializer));
-    } else {
-      return null;
-    }
-  }
-
-  @protected
-  List<PageContent>? sse_decode_opt_list_page_content(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    if (sse_decode_bool(deserializer)) {
-      return (sse_decode_list_page_content(deserializer));
-    } else {
-      return null;
-    }
-  }
-
-  @protected
-  List<PageInfo>? sse_decode_opt_list_page_info(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    if (sse_decode_bool(deserializer)) {
-      return (sse_decode_list_page_info(deserializer));
     } else {
       return null;
     }
@@ -38161,8 +38087,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_totalCount = sse_decode_i_64(deserializer);
     var var_unitType = sse_decode_page_unit_type(deserializer);
-    var var_boundaries = sse_decode_opt_list_page_boundary(deserializer);
-    var var_pages = sse_decode_opt_list_page_info(deserializer);
+    var var_boundaries = sse_decode_list_page_boundary(deserializer);
+    var var_pages = sse_decode_list_page_info(deserializer);
     return PageStructure(
       totalCount: var_totalCount,
       unitType: var_unitType,
@@ -44280,8 +44206,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       serializer,
     );
     sse_encode_list_chunk(self.chunks, serializer);
-    sse_encode_opt_list_extracted_image(self.images, serializer);
-    sse_encode_opt_list_page_content(self.pages, serializer);
+    sse_encode_list_extracted_image(self.images, serializer);
+    sse_encode_list_page_content(self.pages, serializer);
     sse_encode_list_pdf_page_coordinate_frame(
       self.pdfPageCoordinateFrames,
       serializer,
@@ -44291,7 +44217,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       serializer,
     );
     sse_encode_list_element(self.elements, serializer);
-    sse_encode_opt_list_ocr_element(self.ocrElements, serializer);
+    sse_encode_list_ocr_element(self.ocrElements, serializer);
     sse_encode_opt_box_autoadd_document_structure(self.document, serializer);
     sse_encode_list_keyword(self.extractedKeywords, serializer);
     sse_encode_opt_box_autoadd_f_64(self.qualityScore, serializer);
@@ -49444,19 +49370,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_opt_list_extracted_image(
-    List<ExtractedImage>? self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    sse_encode_bool(self != null, serializer);
-    if (self != null) {
-      sse_encode_list_extracted_image(self, serializer);
-    }
-  }
-
-  @protected
   void sse_encode_opt_list_list_String(
     List<List<String>>? self,
     SseSerializer serializer,
@@ -49544,45 +49457,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_list_ocr_element(self, serializer);
-    }
-  }
-
-  @protected
-  void sse_encode_opt_list_page_boundary(
-    List<PageBoundary>? self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    sse_encode_bool(self != null, serializer);
-    if (self != null) {
-      sse_encode_list_page_boundary(self, serializer);
-    }
-  }
-
-  @protected
-  void sse_encode_opt_list_page_content(
-    List<PageContent>? self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    sse_encode_bool(self != null, serializer);
-    if (self != null) {
-      sse_encode_list_page_content(self, serializer);
-    }
-  }
-
-  @protected
-  void sse_encode_opt_list_page_info(
-    List<PageInfo>? self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    sse_encode_bool(self != null, serializer);
-    if (self != null) {
-      sse_encode_list_page_info(self, serializer);
     }
   }
 
@@ -49909,8 +49783,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_64(self.totalCount, serializer);
     sse_encode_page_unit_type(self.unitType, serializer);
-    sse_encode_opt_list_page_boundary(self.boundaries, serializer);
-    sse_encode_opt_list_page_info(self.pages, serializer);
+    sse_encode_list_page_boundary(self.boundaries, serializer);
+    sse_encode_list_page_info(self.pages, serializer);
   }
 
   @protected

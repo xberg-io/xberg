@@ -8018,7 +8018,7 @@ class ExtractedDocument {
   /// Cheap structural counts (pages, tables, images).
   ///
   /// Always populated by the extraction pipeline, even when the `pages` /
-  /// `images` collections are `None`. See [`DocumentCounts`].
+  /// `images` collections are empty. See [`DocumentCounts`].
   final DocumentCounts counts;
 
   /// ISO 639-3 codes (`eng`, `deu`) of the languages of the document: the detected ones when
@@ -8045,13 +8045,13 @@ class ExtractedDocument {
   /// When image extraction is enabled via `ImageExtractionConfig`, this field
   /// contains all images found in the document with their raw data and metadata.
   /// Each image may optionally contain a nested `ocr_result` if OCR was performed.
-  final List<ExtractedImage>? images;
+  final List<ExtractedImage> images;
 
   /// Per-page content when page extraction is enabled.
   ///
   /// When page extraction is configured, the document is split into per-page content
   /// with tables and images mapped to their respective pages.
-  final List<PageContent>? pages;
+  final List<PageContent> pages;
 
   /// Typed per-page PDF coordinate frames in raw MediaBox user space.
   ///
@@ -8094,7 +8094,7 @@ class ExtractedDocument {
   /// document text pruning can omit from rendered content.
   ///
   /// Only populated when `OcrElementConfig.include_elements` is true.
-  final List<OcrElement>? ocrElements;
+  final List<OcrElement> ocrElements;
 
   /// Structured document tree (when document structure extraction is enabled).
   ///
@@ -8277,12 +8277,12 @@ class ExtractedDocument {
     this.detectedLanguages = const [],
     this.detectedLanguageConfidences = const [],
     this.chunks = const [],
-    this.images = null,
-    this.pages = null,
+    this.images = const [],
+    this.pages = const [],
     this.pdfPageCoordinateFrames = const [],
     this.ocrPageCoordinateFrames = const [],
     this.elements = const [],
-    this.ocrElements = null,
+    this.ocrElements = const [],
     this.document = null,
     this.extractedKeywords = const [],
     this.qualityScore = null,
@@ -17168,16 +17168,16 @@ class PageStructure {
   ///
   /// Maps character ranges in the extracted content to page numbers.
   /// Used for chunk page range calculation.
-  final List<PageBoundary>? boundaries;
+  final List<PageBoundary> boundaries;
 
   /// Detailed per-page metadata (optional, only when needed)
-  final List<PageInfo>? pages;
+  final List<PageInfo> pages;
 
   const PageStructure({
     required this.totalCount,
     required this.unitType,
-    this.boundaries,
-    this.pages,
+    this.boundaries = const [],
+    this.pages = const [],
   });
 
   @override
