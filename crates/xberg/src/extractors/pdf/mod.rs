@@ -4903,6 +4903,7 @@ impl PdfExtractor {
             layer_words.extend(crate::extraction::image_ocr::layer_words::printed_words_under_pictures(
                 &doc,
                 &read_beside_pictures,
+                routing.structured_pages.as_ref(),
             ));
             let published = match extraction_method {
                 ExtractionMethod::Native => crate::extraction::image_ocr::pdf_gap::Published {
