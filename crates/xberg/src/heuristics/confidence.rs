@@ -74,7 +74,7 @@ impl ConfidenceSignals {
     /// what [`Self::ocr_aggregate_from_pages`] computes. Narrows [`Self::ocr_confidence_from_elements`]
     /// to `f32`; callers that need the underlying word count use that fn directly.
     fn ocr_aggregate_from_elements(result: &ExtractedDocument) -> Option<f32> {
-        let elements = result.ocr_elements.as_deref()?;
+        let elements = Some(result.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
         Self::ocr_confidence_from_elements(elements).map(|(mean, _total_words)| mean as f32)
     }
 
@@ -85,7 +85,7 @@ impl ConfidenceSignals {
     /// populated it. Narrows [`Self::ocr_confidence_from_pages`] to `f32`; callers that need the
     /// underlying word count use that fn directly.
     fn ocr_aggregate_from_pages(result: &ExtractedDocument) -> Option<f32> {
-        let pages = result.pages.as_deref()?;
+        let pages = Some(result.pages.as_slice()).filter(|items| !items.is_empty())?;
         Self::ocr_confidence_from_pages(pages).map(|(mean, _total_words)| mean as f32)
     }
 
@@ -237,11 +237,7 @@ mod tests {
     #[test]
     fn from_extraction_result_computes_mean_recognition_confidence() {
         let result = ExtractedDocument {
-            ocr_elements: Some(vec![
-                make_ocr_element(0.7),
-                make_ocr_element(0.8),
-                make_ocr_element(0.9),
-            ]),
+            ocr_elements: vec![make_ocr_element(0.7), make_ocr_element(0.8), make_ocr_element(0.9)],
             ..Default::default()
         };
 
@@ -256,7 +252,7 @@ mod tests {
     #[test]
     fn from_extraction_result_no_ocr_elements_returns_none() {
         let result = ExtractedDocument {
-            ocr_elements: None,
+            ocr_elements: Vec::new(),
             ..Default::default()
         };
 
@@ -269,7 +265,7 @@ mod tests {
     #[test]
     fn from_extraction_result_empty_ocr_elements_returns_none() {
         let result = ExtractedDocument {
-            ocr_elements: Some(vec![]),
+            ocr_elements: vec![],
             ..Default::default()
         };
 
@@ -281,7 +277,7 @@ mod tests {
     #[test]
     fn from_extraction_result_single_element_mean_equals_element_confidence() {
         let result = ExtractedDocument {
-            ocr_elements: Some(vec![make_ocr_element(0.95)]),
+            ocr_elements: vec![make_ocr_element(0.95)],
             ..Default::default()
         };
 
@@ -299,11 +295,11 @@ mod tests {
     #[test]
     fn from_extraction_result_weights_elements_by_word_count_not_flat_per_element() {
         let result = ExtractedDocument {
-            ocr_elements: Some(vec![
+            ocr_elements: vec![
                 make_ocr_element_with_text(0.9, "one"),
                 make_ocr_element_with_text(0.9, "two"),
                 make_ocr_element_with_text(0.1, "three words here"),
-            ]),
+            ],
             ..Default::default()
         };
 
@@ -717,8 +713,8 @@ mod tests {
     #[test]
     fn from_extraction_result_falls_back_to_page_confidence_when_no_elements() {
         let result = ExtractedDocument {
-            ocr_elements: None,
-            pages: Some(vec![ocrd_page(1, Some(0.9), 100), ocrd_page(2, Some(0.5), 300)]),
+            ocr_elements: Vec::new(),
+            pages: vec![ocrd_page(1, Some(0.9), 100), ocrd_page(2, Some(0.5), 300)],
             ..Default::default()
         };
 
@@ -738,20 +734,16 @@ mod tests {
         // the identical aggregate an `ocr_elements` list of the same three words would:
         // both are "the mean over every recognized word".
         let via_pages = ExtractedDocument {
-            ocr_elements: None,
-            pages: Some(vec![
+            ocr_elements: Vec::new(),
+            pages: vec![
                 ocrd_page(1, Some(0.7), 1),
                 ocrd_page(2, Some(0.8), 1),
                 ocrd_page(3, Some(0.9), 1),
-            ]),
+            ],
             ..Default::default()
         };
         let via_elements = ExtractedDocument {
-            ocr_elements: Some(vec![
-                make_ocr_element(0.7),
-                make_ocr_element(0.8),
-                make_ocr_element(0.9),
-            ]),
+            ocr_elements: vec![make_ocr_element(0.7), make_ocr_element(0.8), make_ocr_element(0.9)],
             ..Default::default()
         };
 
@@ -772,20 +764,20 @@ mod tests {
         // lines at 0.9 and one 3-word line at 0.1. Both routes must land on the same aggregate,
         // 0.42, regardless of which one filled it.
         let via_elements = ExtractedDocument {
-            ocr_elements: Some(vec![
+            ocr_elements: vec![
                 make_ocr_element_with_text(0.9, "one"),
                 make_ocr_element_with_text(0.9, "two"),
                 make_ocr_element_with_text(0.1, "three words here"),
-            ]),
+            ],
             ..Default::default()
         };
         let via_pages = ExtractedDocument {
-            ocr_elements: None,
-            pages: Some(vec![
+            ocr_elements: Vec::new(),
+            pages: vec![
                 ocrd_page(1, Some(0.9), 1),
                 ocrd_page(2, Some(0.9), 1),
                 ocrd_page(3, Some(0.1), 3),
-            ]),
+            ],
             ..Default::default()
         };
 
@@ -802,12 +794,8 @@ mod tests {
     #[test]
     fn from_extraction_result_prefers_elements_over_pages_when_both_present() {
         let result = ExtractedDocument {
-            ocr_elements: Some(vec![
-                make_ocr_element(0.7),
-                make_ocr_element(0.8),
-                make_ocr_element(0.9),
-            ]),
-            pages: Some(vec![ocrd_page(1, Some(0.1), 500)]),
+            ocr_elements: vec![make_ocr_element(0.7), make_ocr_element(0.8), make_ocr_element(0.9)],
+            pages: vec![ocrd_page(1, Some(0.1), 500)],
             ..Default::default()
         };
 
@@ -823,8 +811,8 @@ mod tests {
     #[test]
     fn from_extraction_result_pages_with_no_score_do_not_count_as_zero_confidence() {
         let result = ExtractedDocument {
-            ocr_elements: None,
-            pages: Some(vec![ocrd_page(1, None, 500)]),
+            ocr_elements: Vec::new(),
+            pages: vec![ocrd_page(1, None, 500)],
             ..Default::default()
         };
 
@@ -913,7 +901,7 @@ mod tests {
     #[test]
     fn from_extraction_result_ignores_elements_without_recognition_confidence() {
         let result = ExtractedDocument {
-            ocr_elements: Some(uncalibrated_ocr_elements(40, 1)),
+            ocr_elements: uncalibrated_ocr_elements(40, 1),
             ..Default::default()
         };
 
@@ -926,8 +914,8 @@ mod tests {
     #[test]
     fn from_extraction_result_uses_pages_when_no_element_has_recognition_confidence() {
         let result = ExtractedDocument {
-            ocr_elements: Some(uncalibrated_ocr_elements(40, 1)),
-            pages: Some(vec![ocrd_page(1, None, 40), ocrd_page(2, Some(0.9), 100)]),
+            ocr_elements: uncalibrated_ocr_elements(40, 1),
+            pages: vec![ocrd_page(1, None, 40), ocrd_page(2, Some(0.9), 100)],
             ..Default::default()
         };
 

@@ -47,7 +47,7 @@ fn config() -> (tempfile::TempDir, ExtractionConfig) {
 
 fn extract(input: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
     let result = helpers::extract_bytes_document_blocking(input, "application/pdf", config).unwrap();
-    assert_eq!(result.pages.as_ref().unwrap().len(), 1);
+    assert_eq!(result.pages.len(), 1);
     result
 }
 
@@ -60,7 +60,7 @@ fn rendered(input: &[u8]) -> Vec<u8> {
 
 fn assert_ocr_retains_prose(result: &ExtractedDocument) {
     assert!(result.metadata.ocr_used);
-    for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+    for text in [&result.content, &result.pages[0].content] {
         assert!(PROSE.iter().all(|line| text.contains(line)), "{text}");
     }
 }
@@ -140,7 +140,7 @@ fn refuses_a_hidden_digit_not_painted_by_the_scan() {
     let (_models, config) = config();
     let result = extract(MISLEADING, &config);
     assert_ocr_retains_prose(&result);
-    for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+    for text in [&result.content, &result.pages[0].content] {
         assert!(!text.contains('១'), "the scan does not paint the claimed digit: {text}");
     }
 }
@@ -162,7 +162,7 @@ fn refuses_wrong_unicode_even_when_font_glyph_and_scan_are_unchanged() {
     assert_eq!(extract(&bad, &native).content.trim(), "ប១ប");
     let result = extract(&bad, &config);
     assert_ocr_retains_prose(&result);
-    for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+    for text in [&result.content, &result.pages[0].content] {
         assert!(
             !text.contains('១'),
             "ToUnicode alone cannot prove the source digit: {text}"
@@ -176,7 +176,7 @@ fn recovers_the_painted_zero_once_at_its_source_position() {
     let (_models, config) = provisioned_config();
     let result = extract(MATCHING, &config);
     assert_ocr_retains_prose(&result);
-    for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+    for text in [&result.content, &result.pages[0].content] {
         assert_eq!(text.matches('០').count(), 1, "one painted source occurrence: {text}");
         assert!(text.find('០').unwrap() < text.find(PROSE[0]).unwrap(), "{text}");
     }
@@ -197,7 +197,7 @@ fn assert_recovered_list_ranges(config: &ExtractionConfig) {
     );
     for (index, input) in [source.clone(), duplicated_source(&source)].into_iter().enumerate() {
         let result = helpers::extract_bytes_document_blocking(&input, "application/pdf", config).unwrap();
-        let pages = result.pages.as_ref().unwrap();
+        let pages = &result.pages;
         assert_eq!(pages.len(), index + 1, "one and two real list-bearing pages");
         assert_eq!(
             result.content.matches('០').count(),
@@ -234,15 +234,8 @@ fn assert_plain_page_ranges(result: &ExtractedDocument) {
         "recovery must preserve exact page ranges: {:?}",
         result.processing_warnings
     );
-    let pages = result.pages.as_ref().unwrap();
-    let boundaries = result
-        .metadata
-        .pages
-        .as_ref()
-        .unwrap()
-        .boundaries
-        .as_ref()
-        .expect("recovered Plain pages retain byte ranges");
+    let pages = &result.pages;
+    let boundaries = &result.metadata.pages.as_ref().unwrap().boundaries;
     assert_eq!(boundaries.len(), pages.len());
     let mut offset = 0;
     for (index, (boundary, page)) in boundaries.iter().zip(pages).enumerate() {
@@ -296,11 +289,11 @@ fn english_only_keeps_the_unverified_ocr_read() {
     assert!(!models.path().join("khm.traineddata").exists());
     let result = extract(MATCHING, &config);
     assert_ocr_retains_prose(&result);
-    let page = &result.pages.as_ref().unwrap()[0];
+    let page = &result.pages[0];
     let preprocessing = page.image_preprocessing.as_ref().expect("bounded direct OCR read");
     assert!(preprocessing.final_dpi < preprocessing.target_dpi);
     assert_eq!(page.ocr_confidence.as_ref().unwrap().backend, "tesseract");
-    for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+    for text in [&result.content, &result.pages[0].content] {
         assert_eq!(
             text.matches('០').count(),
             0,
@@ -324,7 +317,7 @@ fn english_only_keeps_the_unverified_ocr_read() {
         no_claim.content, result.content,
         "diagnostics must not change English OCR"
     );
-    assert_eq!(no_claim.pages.as_ref().unwrap()[0].content, page.content);
+    assert_eq!(no_claim.pages[0].content, page.content);
     assert_eq!(missing_model_warnings(&no_claim), 0, "no native script evidence");
     // The single-page fast path cannot own a two-page document. ~keep
     assert_two_page_numbers(&config, 0, 2);
@@ -337,7 +330,7 @@ fn implicit_per_page_route_warns_about_missing_auxiliary_model() {
     assert!(!models.path().join("khm.traineddata").exists());
     let result = extract(MATCHING, &config);
     assert_ocr_retains_prose(&result);
-    let page = &result.pages.as_ref().unwrap()[0];
+    let page = &result.pages[0];
     let preprocessing = page.image_preprocessing.as_ref().unwrap();
     assert_eq!(preprocessing.final_dpi, preprocessing.target_dpi);
     assert_eq!(
@@ -350,7 +343,7 @@ fn implicit_per_page_route_warns_about_missing_auxiliary_model() {
     }
     let no_claim = extract(&without_native_claim(), &config);
     assert_eq!(result.content, no_claim.content, "retain the English OCR read");
-    assert_eq!(page.content, no_claim.pages.as_ref().unwrap()[0].content);
+    assert_eq!(page.content, no_claim.pages[0].content);
     assert_eq!(missing_model_warnings(&no_claim), 0);
 }
 
@@ -377,7 +370,7 @@ fn duplicated_source(input: &[u8]) -> Vec<u8> {
 
 fn assert_two_page_numbers(config: &ExtractionConfig, count_per_page: usize, expected_warnings: usize) {
     let result = helpers::extract_bytes_document_blocking(&duplicated_page(), "application/pdf", config).unwrap();
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 2);
     for page in pages {
         assert!(PROSE.iter().all(|line| page.content.contains(line)), "{}", page.content);
@@ -480,7 +473,7 @@ fn provisioned_recognition_still_refuses_false_native_digits() {
     for input in [MISLEADING.to_vec(), wrong_unicode(), no_claim] {
         let result = extract(&input, &config);
         assert_ocr_retains_prose(&result);
-        for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+        for text in [&result.content, &result.pages[0].content] {
             assert_eq!(text.matches('១').count(), 0, "untrusted Unicode must not win: {text}");
             assert_eq!(
                 text.matches('០').count(),
@@ -557,7 +550,7 @@ fn recovery_keeps_prose_order_without_guessing_inline_word_boundaries() {
         assert_inline_prose_is_unchanged(&inline, &config);
         let result = extract(&moved, &config);
         assert_ocr_retains_prose(&result);
-        for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+        for text in [&result.content, &result.pages[0].content] {
             assert_eq!(text.matches('០').count(), 1, "one source occurrence: {text}");
             assert!(
                 text.find(PROSE[5]).unwrap() < text.find('០').unwrap(),
@@ -580,7 +573,7 @@ fn a_number_in_a_blank_source_crop_is_not_recovered() {
     let shifted = moved_number(false);
     let result = extract(&shifted, &config);
     assert_ocr_retains_prose(&result);
-    for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+    for text in [&result.content, &result.pages[0].content] {
         assert_eq!(
             text.matches('០').count(),
             0,
@@ -619,7 +612,7 @@ fn forced_english_ocr_does_not_promote_native_numbers() {
     config.ocr_mode = xberg::OcrMode::Force;
     let result = extract(MATCHING, &config);
     assert_ocr_retains_prose(&result);
-    for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+    for text in [&result.content, &result.pages[0].content] {
         assert_eq!(text.matches('០').count(), 0, "forced OCR retains its own reading");
     }
 }
@@ -667,7 +660,7 @@ fn overlapping_native_claims_cannot_multiply_one_painted_number() {
     assert_verified_positive(&config);
     let result = extract(&input, &config);
     assert_ocr_retains_prose(&result);
-    for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+    for text in [&result.content, &result.pages[0].content] {
         assert_eq!(
             text.matches('០').count(),
             0,
@@ -697,7 +690,7 @@ fn deskewed_primary_does_not_promote_a_number_in_the_original_source_frame() {
     assert_verified_positive(&config);
     let result = extract(&bytes, &config);
     assert_ocr_retains_prose(&result);
-    for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+    for text in [&result.content, &result.pages[0].content] {
         assert_eq!(
             text.matches('០').count(),
             0,
@@ -751,10 +744,7 @@ fn assert_inline_prose_is_unchanged(input: &[u8], config: &ExtractionConfig) {
     let after = extract(input, config);
     assert_ocr_retains_prose(&after);
     assert_eq!(after.content, before.content, "no proved interior word boundary");
-    assert_eq!(
-        after.pages.as_ref().unwrap()[0].content,
-        before.pages.as_ref().unwrap()[0].content
-    );
+    assert_eq!(after.pages[0].content, before.pages[0].content);
 }
 
 #[test]
@@ -792,7 +782,7 @@ fn provisioned_recognition_refuses_painted_latin_lookalikes() {
         );
         let result = extract(input, &config);
         assert_ocr_retains_prose(&result);
-        for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+        for text in [&result.content, &result.pages[0].content] {
             assert_eq!(
                 text.matches('០').count(),
                 0,

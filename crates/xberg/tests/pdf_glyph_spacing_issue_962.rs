@@ -392,7 +392,7 @@ fn test_fix_applies_with_page_tracking() {
         count_single_char_lines(&content) < 5,
         "page tracking fix failed; got: {content:?}"
     );
-    assert!(result.pages.is_some(), "page tracking must populate pages");
+    assert!(!result.pages.is_empty(), "page tracking must populate pages");
 }
 
 /// 5pt jitter must also be coalesced.

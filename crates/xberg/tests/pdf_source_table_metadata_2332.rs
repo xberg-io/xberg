@@ -349,7 +349,7 @@ fn forced_ocr_tatr_owns_words_without_exposing_ocr_elements() {
     }))
     .unwrap();
     let result = extract_uri_document_blocking(&path, None, &config).unwrap();
-    assert!(result.ocr_elements.as_ref().is_none_or(Vec::is_empty));
+    assert!(result.ocr_elements.is_empty());
     let [table] = result.tables.as_slice() else {
         panic!("expected the forced OCR rate table, got {}", result.tables.len());
     };

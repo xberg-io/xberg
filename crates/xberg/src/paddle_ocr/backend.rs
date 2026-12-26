@@ -2481,18 +2481,12 @@ impl PaddleOcrBackend {
 
         let output_elements =
             Self::select_output_elements(&line_elements, &word_elements, config.element_config.as_ref());
-        let ocr_elements_opt = if output_elements.is_empty() {
-            None
-        } else {
-            Some(output_elements)
-        };
-
         Ok(Self::build_extracted_document(
             ExtractedDocument {
                 content: text,
                 metadata,
                 tables: tables.into_iter().map(std::sync::Arc::new).collect(),
-                ocr_elements: ocr_elements_opt,
+                ocr_elements: output_elements,
                 ocr_internal_document: Some(ocr_doc),
                 processing_warnings,
                 ..Default::default()

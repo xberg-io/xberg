@@ -56,8 +56,8 @@ pub(super) fn finish(extraction: ExtractionResult, pending: Vec<PageRegionRanges
     if let [doc] = extraction.results.as_slice()
         && doc.extraction_method == Some(ExtractionMethod::Native)
         && doc.redaction_report.is_none()
-        && let Some(pages) = &doc.pages
     {
+        let pages = &doc.pages;
         for evidence in pending {
             let mut matches = pages.iter().filter(|page| page.page_number == evidence.page_number);
             let Some(page) = matches.next().filter(|_| matches.next().is_none()) else {
@@ -111,7 +111,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "page_number": 2, "content": "élan 東京" })).unwrap();
         let doc = ExtractedDocument {
             extraction_method: Some(ExtractionMethod::Native),
-            pages: Some(vec![page.clone()]),
+            pages: vec![page.clone()],
             ..Default::default()
         };
         let claim = |page_number, range| PageRegionRanges {
@@ -125,9 +125,9 @@ mod tests {
         assert_eq!((result[0].page_number, result[0].text.as_str()), (2, "élan"));
 
         let mut modified = doc.clone();
-        modified.pages.as_mut().unwrap()[0].content.push('!');
+        modified.pages[0].content.push('!');
         let mut ambiguous = doc.clone();
-        ambiguous.pages.as_mut().unwrap().push(page.clone());
+        ambiguous.pages.push(page.clone());
         let mut mixed = doc.clone();
         mixed.extraction_method = Some(ExtractionMethod::Mixed);
         let mut redacted = doc;

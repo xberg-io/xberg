@@ -359,7 +359,7 @@ async fn a_page_of_placed_text_alone_is_not_blank_and_its_chunk_names_it() {
         .await
         .expect("extraction must succeed");
     let document = &result.results[0];
-    let pages = document.pages.as_ref().expect("pages");
+    let pages = &document.pages;
     assert_eq!(pages[0].content.trim(), LABEL);
     assert_eq!(pages[0].is_blank, Some(false));
     let chunks = &document.chunks;

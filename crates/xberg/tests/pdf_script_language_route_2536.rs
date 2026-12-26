@@ -167,8 +167,8 @@ fn automatic_english_ocr_reads_the_scanned_page_and_keeps_the_khmer_page() {
         config.ocr_mode = xberg::OcrMode::Disabled
     });
     let automatic = extract(KHMER_THEN_SCANNED_ENGLISH, models.path(), |_| {});
-    let native_pages = native.pages.as_ref().unwrap();
-    let pages = automatic.pages.as_ref().unwrap();
+    let native_pages = &native.pages;
+    let pages = &automatic.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(khmer_count(&native_pages[0].content), 222);
     assert_eq!(pages[0].content, native_pages[0].content);
@@ -225,7 +225,7 @@ fn automatic_english_ocr_keeps_a_khmer_stamp_drawn_over_a_scanned_page() {
     assert_eq!(khmer_count(&native.content), 222, "{:?}", native.content);
     let automatic = extract(SCANNED_ENGLISH_KHMER_OVERLAY, models.path(), |_| {});
     assert!(!picture_warning(&automatic), "{:?}", automatic.processing_warnings);
-    for text in [&automatic.content, &automatic.pages.as_ref().unwrap()[0].content] {
+    for text in [&automatic.content, &automatic.pages[0].content] {
         assert_eq!(khmer_count(text), 222, "the visible Khmer stamp is retained: {text:?}");
         assert_eq!(normalized_words(text).matches(RASTER_BODY).count(), 1, "{text:?}");
     }
@@ -249,13 +249,13 @@ fn automatic_english_ocr_keeps_visible_stamp_and_raster_body_without_a_distinct_
 
     for format in [OutputFormat::Plain, OutputFormat::Markdown] {
         let automatic = extract(&source, models.path(), |config| config.output_format = format.clone());
-        let pages = automatic.pages.as_ref().unwrap();
+        let pages = &automatic.pages;
         assert_eq!(pages.len(), 2);
         assert_eq!(normalized_words(&pages[1].content), NEIGHBOR_TEXT);
         assert!(!pages[0].content.contains(NEIGHBOR_TEXT));
         assert_eq!(automatic.content.matches(NEIGHBOR_TEXT).count(), 1);
         if format == OutputFormat::Plain {
-            let boundaries = automatic.metadata.pages.as_ref().unwrap().boundaries.as_ref().unwrap();
+            let boundaries = &automatic.metadata.pages.as_ref().unwrap().boundaries;
             assert_eq!(boundaries.len(), 2);
             for (boundary, page) in boundaries.iter().zip(pages) {
                 assert_eq!(boundary.page_number, page.page_number);
@@ -337,7 +337,7 @@ fn hidden_budget_heading_cannot_claim_the_painted_budget_paragraph() {
         (_, Some(y)) => assert!(y < 100.0, "{kept:?}"),
         (heading, None) => assert!(!heading, "fallback cannot carry the hidden heading"),
     }
-    for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+    for text in [&result.content, &result.pages[0].content] {
         assert_eq!(text.matches("Budget").count(), 1, "{text:?}");
         assert_eq!(khmer_count(text), 222, "{text:?}");
         assert_eq!(normalized_words(text).matches(RASTER_BODY).count(), 1, "{text:?}");
@@ -355,7 +355,7 @@ fn rejected_raster_read_still_removes_the_distinct_nonpainting_sidecar() {
         });
     });
     assert_eq!(result.extraction_method, Some(ExtractionMethod::Native));
-    for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+    for text in [&result.content, &result.pages[0].content] {
         assert_eq!(khmer_count(text), 222, "{text:?}");
         assert!(!normalized_words(text).contains(HIDDEN_SIDECAR), "{text:?}");
         assert!(!normalized_words(text).contains(RASTER_BODY), "{text:?}");
@@ -577,8 +577,8 @@ fn a_khmer_stage_before_an_english_stage_keeps_page_one_and_reads_the_scanned_pa
         config.ocr_mode = xberg::OcrMode::Disabled
     });
     let automatic = extract(KHMER_THEN_SCANNED_ENGLISH, models.path(), khm_then_eng);
-    let native_pages = native.pages.as_ref().unwrap();
-    let pages = automatic.pages.as_ref().unwrap();
+    let native_pages = &native.pages;
+    let pages = &automatic.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].content, native_pages[0].content);
     assert_eq!(khmer_count(&pages[0].content), 222);
@@ -627,13 +627,9 @@ fn a_khmer_stage_before_an_english_stage_sends_the_scanned_page_to_the_khmer_sta
     };
     let automatic = extract(KHMER_THEN_SCANNED_ENGLISH, models.path(), khm_then_eng);
     let khmer = extract(KHMER_THEN_SCANNED_ENGLISH, models.path(), khm_only);
-    let read = &khmer.pages.as_ref().unwrap()[1].content;
+    let read = &khmer.pages[1].content;
     assert!(!read.trim().is_empty(), "the Khmer stage reads the scan");
-    assert_eq!(
-        &automatic.pages.as_ref().unwrap()[1].content,
-        read,
-        "the first stage reads the scan"
-    );
+    assert_eq!(&automatic.pages[1].content, read, "the first stage reads the scan");
 }
 
 #[test]
@@ -687,7 +683,7 @@ fn automatic_english_ocr_keeps_a_khmer_layer_drawn_over_a_full_page_picture() {
         let automatic = extract(&flyer, models.path(), |config| {
             config.pages.as_mut().unwrap().keep_native_content = keep_native_content;
         });
-        let pages = automatic.pages.as_ref().unwrap();
+        let pages = &automatic.pages;
         assert_eq!(khmer_count(&pages[0].content), 222, "{:?}", automatic.content);
         assert_eq!(automatic.extraction_method, Some(ExtractionMethod::Native));
         assert!(!picture_warning(&automatic), "{:?}", automatic.processing_warnings);
@@ -720,7 +716,7 @@ fn automatic_english_ocr_keeps_the_original_english_and_khmer_flyer_words() {
 
     let automatic = extract(&flyer, models.path(), |_| {});
     assert_eq!(automatic.extraction_method, Some(ExtractionMethod::Native));
-    for text in [&automatic.content, &automatic.pages.as_ref().unwrap()[0].content] {
+    for text in [&automatic.content, &automatic.pages[0].content] {
         assert_eq!(khmer_count(text), 222, "{text:?}");
         let words = normalized_words(text);
         for line in FLYER_LINES {
@@ -807,7 +803,7 @@ fn automatic_english_ocr_reads_scan_with_zero_contrast_white_khmer_stamp() {
 
     let automatic = extract(&source, models.path(), |_| {});
     assert!(picture_warning(&automatic), "{:?}", automatic.processing_warnings);
-    for text in [&automatic.content, &automatic.pages.as_ref().unwrap()[0].content] {
+    for text in [&automatic.content, &automatic.pages[0].content] {
         assert_eq!(khmer_count(text), 0, "{text:?}");
         assert_eq!(normalized_words(text).matches(RASTER_BODY).count(), 1, "{text:?}");
     }

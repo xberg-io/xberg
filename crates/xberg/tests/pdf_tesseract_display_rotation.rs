@@ -37,7 +37,7 @@ fn display_rotated_page_reaches_tesseract_upright_whatever_auto_rotate_says() {
             result.content.to_uppercase().contains("BID TABULATION"),
             "auto_rotate={auto_rotate:?}: the page heading must be recognised"
         );
-        let confidence = result.pages.as_ref().unwrap()[0]
+        let confidence = result.pages[0]
             .ocr_confidence
             .as_ref()
             .and_then(|c| c.score)

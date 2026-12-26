@@ -106,9 +106,6 @@ async_wrappers = false
 [workspace.generate_overrides.java]
 async_wrappers = false
 
-[workspace.generate_overrides.kotlin_android]
-async_wrappers = false
-
 [workspace.docs]
 reference_output = "docs-site/src/content/docs/reference"
 reference_link_style = "extensionless"
@@ -1611,6 +1608,7 @@ crawlberg = { workspace = true, default-features = false }
 html-to-markdown-rs = { workspace = true, default-features = false }
 
 [crates.python]
+kw_only_options = true
 module_name = "_xberg"
 extra_init_imports = { ".progress" = ["ProgressEvent", "ProgressCallback", "extract", "extract_batch"] }
 exclude_functions = [
@@ -1655,6 +1653,7 @@ features = ["windows-target", "simd-utf8"]
 default_features = false
 
 [crates.node]
+u64_as_bigint = true
 package_name = "@xberg-io/xberg"
 # Intel macOS (darwin-x64) is dropped: Microsoft ships no x86_64-macOS ONNX
 # Runtime prebuilt, so CI provisions ORT via Homebrew, whose bottle links a
@@ -1709,6 +1708,7 @@ features = ["windows-gnu-target", "simd-utf8"]
 default_features = false
 
 [crates.php]
+constructor_defaults = true
 extension_name = "xberg"
 exclude_types = [
   "ChunkerType",
@@ -1791,6 +1791,7 @@ features = ["windows-target", "simd-utf8"]
 default_features = false
 
 [crates.wasm]
+options_constructors = true
 package_name = "@xberg-io/xberg-wasm"
 # Publish only the `web` (ES module) target. Each wasm-pack target embeds a full
 # copy of the ~40MB wasm binary; shipping all four exceeded jsdelivr's 150MB CDN
@@ -2373,6 +2374,7 @@ exclude_functions = [
 ]
 
 [crates.dart]
+constructor_defaults = true
 # Export the single-input entry point to change FRB's function-name hash.
 # That hash separates the old two-field codec from the page-limit bridge. ~keep
 pubspec_name = "xberg"
@@ -2629,6 +2631,7 @@ features = ["windows-target", "simd-utf8"]
 default_features = false
 
 [crates.swift]
+initializer_defaults = true
 module_name = "Xberg"
 package_name = "Xberg"
 # macOS 15 is the floor of every macOS artifact: the oldest release Apple still supports. ~keep

@@ -76,7 +76,7 @@ async fn extract_pages(
         "the undecodable header must send the page to OCR: {:?}",
         document.extraction_method
     );
-    let pages = document.pages.expect("per-page output requested");
+    let pages = document.pages;
     let contents = pages.into_iter().map(|page| page.content).collect();
     (document.extraction_method, contents)
 }

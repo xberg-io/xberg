@@ -11121,10 +11121,8 @@ fn undo_result_rotation(result: &mut crate::types::ExtractedDocument, correction
             undo_bbox(bbox);
         }
     }
-    if let Some(elements) = result.ocr_elements.as_mut() {
-        for element in elements {
-            undo_ocr_element_geometry(&mut element.geometry, undo_point);
-        }
+    for element in &mut result.ocr_elements {
+        undo_ocr_element_geometry(&mut element.geometry, undo_point);
     }
 }
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]

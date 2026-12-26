@@ -147,7 +147,7 @@ fn extract(config: &ExtractionConfig) -> ExtractedDocument {
 }
 
 fn pages(config: &ExtractionConfig) -> Vec<PageContent> {
-    extract(config).pages.expect("the fixture keeps pages")
+    extract(config).pages
 }
 
 fn point(x: f32, y: f32) -> VectorPoint {
@@ -314,7 +314,7 @@ fn asking_for_geometry_turns_on_the_page_tracking_it_is_returned_on() {
         ..Default::default()
     });
 
-    let pages = document.pages.expect("asking for geometry asks for pages");
+    let pages = document.pages;
     assert_eq!(pages.len(), 3);
     assert!(pages[0].geometry.is_some() && pages[1].geometry.is_some());
     assert!(
@@ -340,10 +340,7 @@ fn text_bounds_and_geometry_share_one_coordinate_origin() {
         .expect("the fixture text is a structure node");
     let text_box = node.bbox.expect("the native PDF node carries text bounds");
 
-    let page = document.pages.as_ref().expect("pages are tracked")[0]
-        .geometry
-        .as_ref()
-        .expect("page 1 carries geometry");
+    let page = document.pages[0].geometry.as_ref().expect("page 1 carries geometry");
     let rule = &page.paths[0];
 
     assert!(
@@ -419,7 +416,7 @@ fn clipped_rule_pdf() -> Vec<u8> {
 fn a_fill_under_a_clip_reports_the_box_that_stays_visible() {
     let document = extract_bytes_document_blocking(&clipped_rule_pdf(), PDF_MIME_TYPE, &config(true))
         .expect("the fixture extracts");
-    let pages = document.pages.expect("the fixture keeps pages");
+    let pages = document.pages;
     let paths = &pages[0].geometry.as_ref().expect("the page carries geometry").paths;
     let heights: Vec<f64> = paths
         .iter()

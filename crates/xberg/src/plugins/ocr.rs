@@ -4,6 +4,7 @@
 
 use crate::Result;
 use crate::core::config::OcrConfig;
+use crate::ocr_receipt::OcrReadReceipt;
 use crate::plugins::Plugin;
 use crate::types::ExtractedDocument;
 use async_trait::async_trait;
@@ -398,6 +399,35 @@ pub struct OcrCapabilities {
     pub stock_tesseract_profile: bool,
 }
 
+/// One page read by an OCR backend, with its read receipt typed, returned by
+/// [`OcrBackend::process_page`].
+///
+/// The receipt is what a backend published in `document.metadata.additional`: the size of the raster
+/// the document's geometry counts pixels of, and the page segmentation mode it read with. A value the
+/// backend left out, or wrote with another type or out of range, is `None`.
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct OcrPageRead {
+    /// The document the backend returned, unchanged.
+    pub document: ExtractedDocument,
+    /// Width and height of the raster that was read, when both were published.
+    pub processed_size: Option<(u32, u32)>,
+    /// The page segmentation mode.
+    pub psm: Option<i32>,
+}
+
+impl From<ExtractedDocument> for OcrPageRead {
+    fn from(document: ExtractedDocument) -> Self {
+        let receipt = OcrReadReceipt::from_metadata(&document.metadata);
+        Self {
+            processed_size: receipt.processed_size,
+            psm: receipt.psm,
+            document,
+        }
+    }
+}
+
 /// Trait for OCR backend plugins.
 ///
 /// Implement this trait to add custom OCR capabilities. OCR backends can be:
@@ -598,6 +628,20 @@ pub trait OcrBackend: Plugin {
         {
             self.process_image(png.as_slice(), config).await
         }
+    }
+
+    /// Read one page image and return the document with its read receipt typed.
+    ///
+    /// The default calls [`Self::process_image_owned`] and takes the receipt from the document's
+    /// metadata. A backend publishes its receipt there: extraction reads it from the metadata and
+    /// does not call this method, so overriding it changes only what a direct caller receives.
+    ///
+    /// Excluded from the polyglot binding surface, like [`Self::process_image_owned`].
+    #[cfg_attr(alef, alef(skip))]
+    async fn process_page(&self, image_bytes: Bytes, config: &OcrConfig) -> Result<OcrPageRead> {
+        self.process_image_owned(image_bytes, config)
+            .await
+            .map(OcrPageRead::from)
     }
 
     /// Process a file and extract text via OCR.

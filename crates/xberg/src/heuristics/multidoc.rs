@@ -299,14 +299,14 @@ pub fn boundaries_from_extraction_result(
     result: &crate::types::ExtractedDocument,
     thresholds: &MultidocThresholds,
 ) -> crate::error::Result<Vec<DocumentBoundary>> {
-    let pages = match result.pages.as_deref() {
-        None | Some([]) => {
+    let pages = match result.pages.as_slice() {
+        [] => {
             return Err(crate::error::XbergError::validation(
                 "boundaries_from_extraction_result requires per-page content: \
                  extract with `pages.extract_pages = true` in the extraction config",
             ));
         }
-        Some(pages) => pages,
+        pages => pages,
     };
 
     let page_count = pages.len() as u32;
@@ -646,28 +646,26 @@ mod tests {
 
         crate::types::ExtractedDocument {
             content: pages.iter().map(|(t, _)| *t).collect::<Vec<_>>().join("\n"),
-            pages: Some(
-                pages
-                    .into_iter()
-                    .map(|(text, page_number)| PageContent {
-                        page_number,
-                        content: text.to_string(),
-                        tables: vec![],
-                        image_indices: vec![],
-                        image_preprocessing: None,
-                        hierarchy: None,
-                        is_blank: None,
-                        layout_regions: Vec::new(),
-                        speaker_notes: None,
-                        section_name: None,
-                        sheet_name: None,
-                        ocr_confidence: None,
-                        native_content: None,
-                        geometry: None,
-                        viewports: Vec::new(),
-                    })
-                    .collect(),
-            ),
+            pages: pages
+                .into_iter()
+                .map(|(text, page_number)| PageContent {
+                    page_number,
+                    content: text.to_string(),
+                    tables: vec![],
+                    image_indices: vec![],
+                    image_preprocessing: None,
+                    hierarchy: None,
+                    is_blank: None,
+                    layout_regions: Vec::new(),
+                    speaker_notes: None,
+                    section_name: None,
+                    sheet_name: None,
+                    ocr_confidence: None,
+                    native_content: None,
+                    geometry: None,
+                    viewports: Vec::new(),
+                })
+                .collect(),
             ..Default::default()
         }
     }
@@ -711,7 +709,7 @@ mod tests {
     fn boundaries_from_result_no_pages_errors() {
         let result = crate::types::ExtractedDocument {
             content: "Whole document as one blob.".to_string(),
-            pages: None,
+            pages: Vec::new(),
             ..Default::default()
         };
 
@@ -728,7 +726,7 @@ mod tests {
     fn boundaries_from_result_empty_pages_errors() {
         let result = crate::types::ExtractedDocument {
             content: "Document content.".to_string(),
-            pages: Some(vec![]),
+            pages: vec![],
             ..Default::default()
         };
 

@@ -141,6 +141,7 @@ use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, Transform};
 use crate::content::graphics_state::{GraphicsState, GraphicsStateStack, Matrix};
 use crate::content::operators::{Operator, TextElement};
 use crate::content::parser::parse_content_stream_for;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::fonts::FontInfo;
@@ -573,30 +574,65 @@ fn scan_operators_for_inks(
         _ => None,
     };
 
-    for op in operators {
-        match op {
+    let mut scan = InkScan {
+        doc,
+        resources,
+        color_spaces,
+        xobjects: xobjects.as_deref(),
+        referenced,
+        visited,
+        form_depth,
+        result: Ok(()),
+    };
+    let mut walk = ContentWalk::new(());
+    for operator in operators {
+        if !walk.step(&mut scan, operator) {
+            break;
+        }
+    }
+    scan.result
+}
+
+/// The operators of one content stream that can name an ink.
+struct InkScan<'a> {
+    doc: &'a PdfDocument,
+    resources: &'a Object,
+    color_spaces: &'a HashMap<String, Object>,
+    xobjects: Option<&'a Object>,
+    referenced: &'a mut Vec<String>,
+    visited: &'a mut Vec<String>,
+    form_depth: u32,
+    result: Result<()>,
+}
+
+impl<'op> ContentVisitor<&'op Operator> for InkScan<'_> {
+    type State = ();
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, _state: &mut (), _depth: usize, operator: &'op Operator) -> bool {
+        match operator {
             Operator::SetFillCmyk { .. } | Operator::SetStrokeCmyk { .. } => {
-                push_process_inks(referenced);
+                push_process_inks(self.referenced);
             }
             Operator::SetFillColorSpace { name } | Operator::SetStrokeColorSpace { name } => {
-                inks_from_space(name, color_spaces, resources, doc, referenced);
+                inks_from_space(name, self.color_spaces, self.resources, self.doc, self.referenced);
             }
             Operator::Do { name } => {
-                scan_do_operator_for_inks(
+                self.result = scan_do_operator_for_inks(
                     name,
-                    xobjects.as_deref(),
-                    doc,
-                    resources,
-                    color_spaces,
-                    referenced,
-                    visited,
-                    form_depth,
-                )?;
+                    self.xobjects,
+                    self.doc,
+                    self.resources,
+                    self.color_spaces,
+                    self.referenced,
+                    self.visited,
+                    self.form_depth,
+                );
             }
             _ => {}
         }
+        self.result.is_ok()
     }
-    Ok(())
 }
 
 /// Handle a single `Do` operator while scanning for referenced inks: skip

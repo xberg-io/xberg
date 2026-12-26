@@ -67,7 +67,7 @@ use crate::core::config::ExtractionConfig;
 use crate::error::XbergError;
 use crate::extractors::security::{SecurityBudget, enforce_page_count};
 use crate::pdf::metadata::PdfMetadata as PdfSpecificMetadata;
-use crate::pdf::native::metadata::{parse_authors, parse_keywords, parse_pdf_date};
+use crate::pdf::native::metadata::{parse_authors, parse_keywords, parse_pdf_date, record_pdf_dates};
 use crate::pdf::native::text::PageMarginFractions;
 use crate::types::internal::InternalDocument;
 use crate::types::metadata_keys;
@@ -510,19 +510,22 @@ fn extract_blocking_serialized(
             subject: common.subject,
             authors: common.authors,
             keywords: common.keywords,
-            created_at: common.created_at,
-            modified_at: common.modified_at,
             created_by: common.created_by,
             pages: Some(PageStructure {
                 total_count: page_count,
                 unit_type: PageUnitType::Page,
-                boundaries: Some(texts.boundaries),
-                pages: None,
+                boundaries: texts.boundaries,
+                pages: Vec::new(),
             }),
             format: Some(crate::types::FormatMetadata::Pdf(pdf_specific)),
             ocr_used: false,
             ..Default::default()
         };
+        record_pdf_dates(
+            &mut doc.metadata,
+            common.created_at.as_deref(),
+            common.modified_at.as_deref(),
+        );
     }
     doc.metadata.additional.insert(
         Cow::Borrowed(metadata_keys::EXTRACTION_METHOD),

@@ -479,7 +479,7 @@ fn recovered_bilevel_lines_are_clean(
 
 fn apply_recovery(original: &mut ExtractedDocument, recovered: TextAccumulator, page: usize, strips: usize) {
     original.content = recovered.text;
-    original.ocr_elements = None;
+    original.ocr_elements = Vec::new();
     let mut document = super::document::flat_ocr_page_document(&original.content);
     super::document::copy_source_strip_frames(&original.metadata, &mut document.metadata);
     original.ocr_internal_document = Some(document);
@@ -651,9 +651,10 @@ fn certified_strip_lines(result: &ExtractedDocument, width: u32, strip: &Range<u
     if OcrReadReceipt::from_metadata(&result.metadata).processed_size != Some((width, height)) {
         return false;
     }
-    let Some(elements) = &result.ocr_elements else {
+    let elements = &result.ocr_elements;
+    if elements.is_empty() {
         return false;
-    };
+    }
     let mut returned = result.content.lines().filter(|line| !line.trim().is_empty());
     let mut expected = ink
         .iter()
@@ -1538,7 +1539,7 @@ mod tests {
         };
         let mut result = ExtractedDocument {
             content: "one\ntwo".to_owned(),
-            ocr_elements: Some(vec![line("one", 11), line("two", 30)]),
+            ocr_elements: vec![line("one", 11), line("two", 30)],
             ..Default::default()
         };
         result
@@ -1551,9 +1552,9 @@ mod tests {
             .insert(Cow::Borrowed(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY), 60.into());
         let ink = [110..117, 130..137];
         assert!(certified_strip_lines(&result, 200, &(100..160), &ink));
-        result.ocr_elements.as_mut().unwrap()[1] = line("two", 12);
+        result.ocr_elements[1] = line("two", 12);
         assert!(!certified_strip_lines(&result, 200, &(100..160), &ink));
-        result.ocr_elements.as_mut().unwrap().pop();
+        result.ocr_elements.pop();
         result.content = "one".to_owned();
         assert!(!certified_strip_lines(&result, 200, &(100..160), &ink));
     }

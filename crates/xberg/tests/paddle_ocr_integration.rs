@@ -423,11 +423,11 @@ async fn test_paddle_ocr_elements_geometry() {
     let extraction: ExtractedDocument = result.unwrap();
 
     assert!(
-        extraction.ocr_elements.is_some(),
+        !extraction.ocr_elements.is_empty(),
         "Expected ocr_elements to be populated"
     );
 
-    let elements = extraction.ocr_elements.as_ref().unwrap();
+    let elements = &extraction.ocr_elements;
     assert!(!elements.is_empty(), "Expected at least one OCR element");
 
     for element in elements {
@@ -472,11 +472,11 @@ async fn test_paddle_ocr_elements_confidence() {
     let extraction: ExtractedDocument = result.unwrap();
 
     assert!(
-        extraction.ocr_elements.is_some(),
+        !extraction.ocr_elements.is_empty(),
         "Expected ocr_elements to be populated"
     );
 
-    let elements = extraction.ocr_elements.as_ref().unwrap();
+    let elements = &extraction.ocr_elements;
     assert!(!elements.is_empty(), "Expected at least one OCR element");
 
     for element in elements {
@@ -523,11 +523,11 @@ async fn test_paddle_ocr_rotation_detection() {
     let extraction: ExtractedDocument = result.unwrap();
 
     assert!(
-        extraction.ocr_elements.is_some(),
+        !extraction.ocr_elements.is_empty(),
         "Expected ocr_elements to be populated"
     );
 
-    let elements = extraction.ocr_elements.as_ref().unwrap();
+    let elements = &extraction.ocr_elements;
 
     let elements_with_rotation = elements.iter().filter(|e| e.rotation.is_some()).count();
 
@@ -590,7 +590,8 @@ async fn test_paddle_ocr_table_reconstruction() {
         }
     }
 
-    if let Some(elements) = &extraction.ocr_elements {
+    if !extraction.ocr_elements.is_empty() {
+        let elements = &extraction.ocr_elements;
         println!("Found {} OCR elements", elements.len());
 
         let non_empty_elements = elements.iter().filter(|e| !e.text.is_empty()).count();
@@ -789,7 +790,7 @@ async fn test_paddle_ocr_mixed_route_keeps_embedded_image_retry_text_beside_its_
         "the retry's table must appear exactly once: {}",
         result.content
     );
-    let pages = result.pages.as_ref().expect("mixed PDF extraction must expose pages");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(
         pages[0].content.matches("CIMB NIAGA").count(),

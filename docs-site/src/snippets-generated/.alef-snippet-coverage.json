@@ -108,6 +108,7 @@
     "c/registry/list_ocr_backends.md",
     "c/registry/list_post_processors.md",
     "c/registry/list_renderers.md",
+    "c/registry/list_supported_formats.md",
     "c/registry/list_validators.md",
     "c/smoke/ocr_image_png.md",
     "c/smoke/smoke_docx_basic.md",
@@ -233,6 +234,7 @@
     "csharp/registry/list_ocr_backends.md",
     "csharp/registry/list_post_processors.md",
     "csharp/registry/list_renderers.md",
+    "csharp/registry/list_supported_formats.md",
     "csharp/registry/list_validators.md",
     "csharp/smoke/ocr_image_png.md",
     "csharp/smoke/smoke_docx_basic.md",
@@ -356,6 +358,7 @@
     "dart/registry/list_ocr_backends.md",
     "dart/registry/list_post_processors.md",
     "dart/registry/list_renderers.md",
+    "dart/registry/list_supported_formats.md",
     "dart/registry/list_validators.md",
     "dart/smoke/ocr_image_png.md",
     "dart/smoke/smoke_docx_basic.md",
@@ -481,6 +484,7 @@
     "elixir/registry/list_ocr_backends.md",
     "elixir/registry/list_post_processors.md",
     "elixir/registry/list_renderers.md",
+    "elixir/registry/list_supported_formats.md",
     "elixir/registry/list_validators.md",
     "elixir/smoke/ocr_image_png.md",
     "elixir/smoke/smoke_docx_basic.md",
@@ -606,6 +610,7 @@
     "go/registry/list_ocr_backends.md",
     "go/registry/list_post_processors.md",
     "go/registry/list_renderers.md",
+    "go/registry/list_supported_formats.md",
     "go/registry/list_validators.md",
     "go/smoke/ocr_image_png.md",
     "go/smoke/smoke_docx_basic.md",
@@ -731,6 +736,7 @@
     "java/registry/list_ocr_backends.md",
     "java/registry/list_post_processors.md",
     "java/registry/list_renderers.md",
+    "java/registry/list_supported_formats.md",
     "java/registry/list_validators.md",
     "java/smoke/ocr_image_png.md",
     "java/smoke/smoke_docx_basic.md",
@@ -854,6 +860,7 @@
     "kotlin-android/registry/list_ocr_backends.md",
     "kotlin-android/registry/list_post_processors.md",
     "kotlin-android/registry/list_renderers.md",
+    "kotlin-android/registry/list_supported_formats.md",
     "kotlin-android/registry/list_validators.md",
     "kotlin-android/smoke/ocr_image_png.md",
     "kotlin-android/smoke/smoke_docx_basic.md",
@@ -979,6 +986,7 @@
     "php/registry/list_ocr_backends.md",
     "php/registry/list_post_processors.md",
     "php/registry/list_renderers.md",
+    "php/registry/list_supported_formats.md",
     "php/registry/list_validators.md",
     "php/smoke/ocr_image_png.md",
     "php/smoke/smoke_docx_basic.md",
@@ -1104,6 +1112,7 @@
     "python/registry/list_ocr_backends.md",
     "python/registry/list_post_processors.md",
     "python/registry/list_renderers.md",
+    "python/registry/list_supported_formats.md",
     "python/registry/list_validators.md",
     "python/smoke/ocr_image_png.md",
     "python/smoke/smoke_docx_basic.md",
@@ -1229,6 +1238,7 @@
     "ruby/registry/list_ocr_backends.md",
     "ruby/registry/list_post_processors.md",
     "ruby/registry/list_renderers.md",
+    "ruby/registry/list_supported_formats.md",
     "ruby/registry/list_validators.md",
     "ruby/smoke/ocr_image_png.md",
     "ruby/smoke/smoke_docx_basic.md",
@@ -1366,6 +1376,7 @@
     "rust/registry/list_ocr_backends.md",
     "rust/registry/list_post_processors.md",
     "rust/registry/list_renderers.md",
+    "rust/registry/list_supported_formats.md",
     "rust/registry/list_validators.md",
     "rust/smoke/ocr_image_png.md",
     "rust/smoke/smoke_docx_basic.md",
@@ -1489,6 +1500,7 @@
     "swift/registry/list_ocr_backends.md",
     "swift/registry/list_post_processors.md",
     "swift/registry/list_renderers.md",
+    "swift/registry/list_supported_formats.md",
     "swift/registry/list_validators.md",
     "swift/smoke/ocr_image_png.md",
     "swift/smoke/smoke_docx_basic.md",
@@ -1614,6 +1626,7 @@
     "typescript/registry/list_ocr_backends.md",
     "typescript/registry/list_post_processors.md",
     "typescript/registry/list_renderers.md",
+    "typescript/registry/list_supported_formats.md",
     "typescript/registry/list_validators.md",
     "typescript/smoke/ocr_image_png.md",
     "typescript/smoke/smoke_docx_basic.md",
@@ -1734,6 +1747,7 @@
     "wasm/registry/list_ocr_backends.md",
     "wasm/registry/list_post_processors.md",
     "wasm/registry/list_renderers.md",
+    "wasm/registry/list_supported_formats.md",
     "wasm/registry/list_validators.md",
     "wasm/smoke/ocr_image_png.md",
     "wasm/smoke/smoke_docx_basic.md",
@@ -1859,6 +1873,7 @@
     "zig/registry/list_ocr_backends.md",
     "zig/registry/list_post_processors.md",
     "zig/registry/list_renderers.md",
+    "zig/registry/list_supported_formats.md",
     "zig/registry/list_validators.md",
     "zig/smoke/ocr_image_png.md",
     "zig/smoke/smoke_docx_basic.md",
@@ -3157,6 +3172,18 @@
         "language": "c"
       },
       "path": "c/registry/list_renderers.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "c"
+      },
+      "path": "c/registry/list_supported_formats.md",
       "language": "c",
       "target": "c",
       "session": "c",
@@ -4665,6 +4692,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "csharp"
+      },
+      "path": "csharp/registry/list_supported_formats.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "csharp"
       },
@@ -6133,6 +6172,18 @@
         "language": "dart"
       },
       "path": "dart/registry/list_renderers.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "dart"
+      },
+      "path": "dart/registry/list_supported_formats.md",
       "language": "dart",
       "target": "dart",
       "session": "dart",
@@ -7641,6 +7692,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "elixir"
+      },
+      "path": "elixir/registry/list_supported_formats.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "elixir"
       },
@@ -9133,6 +9196,18 @@
         "language": "go"
       },
       "path": "go/registry/list_renderers.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "go"
+      },
+      "path": "go/registry/list_supported_formats.md",
       "language": "go",
       "target": "go",
       "session": "go",
@@ -10641,6 +10716,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "java"
+      },
+      "path": "java/registry/list_supported_formats.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "java"
       },
@@ -12109,6 +12196,18 @@
         "language": "kotlin_android"
       },
       "path": "kotlin-android/registry/list_renderers.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/registry/list_supported_formats.md",
       "language": "kotlin",
       "target": "kotlin_android",
       "session": "kotlin_android",
@@ -13617,6 +13716,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "php"
+      },
+      "path": "php/registry/list_supported_formats.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "php"
       },
@@ -15117,6 +15228,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "python"
+      },
+      "path": "python/registry/list_supported_formats.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "python"
       },
@@ -16609,6 +16732,18 @@
         "language": "ruby"
       },
       "path": "ruby/registry/list_renderers.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "ruby"
+      },
+      "path": "ruby/registry/list_supported_formats.md",
       "language": "ruby",
       "target": "ruby",
       "session": "ruby",
@@ -18504,6 +18639,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "rust"
+      },
+      "path": "rust/registry/list_supported_formats.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "rust"
       },
@@ -20031,6 +20178,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "swift"
+      },
+      "path": "swift/registry/list_supported_formats.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "swift"
       },
@@ -21531,6 +21690,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "node"
+      },
+      "path": "typescript/registry/list_supported_formats.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "node"
       },
@@ -22963,6 +23134,18 @@
         "language": "wasm"
       },
       "path": "wasm/registry/list_renderers.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "wasm"
+      },
+      "path": "wasm/registry/list_supported_formats.md",
       "language": "typescript",
       "target": "wasm",
       "session": "wasm",
@@ -24463,6 +24646,18 @@
         "language": "zig"
       },
       "path": "zig/registry/list_renderers.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "zig"
+      },
+      "path": "zig/registry/list_supported_formats.md",
       "language": "zig",
       "target": "zig",
       "session": "zig",
@@ -29341,6 +29536,66 @@
     },
     {
       "fixture_id": "list_reranker_backends",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "c"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "go"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "java"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "node"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "php"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "python"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "list_supported_formats",
       "language": "zig"
     },
     {
@@ -36851,6 +37106,66 @@
     },
     {
       "fixture_id": "list_reranker_backends",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "c"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "go"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "java"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "node"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "php"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "python"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "list_supported_formats",
       "language": "zig"
     },
     {

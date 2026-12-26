@@ -264,7 +264,7 @@ async fn extracted_markdown_pages(source: &[u8], redaction: Option<RedactionConf
 async fn page_case(case: Case) {
     let source = converted(SEMANTIC, "docx").await;
     let baseline = extracted_markdown_pages(&source, None).await;
-    let pages = baseline.pages.as_ref().expect("actual pages requested");
+    let pages = &baseline.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     assert_eq!(
@@ -281,7 +281,7 @@ async fn page_case(case: Case) {
         }),
     )
     .await;
-    let pages = result.pages.as_ref().expect("redaction must retain page output");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     assert_eq!(

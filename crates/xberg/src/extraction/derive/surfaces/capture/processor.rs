@@ -10,16 +10,15 @@ pub(crate) struct ProcessorWitness {
 
 impl SurfaceContext {
     pub(super) fn page_shape_matches(&self, document: &ExtractedDocument) -> bool {
-        match (&self.page_numbers, &document.pages) {
-            (None, None) => true,
-            (Some(expected), Some(pages)) => {
-                expected.len() == pages.len()
+        match &self.page_numbers {
+            None => document.pages.is_empty(),
+            Some(expected) => {
+                expected.len() == document.pages.len()
                     && expected
                         .iter()
-                        .zip(pages)
+                        .zip(&document.pages)
                         .all(|(number, page)| *number == page.page_number)
             }
-            _ => false,
         }
     }
 
@@ -41,7 +40,7 @@ impl SurfaceContext {
             }
         }
         for expected in &mut self.capture.pages {
-            let page = &document.pages.as_ref().expect("page shape was validated")[expected.index];
+            let page = &document.pages[expected.index];
             if !expected.rendered.matches(&page.content) {
                 expected.rendered = Fingerprint::new(&page.content);
                 expected.plain = Some(super::PlainPageBackup(page.content.clone()));
@@ -58,8 +57,7 @@ impl SurfaceContext {
             && self.capture.pages.iter().all(|expected| {
                 document
                     .pages
-                    .as_ref()
-                    .and_then(|pages| pages.get(expected.index))
+                    .get(expected.index)
                     .is_some_and(|page| page.page_number == expected.number && expected.rendered.matches(&page.content))
             })
     }

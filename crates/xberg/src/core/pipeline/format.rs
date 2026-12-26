@@ -84,19 +84,19 @@ fn reconcile_boundaries_with_rendering(result: &mut ExtractedDocument) {
         .metadata
         .pages
         .as_ref()
-        .is_some_and(|structure| structure.boundaries.is_some());
+        .is_some_and(|structure| !structure.boundaries.is_empty());
     if !has_boundaries {
         return;
     }
     if crate::extraction::derive::reconcile_page_boundaries(
         &mut result.metadata,
         &result.content,
-        result.pages.as_deref(),
+        Some(result.pages.as_slice()),
     ) {
         return;
     }
     if let Some(structure) = result.metadata.pages.as_mut() {
-        structure.boundaries = None;
+        structure.boundaries.clear();
     }
     crate::core::diagnostics::push_warning(
         &mut result.processing_warnings,
@@ -188,13 +188,13 @@ mod tests {
         let mut result = ExtractedDocument {
             content: plain.to_string(),
             formatted_content: Some(formatted.to_string()),
-            pages: Some(vec![page(1, rendered_pages[0]), page(2, rendered_pages[1])]),
+            pages: vec![page(1, rendered_pages[0]), page(2, rendered_pages[1])],
             ..Default::default()
         };
         result.metadata.pages = Some(PageStructure {
             total_count: 2,
             unit_type: PageUnitType::Page,
-            boundaries: Some(vec![
+            boundaries: vec![
                 PageBoundary {
                     byte_start: 0,
                     byte_end: 5,
@@ -205,8 +205,8 @@ mod tests {
                     byte_end: 12,
                     page_number: 2,
                 },
-            ]),
-            pages: None,
+            ],
+            pages: Vec::new(),
         });
         result
     }
@@ -222,7 +222,7 @@ mod tests {
 
         let result = apply_output_format(result, OutputFormat::Markdown);
 
-        let boundaries = result.metadata.pages.unwrap().boundaries.unwrap();
+        let boundaries = result.metadata.pages.unwrap().boundaries;
         let slices: Vec<_> = boundaries
             .iter()
             .map(|b| &result.content[b.byte_start..b.byte_end])
@@ -238,7 +238,7 @@ mod tests {
         let result = apply_output_format(result, OutputFormat::Markdown);
 
         assert_eq!(result.content, "- one\n- two\n- three");
-        assert!(result.metadata.pages.unwrap().boundaries.is_none());
+        assert!(result.metadata.pages.unwrap().boundaries.is_empty());
         assert!(result.processing_warnings.iter().any(|w| w.source == "page_boundaries"));
     }
 

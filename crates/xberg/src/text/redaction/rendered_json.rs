@@ -541,7 +541,7 @@ mod tests {
     fn document_with_escaped_name() -> ExtractedDocument {
         ExtractedDocument {
             content: r#"{"body":[{"type":"paragraph","text":"Met Jane \"JD\" Doe"}]}"#.to_string(),
-            pages: Some(vec![PageContent {
+            pages: vec![PageContent {
                 page_number: 1,
                 content: r#"Met Jane "JD" Doe"#.to_string(),
                 tables: Vec::new(),
@@ -557,7 +557,7 @@ mod tests {
                 native_content: None,
                 geometry: None,
                 viewports: Vec::new(),
-            }]),
+            }],
             tables: vec![std::sync::Arc::new(Table {
                 cells: vec![vec![r#"Jane "JD" Doe"#.to_string()]],
                 ..Default::default()
@@ -571,7 +571,7 @@ mod tests {
             doc.content,
             r#"{"body":[{"type":"paragraph","text":"Met [REDACTED]"}]}"#
         );
-        assert_eq!(doc.pages.as_ref().expect("pages")[0].content, "Met [REDACTED]");
+        assert_eq!(doc.pages[0].content, "Met [REDACTED]");
         assert_eq!(doc.tables[0].cells[0], ["[REDACTED]"]);
         assert_eq!(finding_spans(doc).len(), 3);
     }

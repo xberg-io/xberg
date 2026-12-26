@@ -239,6 +239,30 @@ jobs:
       - name: Verify FFI declaration checker and compare surfaces
         run: mise run ffi:verify:declarations
 
+  ffi-header-freshness:
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+    name: Committed C headers match cbindgen
+    runs-on: ubuntu-latest
+    env:
+      POLY_TRUST: "1"
+    steps:
+      # submodules: false -- builds the FFI crate only; no fixtures. ~keep
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ffi-header
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+      - name: Install poly
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          tools: github:Goldziher/poly
+      - name: Verify the committed C headers
+        run: mise run ffi:verify:header
+
   alef-readme-paths:
     if: >-
       ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}

@@ -64,7 +64,7 @@ fn assert_table(doc: &ExtractedDocument, expected_psm: &str) {
 }
 
 fn page_text(doc: &ExtractedDocument) -> &str {
-    let pages = doc.pages.as_deref().expect("one standalone OCR page");
+    let pages = &doc.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     &pages[0].content

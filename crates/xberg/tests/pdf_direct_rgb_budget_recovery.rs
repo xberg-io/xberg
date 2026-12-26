@@ -62,7 +62,7 @@ fn run_unserialised(bytes: &[u8], config: &ExtractionConfig) -> xberg::Result<Ex
 fn automatic_direct_rgb_budget_retry_retains_text_with_default_recognition_policy() {
     let document = run(SCAN, &config()).expect("an eligible single RGB JPEG has a bounded direct retry");
     assert!(document.content.contains("GENERAL NOTES"), "{}", document.content);
-    let pages = document.pages.as_ref().expect("page records");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 1);
     assert!(pages[0].content.contains("GENERAL NOTES"));
     let preprocessing = pages[0]
@@ -271,7 +271,7 @@ fn layout_raster_prefers_the_dpi_floor_to_omitting_an_image() {
     // Cloned so a failing assertion does not hold the lock the other layout tests' events take. ~keep
     let events = EVENTS.lock().unwrap_or_else(PoisonError::into_inner).clone();
     assert_eq!(events, [FLOOR, DETECTED]);
-    assert_eq!(document.pages.as_ref().map(Vec::len), Some(1), "page 1 is recorded");
+    assert_eq!(document.pages.len(), 1, "page 1 is recorded");
     let messages = messages(&document);
     assert!(
         !messages
@@ -338,7 +338,7 @@ fn mixed_pipeline_retry_records_segmentation_mode_for_the_recovered_page() {
     });
     let config: ExtractionConfig = serde_json::from_value(value).unwrap();
     let document = run(MIXED, &config).expect("the mixed PDF should retain native and recovered text");
-    let pages = document.pages.as_ref().expect("page records");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 2);
     assert!(pages[0].content.contains("native page remains unchanged"));
     assert!(pages[1].content.contains("GENERAL"), "{}", pages[1].content);

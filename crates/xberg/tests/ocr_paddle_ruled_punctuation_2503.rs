@@ -107,7 +107,7 @@ async fn paddle_corrects_only_supported_ruled_table_punctuation() {
             "31 283,870 (8,896)",
         )
     );
-    let [page] = corrected.pages.as_deref().unwrap() else {
+    let [page] = corrected.pages.as_slice() else {
         panic!("one standalone page expected")
     };
     assert_eq!(page.tables[0].cells, expected);
@@ -138,10 +138,7 @@ async fn paddle_corrects_only_supported_ruled_table_punctuation() {
         }
         assert_eq!(candidate.tables[0].cells, baseline.tables[0].cells);
         assert_eq!(candidate.content, baseline.content);
-        assert_eq!(
-            candidate.pages.as_ref().unwrap()[0].content,
-            baseline.pages.as_ref().unwrap()[0].content
-        );
+        assert_eq!(candidate.pages[0].content, baseline.pages[0].content);
     }
 }
 
@@ -186,7 +183,7 @@ async fn paddle_splits_table_cells_only_when_both_source_detections_survive() {
             assert_eq!(expected[12][2..], ["303.909 (303,909)", ""]);
         }
         assert_eq!(candidate.tables[0].cells, expected, "{name}");
-        let [page] = candidate.pages.as_deref().unwrap() else {
+        let [page] = candidate.pages.as_slice() else {
             panic!("one standalone page expected")
         };
         assert_eq!(page.tables[0].cells, expected, "{name}");
@@ -222,7 +219,7 @@ async fn paddle_recovers_exact_words_from_fused_9px_detections() {
         expected[row][3] = right.to_owned();
     }
     assert_eq!(candidate.tables[0].cells, expected);
-    let [page] = candidate.pages.as_deref().unwrap() else {
+    let [page] = candidate.pages.as_slice() else {
         panic!("one standalone page expected")
     };
     assert_eq!(page.tables[0].cells, expected);
@@ -256,7 +253,7 @@ async fn paddle_repairs_independently_detected_commas_alongside_fused_rows() {
         panic!("one table expected");
     };
     assert_eq!(table.cells, expected);
-    let [page] = candidate.pages.as_deref().unwrap() else {
+    let [page] = candidate.pages.as_slice() else {
         panic!("one standalone page expected");
     };
     assert_eq!(page.tables[0].cells, expected);
@@ -281,16 +278,11 @@ async fn paddle_plain_page_retains_rows_after_source_proven_label_token_recovery
     let mut cells = before.tables[0].cells.clone();
     assert_eq!(cells.len(), 13);
     assert_eq!(cells[12][0], "Street repair. .");
-    assert!(
-        before.pages.as_ref().unwrap()[0]
-            .content
-            .lines()
-            .any(|line| line == "Street repair..")
-    );
+    assert!(before.pages[0].content.lines().any(|line| line == "Street repair.."));
 
     cells[12][0] = "Street repair..".to_owned();
     assert_eq!(after.tables[0].cells, cells);
-    let [page] = after.pages.as_deref().unwrap() else {
+    let [page] = after.pages.as_slice() else {
         panic!("one standalone page expected")
     };
     assert_eq!(page.tables[0].cells, cells);

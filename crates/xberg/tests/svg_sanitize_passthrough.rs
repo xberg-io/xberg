@@ -86,10 +86,7 @@ fn svg_sanitize_strips_script_and_external_href() {
     let result = extract_bytes_document_blocking(HTML_WITH_XSS_SVG, "text/html", &sanitize_config())
         .expect("extraction must succeed");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &result.images;
 
     assert!(
         !images.is_empty(),
@@ -130,10 +127,7 @@ fn svg_without_sanitize_preserves_original_bytes_on_native_target() {
     let result = extract_bytes_document_blocking(HTML_WITH_XSS_SVG, "text/html", &no_sanitize_config())
         .expect("extraction must succeed");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &result.images;
 
     assert!(
         !images.is_empty(),
@@ -163,10 +157,8 @@ fn svg_sanitize_output_is_valid_xml_structure() {
     let result = extract_bytes_document_blocking(HTML_WITH_XSS_SVG, "text/html", &sanitize_config())
         .expect("extraction must succeed");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &result.images;
+    assert!(!images.is_empty(), "HTML with inline SVG must yield an image");
 
     for img in images {
         assert!(!img.data.is_empty(), "sanitized SVG must not be empty");

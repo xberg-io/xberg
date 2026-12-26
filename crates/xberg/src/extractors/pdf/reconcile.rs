@@ -625,13 +625,13 @@ fn remap_boundaries(
     };
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     if let Some(ref mut page_structure) = pdf_metadata.page_structure {
-        page_structure.boundaries = state.selector_boundaries.clone();
+        page_structure.boundaries = state.selector_boundaries.clone().unwrap_or_default();
     }
     #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
     if lost_glyphs > 0
         && let Some(ref mut page_structure) = pdf_metadata.page_structure
     {
-        page_structure.boundaries = state.boundaries.clone();
+        page_structure.boundaries = state.boundaries.clone().unwrap_or_default();
     }
     lost_glyphs
 }

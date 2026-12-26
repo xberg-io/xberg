@@ -91,8 +91,8 @@ fn full_page_candidate_structure() -> PageStructure {
     PageStructure {
         total_count: 1,
         unit_type: PageUnitType::Page,
-        boundaries: None,
-        pages: Some(vec![PageInfo {
+        boundaries: Vec::new(),
+        pages: vec![PageInfo {
             number: 1,
             title: None,
             dimensions: Some(PageDimensions {
@@ -104,7 +104,7 @@ fn full_page_candidate_structure() -> PageStructure {
             hidden: None,
             is_blank: Some(false),
             has_vector_graphics: false,
-        }]),
+        }],
     }
 }
 
@@ -113,8 +113,8 @@ fn test_ocr_skip_candidate_pages_selects_only_non_blank_dimensioned_pages() {
     let structure = PageStructure {
         total_count: 3,
         unit_type: PageUnitType::Page,
-        boundaries: None,
-        pages: Some(vec![
+        boundaries: Vec::new(),
+        pages: vec![
             PageInfo {
                 number: 1,
                 title: None,
@@ -151,7 +151,7 @@ fn test_ocr_skip_candidate_pages_selects_only_non_blank_dimensioned_pages() {
                 is_blank: Some(false),
                 has_vector_graphics: false,
             },
-        ]),
+        ],
     };
 
     let candidates = ocr_skip_candidate_pages(Some(&structure));

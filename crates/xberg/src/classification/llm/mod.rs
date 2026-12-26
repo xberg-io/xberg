@@ -127,9 +127,10 @@ pub(crate) async fn classify_document_onto(
         ));
     }
 
-    let pages: Vec<String> = match result.pages.as_deref() {
-        Some(pages) if !pages.is_empty() => pages.iter().map(|page| page.content.clone()).collect(),
-        _ => vec![result.content.clone()],
+    let pages: Vec<String> = if result.pages.is_empty() {
+        vec![result.content.clone()]
+    } else {
+        result.pages.iter().map(|page| page.content.clone()).collect()
     };
 
     let ctx = page_classifier::ClassifyContext::new(config);
@@ -313,7 +314,7 @@ mod tests {
             })
             .collect();
         crate::types::ExtractedDocument {
-            pages: Some(pages),
+            pages,
             ..Default::default()
         }
     }

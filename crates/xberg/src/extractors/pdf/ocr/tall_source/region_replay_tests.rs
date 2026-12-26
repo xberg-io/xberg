@@ -144,7 +144,7 @@ async fn replay_archived_selected_hocr_page_8() {
     let [doc] = live.results.as_mut_slice() else {
         panic!("expected a single document")
     };
-    let [page] = doc.pages.as_deref_mut().unwrap() else {
+    let [page] = doc.pages.as_mut_slice() else {
         panic!("expected one page")
     };
     assert!(doc.tables.is_empty() && page.tables.is_empty());
@@ -285,7 +285,7 @@ async fn archived_page_13_bounded_read_and_final_receipts() {
     let mut live = live.unwrap();
     assert!(stock.errors.is_empty() && live.errors.is_empty());
     let document = &mut live.results[0];
-    let page = &mut document.pages.as_mut().unwrap()[0];
+    let page = &mut document.pages[0];
     let selected: Vec<_> = receipts.into_iter().filter(|(_, id, _, _)| *id == 117153).collect();
     let [(1, _, dr, pr)] = selected.as_slice() else {
         panic!("expected one page-scoped final target receipt");
@@ -317,10 +317,7 @@ async fn archived_page_13_bounded_read_and_final_receipts() {
         .unwrap();
     assert!(first.iter().map(|word| word.text.as_str()).eq(["View", "the", "blog"]));
     assert!(second.iter().map(|word| word.text.as_str()).eq(["View", "the", "blog"]));
-    let (before, before_page) = (
-        &stock.results[0].content,
-        &stock.results[0].pages.as_ref().unwrap()[0].content,
-    );
+    let (before, before_page) = (&stock.results[0].content, &stock.results[0].pages[0].content);
     assert_eq!((&document.content, &page.content), (before, before_page));
     assert_eq!(document.content.get(dr.clone()), Some("wi"));
     assert_eq!(page.content.get(pr.clone()), Some("wi"));
@@ -458,10 +455,7 @@ the blog",
         )
     };
     assert_eq!(live.content, expected(&stock.content));
-    assert_eq!(
-        live.pages.as_ref().unwrap()[0].content,
-        expected(&stock.pages.as_ref().unwrap()[0].content)
-    );
+    assert_eq!(live.pages[0].content, expected(&stock.pages[0].content));
     let stocks = serde_json::to_value(&stock).unwrap();
     let lives = serde_json::to_value(&live).unwrap();
     assert_eq!(stock.tables.len(), 3);
@@ -486,12 +480,7 @@ the blog",
     enabled.ocr.as_mut().unwrap().element_config = Some(elements);
     let stock_elements = extract(&bytes, &stock_config).await;
     let live_elements = extract(&bytes, &enabled).await;
-    assert!(
-        stock_elements
-            .ocr_elements
-            .as_ref()
-            .is_some_and(|elements| !elements.is_empty())
-    );
+    assert!(!stock_elements.ocr_elements.is_empty());
     assert_eq!(
         serde_json::to_value(stock_elements).unwrap(),
         serde_json::to_value(live_elements).unwrap(),
@@ -525,7 +514,7 @@ the blog",
     enabled.include_document_structure = true;
     let multi_stock = extract(&multi, &stock_config).await;
     let multi_enabled = extract(&multi, &enabled).await;
-    assert_eq!(multi_stock.pages.as_ref().unwrap().len(), 2);
+    assert_eq!(multi_stock.pages.len(), 2);
     assert_eq!(
         serde_json::to_value(multi_stock).unwrap(),
         serde_json::to_value(multi_enabled).unwrap()

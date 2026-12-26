@@ -198,7 +198,7 @@ mod tests {
                 .is_some_and(|structure| !structure.nodes.is_empty())
         );
         result.ocr_internal_document = Some(document);
-        result.ocr_elements = Some(public_words(case));
+        result.ocr_elements = public_words(case);
         for (key, value) in [
             (
                 OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
@@ -218,7 +218,7 @@ mod tests {
         }
         assert_eq!(result.tables.len(), 1);
         assert_eq!(result.formulas.len(), 1);
-        assert_eq!(result.ocr_elements.as_ref().unwrap().len(), 2);
+        assert_eq!(result.ocr_elements.len(), 2);
         result
     }
 
@@ -328,7 +328,7 @@ mod tests {
         undo_upright_raster_correction(&mut result, correction, upright_width, upright_height);
         let mut formula = result.formulas.pop().expect("real backend formula payload");
         formula_bbox_to_page_points(&mut formula, &source, 0, Some(&result.metadata), 400, 200);
-        let config = public_word_config(result.ocr_elements.as_deref().expect("source public word packet"));
+        let config = public_word_config(&result.ocr_elements);
         let (document, _) = build_mixed_ocr_page_document(
             &mut result,
             &config,

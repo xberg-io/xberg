@@ -68,7 +68,7 @@ async fn read(pdf: &[u8]) -> xberg::ExtractedDocument {
 #[tokio::test]
 async fn a_document_of_margin_only_scans_prints_each_band_word_once() {
     let document = read(SCAN_ONLY).await;
-    let pages = document.pages.as_deref().expect("page output requested");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 3);
     for page in pages {
         let found = words(&page.content);
@@ -99,7 +99,7 @@ async fn a_document_of_margin_only_scans_prints_each_band_word_once() {
 #[tokio::test]
 async fn a_scan_after_a_native_page_keeps_its_native_band_rows_whole_and_drops_their_ocr_twins() {
     let document = read(MARKED).await;
-    let pages = document.pages.as_deref().expect("page output requested");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 3);
     for page in &pages[1..] {
         let rows = |row: &str| page.content.lines().filter(|line| line.trim() == row).count();
@@ -126,7 +126,7 @@ async fn a_scan_after_a_native_page_keeps_its_native_band_rows_whole_and_drops_t
 #[tokio::test]
 async fn two_equal_band_rows_of_a_scan_take_their_two_equal_ocr_twins_through_extract() {
     let document = read(REPEATED).await;
-    let pages = document.pages.as_deref().expect("page output requested");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 3);
     for page in &pages[1..] {
         let rows = |row: &str| page.content.lines().filter(|line| line.trim() == row).count();
@@ -146,7 +146,7 @@ async fn two_equal_band_rows_of_a_scan_take_their_two_equal_ocr_twins_through_ex
 #[tokio::test]
 async fn a_document_of_scans_drops_the_twins_of_two_equal_band_rows_and_keeps_an_equal_body_row() {
     let document = read(REPEATED_SCANS).await;
-    let pages = document.pages.as_deref().expect("page output requested");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 3);
     for page in pages {
         let rows = |row: &str| page.content.lines().filter(|line| line.trim() == row).count();

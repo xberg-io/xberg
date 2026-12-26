@@ -457,7 +457,7 @@ impl xberg::plugins::Plugin for PageWritingRenderer {
 
 impl xberg::plugins::Renderer for PageWritingRenderer {
     fn render_result(&self, result: &ExtractedDocument) -> Result<String> {
-        Ok(pages_written(result.pages.as_deref().unwrap_or_default()))
+        Ok(pages_written(result.pages.as_slice()))
     }
 }
 

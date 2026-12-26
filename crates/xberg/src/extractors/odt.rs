@@ -3232,7 +3232,7 @@ mod tests {
             ..Default::default()
         };
         let result = extract_picture_odt(&config).await;
-        let images = result.images.expect("images requested");
+        let images = result.images;
         assert_eq!(images.len(), 1);
         assert!(!images[0].data.is_empty());
     }

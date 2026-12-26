@@ -74,7 +74,7 @@ async fn scanned_pages_exports_packed_rgb_from_an_indirect_predictor() {
     let result = xberg::extract(input, &config).await.expect("extract scanned PDF");
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     let document = result.results.first().expect("one extracted document");
-    let images = document.images.as_ref().expect("requested embedded images");
+    let images = &document.images;
     assert_eq!(images.len(), 1, "the RGB image must survive re-encoding");
     let rgb = image::load_from_memory(&images[0].data).unwrap().into_rgb8();
     assert_eq!(rgb.dimensions(), (WIDTH as u32, HEIGHT as u32));

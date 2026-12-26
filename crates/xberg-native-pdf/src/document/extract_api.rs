@@ -7,6 +7,7 @@
 use super::page_pass_cache::PageLookup;
 use super::page_pass_stats::PagePassEvent;
 use super::*;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
 
 const MAX_PAGE_CONTENT_BYTES: usize = crate::limits::DEFAULT_MAX_BYTES;
 const MAX_PAGE_CONTENT_ITEMS: usize = 100_000;
@@ -407,6 +408,76 @@ impl PageContentCache {
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
+    }
+}
+
+/// The `Do` operators of one content stream, read for the ink names of the Forms they paint.
+struct FormInks<'a> {
+    doc: &'a PdfDocument,
+    parent_resources: &'a Object,
+    xobjects: &'a std::collections::HashMap<String, Object>,
+    out: &'a mut Vec<String>,
+    visited: &'a mut std::collections::HashSet<crate::object::ObjectRef>,
+    depth: u32,
+    result: Result<()>,
+}
+
+impl FormInks<'_> {
+    fn form(&mut self, name: &str) -> Result<()> {
+        let doc = self.doc;
+        let Some(xobj_entry) = self.xobjects.get(name) else {
+            return Ok(());
+        };
+        let xobj_ref = xobj_entry.as_reference();
+        // Cycle through indirect refs: silent skip. ~keep
+        if let Some(r) = xobj_ref
+            && !self.visited.insert(r)
+        {
+            return Ok(());
+        }
+        let Ok(xobj) = doc.resolve_borrowed(xobj_entry) else {
+            return Ok(());
+        };
+        let (form_dict, form_stream) = match &*xobj {
+            Object::Stream { dict, .. } => {
+                if dict.get("Subtype").and_then(Object::as_name) != Some("Form") {
+                    return Ok(());
+                }
+                let data = match xobj_ref {
+                    Some(r) => doc.decode_stream_with_encryption(&xobj, r)?,
+                    None => doc.decode_stream(&xobj)?,
+                };
+                (dict.clone(), data)
+            }
+            _ => return Ok(()),
+        };
+
+        // §8.10.1: form may override resources or inherit the parent's. ~keep
+        let form_resources = match form_dict.get("Resources") {
+            Some(res) => doc.resolve_borrowed(res)?,
+            None => crate::document::ResolvedObject::Direct(self.parent_resources),
+        };
+        doc.collect_inks_from_resources(&form_resources, self.out)?;
+
+        // Recurse into the form's own content stream looking for nested
+        // `Do`. Malformed streams are tolerated — we want graceful
+        // degradation in a discovery API, not a hard error. ~keep
+        let Ok(form_ops) = crate::content::parser::parse_content_stream_for(&form_stream, doc.limits()) else {
+            return Ok(());
+        };
+        doc.walk_form_xobject_tree_for_inks(&form_ops, &form_resources, self.out, self.visited, self.depth + 1)
+    }
+}
+
+impl<'op> ContentVisitor<&'op crate::content::operators::Operator> for FormInks<'_> {
+    type State = ();
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, _state: &mut (), _depth: usize, operator: &'op crate::content::operators::Operator) -> bool {
+        if let crate::content::operators::Operator::Do { name } = operator {
+            self.result = self.form(name);
+        }
+        self.result.is_ok()
     }
 }
 
@@ -2208,57 +2279,22 @@ impl PdfDocument {
             None => return Ok(()),
         };
 
-        for op in operators {
-            let name = match op {
-                crate::content::operators::Operator::Do { name } => name,
-                _ => continue,
-            };
-            let xobj_entry = match xobj_dict.get(name) {
-                Some(o) => o,
-                None => continue,
-            };
-            let xobj_ref = xobj_entry.as_reference();
-            if let Some(r) = xobj_ref {
-                // Cycle through indirect refs: silent skip. ~keep
-                if !visited.insert(r) {
-                    continue;
-                }
+        let mut forms = FormInks {
+            doc: self,
+            parent_resources,
+            xobjects: xobj_dict,
+            out,
+            visited,
+            depth,
+            result: Ok(()),
+        };
+        let mut walk = ContentWalk::new(());
+        for operator in operators {
+            if !walk.step(&mut forms, operator) {
+                break;
             }
-            let xobj = match self.resolve_borrowed(xobj_entry) {
-                Ok(o) => o,
-                Err(_) => continue,
-            };
-            let (form_dict, form_stream) = match &*xobj {
-                Object::Stream { dict, .. } => {
-                    if dict.get("Subtype").and_then(Object::as_name) != Some("Form") {
-                        continue;
-                    }
-                    let data = match xobj_ref {
-                        Some(r) => self.decode_stream_with_encryption(&xobj, r)?,
-                        None => self.decode_stream(&xobj)?,
-                    };
-                    (dict.clone(), data)
-                }
-                _ => continue,
-            };
-
-            // §8.10.1: form may override resources or inherit the parent's. ~keep
-            let form_resources = match form_dict.get("Resources") {
-                Some(res) => self.resolve_borrowed(res)?,
-                None => crate::document::ResolvedObject::Direct(parent_resources),
-            };
-            self.collect_inks_from_resources(&form_resources, out)?;
-
-            // Recurse into the form's own content stream looking for nested
-            // `Do`. Malformed streams are tolerated — we want graceful
-            // degradation in a discovery API, not a hard error. ~keep
-            let form_ops = match crate::content::parser::parse_content_stream_for(&form_stream, self.limits()) {
-                Ok(ops) => ops,
-                Err(_) => continue,
-            };
-            self.walk_form_xobject_tree_for_inks(&form_ops, &form_resources, out, visited, depth + 1)?;
         }
-        Ok(())
+        forms.result
     }
 
     /// Extract individual characters from a PDF page.

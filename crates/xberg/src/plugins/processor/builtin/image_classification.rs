@@ -80,7 +80,8 @@ impl PostProcessor for ImageClassificationProcessor {
 
         // Take the image vec out of `result` so the drain loop below can record
         // per-image warnings on `result` without a borrow conflict.
-        let Some(mut images) = result.images.take() else {
+        let mut images = std::mem::take(&mut result.images);
+        if images.is_empty() {
             result.processing_warnings.push(crate::types::ProcessingWarning {
                 source: std::borrow::Cow::Borrowed("image-classification"),
                 message: std::borrow::Cow::Borrowed(
@@ -89,16 +90,12 @@ impl PostProcessor for ImageClassificationProcessor {
                 ),
             });
             return Ok(());
-        };
-        if images.is_empty() {
-            result.images = Some(images);
-            return Ok(());
         }
 
         let captured_usage =
             classify_images_with_vlm(result, &mut images, classification_config, config, &labels).await;
 
-        result.images = Some(images);
+        result.images = images;
 
         result.llm_usage.extend(captured_usage);
         Ok(())
@@ -510,7 +507,7 @@ mod tests {
             ..Default::default()
         };
         let mut result = ExtractedDocument {
-            images: Some(vec![image_with(None, None)]),
+            images: vec![image_with(None, None)],
             ..document()
         };
 
@@ -522,7 +519,7 @@ mod tests {
         .expect("classification succeeds");
 
         assert_eq!(client.sources(), ["vlm_ocr"]);
-        let images = result.images.expect("images are kept");
+        let images = result.images;
         assert_eq!(images[0].image_kind, Some(ImageKind::Logo));
     }
 

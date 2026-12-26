@@ -27,10 +27,7 @@ async fn native_default_text_expands_author_tounicode_ligatures_and_keeps_the_so
 #[tokio::test]
 async fn rich_plain_expands_ligatures_and_preserves_the_source_space() {
     let document = extract(&rich_config(OutputFormat::Plain)).await;
-    assert_eq!(
-        document.pages.as_ref().unwrap()[0].content.trim_end(),
-        COMPATIBILITY_TEXT
-    );
+    assert_eq!(document.pages[0].content.trim_end(), COMPATIBILITY_TEXT);
     assert_eq!(document.content.trim_end(), COMPATIBILITY_TEXT);
     assert_paragraph(&document);
 }
@@ -39,10 +36,7 @@ async fn rich_plain_expands_ligatures_and_preserves_the_source_space() {
 async fn rich_markdown_expands_ligatures_and_preserves_the_source_space() {
     let document = extract(&rich_config(OutputFormat::Markdown)).await;
     assert_eq!(document.content.trim_end(), COMPATIBILITY_TEXT);
-    assert_eq!(
-        document.pages.as_ref().unwrap()[0].content.trim_end(),
-        COMPATIBILITY_TEXT
-    );
+    assert_eq!(document.pages[0].content.trim_end(), COMPATIBILITY_TEXT);
     assert_paragraph(&document);
 }
 

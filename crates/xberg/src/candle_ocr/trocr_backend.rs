@@ -214,7 +214,7 @@ fn build_full_page_document(
         },
     )?;
     if !segmented.lines.is_empty() {
-        document.ocr_elements = Some(segmented.lines.iter().map(line_to_element).collect());
+        document.ocr_elements = segmented.lines.iter().map(line_to_element).collect();
     }
     if segmented.skipped_regions > 0 {
         document.processing_warnings.push(crate::core::diagnostics::warning(

@@ -36,7 +36,7 @@ pub(super) fn complete_text_oriented(
     if before.trim().is_empty() && after.trim().is_empty() {
         return None;
     }
-    let evidence = result.ocr_elements.as_deref()?;
+    let evidence = Some(result.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let table_words = table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace());
     let total = table_words.clone().count() + before.split_whitespace().count() + after.split_whitespace().count();
     if evidence.len() > MAX_WORDS
@@ -284,7 +284,7 @@ mod tests {
         let markdown = table_to_markdown(&candidate.tables[0].cells);
         candidate.content = format!("Ledger Summary\n\n{markdown}\n\nTotal 9");
         candidate.metadata.additional.insert("word_count".into(), 13.into());
-        let words = candidate.ocr_elements.as_mut().unwrap();
+        let words = &mut candidate.ocr_elements;
         words.extend([
             word("Summary", 60, 10),
             word("Ledger", 30, 10),
@@ -308,7 +308,7 @@ mod tests {
         assert!(complete_text(&candidate(), 0.5).is_some());
         for invalid in [f64::NAN, f64::INFINITY, -0.01, 1.01] {
             let mut read = candidate();
-            read.ocr_elements.as_mut().unwrap()[0].confidence.recognition = invalid;
+            read.ocr_elements[0].confidence.recognition = invalid;
             assert_eq!(complete_text(&read, 0.5), None, "invalid confidence {invalid}");
         }
     }
@@ -322,7 +322,7 @@ mod tests {
         };
         let beside = {
             let mut candidate = candidate();
-            candidate.ocr_elements.as_mut().unwrap().push(word("Side", 190, 90));
+            candidate.ocr_elements.push(word("Side", 190, 90));
             candidate.content.push_str(" Side");
             candidate.metadata.additional.insert("word_count".into(), 14.into());
             candidate
@@ -340,11 +340,7 @@ mod tests {
         };
         let unproven_table = {
             let mut candidate = candidate();
-            candidate
-                .ocr_elements
-                .as_mut()
-                .unwrap()
-                .retain(|word| word.text != "77,078");
+            candidate.ocr_elements.retain(|word| word.text != "77,078");
             candidate
         };
         for (name, case) in [
@@ -361,8 +357,6 @@ mod tests {
     fn rewrite(candidate: &mut ExtractedDocument, text: &str, geometry: impl Fn(&mut OcrBoundingGeometry)) {
         let element = candidate
             .ocr_elements
-            .as_mut()
-            .unwrap()
             .iter_mut()
             .find(|element| element.text == text)
             .unwrap();
@@ -387,7 +381,7 @@ mod tests {
         read.content = format!("{markdown}\n\n{markdown}");
         let echoed: Vec<_> = markdown.lines().map(str::to_owned).collect();
         let mut count = 9;
-        let elements = read.ocr_elements.as_mut().unwrap();
+        let elements = &mut read.ocr_elements;
         elements.retain(|element| element.geometry.to_aabb().1 >= 30 && element.geometry.to_aabb().1 < 160);
         for (row, line) in echoed.iter().enumerate() {
             for (column, token) in line.split_whitespace().enumerate() {
@@ -404,8 +398,6 @@ mod tests {
         let mut read = candidate();
         read.content = crate::table_to_markdown(&read.tables[0]);
         read.ocr_elements
-            .as_mut()
-            .unwrap()
             .retain(|element| !["Ledger", "Summary", "Total", "9"].contains(&element.text.as_str()));
         read.metadata.additional.insert("word_count".into(), 9.into());
         assert_eq!(complete_text(&read, 0.5), None);
@@ -414,10 +406,10 @@ mod tests {
     #[test]
     fn a_word_straddling_the_table_edge_refuses_the_read() {
         let mut read = candidate();
-        read.ocr_elements.as_mut().unwrap().push(word("edge", 190, 155));
+        read.ocr_elements.push(word("edge", 190, 155));
         assert_eq!(complete_text(&read, 0.5), None);
         let mut inside_x = candidate();
-        inside_x.ocr_elements.as_mut().unwrap().push(word("edge", 60, 155));
+        inside_x.ocr_elements.push(word("edge", 60, 155));
         assert_eq!(complete_text(&inside_x, 0.5), None);
     }
 
@@ -431,15 +423,13 @@ mod tests {
             ..Default::default()
         };
         let mut read = candidate();
-        let words = read.ocr_elements.as_ref().unwrap().len();
+        let words = read.ocr_elements.len();
         read.ocr_elements
-            .as_mut()
-            .unwrap()
             .extend(std::iter::repeat_n(filler.clone(), MAX_WORDS - words));
-        assert_eq!(read.ocr_elements.as_ref().unwrap().len(), MAX_WORDS);
+        assert_eq!(read.ocr_elements.len(), MAX_WORDS);
         assert!(complete_text(&read, 0.5).is_some(), "a read at the limit is accepted");
-        read.ocr_elements.as_mut().unwrap().push(filler);
-        assert_eq!(read.ocr_elements.as_ref().unwrap().len(), MAX_WORDS + 1);
+        read.ocr_elements.push(filler);
+        assert_eq!(read.ocr_elements.len(), MAX_WORDS + 1);
         assert_eq!(complete_text(&read, 0.5), None);
     }
 
@@ -549,8 +539,6 @@ mod tests {
     fn text_outside_the_table_needs_iterator_evidence_from_the_tesseract_iterator() {
         let mut read = candidate();
         read.ocr_elements
-            .as_mut()
-            .unwrap()
             .iter_mut()
             .find(|element| element.text == "Ledger")
             .unwrap()
@@ -560,8 +548,6 @@ mod tests {
         let mut unnamed = candidate();
         unnamed
             .ocr_elements
-            .as_mut()
-            .unwrap()
             .iter_mut()
             .find(|element| element.text == "Ledger")
             .unwrap()
@@ -616,13 +602,13 @@ mod tests {
         ] {
             let mut read = candidate();
             read.content = read.content.replace("Ledger Summary", content);
-            let elements = read.ocr_elements.as_mut().unwrap();
+            let elements = &mut read.ocr_elements;
             elements.retain(|element| !["Ledger", "Summary"].contains(&element.text.as_str()));
             elements.extend([word(first, 30, 10), word(second, 30, 10)]);
             assert_eq!(complete_text(&read, 0.5), None, "{content}");
         }
         let mut apart = candidate();
-        let elements = apart.ocr_elements.as_mut().unwrap();
+        let elements = &mut apart.ocr_elements;
         elements.retain(|element| !["Ledger", "Summary"].contains(&element.text.as_str()));
         elements.extend([word("Ledger", 30, 10), word("Summary", 60, 10)]);
         assert!(complete_text(&apart, 0.5).is_some());

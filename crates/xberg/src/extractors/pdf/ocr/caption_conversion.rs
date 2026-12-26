@@ -78,7 +78,7 @@ pub(super) fn capture(
         right: pixel(bounds.x1)?,
         bottom: pixel(bounds.y1)?,
     };
-    let elements = result.ocr_elements.as_deref()?;
+    let elements = Some(result.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     if !has_complete_iterator_words(elements, inventory, &mut limits.max_iterations) {
         return None;
     }
@@ -466,7 +466,7 @@ mod tests {
         };
         let mut result = ExtractedDocument {
             tables: vec![std::sync::Arc::new(table)],
-            ocr_elements: Some(elements),
+            ocr_elements: elements,
             ..Default::default()
         };
         let additional = &mut result.metadata.additional;
@@ -484,8 +484,6 @@ mod tests {
             .expect("a certified wrapped caption must reach the conversion");
         let lines: Vec<_> = result
             .ocr_elements
-            .as_ref()
-            .unwrap()
             .iter()
             .filter(|element| element.level == OcrElementLevel::Line)
             .map(|line| line.text.as_str())
