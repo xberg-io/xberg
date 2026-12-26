@@ -1,3 +1,4 @@
+# rubocop:disable Naming/FileName -- kebab-case like the other scripts under scripts/ci. ~keep
 # frozen_string_literal: true
 
 require "fileutils"
@@ -11,6 +12,7 @@ abort("Usage: merge-ruby-native-gems.rb DIST ABIS LABEL:PLATFORM...") if dist.ni
 expected = abis.split(",")
 abort("No Ruby ABIs given") if expected.empty?
 
+# rubocop:disable Metrics/BlockLength
 pairs.each do |pair|
   label, platform = pair.split(":", 2)
   abort("Expected LABEL:PLATFORM, got #{pair}") unless label && platform
@@ -45,3 +47,5 @@ pairs.each do |pair|
 
   puts("#{File.basename(path)}: #{expected.length} Ruby ABIs")
 end
+# rubocop:enable Metrics/BlockLength
+# rubocop:enable Naming/FileName

@@ -451,7 +451,7 @@ impl<'doc> TextExtractor<'doc> {
                                 TextElement::Offset(offset) => {
                                     // Adjust text position by offset (in thousandths of em) ~keep
                                     let state = self.state_stack.current();
-                                    let tx = -offset / 1000.0 * state.font_size * state.horizontal_scaling / 100.0;
+                                    let tx = self.tj_offset_advance(*offset);
                                     if tx != 0.0
                                         && let Some(restarts) = paint_restarts.as_deref_mut()
                                     {

@@ -1,0 +1,72 @@
+#![cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+
+use sha2::{Digest, Sha256};
+use xberg::core::config::{ExtractInput, ExtractionConfig, OcrConfig, OutputFormat};
+use xberg::types::ExtractedDocument;
+
+const ONE_PAGE: &[u8] = include_bytes!("fixtures/ocr/hidden_layer_tables_4994/caption-over-table.pdf");
+const SECOND_PAGE: &[u8] = include_bytes!("fixtures/ocr/hidden_layer_tables_4994/second-page-layer.pdf");
+
+async fn extract(bytes: &[u8], sha: &str, output_format: OutputFormat) -> ExtractedDocument {
+    assert_eq!(hex::encode(Sha256::digest(bytes)), sha);
+    let config = ExtractionConfig {
+        use_cache: false,
+        ocr: Some(OcrConfig {
+            backend: "tesseract".to_owned(),
+            ..Default::default()
+        }),
+        output_format,
+        ..Default::default()
+    };
+    let output = xberg::extract(
+        ExtractInput::from_bytes(bytes.to_vec(), "application/pdf", None),
+        &config,
+    )
+    .await
+    .expect("extract the hidden-layer scan");
+    assert!(output.errors.is_empty(), "{:?}", output.errors);
+    let [document] = <[_; 1]>::try_from(output.results).expect("one document");
+    document
+}
+
+fn table_pages(document: &ExtractedDocument) -> Vec<u32> {
+    document.tables.iter().map(|table| table.page_number).collect()
+}
+
+#[tokio::test]
+async fn a_caption_taken_into_a_table_header_keeps_the_read_of_the_page() {
+    for format in [OutputFormat::Markdown, OutputFormat::Djot] {
+        let document = extract(
+            ONE_PAGE,
+            "cd98225c1c556a8c80c935e828c2a85a2bec0e2ebc0e02ccbf95e24c60b14efa",
+            format.clone(),
+        )
+        .await;
+        assert_eq!(table_pages(&document), [1, 1], "{format:?}: {}", document.content);
+        for once in ["| 10 | 470 | 583 | 696 | 809 | 922 |", "Depot Basis", "B-2."] {
+            assert_eq!(
+                document.content.matches(once).count(),
+                1,
+                "{format:?} {once:?}: {}",
+                document.content
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_tables_of_a_second_page_keep_their_page_number() {
+    let document = extract(
+        SECOND_PAGE,
+        "91f1d67ee5d939ebf35877095be604d8cc0928faece516055226417ae41d3bbc",
+        OutputFormat::Markdown,
+    )
+    .await;
+    assert_eq!(table_pages(&document), [1, 1, 2, 2], "{}", document.content);
+    assert_eq!(
+        document.content.matches("| 10 | 470 | 583 | 696 | 809 | 922 |").count(),
+        2,
+        "one copy for each page: {}",
+        document.content
+    );
+}

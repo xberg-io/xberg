@@ -316,9 +316,9 @@ class NoticeBundleTest(unittest.TestCase):
 class VendoredPathTest(unittest.TestCase):
     def test_only_a_path_under_vendored_is_a_third_party_crate(self) -> None:
         root = Path("/repo")
-        self.assertTrue(generate_notices.is_vendored_path("/repo/vendored/model2vec-rs", root))
-        self.assertFalse(generate_notices.is_vendored_path("/repo/crates/xberg", root))
-        self.assertFalse(generate_notices.is_vendored_path("/repo/vendored-not/x", root))
+        assert generate_notices.is_vendored_path("/repo/vendored/model2vec-rs", root)
+        assert not generate_notices.is_vendored_path("/repo/crates/xberg", root)
+        assert not generate_notices.is_vendored_path("/repo/vendored-not/x", root)
 
 
 class BuildInputTest(unittest.TestCase):

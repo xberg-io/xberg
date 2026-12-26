@@ -297,6 +297,20 @@ fn span_origins(stream: &str, vertical: bool) -> Vec<(String, f32, f32)> {
         .collect()
 }
 
+/// The character and the origin of each character of the character layer, in the order the content stream
+/// makes them.
+fn char_origins(stream: &str, vertical: bool) -> Vec<(char, f32, f32)> {
+    let mut font = half_em_font();
+    font.wmode = u8::from(vertical);
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F1".to_string(), font);
+    extractor.extract_spans = false;
+    extractor.run_content_stream(stream.as_bytes()).unwrap();
+    let round = |v: f32| (v * 100.0).round() / 100.0;
+    let chars = extractor.chars.iter();
+    chars.map(|c| (c.char, round(c.origin_x), round(c.origin_y))).collect()
+}
+
 fn starts(stream: &str) -> Vec<(String, f32)> {
     span_origins(stream, false)
         .into_iter()
@@ -414,6 +428,19 @@ fn tj_offset_is_not_scaled_by_horizontal_scaling_in_vertical_writing() {
     let last_y = |tz: u32, offset: i32| {
         let stream = format!("BT /F1 10 Tf {tz} Tz 72 700 Td [(a) {offset} (b)] TJ ET");
         span_origins(&stream, true).last().map(|(_, _, y)| *y).unwrap()
+    };
+    for tz in [100, 200] {
+        assert_eq!((last_y(tz, -3000) - last_y(tz, -1000)).abs(), 20.0, "Tz {tz}");
+    }
+}
+
+/// The character layer keeps the same rule: 2000 more units of offset move the next character 20 points
+/// more at 100 and at 200 percent.
+#[test]
+fn tj_offset_is_not_scaled_by_horizontal_scaling_in_vertical_writing_for_characters() {
+    let last_y = |tz: u32, offset: i32| {
+        let stream = format!("BT /F1 10 Tf {tz} Tz 72 700 Td [(a) {offset} (b)] TJ ET");
+        char_origins(&stream, true).last().map(|(_, _, y)| *y).unwrap()
     };
     for tz in [100, 200] {
         assert_eq!((last_y(tz, -3000) - last_y(tz, -1000)).abs(), 20.0, "Tz {tz}");

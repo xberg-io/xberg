@@ -15,6 +15,8 @@ version = "1.4.0"
 source = "pkg/xberg-#{version}.gem"
 native = "pkg/xberg-#{version}-#{platform}.gem"
 
+# One linear scenario against a single fixture gem. ~keep
+# rubocop:disable Metrics/BlockLength
 Dir.mktmpdir("xberg-gem-test") do |directory|
   Dir.chdir(directory) do
     FileUtils.mkdir_p(%w[pkg lib ext])
@@ -40,10 +42,11 @@ Dir.mktmpdir("xberg-gem-test") do |directory|
     _, stderr, status = run.call("true")
     raise "invalid binary passed" if status.success? || !stderr.include?("invalid native extension")
 
-    File.binwrite(extension, magic + "fixture")
+    File.binwrite(extension, "#{magic}fixture")
     %w[true false].each do |keep|
       _, stderr, status = run.call(keep)
       raise stderr unless status.success?
+
       gem = Gem::Package.new(native)
       unless gem.spec.full_name == "xberg-#{version}-#{platform}" &&
           gem.spec.extensions.empty? &&
@@ -60,6 +63,7 @@ Dir.mktmpdir("xberg-gem-test") do |directory|
     fat_extension = "lib/xberg_rb/#{abi}/xberg_rb.#{RbConfig::CONFIG.fetch("DLEXT")}"
     _, stderr, status = Open3.capture3(RbConfig.ruby, script, platform, version, "true", "fat")
     raise stderr unless status.success?
+
     fat = Gem::Package.new(native)
     unless fat.contents.include?(fat_extension) && fat.spec.required_ruby_version.to_s == ">= 0"
       raise "wrong fat package"
@@ -67,6 +71,7 @@ Dir.mktmpdir("xberg-gem-test") do |directory|
 
     _, stderr, status = Open3.capture3(RbConfig.ruby, script, platform, version, "true", "extension")
     raise stderr unless status.success?
+
     staged = "pkg/ext/#{fat_extension}"
     raise "extension not staged" unless File.file?(staged)
 
@@ -78,9 +83,11 @@ Dir.mktmpdir("xberg-gem-test") do |directory|
     merge = File.expand_path("merge-ruby-native-gems.rb", __dir__)
     _, stderr, status = Open3.capture3(RbConfig.ruby, merge, "dist", "#{abi},9.9.0", "label:#{platform}")
     raise stderr unless status.success?
+
     _, stderr, status = Open3.capture3(RbConfig.ruby, merge, "dist", "#{abi},8.8.0", "label:#{platform}")
     raise "missing ABI passed" if status.success? || !stderr.include?("8.8.0")
   end
 end
+# rubocop:enable Metrics/BlockLength
 
 puts("Native gem packaging controls passed")
