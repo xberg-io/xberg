@@ -1198,6 +1198,54 @@ mod tests {
         );
     }
 
+    /// What `text` adds to a layer of slanted lines: every word of a line has one box, which ends at the
+    /// last word of the line or at `right`.
+    fn new_beside_slanted(text: &str, lines: &[&str], right: f64) -> String {
+        let (mut layer, printed) = layer(lines);
+        for words in layer.under_picture.chunk_by_mut(|left, right| left.line == right.line) {
+            let end = words.last().map_or(0.0, |word| word.place[2]).min(right);
+            for word in words {
+                (word.place[0], word.place[2]) = (0.01, end);
+            }
+        }
+        new_text(text, &boxes(text), &layer, &printed)
+    }
+
+    /// The box of a slanted line does not tell beside which value its sign stands, so the words beside
+    /// the sign decide.
+    #[test]
+    fn a_sign_beside_another_value_of_a_slanted_line_is_not_the_sign_of_the_layer() {
+        for (line, other) in [
+            ("Granite 21.0 % 14.2", "Granite 21.0 14.2 %"),
+            ("Granite % 21.0 14.2", "Granite 21.0 % 14.2"),
+            // Too short for a run: each word takes the copy at its own place.
+            ("21.0 % 14.2", "21.0 14.2 %"),
+        ] {
+            assert_eq!(new_beside_slanted(line, &[line], 1.0), "", "{line:?}");
+            assert_eq!(new_beside_slanted(other, &[line], 1.0), other, "{line:?}");
+        }
+        // The box of the layer ends before the sign of the read.
+        let (line, other) = ("Granite 21.0 % 14.2", "Granite 21.0 14.2 %");
+        assert_eq!(new_beside_slanted(other, &[line], 0.3), other);
+    }
+
+    /// The line above is new, so its last word stands before no copy of the sign.
+    #[test]
+    fn a_sign_at_the_start_of_a_slanted_line_has_no_word_before_it() {
+        let read = "Pier open\n< 5 late";
+        assert_eq!(new_beside_slanted(read, &["Gate", "< 5 late"], 1.0), "Pier open");
+    }
+
+    /// The layer holds the last cell of the row after another row. The box of the sign tells its place,
+    /// so the words beside it in the layer do not count.
+    #[test]
+    fn a_sign_with_a_box_of_its_own_needs_no_words_beside_it() {
+        let (mut layer, printed) = layer(&["Novak 26.5 %", "Total", "40"]);
+        layer.under_picture[4].place = [0.31, 0.01, 0.39, 0.09];
+        let read = "Novak 26.5 % 40";
+        assert_eq!(new_text(read, &boxes(read), &layer, &printed), "");
+    }
+
     /// A box over two whole rows does not show which row holds its sign, so the line prints twice. A
     /// repeat is better than a value without its sign.
     #[test]
