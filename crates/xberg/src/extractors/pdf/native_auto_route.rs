@@ -212,14 +212,13 @@ async fn evaluate_auto_gate(
 
     log_gate_decision(&decision);
     let (total_chars, alnum_ws_chars, alnum_ws_ratio) = native_text_shape(native_text);
-    let (outcome, reads_every_page) = gate_outcome(
+    let outcome = gate_outcome(
         route,
         native_text,
         &decision,
         &thresholds,
         (total_chars, alnum_ws_ratio),
     );
-    routing.reads_every_page = reads_every_page;
     Ok((
         outcome,
         AutoGate {
@@ -506,14 +505,14 @@ fn native_text_shape(native_text: &str) -> (usize, usize, f64) {
     (total_chars, alnum_ws_chars, alnum_ws_ratio)
 }
 
-/// The gate's outcome, and whether page acceptance turned a read of the whole document into page reads.
+/// The gate's outcome, with a read of the whole document turned into page reads where page acceptance applies.
 fn gate_outcome(
     route: &OcrRouteInputs<'_>,
     native_text: &str,
     decision: &ocr::OcrFallbackDecision,
     thresholds: &crate::core::config::OcrQualityThresholds,
     (total_chars, alnum_ws_ratio): (usize, f64),
-) -> (ocr::OcrGateOutcome, bool) {
+) -> ocr::OcrGateOutcome {
     let (config, pdf_metadata, boundaries) = (route.config, route.pdf_metadata, route.boundaries);
     let outcome = ocr::evaluate_ocr_skip_gate(
         route.has_pre_rendered_doc,
@@ -522,8 +521,7 @@ fn gate_outcome(
         decision,
         thresholds,
     );
-    let reads_whole_document = outcome == ocr::OcrGateOutcome::RunFallback;
-    let outcome = if automatic_page_acceptance_supported(config) {
+    if automatic_page_acceptance_supported(config) {
         with_native_page_acceptance(
             outcome,
             &decision.failing_pages,
@@ -538,9 +536,7 @@ fn gate_outcome(
         )
     } else {
         outcome
-    };
-    let reads_every_page = reads_whole_document && matches!(outcome, ocr::OcrGateOutcome::RunFallbackOnPages(_));
-    (outcome, reads_every_page)
+    }
 }
 
 async fn run_whole_document_fallback(
