@@ -510,3 +510,28 @@ blake3 = "682fa5f52a1914010929b8343cf7f5946ab81941b5de9c4afa48af9fcfa9b3da"
 number = 106
 status = "accepted"
 blake3 = "ec6a7f407500bd50eb465c98d14fc286b1dbfe04c2707c673f2c97c1c25f0730"
+
+[adrs."adrs/0107-keep-the-spreadsheet-hint-reads-outside-package.md"]
+number = 107
+status = "accepted"
+blake3 = "a2c87febd11e8c91ac9ab5add1882cbe68fa624bdc3d66d996ba8694e69f76b3"
+
+[adrs."adrs/0108-keep-the-option-free-twins-of-the-bound-extraction-functions.md"]
+number = 108
+status = "accepted"
+blake3 = "07de2abc055486693f323b4e9e89514f20caf154ce0a9dcc9653f981060a0000"
+
+[adrs."adrs/0109-mark-result-and-growing-config-enums-non-exhaustive.md"]
+number = 109
+status = "accepted"
+blake3 = "dbca699ef9c45998add731822bcaf251345176a852f671e47201e1e66f59c72c"
+
+[adrs."adrs/0110-omit-empty-collections-from-the-result-model.md"]
+number = 110
+status = "accepted"
+blake3 = "f3d6c585a50860a4715848d9dcfc567d9eb52a8a4094c65d900a27df4d2fb367"
+
+[adrs."adrs/0111-delete-the-legacy-candle-ocr-config.md"]
+number = 111
+status = "accepted"
+blake3 = "0d2c235e3c85a38886dc449a3041a9e4e37419802e28c14c3a919bb4100d5457"
