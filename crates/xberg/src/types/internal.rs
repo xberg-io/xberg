@@ -625,6 +625,38 @@ pub(crate) struct OcrGapInsertion {
     pub(crate) text: String,
 }
 
+/// An element of an OCR page without the lines that a table of the page prints.
+///
+/// The page assembly decides which lines a table prints, and the derivation of the result takes them
+/// out. Between the two the element keeps its lines. The swap happens only when the element still
+/// reads as `with_lines` and the document still holds every table of `tables`, so a step that
+/// changed either one keeps the lines. ~keep
+#[derive(Debug, Clone)]
+pub(crate) struct WithoutTableLines {
+    /// The text of the element when the assembly decided.
+    pub(crate) with_lines: String,
+    /// The element without the lines, or `None` when no line is left.
+    pub(crate) rest: Option<TableLinesRest>,
+    /// The cells of each table of the page that the assembly asked.
+    pub(crate) tables: Vec<Vec<Vec<String>>>,
+}
+
+/// The parts of an element that differ without the lines of a table.
+#[derive(Debug, Clone)]
+pub(crate) struct TableLinesRest {
+    pub(crate) text: String,
+    pub(crate) annotations: Vec<TextAnnotation>,
+    pub(crate) bbox: Option<BoundingBox>,
+    pub(crate) ocr_source_spans: Vec<OcrSourceSpan>,
+}
+
+/// Two elements are equal with and without this note: it describes the element and is no part of it.
+impl PartialEq for WithoutTableLines {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// A single element in the internal flat document.
 ///
 /// Elements are appended in reading order during extraction. The `depth` field
@@ -677,6 +709,11 @@ pub struct InternalElement {
     #[serde(skip)]
     pub(crate) ocr_source_spans: Vec<OcrSourceSpan>,
 
+    /// What this element is without the lines that a table of its page prints. The lines stay in
+    /// `text` until the result is derived, so every step before that reads the page with them. ~keep
+    #[serde(skip)]
+    pub(crate) without_table_lines: Option<Box<WithoutTableLines>>,
+
     /// OCR confidence scores (detection + recognition).
     pub ocr_confidence: Option<OcrConfidence>,
 
@@ -702,6 +739,7 @@ impl InternalElement {
             anchor: None,
             ocr_geometry: None,
             ocr_source_spans: Vec::new(),
+            without_table_lines: None,
             ocr_confidence: None,
             ocr_rotation: None,
         }

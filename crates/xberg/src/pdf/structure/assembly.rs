@@ -1392,7 +1392,7 @@ fn assemble_page_elements_with_tables(
         .filter(|(table, _)| !crate::table_to_markdown(table).trim().is_empty())
         .map(|(&table, &boxed)| (table, TableTokenCoverage::new(table, boxed)))
         .collect();
-    let mut printed_by_tables: std::collections::HashSet<usize> = paragraphs
+    let printed_by_tables: std::collections::HashSet<usize> = paragraphs
         .iter()
         .enumerate()
         .filter(|(_, para)| {
@@ -1406,18 +1406,26 @@ fn assemble_page_elements_with_tables(
         .collect();
     // The check of a whole paragraph comes first and its answer stands, so a page never prints more
     // than with that check alone. The boxes of turned text are in another frame than the tables. ~keep
-    let without_table_lines = turned.is_none().then(|| {
-        ocr_table_lines::without_printed_lines(
-            paragraphs,
-            &table_token_counts,
-            hyphen_witnesses,
-            &mut printed_by_tables,
-        )
-    });
-    let paragraphs = without_table_lines
-        .as_ref()
-        .and_then(Option::as_deref)
-        .unwrap_or(paragraphs);
+    // The lines that a table prints stay in the page here. Each element that holds one gets a note of what
+    // it is without them, and the derivation of the result takes them out. Every step between reads the
+    // page that the check of a whole paragraph alone makes. ~keep
+    let mut without_lines = printed_by_tables.clone();
+    let without_table_lines = turned
+        .is_none()
+        .then(|| {
+            ocr_table_lines::without_printed_lines(
+                paragraphs,
+                &table_token_counts,
+                hyphen_witnesses,
+                &mut without_lines,
+            )
+        })
+        .flatten();
+    let asked_tables: Vec<Vec<Vec<String>>> = table_token_counts
+        .iter()
+        .filter(|(table, _)| table.ocr_read.0.is_some())
+        .map(|(table, _)| table.cells.clone())
+        .collect();
 
     let mut positioned: Vec<(f32, &crate::types::Table)> = Vec::new();
     let mut unpositioned: Vec<&crate::types::Table> = Vec::new();
@@ -1550,6 +1558,19 @@ fn assemble_page_elements_with_tables(
         }
 
         let elem_idx = push_paragraph_element(builder, para, page, hyphen_witnesses);
+        if let Some(shorter) = without_table_lines.as_deref().map(|shorter| &shorter[para_idx]) {
+            let gone = without_lines.contains(&para_idx);
+            if gone || shorter.lines.len() != para.lines.len() {
+                let rest = (!gone).then(|| rest_without_table_lines(builder, shorter, page, hyphen_witnesses));
+                if gone || rest.as_ref().is_some_and(Option::is_some) {
+                    builder.note_without_table_lines(elem_idx, |element| crate::types::internal::WithoutTableLines {
+                        with_lines: element.text.clone(),
+                        rest: rest.flatten(),
+                        tables: asked_tables.clone(),
+                    });
+                }
+            }
+        }
         if para.is_list_item {
             open_item_element = Some(elem_idx);
         } else if continues {
@@ -1912,6 +1933,26 @@ fn segment_owned_heading_spans(
         text.push_str(&segment.text);
     }
     Some((text, receipts))
+}
+
+/// The text, the marks and the box of the element that `shorter` makes: a paragraph without the lines that
+/// a table prints. `None` when it makes no element.
+fn rest_without_table_lines(
+    builder: &InternalDocumentBuilder,
+    shorter: &PdfParagraph,
+    page: Option<u32>,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> Option<crate::types::internal::TableLinesRest> {
+    let mut alone = InternalDocumentBuilder::new("pdf");
+    alone.set_inline_math(builder.inline_math());
+    let index = push_paragraph_element(&mut alone, shorter, page, hyphen_witnesses);
+    let element = alone.build().elements.into_iter().nth(index as usize)?;
+    Some(crate::types::internal::TableLinesRest {
+        text: element.text,
+        annotations: element.annotations,
+        bbox: element.bbox,
+        ocr_source_spans: element.ocr_source_spans,
+    })
 }
 
 /// Convert a single PdfParagraph to the appropriate InternalElement and push it,

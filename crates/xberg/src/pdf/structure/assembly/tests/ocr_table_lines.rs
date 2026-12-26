@@ -72,7 +72,19 @@ fn taken_whole(page: &[PdfParagraph], table: &Table) -> HashSet<usize> {
     (0..page.len()).filter(|&index| is_taken(&page[index])).collect()
 }
 
+/// The page as the result prints it: the lines of the tables leave when the result is derived.
 fn assemble(page: Vec<PdfParagraph>, tables: &[Table], frame: Option<Option<f32>>) -> InternalDocument {
+    let mut document = assemble_until_the_result(page, tables, frame);
+    crate::extraction::derive::take_out_table_lines(&mut document);
+    document
+}
+
+/// The page as every step before the result reads it.
+fn assemble_until_the_result(
+    page: Vec<PdfParagraph>,
+    tables: &[Table],
+    frame: Option<Option<f32>>,
+) -> InternalDocument {
     assemble_internal_document_with_inline_math(
         vec![page],
         tables,
@@ -117,6 +129,79 @@ fn both_lines_of_a_two_line_title_cell_leave() {
         text_beside(vec![duty_block()], &[table(DUTY, DUTY_LINES, &[NOTE])]),
         NOTE
     );
+}
+
+/// The check of a rebuilt page compares with this assembly of the page. It reads the page as without
+/// the read of the table, so its answer is the same with and without the lines of the table.
+#[test]
+fn a_step_before_the_result_reads_the_page_with_every_line() {
+    let page = vec![block(DUTY_LINES), block(&[NOTE])];
+    let read = table(DUTY, DUTY_LINES, &[NOTE]);
+    let unread = Table {
+        ocr_read: TableOcrRead(None),
+        ..read.clone()
+    };
+    let baseline = |table: Table| {
+        crate::pdf::structure::assemble_internal_document_ref(
+            std::slice::from_ref(&page),
+            &[table],
+            None,
+            &[],
+            &Default::default(),
+        )
+    };
+    let (mut with_read, without) = (baseline(read), baseline(unread));
+    let mut read_by_a_step = with_read.elements.clone();
+    for element in &mut read_by_a_step {
+        element.without_table_lines = None;
+    }
+    assert_eq!(read_by_a_step, without.elements);
+    assert_eq!(
+        crate::rendering::render_plain(&with_read),
+        crate::rendering::render_plain(&without)
+    );
+    crate::extraction::derive::take_out_table_lines(&mut with_read);
+    let beside = |document: &InternalDocument| {
+        let printed = document
+            .elements
+            .iter()
+            .filter(|element| !matches!(element.kind, ElementKind::Table { .. }));
+        printed.map(|element| element.text.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(beside(&with_read), [NOTE]);
+    assert_eq!(beside(&without).len(), 2);
+}
+
+/// A step that changed the text of a block or a table of the page keeps every line of the block.
+#[test]
+fn a_block_or_a_table_that_a_later_step_changed_keeps_its_lines() {
+    let tables = [table(DUTY, DUTY_LINES, &[NOTE])];
+    let untouched = assemble_until_the_result(vec![duty_block()], &tables, None);
+    let block = untouched
+        .elements
+        .iter()
+        .position(|element| !matches!(element.kind, ElementKind::Table { .. }))
+        .expect("the page has a block");
+    let text = |document: &InternalDocument| document.elements[block].text.clone();
+
+    let mut other_text = untouched.clone();
+    other_text.elements[block].text.push_str(" today");
+    crate::extraction::derive::take_out_table_lines(&mut other_text);
+    assert_eq!(text(&other_text), format!("{} today", text(&untouched)));
+
+    let mut other_table = untouched.clone();
+    other_table.tables[0].cells[1][1] = "83".to_string();
+    crate::extraction::derive::take_out_table_lines(&mut other_table);
+    assert_eq!(text(&other_table), text(&untouched));
+
+    let mut no_table = untouched.clone();
+    no_table.tables.clear();
+    crate::extraction::derive::take_out_table_lines(&mut no_table);
+    assert_eq!(text(&no_table), text(&untouched));
+
+    let mut same = untouched.clone();
+    crate::extraction::derive::take_out_table_lines(&mut same);
+    assert_eq!(text(&same), NOTE);
 }
 
 #[test]

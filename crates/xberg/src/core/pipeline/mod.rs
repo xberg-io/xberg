@@ -676,6 +676,8 @@ async fn run_pipeline_impl(
     ))]
     placement: crate::extraction::image_ocr::pdf_gap::Published,
 ) -> Result<ExtractedDocument> {
+    // Before any step here renders or copies the document. ~keep
+    crate::extraction::derive::take_out_table_lines(&mut doc);
     let source_page_count = if builtin_extractor == Some("pdf-extractor")
         && config
             .cancel_token

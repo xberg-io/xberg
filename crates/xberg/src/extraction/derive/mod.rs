@@ -145,6 +145,74 @@ fn drop_table_reads(doc: &mut InternalDocument) {
     }
 }
 
+/// Take out the lines that a table of the page prints: the one place where they leave the text.
+///
+/// The page assembly noted on each element what it is without them. An element takes that form only
+/// when it still reads as it did then and the document still holds every table that the assembly
+/// asked. A step that changed the element or a table keeps the lines, so they print twice and are
+/// never lost. An element without a line left goes, and the relationships follow the elements. ~keep
+pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
+    if doc.elements.iter().all(|element| element.without_table_lines.is_none()) {
+        return;
+    }
+    let mut gone = vec![false; doc.elements.len()];
+    for index in 0..doc.elements.len() {
+        let Some(note) = doc.elements[index].without_table_lines.take() else {
+            continue;
+        };
+        let holds = |cells: &Vec<Vec<String>>| doc.tables.iter().any(|table| table.cells == *cells);
+        if doc.elements[index].text != note.with_lines || note.tables.is_empty() || !note.tables.iter().all(holds) {
+            continue;
+        }
+        let element = &mut doc.elements[index];
+        match note.rest {
+            Some(rest) => {
+                element.text = rest.text;
+                element.annotations = rest.annotations;
+                element.bbox = rest.bbox;
+                element.ocr_source_spans = rest.ocr_source_spans;
+            }
+            None => gone[index] = true,
+        }
+    }
+    if !gone.contains(&true) {
+        return;
+    }
+    // The place of each element that stays, counted without the elements that go. ~keep
+    let mut kept = 0u32;
+    let places: Vec<Option<u32>> = gone
+        .iter()
+        .map(|&gone| {
+            (!gone).then(|| {
+                kept += 1;
+                kept - 1
+            })
+        })
+        .collect();
+    let place = |index: u32| places.get(index as usize).copied().flatten();
+    doc.relationships.retain_mut(|relationship| {
+        let Some(source) = place(relationship.source) else {
+            return false;
+        };
+        relationship.source = source;
+        match &mut relationship.target {
+            RelationshipTarget::Index(target) => match place(*target) {
+                Some(moved) => {
+                    *target = moved;
+                    true
+                }
+                None => false,
+            },
+            RelationshipTarget::Key(_) => true,
+        }
+    });
+    let mut index = 0;
+    doc.elements.retain(|_| {
+        index += 1;
+        !gone[index - 1]
+    });
+}
+
 /// The public `tables` of a derived document: a table that a page already holds an equal `Arc` of
 /// takes that allocation instead of keeping a second copy of the grid, so `tables` and
 /// `pages[n].tables` are stored (and held in memory) once. A table on no page keeps its own
@@ -1208,6 +1276,7 @@ fn derive(
         include_document_structure,
         "derivation pipeline starting"
     );
+    take_out_table_lines(&mut doc);
     #[cfg(all(feature = "pdf", feature = "ocr"))]
     if matches!(
         output_format,
