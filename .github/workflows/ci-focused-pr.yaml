@@ -387,9 +387,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          run_id="$(gh api "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100" --jq \
-            '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main")]
-            | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty')"
+          pages="$(gh api --paginate --slurp "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100")"
+          run_id="$(jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
+            and .head_repository_id != null and .head_repository_id == .repository_id))]
+            | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty' <<<"$pages")"
+          if [ -z "$run_id" ] && jq -e 'any(.[].artifacts[]; .expired | not)' <<<"$pages" >/dev/null; then
+            echo "::error::Live corpus-words artifacts exist, but none is from main of this repository."
+            exit 1
+          fi
           if [ -z "$run_id" ]; then
             echo "No run on main holds a live corpus-words artifact, so there is no reference."
             exit 0

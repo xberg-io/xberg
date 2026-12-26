@@ -122,12 +122,17 @@ FAILURES: tuple[tuple[str, str], ...] = (
     ("find", RUN_STEP),
     ("baseline", RUN_STEP),
 )
+OWN = {"repository_id": 7, "head_repository_id": 7}
 ARTIFACTS = [
-    {"expired": False, "created_at": "2026-01-01T00:00:00Z", "workflow_run": {"id": 11, "head_branch": "main"}},
-    {"expired": True, "created_at": "2026-01-09T00:00:00Z", "workflow_run": {"id": 12, "head_branch": "main"}},
-    {"expired": False, "created_at": "2026-01-08T00:00:00Z", "workflow_run": {"id": 13, "head_branch": "feature"}},
-    {"expired": False, "created_at": "2026-01-03T00:00:00Z", "workflow_run": {"id": 14, "head_branch": "main"}},
-    {"expired": False, "created_at": "2026-01-02T00:00:00Z", "workflow_run": {"id": 15, "head_branch": "main"}},
+    {"expired": False, "created_at": "2026-01-01T00:00:00Z", "workflow_run": {"id": 11, "head_branch": "main", **OWN}},
+    {"expired": True, "created_at": "2026-01-09T00:00:00Z", "workflow_run": {"id": 12, "head_branch": "main", **OWN}},
+    {
+        "expired": False,
+        "created_at": "2026-01-08T00:00:00Z",
+        "workflow_run": {"id": 13, "head_branch": "feature", **OWN},
+    },
+    {"expired": False, "created_at": "2026-01-03T00:00:00Z", "workflow_run": {"id": 14, "head_branch": "main", **OWN}},
+    {"expired": False, "created_at": "2026-01-02T00:00:00Z", "workflow_run": {"id": 15, "head_branch": "main", **OWN}},
 ]
 REACH_STUB = """import os, pathlib, sys
 if os.environ.get("STUB_FAIL") == "select":
@@ -147,13 +152,10 @@ GH_STUB = """#!/bin/sh
 test -n "$GH_TOKEN" && test -n "$GH_REPO" || exit 9
 case "$1" in
 api)
-  case "$2" in
-    "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100") ;;
-    *) exit 9 ;;
-  esac
-  test "$3" = --jq || exit 9
+  test "$2 $3" = "--paginate --slurp" || exit 9
+  test "$4" = "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100" || exit 9
   test "$STUB_FAIL" = gh-api && exit 1
-  jq -r "$4" "$ARTIFACTS_JSON"
+  jq -s . "$ARTIFACTS_JSON"
   ;;
 run)
   test "$2 $3 $4 $5 $6 $7" = "download $RUN_ID --name corpus-words --dir reference" || exit 9
@@ -231,7 +233,7 @@ if [ -n "$STUB_LDD_MISSING" ]; then echo "libonnxruntime.so.1 => not found"; fi
 GITHUB_CONTEXT = {"github": {"token": "t", "repository": "o/r"}}
 STUB_ARTIFACTS = {
     "live": ARTIFACTS,
-    "none": [ARTIFACTS[1], ARTIFACTS[2]],
+    "none": [ARTIFACTS[1]],
 }
 
 
@@ -804,9 +806,7 @@ class JobShellTests(Sandbox):
         self.stub("gh", GH_STUB)
         work = self.tmp / "dl"
         work.mkdir()
-        (self.tmp / "artifacts.json").write_text(
-            json.dumps({"artifacts": [ARTIFACTS[1], ARTIFACTS[2]]}), encoding="utf-8"
-        )
+        (self.tmp / "artifacts.json").write_text(json.dumps({"artifacts": [ARTIFACTS[1]]}), encoding="utf-8")
         step = step_of(self.job, DOWNLOAD_STEP)
         env = self.env(
             **self.step_env(step, GITHUB_CONTEXT), ARTIFACTS_JSON=str(self.tmp / "artifacts.json"), RUN_ID="x"
