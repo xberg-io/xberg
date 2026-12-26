@@ -249,6 +249,7 @@
 /// Invalidate cached RST results that lacked the text on a directive's line, or that ended a comment or a directive in the wrong place (#4784), and those that read a line right under a simple table as a row, or whose plain text lacked the source line of a link target or the label of a citation (#4602). ~keep
 /// Invalidate cached RST results that read a heading underlined with colons as text (#4839). ~keep
 /// Invalidate cached OCR results of turned scans whose long first read was kept as noise (#4849). ~keep
+/// Invalidate cached PDFs whose page held text in a picture or in vector paths that was not read (#4790). ~keep
 /// Invalidate cached spreadsheets whose final view expanded far-apart cells into a dense table (#4869). ~keep
 /// Invalidate cached PDFs that lost a vertical-writing text column near the left edge of its page (#4866). ~keep
 /// Invalidate cached PDFs whose sideways line in a column gutter was measured by its flattened box and split the next column's sentence (#4864). ~keep
@@ -330,7 +331,7 @@
 /// Invalidate cached OCR results of scanned pages with two turned tables that printed noise instead of the tables (#4679). ~keep
 /// Invalidate cached PDFs whose characters after a `TJ` offset in vertical writing were placed with the horizontal scaling applied. ~keep
 /// Invalidate cached JATS, DocBook and FictionBook tables that lost their self-closed empty cells. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 227;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 228;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

@@ -71,6 +71,9 @@ pub(crate) async fn prepare_extraction_cache_lifecycle(config: &ExtractionConfig
 // the two checks must use one number, never two independently-maintained literals. ~keep
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 pub(crate) const FULL_PAGE_IMAGE_AREA_RATIO: f64 = 0.85;
+/// The format of a PDF image whose decode was skipped: its `data` is empty. ~keep
+#[cfg(any(feature = "pdf", all(feature = "ocr", feature = "tokio-runtime")))]
+pub(crate) const SKIPPED_IMAGE_FORMAT: &str = "skipped";
 
 /// The render refusal a page's OCR failure names when the rasterizer's working budget refused the
 /// page, from `xberg-native-pdf`'s image budget error. A page that failed on it already retried its
@@ -213,6 +216,10 @@ fn page_ocr_retry_recovered_nothing(doc: &InternalDocument, image: &crate::types
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn should_skip_pdf_image_ocr(doc: &InternalDocument, image: &crate::types::ExtractedImage) -> bool {
     if image.image_kind == Some(crate::types::ImageKind::PageRaster) {
+        return true;
+    }
+    // Its decode was skipped, so it holds no bytes that OCR can read, whatever the page now holds. ~keep
+    if image.format == SKIPPED_IMAGE_FORMAT {
         return true;
     }
     // A page-sized PDF XObject repeats content already supplied by native text or

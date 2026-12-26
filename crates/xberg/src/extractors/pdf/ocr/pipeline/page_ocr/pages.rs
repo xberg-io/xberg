@@ -474,7 +474,13 @@ impl PageOcrContext<'_> {
             config.security_limits.as_ref().unwrap_or(&Default::default()),
         )?;
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        let joined_by_place = page_ocr_hints
+            .as_ref()
+            .is_some_and(|hints| hints.textless.contains(&document_page_number));
+        // The join puts the native lines of a textless page back whole, so no word of them goes in here. ~keep
+        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
         if reads.upright_correction[offset].0 == 0
+            && !joined_by_place
             && !tall_source_used
             && !pages_with_recovered_xobject_payload[page_idx]
             && !has_layout_detections
@@ -501,6 +507,7 @@ impl PageOcrContext<'_> {
             not(target_arch = "wasm32")
         ))]
         if reads.upright_correction[offset].0 == 0
+            && !joined_by_place
             && !complete_native_words
             && !native_ink_owned
             && !pages_with_recovered_xobject_payload[page_idx]

@@ -1,0 +1,247 @@
+//! The text-like ink that a page paints and its text layer does not: text that only OCR can read.
+//!
+//! The page is rendered without its native glyphs, so what is left is pictures and vector paths.
+//! Marks of glyph size that stand in rows are text, whatever made them: a scan of any encoding, a
+//! picture of text, or outlined letters in any form, rotation or colour.
+
+use xberg_native_pdf::PdfDocument;
+
+/// Resolution of the check render. A 5 pt glyph is about 5 pixels high here.
+const DPI: u32 = 100;
+/// A pixel this many levels away from the mean of its own cell is ink.
+const INK_STEP: i32 = 40;
+/// Side of the cell, in points, whose mean stands for the paper around a pixel.
+const CELL_PT: f32 = 36.0;
+/// Height range of a mark, in points.
+const MARK_HEIGHT_PT: (f32, f32) = (3.0, 24.0);
+/// A wider mark is a rule or a bar, not a glyph or a few touching glyphs.
+const MAX_MARK_WIDTH_IN_HEIGHTS: f32 = 6.0;
+/// A fuller mark is a block, not a glyph.
+const MAX_MARK_FILL: f32 = 0.85;
+/// A row of this many marks is a row of text.
+const MIN_MARKS_PER_TEXT_ROW: usize = 6;
+/// A row of this many marks (a table cell, a label) proves no text, and it adds to the weight of the
+/// text that other rows prove.
+const MIN_MARKS_PER_SHORT_ROW: usize = 3;
+
+/// A mark whose ink spreads this little across its long axis, relative to along it, is one straight
+/// stroke.
+const MAX_STROKE_SPREAD: f64 = 0.02;
+
+/// The marks of a page that stand in rows.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Uncovered {
+    /// Rows of at least `MIN_MARKS_PER_TEXT_ROW` marks.
+    pub(super) text_rows: usize,
+    /// Marks in all rows of at least `MIN_MARKS_PER_SHORT_ROW` marks.
+    pub(super) marks: usize,
+}
+
+struct Mark {
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+}
+
+impl Mark {
+    fn height(&self) -> f32 {
+        (self.y1 - self.y0 + 1) as f32
+    }
+}
+
+/// The last mark of an open row and the number of marks in the row.
+struct Row {
+    last: Mark,
+    count: usize,
+}
+
+/// The pixel sums of one mark, relative to its first pixel.
+#[derive(Default)]
+struct Moments {
+    count: usize,
+    x: f64,
+    y: f64,
+    xx: f64,
+    yy: f64,
+    xy: f64,
+}
+
+impl Moments {
+    fn add(&mut self, x: f64, y: f64) {
+        self.count += 1;
+        self.x += x;
+        self.y += y;
+        self.xx += x * x;
+        self.yy += y * y;
+        self.xy += x * y;
+    }
+
+    /// Whether the pixels lie along one line: the minor axis of their spread is nothing beside the major.
+    fn is_straight(&self) -> bool {
+        let n = self.count as f64;
+        let (xx, yy) = (self.xx / n - (self.x / n).powi(2), self.yy / n - (self.y / n).powi(2));
+        let xy = self.xy / n - (self.x / n) * (self.y / n);
+        let spread = (((xx - yy) / 2.0).powi(2) + xy * xy).sqrt();
+        let (major, minor) = ((xx + yy) / 2.0 + spread, (xx + yy) / 2.0 - spread);
+        minor <= MAX_STROKE_SPREAD * major
+    }
+}
+
+fn px(points: f32) -> f32 {
+    points * DPI as f32 / 72.0
+}
+
+/// The uncovered marks of page `index`, with those of its pictures when `pictures` is set. `None` when
+/// the page does not render within `max_bytes` and `max_plane_pixels`.
+pub(super) fn measure(
+    doc: &PdfDocument,
+    index: usize,
+    max_bytes: usize,
+    max_plane_pixels: u64,
+    pictures: bool,
+) -> Option<Uncovered> {
+    let (width, height, luminance) = xberg_native_pdf::rendering::render_page_without_glyphs_within(
+        doc,
+        index,
+        DPI,
+        max_bytes,
+        max_plane_pixels,
+        pictures,
+    )
+    .ok()?;
+    let (width, height) = (width as usize, height as usize);
+    (width > 0 && luminance.len() == width * height).then(|| measure_raster(&luminance, width))
+}
+
+/// Darker and lighter ink are separate passes; the pass with more marks in rows is the text.
+fn measure_raster(luminance: &[u8], width: usize) -> Uncovered {
+    let height = luminance.len() / width;
+    let (cell, means) = cell_means(luminance, width, height);
+    let columns = width.div_ceil(cell);
+    let mut mask = vec![false; luminance.len()];
+    let pass = |mask: &mut Vec<bool>, light: bool| {
+        for (at, (ink, &level)) in mask.iter_mut().zip(luminance).enumerate() {
+            let (x, y) = (at % width, at / width);
+            let delta = i32::from(level) - means[(y / cell) * columns + x / cell];
+            *ink = if light { delta >= INK_STEP } else { delta <= -INK_STEP };
+        }
+        rows_of(glyph_sized_marks(mask, width))
+    };
+    let dark = pass(&mut mask, false);
+    let light = pass(&mut mask, true);
+    if light.marks > dark.marks { light } else { dark }
+}
+
+/// The mean of each cell, so that ink on a tinted panel or a scan of grey paper counts.
+fn cell_means(luminance: &[u8], width: usize, height: usize) -> (usize, Vec<i32>) {
+    let cell = px(CELL_PT) as usize;
+    let columns = width.div_ceil(cell);
+    let mut sums = vec![(0u64, 0u64); columns * height.div_ceil(cell)];
+    for (at, &level) in luminance.iter().enumerate() {
+        let sum = &mut sums[(at / width / cell) * columns + at % width / cell];
+        sum.0 += u64::from(level);
+        sum.1 += 1;
+    }
+    let means = sums.iter().map(|sum| (sum.0 / sum.1.max(1)) as i32).collect();
+    (cell, means)
+}
+
+/// The connected marks of glyph size. Clears the mask.
+fn glyph_sized_marks(mask: &mut [bool], width: usize) -> Vec<Mark> {
+    let mut found = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..mask.len() {
+        if !mask[start] {
+            continue;
+        }
+        let (mark, ink) = take_mark(mask, width, start, &mut stack);
+        let (w, h) = ((mark.x1 - mark.x0 + 1) as f32, mark.height());
+        let sized = h >= px(MARK_HEIGHT_PT.0) && h <= px(MARK_HEIGHT_PT.1) && w <= MAX_MARK_WIDTH_IN_HEIGHTS * h;
+        // The four pixels admit a small mark that fills its box. ~keep
+        // A slanted straight stroke is hatching or a drawing, not a glyph. The slant of italic type is
+        // far steeper than half a width per height. ~keep
+        let hatch = w >= 0.5 * h && ink.is_straight();
+        if sized && !hatch && ink.count as f32 <= MAX_MARK_FILL * w * h + 4.0 {
+            found.push(mark);
+        }
+    }
+    found
+}
+
+/// The bounds and pixel moments of the 8-connected ink around `start`.
+fn take_mark(mask: &mut [bool], width: usize, start: usize, stack: &mut Vec<usize>) -> (Mark, Moments) {
+    let height = mask.len() / width;
+    let (x, y) = (start % width, start / width);
+    let mut mark = Mark {
+        x0: x,
+        y0: y,
+        x1: x,
+        y1: y,
+    };
+    let mut ink = Moments::default();
+    mask[start] = false;
+    stack.push(start);
+    while let Some(at) = stack.pop() {
+        let (x, y) = (at % width, at / width);
+        // The start is the first pixel in raster order, so a pixel can lie left of it. ~keep
+        ink.add(x as f64 - (start % width) as f64, (y - start / width) as f64);
+        mark.x0 = mark.x0.min(x);
+        mark.x1 = mark.x1.max(x);
+        mark.y0 = mark.y0.min(y);
+        mark.y1 = mark.y1.max(y);
+        for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
+            for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                let next = ny * width + nx;
+                if mask[next] {
+                    mask[next] = false;
+                    stack.push(next);
+                }
+            }
+        }
+    }
+    (mark, ink)
+}
+
+/// Chain the marks left to right. The marks of a row overlap vertically, have like heights and
+/// have gaps of at most one and a half heights.
+fn rows_of(mut marks: Vec<Mark>) -> Uncovered {
+    marks.sort_unstable_by_key(|mark| (mark.x0, mark.y0));
+    let mut rows: Vec<Row> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    for mark in marks {
+        open.retain(|&row| mark.x0 as f32 <= rows[row].last.x1 as f32 + 4.0 * rows[row].last.height());
+        let nearest = open
+            .iter()
+            .filter_map(|&row| joining_gap(&rows[row].last, &mark).map(|gap| (row, gap)))
+            .min_by_key(|&(_, gap)| gap);
+        match nearest {
+            Some((row, _)) => {
+                let row = &mut rows[row];
+                let right = row.last.x1.max(mark.x1);
+                row.last = Mark { x1: right, ..mark };
+                row.count += 1;
+            }
+            None => {
+                open.push(rows.len());
+                rows.push(Row { last: mark, count: 1 });
+            }
+        }
+    }
+    Uncovered {
+        text_rows: rows.iter().filter(|row| row.count >= MIN_MARKS_PER_TEXT_ROW).count(),
+        marks: rows
+            .iter()
+            .map(|row| row.count)
+            .filter(|&count| count >= MIN_MARKS_PER_SHORT_ROW)
+            .sum(),
+    }
+}
+
+/// The gap between the last mark of a row and `mark`, when `mark` continues the row.
+fn joining_gap(last: &Mark, mark: &Mark) -> Option<usize> {
+    let (short, tall) = (last.height().min(mark.height()), last.height().max(mark.height()));
+    let overlap = (mark.y1.min(last.y1) + 1).saturating_sub(mark.y0.max(last.y0)) as f32;
+    let gap = mark.x0.saturating_sub(last.x1);
+    (overlap >= 0.5 * short && tall <= 2.5 * short && gap as f32 <= 1.5 * tall).then_some(gap)
+}

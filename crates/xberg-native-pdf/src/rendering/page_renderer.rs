@@ -278,6 +278,11 @@ pub struct PageRenderer {
     pub(super) reported_source_budget_exceeded: bool,
     /// Leave a page JPEG that exceeds the source image budget unpainted rather than refusing the page.
     pub(super) omit_over_budget_images: bool,
+    /// The pixels that the whole-page colour plane may still be walked, one page for each path paint.
+    /// `None` is no limit.
+    pub(super) plane_pixels_left: Option<u64>,
+    /// Set once a paint needs more than `plane_pixels_left`. The raster is then incomplete.
+    pub(super) over_plane_limit: bool,
     pub(super) text_contrast_probe: Option<super::text_contrast_probe::TextContrastProbe>,
     path_rasterizer: PathRasterizer,
     text_rasterizer: TextRasterizer,
@@ -1221,6 +1226,17 @@ impl PageRenderer {
         coverage: Option<&[u8]>,
         ctx: PaintModulatorContext<'_>,
     ) -> Result<()> {
+        // Each step below walks the whole plane, so a page of many small paints pays a page for each. ~keep
+        if self.cmyk_sidecar.is_some()
+            && let Some(left) = self.plane_pixels_left
+        {
+            let page = u64::from(pixmap.width()) * u64::from(pixmap.height());
+            let Some(left) = left.checked_sub(page) else {
+                self.over_plane_limit = true;
+                return Ok(());
+            };
+            self.plane_pixels_left = Some(left);
+        }
         self.record_knockout_shape(coverage, ctx.gs, ctx.fill_side);
         if let Some(snap) = snapshots.cmyk_compose {
             self.apply_cmyk_compose_after_paint_with_coverage(pixmap, &snap, coverage, ctx.gs, ctx.doc, ctx.fill_side);

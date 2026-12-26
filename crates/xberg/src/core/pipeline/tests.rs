@@ -2741,6 +2741,19 @@ mod full_page_image_ocr_tests {
     }
 
     #[test]
+    fn should_not_read_a_picture_whose_decode_was_skipped() {
+        let mut document = pdf_document();
+        let picture = |image_index, format: &'static str| ExtractedImage {
+            format: format.into(),
+            ..image(image_index, 1, full_page_box())
+        };
+        // The page has no text. A broken picture goes to OCR, which reports it. ~keep
+        document.images = vec![picture(0, "skipped"), picture(1, "png")];
+
+        assert_eq!(image_ocr_positions(&document), vec![1]);
+    }
+
+    #[test]
     fn should_return_no_ocr_work_when_every_image_repeats_page_text() {
         let mut document = pdf_document();
         document.push_element(InternalElement::text(ElementKind::Paragraph, "already extracted", 0).with_page(1));

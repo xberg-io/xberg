@@ -1286,6 +1286,27 @@ pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
     )
 }
 
+/// [`render_pdf_ocr_rgb8_page_with_budget_evidence`] with the page's native text left unpainted,
+/// for a page whose text layer is already read.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn render_pdf_ocr_rgb8_page_without_text(
+    doc: &xberg_native_pdf::PdfDocument,
+    page_index: usize,
+    images_config: Option<&crate::core::config::ImageExtractionConfig>,
+    security_limits: &crate::extractors::security::SecurityLimits,
+    source_budget_exceeded: &mut bool,
+    preprocessing_dpi: Option<i32>,
+) -> std::result::Result<(xberg_native_pdf::rendering::Rgb8Raster, OcrRasterDpi), xberg_native_pdf::Error> {
+    render_pdf_ocr_page_through(
+        (doc, page_index),
+        images_config,
+        security_limits,
+        source_budget_exceeded,
+        preprocessing_dpi,
+        xberg_native_pdf::rendering::render_rgb8_page_without_text_with_budget_evidence,
+    )
+}
+
 /// Planned pixel dimensions of the raster the OCR route would allocate for `page_index`,
 /// matching the DPI selection and extreme-dimension safeguard of
 /// [`render_pdf_ocr_page_with_budget_evidence`] / [`render_pdf_ocr_rgb8_page_with_budget_evidence`].

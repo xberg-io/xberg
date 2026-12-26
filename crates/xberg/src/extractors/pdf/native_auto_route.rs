@@ -14,7 +14,7 @@ use super::native_layout_readers_configured;
     any(feature = "formula-recognition", feature = "liter-llm")
 ))]
 use super::native_routing::NativeOnlyLayoutInputs;
-use super::native_routing::{OcrRouteInputs, OcrRoutingState, adopt_mixed_run};
+use super::native_routing::{OcrRouteInputs, OcrRoutingState, adopt_mixed_run, read_within_limit};
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use super::picture_layer;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -202,7 +202,11 @@ async fn evaluate_auto_gate(
             has_boundaries,
         );
     }
-    flag_no_text_pages(&mut decision, no_text, route.pdf_metadata.pdf_specific.page_count);
+    // Without the page count the document is read page by page, even when every page is read: only that read has
+    // the typed text to put back into a page read without its native glyphs. ~keep
+    let page_count = route.pdf_metadata.pdf_specific.page_count;
+    let page_count = page_count.filter(|_| route.outlined_ocr_pages.textless.is_empty());
+    flag_no_text_pages(&mut decision, no_text, page_count);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script
         .picture_candidates
@@ -443,6 +447,12 @@ fn apply_outlined_pages(
     misread: &[u32],
     has_boundaries: bool,
 ) {
+    // A page that already fails is read today with its native glyphs, and stays read that way. ~keep
+    let already_read = |page: &u32| decision.whole_doc_failure || decision.failing_pages.contains(page);
+    let dropped: Vec<u32> = outlined.uncovered.iter().copied().filter(already_read).collect();
+    outlined.uncovered.retain(|page| !dropped.contains(page));
+    outlined.textless.retain(|page| !dropped.contains(page));
+    outlined.margin_only.retain(|page| !dropped.contains(page));
     let margin_only = std::mem::take(&mut outlined.margin_only);
     // A page that already fails, such as one with garbled text or an invented font mapping, keeps the
     // checks of an ordinary failing page: the band rule would put its native lines back without them.
@@ -760,6 +770,7 @@ async fn targeted_script_retry(
     );
     let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
     let band_kept = &route.outlined_ocr_pages.band_kept;
+    let textless = &route.outlined_ocr_pages.textless;
     let partial_script_drop = !dropped_pages.is_empty();
     match boundaries {
         Some(bounds) if partial_script_drop => Some(
@@ -781,6 +792,7 @@ async fn targeted_script_retry(
                     preserve_native: outlined_ocr_pages,
                     native_script: &gate.native_script_pages,
                     band_kept,
+                    textless,
                 },
             )
             .await,
@@ -979,7 +991,18 @@ async fn run_selected_pages(
     (bounds, pages): (&[crate::types::PageBoundary], &[u32]),
     gate: &AutoGate,
 ) -> Result<(String, ExtractionMethod)> {
-    match run_targeted_pages_ocr(route, gate, &native_text, bounds, pages).await {
+    let run = run_targeted_pages_ocr(route, gate, &native_text, bounds, pages);
+    // The checks of the other routes leave these pages native, so only their read gives way to the limit. ~keep
+    let added = &route.outlined_ocr_pages.uncovered;
+    let run = if pages.iter().all(|page| added.contains(page)) {
+        let Some(run) = read_within_limit(route.config, routing, pages.len(), run).await else {
+            return Ok((native_text, ExtractionMethod::Native));
+        };
+        run
+    } else {
+        run.await
+    };
+    match run {
         Ok(mixed_run) => Ok(adopt_mixed_run(routing, mixed_run)),
         Err(e @ crate::XbergError::Cancelled) => Err(e),
         Err(e) => selected_pages_failed(routing, native_text, bounds, pages, e),
@@ -997,6 +1020,7 @@ async fn run_targeted_pages_ocr(
         (route.content, route.config, route.layout_pages, route.pdf_metadata);
     let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
     let band_kept = &route.outlined_ocr_pages.band_kept;
+    let textless = &route.outlined_ocr_pages.textless;
     let fabricated_text_pages = pdf_metadata
         .pdf_specific
         .fabricated_text_pages
@@ -1036,6 +1060,7 @@ async fn run_targeted_pages_ocr(
                 preserve_native: outlined_ocr_pages,
                 native_script: &gate.native_script_pages,
                 band_kept,
+                textless,
             },
             gate.probe_reads.clone(),
         ),
@@ -1053,6 +1078,7 @@ async fn run_targeted_pages_ocr(
             preserve_native: outlined_ocr_pages,
             native_script: &gate.native_script_pages,
             band_kept,
+            textless,
         },
     )
     .await;
@@ -1466,6 +1492,30 @@ mod outlined_pages_tests {
         let mut pages = decision(vec![1], false);
         flag_no_text_pages(&mut pages, &[2], Some(4));
         assert_eq!(pages.failing_pages, vec![1, 2]);
+    }
+
+    #[test]
+    fn a_page_that_already_fails_leaves_the_lists_of_uncovered_marks() {
+        // Pages 2 and 4 already fail, or the whole document does. Pages 4 and 5 hold only margin text. ~keep
+        for (failing, whole_doc_failure, added, sparse_body, band_kept) in [
+            (vec![], true, vec![], vec![], vec![]),
+            (vec![2, 4], false, vec![3, 5], vec![3], vec![5]),
+        ] {
+            let mut outlined = OutlinedPages {
+                uncovered: vec![2, 3, 4, 5],
+                textless: vec![2, 3, 4, 5],
+                ..pages(&[2, 3], &[4, 5])
+            };
+            let mut decision = decision(failing, whole_doc_failure);
+            let mut native_script = vec![4];
+            apply_outlined_pages(&mut outlined, &mut decision, &mut native_script, &[], true);
+            let case = format!("whole document {whole_doc_failure}");
+            assert_eq!(outlined.uncovered, added, "{case}");
+            assert_eq!(outlined.textless, added, "{case}");
+            assert_eq!(outlined.sparse_body, sparse_body, "{case}");
+            assert_eq!(outlined.band_kept, band_kept, "{case}");
+            assert_eq!(native_script, vec![4], "{case}: page 4 keeps the script rule");
+        }
     }
 
     #[test]

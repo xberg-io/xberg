@@ -577,7 +577,7 @@ pub(crate) fn ocr_skip_candidate_pages(
 /// [`crate::core::pipeline::FULL_PAGE_IMAGE_AREA_RATIO`] constant so the two decisions cannot
 /// drift apart.
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-fn covers_full_page(bbox: &xberg_native_pdf::geometry::Rect, page_width: f64, page_height: f64) -> bool {
+pub(crate) fn covers_full_page(bbox: &xberg_native_pdf::geometry::Rect, page_width: f64, page_height: f64) -> bool {
     if page_width <= 0.0 || page_height <= 0.0 {
         return false;
     }
@@ -604,7 +604,7 @@ fn skipped_image_outcome(
 ) -> PageImageOutcome {
     Ok(crate::types::ExtractedImage {
         data: Bytes::new(),
-        format: Cow::Borrowed("skipped"),
+        format: Cow::Borrowed(crate::core::pipeline::SKIPPED_IMAGE_FORMAT),
         // Replaced with the document-global index by `extract_images_with_data`. ~keep
         image_index: 0,
         page_number: Some(page_number),

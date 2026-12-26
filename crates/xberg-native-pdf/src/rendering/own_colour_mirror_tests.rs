@@ -49,18 +49,25 @@ pub(super) fn constant_cmyk_icc() -> Vec<u8> {
 
 /// A one-page document whose catalog declares a CMYK OutputIntent.
 fn output_intent_doc() -> PdfDocument {
+    output_intent_page("", "")
+}
+
+/// As [`output_intent_doc`], with the page's `resources` and `content`.
+fn output_intent_page(resources: &str, content: &str) -> PdfDocument {
     let icc = constant_cmyk_icc();
     let mut bodies: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
           /OutputCondition (Constant) /DestOutputProfile 4 0 R >>] >>"
             .to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>".to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 5 0 R /Resources << {resources} >> >>")
+            .into_bytes(),
     ];
     let mut profile = format!("<< /N 4 /Length {} >>\nstream\n", icc.len()).into_bytes();
     profile.extend_from_slice(&icc);
     profile.extend_from_slice(b"\nendstream");
     bodies.push(profile);
+    bodies.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()).into_bytes());
     let mut buf = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
     for (index, body) in bodies.iter().enumerate() {
@@ -111,4 +118,20 @@ fn mirroring_many_colours_resolves_the_output_intent_transform_once() {
         "{} profile hashes",
         hashes_for(&doc, COLOURS)
     );
+}
+
+/// A page with a press profile and overprint walks its whole colour plane for each path paint. A
+/// render under a limit on that work refuses a page that needs more.
+#[test]
+fn a_render_over_its_work_limit_is_refused() {
+    const PLANE: u64 = 139 * 139;
+    let content: String = (0..20)
+        .map(|i| format!("/GS0 gs 0 0 0 1 k {i} 10 1 1 re f\n"))
+        .collect();
+    let doc = output_intent_page("/ExtGState << /GS0 << /OP true /op true >> >>", &content);
+    let render = |limit| crate::rendering::render_page_without_glyphs_within(&doc, 0, 100, 64 << 20, limit, true);
+
+    let refused = render(10 * PLANE).expect_err("twenty paints walk twenty planes");
+    assert!(refused.to_string().contains("render work"), "{refused}");
+    assert_eq!(render(20 * PLANE).expect("within the limit").0, 139);
 }

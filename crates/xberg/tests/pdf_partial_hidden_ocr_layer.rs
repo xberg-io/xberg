@@ -61,9 +61,12 @@ fn pages_pdf(pages_content: Vec<(String, Option<Stream>)>) -> Vec<u8> {
     let font = document.add_object(dictionary! {
         "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
     });
+    let code_font = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier", "Encoding" => "WinAnsiEncoding",
+    });
     let mut children = Vec::new();
     for (operators, raster) in pages_content {
-        let mut resources = dictionary! { "Font" => dictionary! { "F1" => font } };
+        let mut resources = dictionary! { "Font" => dictionary! { "F1" => font, "F2" => code_font } };
         if let Some(raster) = raster {
             resources.set("XObject", dictionary! { "Scan" => document.add_object(raster) });
         }
@@ -908,6 +911,128 @@ async fn a_symbol_layer_page_is_read_inside_a_document_with_native_pages() {
     );
 }
 
+const TITLE: &str = "Quarterly bulletin of the harbour, issued by the clerk";
+
+fn typed_line(text: &str, y: u32) -> String {
+    format!("BT /F1 12 Tf 67.2 {y} Td ({text}) Tj ET\n")
+}
+
+/// A scan of the paragraphs under [`TITLE`]. A page that types the title over it has typed text on the ink of its
+/// picture, so the checks for a page of one picture leave it to the measure of uncovered marks.
+fn titled_scan() -> String {
+    let mut operators = typed_line(TITLE, 760);
+    add_text(&mut operators, COMPLETE, 1.0, 0.0, 0, None);
+    operators
+}
+
+/// A typed line at the foot of a scan, once in the body and once in the margin. The scan holds the line without the
+/// space before its colon, or lacks it. With [`TITLE`] the page has enough typed text to be read without it.
+#[tokio::test]
+async fn a_typed_line_below_a_scan_is_printed_once_in_its_place() {
+    for height in [143, 40] {
+        for (typed, scanned) in [
+            ("Harbour ferry : 555-0100", Some("Harbour ferry: 555-0100")),
+            ("Harbour ferry: 555-0100", None),
+        ] {
+            let mut operators = titled_scan();
+            operators.extend(scanned.map(|text| typed_line(text, height)));
+            let page = format!(
+                "q {PAGE_WIDTH} 0 0 {PAGE_HEIGHT} 0 0 cm /Scan Do Q\n{}{}",
+                typed_line(TITLE, 760),
+                typed_line(typed, height)
+            );
+
+            let text = extract(&page_pdf(page, Some(raster_of(operators))), &default_tesseract())
+                .await
+                .content;
+
+            let case = format!("{typed:?} at {height}, in the scan {scanned:?}: {text}");
+            for part in [TITLE, "Heading", "coastal archive", "Harbour ferry", "555-0100"] {
+                assert_eq!(text.matches(part).count(), 1, "{part:?} must be there once, {case}");
+            }
+            assert!(text.starts_with(TITLE), "the title is not first, {case}");
+            assert!(
+                text.trim_end().ends_with("555-0100"),
+                "the line is not at the foot, {case}"
+            );
+        }
+    }
+}
+
+/// A typed line in the gap between two paragraphs of a scan. A word in another font splits the line into pieces, so
+/// its box lists a space before the colon that its text lacks.
+#[tokio::test]
+async fn a_typed_line_between_two_paragraphs_of_a_scan_stays_between_them() {
+    let page = format!(
+        "q {PAGE_WIDTH} 0 0 {PAGE_HEIGHT} 0 0 cm /Scan Do Q\n{}\
+         BT /F1 12 Tf 67.2 609 Td (The ferry leaves from pier ) Tj /F2 12 Tf (B4) Tj /F1 12 Tf (: see the notice) Tj ET\n",
+        typed_line(TITLE, 760)
+    );
+
+    let text = extract(&page_pdf(page, Some(raster_of(titled_scan()))), &default_tesseract())
+        .await
+        .content;
+
+    let places = [
+        "central register.",
+        "The ferry leaves from pier B4: see the notice",
+        "Beyond the courtyard",
+    ]
+    .map(|part| {
+        assert_eq!(text.matches(part).count(), 1, "{part:?} must be there once: {text}");
+        text.find(part)
+    });
+    assert!(
+        places.is_sorted(),
+        "the typed line is not between the paragraphs: {text}"
+    );
+}
+
+/// A scan under typed lines beside a page whose layer holds only symbols, so every page goes to OCR. The scan holds
+/// only the first typed line, and OCR can not read the 3 point line.
+#[tokio::test]
+async fn typed_lines_over_a_scan_stay_when_every_page_goes_to_ocr() {
+    const TYPED: &str = "The ferry leaves from pier 12: see the notice";
+    const TINY: &str = "Form 7-B, issue 1,275";
+    let page = format!(
+        "q {PAGE_WIDTH} 0 0 {PAGE_HEIGHT} 0 0 cm /Scan Do Q\n{}{}BT /F1 3 Tf 67.2 40 Td ({TINY}) Tj ET\n",
+        typed_line(TITLE, 760),
+        typed_line(TYPED, 609)
+    );
+    let pdf = pages_pdf(vec![
+        (page, Some(raster_of(titled_scan()))),
+        (symbol_layer(COMPLETE), Some(make_raster())),
+    ]);
+    for (settings, output_format) in [
+        (default_config_with_pages(), OutputFormat::Plain),
+        (default_config_with_pages(), OutputFormat::Markdown),
+        (default_tesseract(), OutputFormat::Markdown),
+    ] {
+        let case = format!("{output_format:?}, OCR settings {}", settings.ocr.is_some());
+        let config = ExtractionConfig {
+            output_format,
+            ..settings
+        };
+
+        let text = extract(&pdf, &config).await.content;
+
+        for part in [TITLE, TYPED, TINY] {
+            assert_eq!(
+                text.matches(part).count(),
+                1,
+                "{part:?} must be there once, {case}: {text}"
+            );
+        }
+        assert_eq!(
+            text.matches("coastal archive").count(),
+            2,
+            "a page is not read, {case}: {text}"
+        );
+        let places = ["central register.", TYPED, "Beyond the courtyard"].map(|part| text.find(part));
+        assert!(places.is_sorted(), "the typed line is not in its place, {case}: {text}");
+    }
+}
+
 /// A scan of a table of zero amounts under a hidden layer that says the same.
 fn amounts_scan(rows: &[&str]) -> (Vec<u8>, usize) {
     let text = |render_mode: u8| {
@@ -979,31 +1104,43 @@ async fn known_limit_a_bar_chart_in_another_rendering_is_read_as_letters() {
     );
 }
 
-/// A render that runs on past the time limit and its grace leaves both time limits due when it
-/// returns. The text layer must still come back.
+/// Runs `call` with a time limit of one second and a render that is held until the call has returned, and
+/// fails when the call waits for the render. The limit can end before the render or during it, so the caller
+/// accepts both ends. `engine::time_limit_tests` holds what each of them returns.
 #[cfg(feature = "bundle-tessdata-eng")]
-#[tokio::test(flavor = "multi_thread")]
-async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
+async fn with_a_held_render<F>(call: impl FnOnce(ExtractInput, ExtractionConfig) -> F) -> F::Output
+where
+    F: std::future::Future,
+{
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    use std::sync::{Arc, Mutex, atomic::AtomicBool, atomic::Ordering};
     use xberg::core::config::{RenderAdmissionDecision, RenderAdmissionHook};
 
-    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
+    let (release, held) = channel::<()>();
+    let (held, overran) = (Mutex::new(held), Arc::new(AtomicBool::new(false)));
+    let hook_overran = Arc::clone(&overran);
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(3),
-        render_admission_hook: Some(RenderAdmissionHook::new(|_| {
-            std::thread::sleep(std::time::Duration::from_secs(15));
+        extraction_timeout_secs: Some(1),
+        render_admission_hook: Some(RenderAdmissionHook::new(move |_| {
+            let wait = held.lock().unwrap().recv_timeout(std::time::Duration::from_secs(300));
+            hook_overran.fetch_or(wait == Err(RecvTimeoutError::Timeout), Ordering::SeqCst);
             RenderAdmissionDecision::Admit
         })),
         ..default_config_with_pages()
     };
+    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
 
-    let document = extract(&pdf, &config).await;
+    let result = call(ExtractInput::from_bytes(pdf, "application/pdf", None), config).await;
 
-    assert!(!document.content.trim().is_empty(), "the text layer was lost");
-    assert!(
-        !document.content.chars().any(char::is_alphanumeric),
-        "{}",
-        document.content
-    );
+    assert!(!overran.load(Ordering::SeqCst), "the call waited for the held render");
+    drop(release);
+    result
+}
+
+/// The text layer with its warning, for a call that the limit ended during the render.
+#[cfg(feature = "bundle-tessdata-eng")]
+fn assert_the_layer_is_kept(document: &ExtractedDocument) {
+    assert!(document.content.contains('?'), "the text layer was lost");
     assert!(
         document
             .processing_warnings
@@ -1014,36 +1151,31 @@ async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
     );
 }
 
-/// The batch entry point has its own timer around each input. It must give the same grace.
 #[cfg(feature = "bundle-tessdata-eng")]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_render_slower_than_the_time_limit_returns_the_text_layer_from_a_batch() {
-    use xberg::core::config::{RenderAdmissionDecision, RenderAdmissionHook};
+async fn the_public_call_ends_at_its_time_limit_while_a_render_is_held() {
+    let result = with_a_held_render(|input, config| async move { xberg::extract(input, &config).await }).await;
 
-    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
-    let config = ExtractionConfig {
-        extraction_timeout_secs: Some(3),
-        render_admission_hook: Some(RenderAdmissionHook::new(|_| {
-            std::thread::sleep(std::time::Duration::from_secs(15));
-            RenderAdmissionDecision::Admit
-        })),
-        ..default_config_with_pages()
-    };
-    let inputs = vec![ExtractInput::from_bytes(pdf, "application/pdf", None)];
+    match result {
+        Err(error) => assert!(
+            matches!(error, xberg::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error}"
+        ),
+        Ok(result) => assert_the_layer_is_kept(&result.results[0]),
+    }
+}
 
-    let batch = xberg::extract_batch(inputs, &config).await.expect("the batch runs");
+#[cfg(feature = "bundle-tessdata-eng")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_public_batch_ends_at_its_time_limit_while_a_render_is_held() {
+    let batch = with_a_held_render(|input, config| async move { xberg::extract_batch(vec![input], &config).await })
+        .await
+        .expect("the batch runs");
 
-    assert!(batch.errors.is_empty(), "{:?}", batch.errors);
-    let document = &batch.results[0];
-    assert!(!document.content.trim().is_empty(), "the text layer was lost");
-    assert!(
-        document
-            .processing_warnings
-            .iter()
-            .any(|warning| warning.source == "timeout"),
-        "{:?}",
-        document.processing_warnings
-    );
+    match batch.errors.first() {
+        Some(error) => assert_eq!(error.error_type, "timeout", "{error:?}"),
+        None => assert_the_layer_is_kept(&batch.results[0]),
+    }
 }
 
 // ~keep Needs an unoptimized build: an optimized one reads the pages before the shortest limit.

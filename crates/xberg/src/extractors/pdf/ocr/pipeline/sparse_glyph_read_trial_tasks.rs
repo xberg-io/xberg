@@ -142,6 +142,7 @@ pub(in super::super) fn spawn_retry_render(
                     &limits,
                     |_| images_config.as_ref(),
                     preprocessing_dpi,
+                    |_| true,
                 ))
             })
         })

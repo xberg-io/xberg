@@ -89,6 +89,38 @@ fn undo_upright_raster_correction_maps_a_formula_bbox_like_its_table_twin() {
     );
 }
 
+/// Plain finds a table by its element, and takes the elements of a page by their page number. A read of tables alone
+/// has no paragraph that would bring the elements.
+#[cfg(all(feature = "ocr", feature = "pdf"))]
+#[test]
+fn each_table_of_a_page_gets_one_element_with_the_page_number() {
+    use crate::extractors::pdf::ocr::document::attach_page_ocr_payload;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let tables = || vec![crate::types::Table::default(), crate::types::Table::default()];
+    let elements = |document: &InternalDocument| -> Vec<_> {
+        document
+            .elements
+            .iter()
+            .map(|element| (element.kind, element.page))
+            .collect()
+    };
+    let table = |table_index| (ElementKind::Table { table_index }, Some(3));
+
+    let mut document = InternalDocument::new("pdf");
+    attach_page_ocr_payload(&mut document, tables(), Vec::new(), 3);
+    assert_eq!(document.tables.len(), 2);
+    assert_eq!(elements(&document), [table(0), table(1)]);
+
+    // A document that places its tables itself keeps its elements. ~keep
+    let mut document = InternalDocument::new("pdf");
+    for table_index in [1, 0] {
+        document.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(3));
+    }
+    attach_page_ocr_payload(&mut document, tables(), Vec::new(), 3);
+    assert_eq!(elements(&document), [table(1), table(0)]);
+}
+
 /// `undo_upright_raster_correction` corrected `ocr_internal_document`, `tables`, and
 /// `formulas` but skipped `ocr_elements` entirely — the word/line/block boxes
 /// `attach_page_ocr_payload` copies straight onto the assembled document with no further

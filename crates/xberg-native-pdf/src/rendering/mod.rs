@@ -532,13 +532,43 @@ pub fn render_rgb8_page_with_budget_evidence(
         max_working_bytes,
         minimum_dpi,
     };
-    let (image, dpi, type0_ink_loss) = render_page_impl(
+    rgb8_of(render_page_impl(
         doc,
         page_num,
         &RenderOptions::with_dpi(dpi).as_raw(),
         Some(budget),
         None,
-    )?;
+    ))
+}
+
+/// Internal Core bridge: [`render_rgb8_page_with_budget_evidence`] with the ink of the page's text
+/// left out, for a read that must not see the words the text layer already holds.
+#[doc(hidden)]
+pub fn render_rgb8_page_without_text_with_budget_evidence(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    dpi: u32,
+    minimum_dpi: u32,
+    max_working_bytes: usize,
+) -> std::result::Result<(Rgb8Raster, u32, bool), (crate::Error, bool)> {
+    let budget = page_renderer::PngRenderBudget {
+        max_working_bytes,
+        minimum_dpi,
+    };
+    let _recovery_scope = crate::extractors::recovery_tally::RecoveryScope::enter(doc.recovery_counts());
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(dpi).as_raw()).without_text_ink();
+    let result = renderer.render_page_with_budget(page_num, doc, Some(budget));
+    rgb8_of(
+        result
+            .map(|(image, dpi)| (image, dpi, renderer.type0_ink_loss()))
+            .map_err(|error| (error, renderer.reported_source_budget_exceeded)),
+    )
+}
+
+fn rgb8_of(
+    rendered: std::result::Result<(RenderedImage, u32, bool), (crate::Error, bool)>,
+) -> std::result::Result<(Rgb8Raster, u32, bool), (crate::Error, bool)> {
+    let (image, dpi, type0_ink_loss) = rendered?;
     let raster = Rgb8Raster {
         width: image.width,
         height: image.height,
@@ -708,6 +738,37 @@ pub fn render_page_without_glyphs(
     render_luminance(doc, page_num, dpi, max_working_bytes, (false, true, true), None)
 }
 
+/// [`render_page_without_glyphs`] under a limit on work, so that the result does not depend on the
+/// load of the machine. A page with spot or overprint colour walks a whole-page colour plane for
+/// each path paint; a page that walks more than `max_plane_pixels` pixels of it is refused. Without
+/// `images`, no picture is painted either.
+pub fn render_page_without_glyphs_within(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    dpi: u32,
+    max_working_bytes: usize,
+    max_plane_pixels: u64,
+    images: bool,
+) -> Result<(u32, u32, Vec<u8>)> {
+    let budget = page_renderer::PngRenderBudget {
+        max_working_bytes,
+        minimum_dpi: dpi,
+    };
+    let _scope = crate::extractors::recovery_tally::RecoveryScope::enter(doc.recovery_counts());
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(dpi).as_raw()).without_text_ink();
+    if !images {
+        renderer = renderer.without_images();
+    }
+    renderer.plane_pixels_left = Some(max_plane_pixels);
+    let raster = luminance_from_renderer(doc, page_num, &mut renderer, budget)?;
+    if renderer.over_plane_limit {
+        return Err(crate::Error::InvalidOperation(
+            "the page needs more render work than the limit allows".to_string(),
+        ));
+    }
+    Ok(raster)
+}
+
 /// One raw render of a page reduced to luminance; `(glyphs, images)` says which of the two to paint.
 fn render_luminance(
     doc: &crate::document::PdfDocument,
@@ -734,7 +795,7 @@ fn render_luminance(
     if !images {
         renderer = renderer.without_images();
     }
-    luminance_from_renderer(doc, page_num, renderer, budget)
+    luminance_from_renderer(doc, page_num, &mut renderer, budget)
 }
 
 /// Render the page, render only the selected image, or omit that image.
@@ -765,13 +826,13 @@ pub fn render_image_paint_luminance(
     if let Some(include) = include {
         renderer = renderer.select_image(image, include);
     }
-    luminance_from_renderer(doc, page, renderer, budget)
+    luminance_from_renderer(doc, page, &mut renderer, budget)
 }
 
 fn luminance_from_renderer(
     doc: &crate::document::PdfDocument,
     page_num: usize,
-    mut renderer: PageRenderer,
+    renderer: &mut PageRenderer,
     budget: page_renderer::PngRenderBudget,
 ) -> Result<(u32, u32, Vec<u8>)> {
     let (image, _) = renderer.render_page_with_budget(page_num, doc, Some(budget))?;

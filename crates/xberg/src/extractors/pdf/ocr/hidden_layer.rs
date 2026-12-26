@@ -19,6 +19,10 @@ use xberg_native_pdf::object::Object;
 mod embedded_gap;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use embedded_gap::embedded_gap_placement;
+mod placed_lines;
+pub(in crate::extractors::pdf::ocr) use placed_lines::{
+    drop_hidden_lines_in_tables, lines_not_read_in_place, place_lines,
+};
 #[path = "hidden_layer/visible_raster.rs"]
 mod visible_raster;
 pub(in crate::extractors::pdf) use visible_raster::VisibleRasterProof;
@@ -996,9 +1000,9 @@ fn plain_table_transcript(text: &str, tables: &[crate::types::Table]) -> Option<
     })
 }
 
-/// The read with each native line that it does not hold as a run of its words added after it. `None` when the
-/// read adds no alphanumeric word that the native text lacks, or a text is over the word bound.
-pub(super) fn union_missing_native_lines(native: &str, candidate: &str) -> Option<String> {
+/// The native lines that `candidate` does not hold as a run of its words. `None` when the read adds no
+/// alphanumeric word that the native text lacks, or a text is over the word bound.
+pub(super) fn missing_native_lines<'a>(native: &'a str, candidate: &str) -> Option<Vec<&'a str>> {
     let candidate_words = bounded_words(candidate)?;
     let native_words = bounded_words(native)?;
     let native_set: std::collections::HashSet<_> = native_words.iter().copied().collect();
@@ -1008,13 +1012,20 @@ pub(super) fn union_missing_native_lines(native: &str, candidate: &str) -> Optio
     {
         return None;
     }
-    let mut merged = candidate.trim_end().to_string();
-    for line in native.lines() {
+    let missing = native.lines().filter(|line| {
         let words: Vec<_> = line.split_whitespace().collect();
-        if !words.is_empty() && count_sequence(&candidate_words, &words) == 0 {
-            merged.push('\n');
-            merged.push_str(line.trim());
-        }
+        !words.is_empty() && count_sequence(&candidate_words, &words) == 0
+    });
+    Some(missing.collect())
+}
+
+/// The read with each native line that it does not hold added after it. `None` as for
+/// [`missing_native_lines`].
+pub(super) fn union_missing_native_lines(native: &str, candidate: &str) -> Option<String> {
+    let mut merged = candidate.trim_end().to_string();
+    for line in missing_native_lines(native, candidate)? {
+        merged.push('\n');
+        merged.push_str(line.trim());
     }
     Some(merged)
 }
@@ -1046,6 +1057,28 @@ pub(super) fn table_read_holds_native_words(native: &str, text: &str, tables: &[
     keeps_native_lines_in_order(&outside_cells.join("\n"), text)
 }
 
+/// Judges one line after the other: whether a cell of `tables` prints it, as a run of its words that no line
+/// before it took. A line of one word is never judged so: a page number is another text than a cell with the
+/// same number. ~keep
+pub(super) fn printed_by_a_cell(tables: &[crate::types::Table]) -> impl FnMut(&str) -> bool {
+    let mut cells: Vec<_> = tables
+        .iter()
+        .flat_map(|table| table.cells.iter().flatten())
+        .map(|cell| {
+            let words: Vec<_> = cell.split_whitespace().collect();
+            let left = word_counts(words.iter().copied());
+            (words, left)
+        })
+        .collect();
+    move |line: &str| {
+        let line: Vec<_> = line.split_whitespace().collect();
+        line.len() > 1
+            && cells
+                .iter_mut()
+                .any(|(words, left)| count_sequence(words, &line) > 0 && take_words(left, &line))
+    }
+}
+
 /// The typed-table rule for a probed page. It applies only to a short layer, so a page that already prints
 /// much of its text from the layer stays as it is.
 pub(super) fn short_layer_table_read(native: &str, text: &str, tables: &[crate::types::Table]) -> bool {
@@ -1061,11 +1094,11 @@ fn word_counts<'a>(words: impl IntoIterator<Item = &'a str>) -> std::collections
 }
 
 /// Take `words` out of `pool`, each as often as it stands there. Takes nothing when one of them is short.
-fn take_words<'a>(pool: &mut std::collections::HashMap<&'a str, usize>, words: &[&'a str]) -> bool {
+fn take_words(pool: &mut std::collections::HashMap<&str, usize>, words: &[&str]) -> bool {
     let wanted = word_counts(words.iter().copied());
     if wanted
         .iter()
-        .any(|(word, count)| pool.get(word).is_none_or(|held| held < count))
+        .any(|(word, count)| pool.get(*word).is_none_or(|held| held < count))
     {
         return false;
     }

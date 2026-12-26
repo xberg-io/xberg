@@ -1705,6 +1705,16 @@ pub(crate) fn page_line_boxes(
     ocr: &[crate::pdf::structure::types::PdfParagraph],
     ocr_scale: (f32, f32),
 ) -> Option<PageLineBoxes> {
+    let boxes = known_line_boxes(native, ocr, ocr_scale);
+    (!boxes.layer.is_empty() && !boxes.ocr.is_empty()).then_some(boxes)
+}
+/// The line boxes as for [`page_line_boxes`], when either side can be empty. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn known_line_boxes(
+    native: &[crate::pdf::hierarchy::SegmentData],
+    ocr: &[crate::pdf::structure::types::PdfParagraph],
+    ocr_scale: (f32, f32),
+) -> PageLineBoxes {
     let mut layer = Vec::new();
     let mut run: Vec<crate::pdf::hierarchy::SegmentData> = Vec::new();
     for segment in native {
@@ -1733,7 +1743,7 @@ pub(crate) fn page_line_boxes(
             ..line
         })
         .collect();
-    (!layer.is_empty() && !ocr.is_empty()).then_some(PageLineBoxes { layer, ocr })
+    PageLineBoxes { layer, ocr }
 }
 /// The readable text layers of a run by one-indexed page, and the line boxes of the pages that
 /// have them. A page in `lines` and not in `boxes` gets its layer first and loses no OCR line. A page in
@@ -2561,8 +2571,6 @@ pub(super) fn insert_layer_into_document(
     page: Option<u32>,
     layer: &str,
 ) {
-    use crate::types::internal::RelationshipTarget;
-
     let at = page
         .and_then(|page| doc.elements.iter().position(|element| element.page == Some(page)))
         .unwrap_or(0);
@@ -2570,7 +2578,19 @@ pub(super) fn insert_layer_into_document(
     for element in &mut layer_elements {
         element.page = page;
     }
-    let shift = layer_elements.len() as u32;
+    insert_elements(doc, at, layer_elements);
+}
+
+/// Insert `elements` before the element at `at`. Each relationship keeps its elements. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn insert_elements(
+    doc: &mut crate::types::internal::InternalDocument,
+    at: usize,
+    elements: Vec<crate::types::internal::InternalElement>,
+) {
+    use crate::types::internal::RelationshipTarget;
+
+    let shift = elements.len() as u32;
     let at_u32 = at as u32;
     for relationship in &mut doc.relationships {
         if relationship.source >= at_u32 {
@@ -2582,7 +2602,7 @@ pub(super) fn insert_layer_into_document(
             *index += shift;
         }
     }
-    doc.elements.splice(at..at, layer_elements);
+    doc.elements.splice(at..at, elements);
 }
 
 /// Restore native rows on a structured OCR document. The OCR rows that misread a restored row
@@ -2932,7 +2952,17 @@ pub(super) fn attach_page_ocr_payload(
     elements: Vec<crate::types::OcrElement>,
     page_number: u32,
 ) {
+    use crate::types::internal::{ElementKind, InternalElement};
+
     if doc.tables.is_empty() {
+        // Plain and the join of native lines find a table by its element. ~keep
+        let has_element = |element: &InternalElement| matches!(element.kind, ElementKind::Table { .. });
+        if !doc.elements.iter().any(has_element) {
+            for table_index in 0..tables.len() as u32 {
+                let element = InternalElement::text(ElementKind::Table { table_index }, "", 0);
+                doc.push_element(element.with_page(page_number));
+            }
+        }
         doc.tables = tables;
     }
     if !elements.is_empty() {

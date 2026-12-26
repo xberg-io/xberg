@@ -43,7 +43,7 @@ where
 /// between batches (a model call that never yields keeps the timeout future from firing).
 pub(super) fn arm(token: Option<&CancellationToken>, secs: u64) {
     if let Some(token) = token {
-        token.set_deadline(Instant::now() + Duration::from_secs(secs));
+        token.set_deadline(crate::core::clock::now() + Duration::from_secs(secs));
     }
 }
 

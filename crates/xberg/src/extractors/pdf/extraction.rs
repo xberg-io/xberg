@@ -46,6 +46,15 @@ pub(crate) type PdfExtractionPhaseResult = (
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
 #[derive(Default)]
 pub(crate) struct OutlinedPages {
+    /// The pages that only the measure of uncovered marks adds.
+    pub(crate) uncovered: Vec<u32>,
+    /// The added pages that paint a part of their text: OCR reads them without their native glyphs. A page
+    /// that paints none has no ink to leave out, and its hidden layer is judged by its words. ~keep
+    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    pub(crate) textless: Vec<u32>,
+    /// The number of pages that the measure of uncovered marks left out because of the time limit.
+    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
+    pub(crate) unchecked: usize,
     /// A little real text sits on the page; the OCR read must keep every native line.
     pub(crate) sparse_body: Vec<u32>,
     /// Only margin text sits on the page; OCR reads it like any failing page.
@@ -1581,6 +1590,18 @@ pub(crate) fn extract_all_from_native_document(
     };
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
     let outlined_ocr_pages = OutlinedPages::default();
+
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    if outlined_ocr_pages.unchecked > 0 {
+        extraction_warnings.push(crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("pdf_time_limit"),
+            message: std::borrow::Cow::Owned(format!(
+                "The check for text in pictures reached its share of extraction_timeout_secs, so {} pages were \
+                 not checked for text in pictures.",
+                outlined_ocr_pages.unchecked
+            )),
+        });
+    }
 
     let has_font_encoding_issues = false;
 
