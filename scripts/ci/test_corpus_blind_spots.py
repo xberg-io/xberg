@@ -118,6 +118,31 @@ class ScanTests(BlindSpots):
         code, text, _ = self.night()
         assert (code, f"UNCONFIRMED {SCAN} reading=tesseract" in text) == (0, True), text
 
+    def test_should_find_a_lost_sign_that_tesseract_reads_as_a_word_of_its_own(self) -> None:
+        whole = "\n".join(["amount: -5.40 euro", *LINES])
+        self.stage({SCAN: (whole, whole, None)})
+        self.reads(SCAN, ["amount: 5.40 euro", *LINES])
+        for reading, red in {
+            "amount: - 5.40 euro": True,
+            "amount: \u2212 5.40 euro": True,
+            "amount: -~40 5.40 euro": False,  # Tesseract is not sure of the sign
+            "amount - 5.40 euro": False,  # a dash between two words
+            "amount: x~40 - 5.40 euro": False,  # a dash after a word that Tesseract is not sure of
+            "amount: ) - 5.40 euro": False,  # a dash after a bracket
+            "amount:\n- 5.40 euro": False,  # a bullet
+        }.items():
+            with self.subTest(reading=reading):
+                self.put(f"{SCAN}.ocr", "\n".join([reading, *LINES]))
+                code, text, _ = self.night()
+                assert (code, f"LOST {SCAN} -5.40 x1" in text) == (int(red), red), text
+
+    def test_should_not_take_a_sign_for_a_word_that_tesseract_is_sure_of(self) -> None:
+        cells = [("Account", "96"), ("-", "96"), ("+", "96"), ("month", "40"), ("euro", "40")]
+        table = "\n".join("\t".join(["5", *"1111", "1", *"0000", sure, word]) for word, sure in cells)
+        reply = subprocess.CompletedProcess(["tesseract"], 0, table.encode(), b"")
+        with mock.patch.object(CORPUS.subprocess, "run", return_value=reply):
+            assert CORPUS.scan_page(Path("a.png")) == ""
+
     def test_should_not_count_a_word_of_a_page_that_tesseract_mostly_guesses(self) -> None:
         words = " ".join(LINES).split()
         half = len(words) // 2 + 1
@@ -420,6 +445,28 @@ class RepeatTests(BlindSpots):
         self.night(commit=FLOW.H2)
         assert self.issue(number)["state"] == "open"
 
+    def test_should_not_close_a_repeat_with_lost_words_after_a_rebaseline(self) -> None:
+        both = LINES[:-1] + LINES[5:-1]
+        for nights in ([both], [LINES[:-1], both]):  # both faults on one night, or the repeat a night later
+            with self.subTest(nights=len(nights)):
+                self.seed(issues={}, parents={})
+                self.reads(TEXT, LINES)
+                assert self.cli(self.ref, "--noise-passes", "1")[0] == 0
+                (self.ref / "commit.txt").write_text(FLOW.REF + "\n")
+                for lines, commit in zip(nights, (FLOW.H1, FLOW.H2), strict=False):
+                    self.reads(TEXT, lines)
+                    code, text, data = self.night(commit=commit)
+                assert (code, f"REPEATED {TEXT} " in text, f"LOST {TEXT} " in text) == (1, True, True), text
+                assert self.rows(data)[TEXT]["kind"] == "lost"
+                number = self.one_group()
+                body = self.issue(number)["body"]
+                assert self.cli(self.ref, "--noise-passes", "1")[0] == 0
+                (self.ref / "commit.txt").write_text(FLOW.NEWER_REF + "\n")
+                self.reads(TEXT, LINES + LINES[5:])
+                self.night(commit=FLOW.H3)
+                assert self.issue(number)["state"] == "open"
+                assert "1 document prints text twice." in body, body
+
     def test_should_report_a_repeat_of_a_document_that_lost_words_before(self) -> None:
         self.reads(TEXT, LINES[:-1])
         self.night()
@@ -489,6 +536,42 @@ class RepeatIssueTests(FLOW.Base):
         assert "could not read" not in text, text
         state = CORPUS.decode_state(self.issue(self.group_of())["body"])
         assert (state["docs"][self.B], state["unread"]) == ("repeated", {})
+
+    def test_should_say_when_a_document_that_loses_words_starts_or_stops_to_print_its_text_twice(self) -> None:
+        one, both = FLOW.lost(self.A, 2), {**FLOW.lost(self.A, 2), "twice": True}
+        text = self.change([one], [both])
+        assert "### Prints its text twice: 1 document\n\n- `a.epub` (and loses 2 words)" in text, text
+        assert "Same count" not in text
+        body = self.issue(self.group_of())["body"]
+        assert "2 real words are lost. 1 document prints text twice." in body, body
+        assert "`: real: alpha ×2; prints its text twice" in body, body
+        self.ok(FLOW.part([one]), commit=FLOW.H3)
+        text = self.comments(self.group_of())[-1]["input"]["body"]
+        assert "### No longer prints its text twice: 1 document\n\n- `a.epub` (2)" in text, text
+        assert "prints" not in self.issue(self.group_of())["body"]
+
+    def rebaseline_after(self, *unread: dict) -> str:
+        """The state of the issue when a document that loses words and prints its text twice is not read in the second
+        night, and a new reference then finds every lost word again.
+        """
+        both = {**FLOW.lost(self.A, 2), "twice": True}
+        self.ok(FLOW.part([both, FLOW.lost(self.B, 2)]))
+        self.ok(FLOW.part([*unread, FLOW.lost(self.B, 4)]), commit=FLOW.H2)
+        words = {path: {"alpha": 9} for path in (self.A, self.B)}
+        self.ok(FLOW.part([], ok=[self.A, self.B], ref=FLOW.NEWER_REF, _words=words), commit=FLOW.H3)
+        return self.issue(self.group_of())["state"]
+
+    def test_should_keep_the_repeat_beside_a_loss_through_a_failed_read(self) -> None:
+        assert self.rebaseline_after(FLOW.row(self.A, kind="fails")) == "open"
+
+    def test_should_keep_the_repeat_beside_a_loss_through_a_run_without_the_document(self) -> None:
+        assert self.rebaseline_after() == "open"
+
+    def test_should_count_an_unread_document_beside_one_with_both_faults(self) -> None:
+        both = {**FLOW.lost(self.A, 2), "twice": True}
+        self.change([both, FLOW.lost(self.B, 2)], [both, FLOW.row(self.B, kind="fails")])
+        first = self.issue(self.group_of())["body"].split("\n\n")[0]
+        assert "2 real words are lost. 1 document prints text twice. 1 document no longer read." in first, first
 
     def test_should_stay_open_after_a_run_that_graded_no_word(self) -> None:
         self.ok(FLOW.part([self.twice(self.B)]))

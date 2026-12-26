@@ -498,8 +498,10 @@ def layer_text(pdf: Path) -> str:
 def scan_page(image: Path) -> str:
     """The words of one page that Tesseract is sure of, line by line; no text when it fails or mostly guesses.
 
-    A dot stands for a word that it is not sure of, so the words round it do not join. The output is asked for with a
-    variable, because the `tsv` config file is not in the pinned data folder and Tesseract then prints plain text.
+    A dot stands for a word that it is not sure of, so the words round it do not join. A sign can be a word of its own
+    (`-` and `5.40`), so a word with no letter and no digit stays in its line for `numbers_of`, and is not counted here.
+    The output is asked for with a variable, because the `tsv` config file is not in the pinned data folder and
+    Tesseract then prints plain text.
     """
     try:
         done = subprocess.run(
@@ -515,9 +517,10 @@ def scan_page(image: Path) -> str:
     sure = every = 0
     for row in done.stdout.decode("utf-8", "replace").split("\n") if done.returncode == 0 else ():
         cells = row.split("\t")
-        if len(cells) == 12 and cells[0] == "5" and words_of(cells[11]):  # level 5 is a word
+        if len(cells) == 12 and cells[0] == "5" and cells[11].strip():  # level 5 is a word
             held = float(cells[10]) >= SURE
-            sure, every = sure + held, every + 1
+            if words_of(cells[11]):
+                sure, every = sure + held, every + 1
             lines.setdefault(tuple(cells[1:5]), []).append(cells[11] if held else ".")
     return "\n".join(" ".join(line) for line in lines.values()) if sure * 2 >= every else ""
 
@@ -2120,7 +2123,7 @@ def grade_document(
             accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
         elif share > REPEAT_LIMIT:
             found.append(f"REPEATED {f} prints {share:.0%} of its text twice: {was} words before, {is_now} now")
-            row = row or regression_row(f, ref, first, "repeated", {})
+            row = {**row, "twice": True} if row else regression_row(f, ref, first, "repeated", {})
     return Grade(found, notes, accepted, row)
 
 
@@ -2552,8 +2555,8 @@ def group_title(mime: str, docs: dict[str, str]) -> str:
 
 
 def row_digest(r: Record) -> str:
-    """The digest of what a row says about a document: only the counted words move it."""
-    flat = [r["path"], r["kind"], r["lost_real"], r["real_words"]]
+    """The digest of what a row says about a document: only the counted words and a repeat move it."""
+    flat = [r["path"], r["kind"], r["lost_real"], r["real_words"], *(["twice"] if r.get("twice") else [])]
     return hashlib.sha256(json.dumps(flat).encode()).hexdigest()[:16]
 
 
@@ -2606,7 +2609,8 @@ def doc_line(r: Record) -> str:
     """The line of a document in the collapsed list of the body."""
     if r["kind"] != "lost":
         return f"- `{r['path']}`: {r['kind']}"
-    return f"- `{r['path']}`: real: {word_list(r['real_words'], r['real_distinct'])}"
+    twice = "; prints its text twice" if r.get("twice") else ""
+    return f"- `{r['path']}`: real: {word_list(r['real_words'], r['real_distinct'])}{twice}"
 
 
 def short_path(path: str, width: int = 44) -> str:
@@ -2714,6 +2718,13 @@ def totals_table(
     return "\n".join(rows)
 
 
+def twice_of(state: Record) -> set[str]:
+    """The documents of a group that lose words and also print their text twice. One that only prints it twice has the
+    kind `repeated`.
+    """
+    return set(state.get("twice", []))
+
+
 def held_count(state: Record, path: str) -> int | None:
     """The real words that a document of a group lost, as its state records them; none when it records none."""
     held = state.get("counts", {}).get(path)
@@ -2786,7 +2797,7 @@ def note_changes(
 ) -> list[str]:
     """The sections of the comment of a change, one for each kind of change that has a document."""
     was, now = shown_kinds(old), shown_kinds(new)
-    worse, better, same, again, unread, unknown, found, twice = [], [], [], [], [], [], [], []
+    worse, better, same, again, unread, unknown, found, twice, once = [], [], [], [], [], [], [], [], []
     for p in gone:
         before = held_count(old, p) if was[p] == "lost" else None
         note = f" ({before} before)" if compared and before is not None else ""
@@ -2803,6 +2814,8 @@ def note_changes(
         elif now[p] != "lost":
             earlier = UNREAD_NOW.get(was[p]) or ("not recorded" if before is None else str(before))
             unread.append((0, p, name, earlier, UNREAD_NOW[now[p]]))
+        elif p in twice_of(new) - twice_of(old):
+            twice.append((0, p, code_span(label[p]) + f" (and loses {plural(after or 0, 'word')})"))
         elif was[p] in UNREAD_NOW:
             value = f"**{after}**" if p in read and after is not None else "not compared"
             again.append((-(after or 0), p, name, UNREAD_NOW[was[p]], value))
@@ -2813,7 +2826,9 @@ def note_changes(
         elif after < before:
             better.append((-before, p, name, str(before), f"**{after}**"))
         else:
-            same.append((-after, p, f"{code_span(label[p])} ({after})"))
+            (once if p in twice_of(old) - twice_of(new) else same).append(
+                (-after, p, f"{code_span(label[p])} ({after})")
+            )
     return [
         *note_section("Worse", worse, table=True),
         *note_section("Prints its text twice", twice, table=False),
@@ -2822,6 +2837,7 @@ def note_changes(
         *note_section("Better, but words are still lost", better, table=True),
         *note_section("No lost word left", found, table=False),
         *note_section("Same count, other words", same, table=False),
+        *note_section("No longer prints its text twice", once, table=False),
         *note_section("Changed, with no earlier count", unknown, table=False),
     ]
 
@@ -2890,11 +2906,12 @@ def group_summary(a: argparse.Namespace, mime: str, state: Record) -> str:
     if lost:
         figures = f" ({plural(numbers, 'number')})" if numbers else ""
         text += f" {plural(real, 'real word')}{figures} {'is' if real == 1 else 'are'} lost."
-    twice = sum(k == "repeated" for k in docs.values())
-    if twice and twice < len(docs):
+    only = sum(k == "repeated" for k in docs.values())
+    twice = only + len(twice_of(state).intersection(lost))
+    if twice and only < len(docs):
         text += f" {plural(twice, 'document')} {KIND_PHRASE['repeated'][twice != 1]}."
-    if len(lost) + twice < len(docs):
-        text += f" {plural(len(docs) - len(lost) - twice, 'document')} no longer read."
+    if len(lost) + only < len(docs):
+        text += f" {plural(len(docs) - len(lost) - only, 'document')} no longer read."
     return text + trend_sentence(state.get("trend"))
 
 
@@ -3285,6 +3302,7 @@ class Reporter:
                 }
             new = {**state, "docs": docs, "counts": counts, "trend": trend or state.get("trend"), "oracle": 1}
             new["unread"] = unread
+            new["twice"] = sorted(twice_of(state).intersection(kept) | {r["path"] for r in mine if r.get("twice")})
             new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
             new["rows"] |= {r["path"]: row_digest(r) for r in mine}
             new["back"] = {p: v for p, v in held.items() if p in kept} | back_of(mine)
@@ -3412,6 +3430,7 @@ class Reporter:
                 "rows": {r["path"]: row_digest(r) for r in group},
                 "counts": {r["path"]: row_counts(r) for r in group},
                 "back": back_of(group),
+                "twice": sorted(r["path"] for r in group if r.get("twice")),
                 "trend": None,
                 "oracle": 1,
             }
@@ -3502,7 +3521,7 @@ class Reporter:
         back, still, unknown = [], [], []
         for path, kind in sorted(state["docs"].items()):
             targets = state.get("back", {}).get(path)
-            if kind == "repeated":
+            if kind == "repeated" or path in twice_of(state):
                 unknown.append(path)
             elif kind != "lost" and path not in self.ok:
                 still.append(path)

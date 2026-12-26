@@ -286,7 +286,8 @@ word does, and a ledger line accepts it in the same way. `numbers/` holds the nu
 - A minus sign (U+2212) and an en dash are read as `-`, a plus sign stays `+`, and a currency sign is left out.
 - A dash or a plus is a sign only when no letter, digit, dash, plus or closing bracket stands before it. A range, a
   code and a date have none.
-- One space may follow the sign, except at the start of a line, where the dash is a bullet.
+- One space may follow the sign, except at the start of a line, where the dash is a bullet. Tesseract often reads
+  the sign as a word of its own, and the same rules then decide whether it is one.
 - The digits of a number with no sign and no separator are a word already. When they get a sign, `42` to `-42`, the
   lost number is `unsigned 42`.
 - A dash that is no sign, as in `8.5-1.5`, can become one when a build puts the missing space back, `8.5 -1.5`. That is
@@ -303,6 +304,11 @@ of the reading that neither the reference nor the reading holds, less the words 
 when that is more than 30% of its text. Between two builds of the public corpus, every true repeat was above 34% and
 every other document was under 25%. A document with no reading is not graded. To accept a repeat, write a ledger line
 with the word `*`, the word total of the reference and the word total now.
+
+The issue of a document that prints its text twice says so, also when the document loses words. After a rebaseline
+no run can show that the repeat is gone, so the issue stays open until a person closes it. There is one exception. When
+a document that prints its text twice and loses no word fails to read before the rebaseline, the issue records the
+failure in place of the repeat. The issue then closes when the document reads again.
 
 #### A reference from before a rule
 
