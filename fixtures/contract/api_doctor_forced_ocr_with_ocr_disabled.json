@@ -1,0 +1,44 @@
+{
+	"id": "api_doctor_forced_ocr_with_ocr_disabled",
+	"category": "contract",
+	"description": "doctor fails a config that forces OCR while OCR is disabled",
+	"docs": {
+		"topic": "contract",
+		"title": "Diagnose a contradictory OCR configuration",
+		"description": "doctor fails a config that forces OCR while OCR is disabled",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"contract",
+		"api",
+		"doctor"
+	],
+	"skip": {
+		"languages": [
+			"wasm"
+		],
+		"reason": "doctor is excluded from browser bindings"
+	},
+	"call": "doctor",
+	"input": {},
+	"config": {
+		"ocr_mode": {
+			"mode": "force"
+		},
+		"ocr": {
+			"enabled": false
+		}
+	},
+	"assertions": [
+		{
+			"type": "equals",
+			"field": "checks[0].name",
+			"value": "config.ocr"
+		},
+		{
+			"type": "equals",
+			"field": "checks[0].message",
+			"value": "ocr_mode forces OCR, but OCR is disabled"
+		}
+	]
+}

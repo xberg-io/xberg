@@ -1,0 +1,83 @@
+{
+	"id": "api_classify_chunks_owned",
+	"category": "contract",
+	"description": "classify_chunks_owned returns the labels of the model reply on the chunk",
+	"docs": {
+		"topic": "contract",
+		"title": "Classify the chunks of a document",
+		"description": "classify_chunks_owned returns the labels of the model reply on the chunk",
+		"side_effects": "server"
+	},
+	"tags": [
+		"contract",
+		"api",
+		"classification",
+		"llm"
+	],
+	"skip": {
+		"languages": [
+			"wasm"
+		],
+		"reason": "classify_chunks_owned is excluded from browser bindings"
+	},
+	"call": "classify_chunks_owned",
+	"input": {
+		"mock_responses": [
+			{
+				"path": "/v1/chat/completions",
+				"method": "POST",
+				"status_code": 200,
+				"headers": {
+					"content-type": "application/json"
+				},
+				"body_inline": "{\"id\": \"chatcmpl-fixture\", \"object\": \"chat.completion\", \"created\": 0, \"model\": \"fixture\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"{\\\"results\\\": [{\\\"index\\\": 0, \\\"labels\\\": [{\\\"label\\\": \\\"greeting\\\", \\\"confidence\\\": 0.9}]}]}\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 1, \"completion_tokens\": 1, \"total_tokens\": 2}}"
+			}
+		],
+		"document": {
+			"content": "Hello there.",
+			"mime_type": "text/plain",
+			"metadata": {},
+			"chunks": [
+				{
+					"content": "Hello there.",
+					"metadata": {
+						"byte_start": 0,
+						"byte_end": 12,
+						"chunk_index": 0,
+						"total_chunks": 1
+					}
+				}
+			]
+		},
+		"config": {
+			"definitions": [
+				{
+					"label": "greeting",
+					"description": "The text greets somebody."
+				}
+			],
+			"llm": {
+				"model": "openai/fixture",
+				"api_key": "test-key",
+				"base_url": "$mock_url/v1"
+			}
+		}
+	},
+	"assertions": [
+		{
+			"type": "equals",
+			"field": "chunks[0].content",
+			"value": "Hello there."
+		},
+		{
+			"type": "count_equals",
+			"field": "chunks[0].metadata.classifications",
+			"value": 1
+		},
+		{
+			"type": "equals",
+			"field": "chunks[0].metadata.classifications[0].label",
+			"value": "greeting"
+		}
+	]
+}

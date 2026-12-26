@@ -1,0 +1,34 @@
+{
+	"id": "api_redact_external",
+	"category": "contract",
+	"description": "redact_external masks the text an external finding names",
+	"docs": {
+		"topic": "contract",
+		"title": "Redact a document with external findings",
+		"description": "redact_external masks the text an external finding names",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"contract",
+		"api",
+		"redaction"
+	],
+	"call": "redact_external",
+	"input": {
+		"document": {
+			"content": "Zarnak signed the form.",
+			"mime_type": "text/plain",
+			"metadata": {}
+		},
+		"config": {},
+		"findings_json": "[{\"category\":\"inspection_person\",\"text\":\"Zarnak\",\"confidenceScore\":0.99,\"warnings\":[]}]",
+		"max_findings": 8
+	},
+	"assertions": [
+		{
+			"type": "equals",
+			"field": "content",
+			"value": "[REDACTED] signed the form."
+		}
+	]
+}
