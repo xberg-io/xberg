@@ -90,10 +90,10 @@ pub(crate) enum ResolvedColor {
     /// The channel vector is boxed so the enum's footprint stays small —
     /// most resolved colours are `Rgba` (16 bytes), and forcing the enum
     /// to allocate per-call for the dominant case just because the
-    /// per-channel variant carries a `SmallVec<[(InkName, f32); 8]>` would
+    /// per-channel variant carries a `SmallVec<(InkName, f32), 8>` would
     /// hurt the hot path with no benefit.
     PerChannel {
-        channels: Box<SmallVec<[(InkName, f32); 8]>>,
+        channels: Box<SmallVec<(InkName, f32), 8>>,
         a: f32,
     },
 }
@@ -138,7 +138,7 @@ pub(crate) struct OverprintPlan {
     /// Channels the source colour space declared. Backends use this to
     /// decide which plates to touch when overprint is enabled: channels in
     /// this list participate; channels outside it are left untouched.
-    pub(crate) participating: SmallVec<[ParticipatingChannel; 8]>,
+    pub(crate) participating: SmallVec<ParticipatingChannel, 8>,
     /// Per-plate routing selector (§8.6.6.3 reserved Separation colorant
     /// names). The composite backend ignores this field; only the
     /// per-plate [`super::InkRouter`] consumes it.
@@ -233,7 +233,6 @@ pub(crate) struct ResolvedPaintCmd<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smallvec::smallvec;
 
     #[test]
     fn ink_name_round_trip() {
@@ -272,24 +271,24 @@ mod tests {
         let plan = OverprintPlan {
             enabled: true,
             mode: 0,
-            participating: smallvec![
+            participating: SmallVec::from([
                 ParticipatingChannel {
                     ink: InkName::new("Cyan"),
-                    value: 0.5
+                    value: 0.5,
                 },
                 ParticipatingChannel {
                     ink: InkName::new("Magenta"),
-                    value: 0.0
+                    value: 0.0,
                 },
                 ParticipatingChannel {
                     ink: InkName::new("Yellow"),
-                    value: 0.3
+                    value: 0.3,
                 },
                 ParticipatingChannel {
                     ink: InkName::new("Black"),
-                    value: 0.1
+                    value: 0.1,
                 },
-            ],
+            ]),
             selector: InkSelector::Listed,
             all_tint: 0.0,
             spot_source: None,

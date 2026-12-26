@@ -560,7 +560,6 @@ fn coverage_gs_forces_fill_mode_for_clip_silhouette() {
 
 use crate::content::graphics_state::GraphicsState;
 use crate::rendering::resolution::test_support::fixture_doc;
-use smallvec::smallvec;
 use std::collections::HashMap;
 
 fn type4_magenta_separation_space() -> Object {
@@ -618,7 +617,7 @@ fn pipeline_resolve_text_colors_strokes_magenta_under_tr1() {
     let mut gs = GraphicsState::new();
     gs.render_mode = 1; // Stroke-only text. ~keep
     gs.stroke_color_space = "SpotMagenta".to_string();
-    gs.stroke_color_components = smallvec![1.0]; // full tint ~keep
+    gs.stroke_color_components = smallvec::SmallVec::from([1.0]); // full tint ~keep
     // Leave fill side at the GraphicsState default (DeviceGray, no
     // components) so a stray fill-side resolve attempt would fail
     // out — keeping the assertion focused on the stroke channel. ~keep
@@ -653,7 +652,7 @@ fn pipeline_resolve_paint_gs_short_circuits_when_resolved_matches_gs() {
 
     let mut gs = GraphicsState::new();
     gs.fill_color_space = "DeviceRGB".to_string();
-    gs.fill_color_components = smallvec![0.25, 0.5, 0.75];
+    gs.fill_color_components = smallvec::SmallVec::from([0.25, 0.5, 0.75]);
     // The dispatcher's inline path keeps `gs.fill_color_rgb` in
     // sync with the components; mirror that here so the
     // short-circuit comparison sees a true no-op. ~keep
@@ -680,7 +679,7 @@ fn pipeline_resolve_paint_gs_image_mask_short_circuits_same_as_path_fill() {
 
     let mut gs = GraphicsState::new();
     gs.fill_color_space = "DeviceRGB".to_string();
-    gs.fill_color_components = smallvec![0.25, 0.5, 0.75];
+    gs.fill_color_components = smallvec::SmallVec::from([0.25, 0.5, 0.75]);
     gs.fill_color_rgb = (0.25, 0.5, 0.75);
     gs.fill_alpha = 1.0;
 
@@ -708,7 +707,7 @@ fn pipeline_resolve_paint_gs_image_mask_resolves_type4_separation_fill() {
 
     let mut gs = GraphicsState::new();
     gs.fill_color_space = "SpotMagenta".to_string();
-    gs.fill_color_components = smallvec![1.0]; // full tint ~keep
+    gs.fill_color_components = smallvec::SmallVec::from([1.0]); // full tint ~keep
     gs.fill_color_rgb = (0.0, 0.0, 0.0); // legacy 1-tint=0 black ~keep
     gs.fill_alpha = 1.0;
 
@@ -741,7 +740,7 @@ fn pipeline_resolve_text_colors_short_circuits_when_resolved_matches_gs() {
     let mut gs = GraphicsState::new();
     gs.render_mode = 0;
     gs.fill_color_space = "DeviceRGB".to_string();
-    gs.fill_color_components = smallvec![0.1, 0.2, 0.3];
+    gs.fill_color_components = smallvec::SmallVec::from([0.1, 0.2, 0.3]);
     gs.fill_color_rgb = (0.1, 0.2, 0.3);
     gs.fill_alpha = 1.0;
 

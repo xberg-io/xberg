@@ -655,12 +655,12 @@ fn build_paragraph_content(
                     after_equation = true;
                 }
             }
-            unhwp::model::InlineContent::Footnote(note_text) => {
+            unhwp::model::InlineContent::Footnote(_) | unhwp::model::InlineContent::Comment(_) => {
                 *footnote_counter += 1;
                 let key = format!("hwpx-fn{footnote_counter}");
                 text.push_str(&format!("[^{footnote_counter}]"));
-                if !note_text.trim().is_empty() {
-                    let idx = builder.push_footnote_definition(note_text.trim(), &key, None);
+                if let Some(note) = inline.note().filter(|note| !note.trim().is_empty()) {
+                    let idx = builder.push_footnote_definition(note.trim(), &key, None);
                     builder.set_layer(idx, ContentLayer::Footnote);
                 }
             }
@@ -1272,6 +1272,25 @@ mod tests {
             "{:?}",
             internal.elements.iter().map(|e| &e.text).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_comment_is_printed_as_a_note_that_names_its_author() {
+        let mut doc = Document::new();
+        let mut section = Section::new(0);
+        let mut p = Paragraph::new();
+        p.push_text(TextRun::new("See"));
+        p.content.push(InlineContent::Comment(unhwp::model::Comment {
+            text: "Check this.".to_string(),
+            author: Some("Kim".to_string()),
+        }));
+        section.content.push(Block::Paragraph(p));
+        doc.sections.push(section);
+
+        let internal = build_hwpx_internal_document(doc, "application/haansofthwpx", &AHashMap::new());
+
+        let texts: Vec<&str> = internal.elements.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["See[^1]", "Comment by Kim: Check this."]);
     }
 
     #[test]

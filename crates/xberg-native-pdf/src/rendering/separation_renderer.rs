@@ -1285,7 +1285,7 @@ fn logical_color_for_side<'a>(
 
     // Spaced: needs a borrow into the page-resource colour-space map. ~keep
     let space = color_spaces.get(space_name)?;
-    let comps: SmallVec<[f32; 8]> = components.iter().copied().collect();
+    let comps: SmallVec<f32, 8> = components.iter().copied().collect();
     Some(LogicalColor::Spaced {
         space,
         components: comps,

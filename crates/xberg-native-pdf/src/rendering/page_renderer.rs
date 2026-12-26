@@ -679,7 +679,7 @@ fn resolve_generic_fill_color(
             let ctx = ResolutionContext::new(doc, &spaces).with_icc_transform_cache(icc_cache);
             let logical = LogicalColor::Spaced {
                 space: rs,
-                components: smallvec::SmallVec::from_slice(components),
+                components: smallvec::SmallVec::from(components),
             };
             match crate::rendering::resolution::color::ColorResolver::new().resolve(&logical, &ctx, 1.0) {
                 Ok(ResolvedColor::Rgba { r, g, b, .. }) => FillColorSpaceResolution::Rgb(r, g, b),
@@ -1191,7 +1191,7 @@ impl PageRenderer {
         let ctx = ResolutionContext::new(doc, &spaces).with_icc_transform_cache(Some(&self.icc_transform_cache));
         let logical = LogicalColor::Spaced {
             space,
-            components: smallvec::SmallVec::from_slice(components),
+            components: smallvec::SmallVec::from(components),
         };
         match crate::rendering::resolution::color::ColorResolver::new().resolve(&logical, &ctx, 1.0) {
             Ok(ResolvedColor::Rgba { r, g, b, .. }) => Some((r, g, b)),

@@ -116,7 +116,7 @@ impl PageRenderer {
             gs.fill_color_rgb = (r, g, b);
             gs.fill_color_space = "DeviceRGB".to_string();
             gs.fill_color_components.clear();
-            gs.fill_color_components.extend_from_slice(&[r, g, b]);
+            gs.fill_color_components.extend(&[r, g, b]);
         }
 
         gs_stack
