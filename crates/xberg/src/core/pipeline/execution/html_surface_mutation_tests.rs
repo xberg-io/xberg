@@ -141,7 +141,7 @@ fn actual_html(config: &ExtractionConfig, edit: Edit) -> DerivedResult {
         .extract_sync(b"<p>Jane<strong>Doe</strong> tail</p>", "text/html", config)
         .unwrap();
     assert!(source.elements.iter().any(|element| element.text == "JaneDoe tail"));
-    assert!(source.pre_rendered_content.is_none());
+    assert!(source.supplied_content.is_none());
     if matches!(edit, Edit::ReplacePage | Edit::ReplaceNative | Edit::LateInjectHtml) {
         for element in &mut source.elements {
             element.page = Some(1);

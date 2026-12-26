@@ -1,7 +1,7 @@
 //! Regression test for defect #53.
 //!
 //! `From<ExtractedDocument> for InternalDocument` documents that the text content is
-//! stashed in `pre_rendered_content` "so the pipeline returns it verbatim instead of
+//! stashed in `supplied_content` "so the pipeline returns it verbatim instead of
 //! trying to re-render from a non-existent element tree". That promise was false:
 //! `derive_extraction_result` set `content = render_plain(doc)`, and `render_plain`
 //! only walks `doc.elements` — which is empty on that conversion — so the round trip
@@ -17,9 +17,9 @@ use xberg::types::internal::InternalDocument;
 const PLUGIN_TEXT: &str = "Extracted by a foreign-language plugin.";
 
 #[test]
-fn should_return_pre_rendered_content_verbatim_when_there_is_no_element_tree() {
+fn should_return_supplied_content_verbatim_when_there_is_no_element_tree() {
     let mut doc = InternalDocument::new("text/plain");
-    doc.pre_rendered_content = Some(PLUGIN_TEXT.to_string());
+    doc.supplied_content = Some(PLUGIN_TEXT.to_string());
 
     let result = derive_extraction_result(doc, false, OutputFormat::Plain);
 
@@ -41,9 +41,9 @@ fn should_preserve_content_across_an_extracted_document_round_trip() {
 }
 
 #[test]
-fn should_return_untagged_pre_rendered_content_for_markdown_default() {
+fn should_return_untagged_supplied_content_for_markdown_default() {
     let mut doc = InternalDocument::new("text/plain");
-    doc.pre_rendered_content = Some(PLUGIN_TEXT.to_string());
+    doc.supplied_content = Some(PLUGIN_TEXT.to_string());
 
     let result = derive_extraction_result(doc, false, OutputFormat::Markdown);
 
@@ -51,14 +51,14 @@ fn should_return_untagged_pre_rendered_content_for_markdown_default() {
     assert_eq!(result.formatted_content.as_deref(), Some(PLUGIN_TEXT));
 }
 
-/// `formatted_content` honoured `pre_rendered_content` for Markdown and Djot but not for
+/// `formatted_content` honoured `supplied_content` for Markdown and Djot but not for
 /// Html or Json, so a plugin that had already produced HTML or JSON had it replaced by a
 /// re-render of an empty element tree — an empty document shell.
 #[test]
 fn should_return_pre_rendered_html_and_json_verbatim_instead_of_rendering_an_empty_tree() {
     for (format, tag) in [(OutputFormat::Html, "html"), (OutputFormat::Json, "json")] {
         let mut doc = InternalDocument::new("text/plain");
-        doc.pre_rendered_content = Some(PLUGIN_TEXT.to_string());
+        doc.supplied_content = Some(PLUGIN_TEXT.to_string());
         doc.metadata.output_format = Some(tag.to_string());
 
         let result = derive_extraction_result(doc, false, format.clone());
@@ -74,9 +74,9 @@ fn should_return_pre_rendered_html_and_json_verbatim_instead_of_rendering_an_emp
 /// The verbatim path is keyed on the format the plugin actually produced: pre-rendered
 /// plain text must not be passed off as HTML.
 #[test]
-fn should_still_render_html_when_pre_rendered_content_is_a_different_format() {
+fn should_still_render_html_when_supplied_content_is_a_different_format() {
     let mut doc = InternalDocument::new("text/plain");
-    doc.pre_rendered_content = Some(PLUGIN_TEXT.to_string());
+    doc.supplied_content = Some(PLUGIN_TEXT.to_string());
     doc.metadata.output_format = Some("markdown".to_string());
 
     let result = derive_extraction_result(doc, false, OutputFormat::Html);
@@ -85,12 +85,12 @@ fn should_still_render_html_when_pre_rendered_content_is_a_different_format() {
 }
 
 #[test]
-fn should_not_override_a_real_element_rendering_with_pre_rendered_content() {
+fn should_not_override_a_real_element_rendering_with_supplied_content() {
     use xberg::types::internal::{ElementKind, InternalElement};
 
     let mut doc = InternalDocument::new("text/plain");
     doc.push_element(InternalElement::text(ElementKind::Paragraph, "real element text", 0));
-    doc.pre_rendered_content = Some("stale pre-rendered text".to_string());
+    doc.supplied_content = Some("stale pre-rendered text".to_string());
 
     let result = derive_extraction_result(doc, false, OutputFormat::Plain);
 

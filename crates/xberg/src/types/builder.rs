@@ -325,6 +325,13 @@ impl DocumentStructureBuilder {
         self.push_body_node(content, page, None, vec![])
     }
 
+    /// Replace the inline annotations of an existing node.
+    pub(crate) fn set_annotations(&mut self, index: NodeIndex, annotations: Vec<TextAnnotation>) {
+        if let Some(node) = self.doc.nodes.get_mut(index.0 as usize) {
+            node.annotations = annotations;
+        }
+    }
+
     /// Set format-specific attributes on an existing node.
     pub(crate) fn set_attributes(&mut self, index: NodeIndex, attrs: AHashMap<String, String>) {
         if let Some(node) = self.doc.nodes.get_mut(index.0 as usize) {
@@ -477,7 +484,7 @@ fn is_always_root(content: &super::document_structure::NodeContent) -> bool {
 /// offsets to match, dropping any annotation that fell entirely within the trimmed
 /// prefix. Byte offsets are computed against the untrimmed text, so trimming
 /// without this adjustment would silently misalign every annotation.
-#[cfg(any(feature = "office", feature = "hwpx"))]
+#[cfg(any(feature = "office", feature = "hwpx", feature = "email"))]
 pub(crate) fn trim_text_and_annotations(text: &str, annotations: Vec<TextAnnotation>) -> (&str, Vec<TextAnnotation>) {
     let trimmed = text.trim();
     let trim_start = (text.len() - text.trim_start().len()) as u32;

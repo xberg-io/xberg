@@ -94,6 +94,11 @@ fn should_keep_text_extractable_in_reading_order() {
 }
 
 #[test]
+fn should_draw_the_checkbox_of_a_task_item() {
+    assert_eq!(text("- [x] done\n- [ ] todo\n"), "\u{2611} done \u{2610} todo");
+}
+
+#[test]
 fn should_embed_dejavu_sans_as_a_subset_type0_font_with_a_to_unicode_map() {
     let document = load("Hello Ελληνικά and Русский.\n");
     let (type0, descendant) = sans_font(&document);

@@ -204,7 +204,7 @@ email = [
     "dep:codepage",
     "html",
 ]
-html = ["dep:html-to-markdown-rs"]
+html = ["dep:html-to-markdown-rs", "dep:html-escape"]
 xml = ["dep:quick-xml", "dep:roxmltree"]
 archives = [
     "dep:zip",

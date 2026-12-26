@@ -105,7 +105,7 @@ fn plain_page_payload(result: &ExtractedDocument) -> bool {
                 && doc.revisions.is_none()
                 && doc.prebuilt_pages.is_none()
                 && doc.prebuilt_ocr_elements.is_none()
-                && doc.pre_rendered_content.is_none()
+                && doc.supplied_content.is_none()
         })
 }
 
