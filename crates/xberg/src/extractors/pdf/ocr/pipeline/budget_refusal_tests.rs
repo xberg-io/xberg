@@ -141,6 +141,7 @@ async fn read_refused_page(with_pipeline: bool) -> OcrRunResult<MixedOcrRun> {
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]

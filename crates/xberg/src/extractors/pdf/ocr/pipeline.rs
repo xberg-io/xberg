@@ -1196,6 +1196,8 @@ struct MixedOcrPageSelection<'a> {
     native_script: &'a [u32],
     /// The margin-only pages that went to OCR: the OCR read of each keeps its native band lines.
     band_kept: &'a [u32],
+    /// Pages whose read proved the text layer wrong: the run uses no layer of theirs. ~keep
+    refused_layer: &'a [u32],
     /// Readable text layers a whole-document caller computed; `None` lets a selected-page run
     /// read them from its own native text.
     native_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
@@ -1257,6 +1259,7 @@ pub(crate) struct NativeKeptPages<'a> {
     pub(crate) preserve_native: &'a [u32],
     pub(crate) native_script: &'a [u32],
     pub(crate) band_kept: &'a [u32],
+    pub(crate) refused_layer: &'a [u32],
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -1280,6 +1283,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_layout_pages(
             preserve_native: preserved.0,
             native_script: preserved.1,
             band_kept: &[],
+            refused_layer: &[],
         },
     )
     .await
@@ -1301,6 +1305,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
         preserve_native,
         native_script,
         band_kept,
+        refused_layer,
     } = kept;
     let _ = &layout_pages;
     extract_mixed_ocr_native_with_layout_inputs(
@@ -1315,6 +1320,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
             preserve_native,
             native_script,
             band_kept,
+            refused_layer,
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -1353,6 +1359,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
         preserve_native,
         native_script,
         band_kept,
+        refused_layer,
     } = kept;
     let _release_reads = probe_reads.as_ref().and_then(|reads| reads.release_after_final_read());
     let _ = &layout_pages;
@@ -1371,6 +1378,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
             preserve_native,
             native_script,
             band_kept,
+            refused_layer,
             native_layers: None,
             hidden_layer_backend: None,
             single_native_type0_page: None,
@@ -1439,6 +1447,7 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: Some(backend),
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -1877,6 +1886,7 @@ impl<'a> MixedOcrContext<'a> {
             }
             None => None,
         };
+        let page_layers = layers_without_refused(page_layers, pages.refused_layer);
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let native_coverage_layers = if marker_layers_allowed(
             all_pages_failed_policy,
@@ -1902,6 +1912,9 @@ impl<'a> MixedOcrContext<'a> {
         } else {
             None
         };
+        // The marker layers are read from the native text again, refused pages included. ~keep
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        let native_coverage_layers = layers_without_refused(native_coverage_layers, pages.refused_layer);
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let sparse_glyph_pages = sparse_glyph_read::eligible_pages(
             config,
@@ -7026,6 +7039,7 @@ async fn extract_pages_with_per_page_pipeline(
             preserve_native: &[],
             native_script: &[],
             band_kept: &band_kept,
+            refused_layer: &[],
             native_layers,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -8568,6 +8582,20 @@ pub(super) struct XObjectRecoveryContext<'a> {
     /// the page by the default thresholds.
     pub(super) proven_read: Option<ProvenReadPolicy<'a>>,
     pub(super) emit_progress: bool,
+}
+
+/// `layers` without the pages in `refused`; `None` when that leaves no layer.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(crate) fn layers_without_refused(
+    layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
+    refused: &[u32],
+) -> Option<std::sync::Arc<ahash::AHashMap<u32, String>>> {
+    if refused.is_empty() {
+        return layers;
+    }
+    let mut layers = layers?;
+    std::sync::Arc::make_mut(&mut layers).retain(|page, _| !refused.contains(page));
+    (!layers.is_empty()).then_some(layers)
 }
 
 /// The recognition-noise thresholds every route judges a page read or an image retry read by.
