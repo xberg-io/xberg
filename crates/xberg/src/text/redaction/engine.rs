@@ -629,6 +629,35 @@ struct MarkdownOrigin<'s> {
     finishes_as_binary: bool,
     /// See [`RedactionSurfaces::formatted_symbols`].
     symbols: &'s [String],
+    /// See [`RedactionSurfaces::formatted_kept_tags`].
+    kept_tags: &'s [String],
+}
+
+fn without_symbols(markdown: &str, symbols: &[String]) -> String {
+    symbols
+        .iter()
+        .fold(markdown.to_owned(), |text, symbol| text.replace(symbol.as_str(), ""))
+}
+
+/// `markdown` without each of the `tags`, which are sorted and start with `<`.
+fn without_kept_tags(markdown: &str, tags: &[String]) -> String {
+    let mut output = String::with_capacity(markdown.len());
+    let mut written = 0;
+    for (start, _) in markdown.match_indices('<') {
+        if start < written {
+            continue;
+        }
+        let rest = &markdown[start..];
+        // The only tag that can start `rest` is the last one that does not sort after it. ~keep
+        let at = tags.partition_point(|tag| tag.as_str() <= rest);
+        let Some(tag) = tags[..at].last().filter(|tag| rest.starts_with(tag.as_str())) else {
+            continue;
+        };
+        output.push_str(&markdown[written..start]);
+        written = start + tag.len();
+    }
+    output.push_str(&markdown[written..]);
+    output
 }
 
 struct RedactionPass<'a> {
@@ -695,6 +724,7 @@ impl<'a> RedactionPass<'a> {
                     written_by_xberg: surfaces.formatted_written_by_xberg(),
                     finishes_as_binary: surfaces.formatted_finishes_as_binary(),
                     symbols: surfaces.formatted_symbols(),
+                    kept_tags: surfaces.formatted_kept_tags(),
                 },
                 surfaces.formatted_owned_tags(),
                 surfaces.formatted_plain_annotation_separator(),
@@ -792,6 +822,10 @@ impl<'a> RedactionPass<'a> {
                     None => invalid(),
                 }
             })?;
+        // Plain text holds a kept tag too, so there is no other form to return. ~keep
+        if self.split_by_kept_tags(text, &projection.text, origin, limits) {
+            return Err(invalid());
+        }
         if self.split_by_symbols(text, &projection.text, origin, limits) {
             plain.ok_or_else(|| crate::XbergError::validation("Generated Markdown has no verified plain backup"))?;
             return Ok(FormattedPlan::Discard);
@@ -826,14 +860,36 @@ impl<'a> RedactionPass<'a> {
         origin: MarkdownOrigin<'_>,
         limits: &SecurityLimits,
     ) -> bool {
-        let joined = origin
-            .symbols
-            .iter()
-            .fold(markdown.to_owned(), |text, symbol| text.replace(symbol.as_str(), ""));
-        if joined.len() == markdown.len() {
+        let joined = without_symbols(markdown, origin.symbols);
+        joined.len() != markdown.len() && self.reveals_match(&joined, visible, origin, limits)
+    }
+
+    /// Whether `markdown` holds a match that only shows to a reader who does not see the tags kept
+    /// from the source. `visible` is the reading of `markdown` with them.
+    fn split_by_kept_tags(
+        &self,
+        markdown: &str,
+        visible: &str,
+        origin: MarkdownOrigin<'_>,
+        limits: &SecurityLimits,
+    ) -> bool {
+        if origin.kept_tags.is_empty() {
             return false;
         }
-        let Ok(reading) = crate::rendering::VisibleMarkdown::read(&joined, limits, origin.written_by_xberg) else {
+        let joined = without_symbols(markdown, origin.symbols);
+        let untagged = without_kept_tags(&joined, origin.kept_tags);
+        untagged.len() != joined.len() && self.reveals_match(&untagged, visible, origin, limits)
+    }
+
+    /// Whether reading `markdown` finds a match more often than `visible` holds it.
+    fn reveals_match(
+        &self,
+        markdown: &str,
+        visible: &str,
+        origin: MarkdownOrigin<'_>,
+        limits: &SecurityLimits,
+    ) -> bool {
+        let Ok(reading) = crate::rendering::VisibleMarkdown::read(markdown, limits, origin.written_by_xberg) else {
             return true;
         };
         let mut shown: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
@@ -966,6 +1022,7 @@ impl<'a> RedactionPass<'a> {
                     written_by_xberg: true,
                     finishes_as_binary: false,
                     symbols: surfaces.formatted_symbols(),
+                    kept_tags: surfaces.formatted_kept_tags(),
                 },
                 surfaces.page_owned_tags(index),
                 None,

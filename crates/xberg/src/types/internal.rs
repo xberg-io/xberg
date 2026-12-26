@@ -212,6 +212,14 @@ pub(crate) fn raw_inline<'t>(span: &'t str, kind: &super::document_structure::An
     (is_raw_inline_annotation(kind) && span.starts_with('<') && span.ends_with('>')).then_some(span)
 }
 
+/// A raw-inline span as the Markdown writer spells it: a line end or a `|` would end the heading
+/// or the table cell around the tag.
+pub(crate) fn raw_inline_markdown(html: &str) -> String {
+    html.replace("\r\n", " ")
+        .replace(['\r', '\n'], " ")
+        .replace('|', "&#124;")
+}
+
 /// Set on an admonition element whose body is the block elements that follow it, as a
 /// Markdown alert's is.
 pub(crate) const ADMONITION_BLOCKS_ATTRIBUTE: &str = "xberg:internal:admonition-blocks";

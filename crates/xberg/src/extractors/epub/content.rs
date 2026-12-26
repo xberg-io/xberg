@@ -301,7 +301,21 @@ where
 }
 
 pub(super) fn strip_document_head(xhtml: &str) -> String {
-    strip_xml_elements(xhtml, |node| node.tag_name().name().eq_ignore_ascii_case("head"))
+    fn is_named(node: roxmltree::Node<'_, '_>, name: &str) -> bool {
+        node.is_element() && node.tag_name().name().eq_ignore_ascii_case(name)
+    }
+    fn is_base(node: roxmltree::Node<'_, '_>) -> bool {
+        is_named(node, "base") && node.attribute("href").is_some()
+    }
+    // A `<base href>` changes where the body's links point, so a head that has one keeps it and
+    // no other element. ~keep
+    strip_xml_elements(xhtml, |node| {
+        if is_named(node, "head") {
+            !node.children().any(is_base)
+        } else {
+            !is_base(node) && node.parent().is_some_and(|parent| is_named(parent, "head"))
+        }
+    })
 }
 
 pub(super) fn strip_specialized_navigation_sections(xhtml: &str) -> String {

@@ -70,6 +70,7 @@ pub(crate) struct SurfaceCapture {
     html_heading_sources: Option<Vec<HtmlHeadingSource>>,
     owned_tags: Option<Vec<Range<usize>>>,
     symbols: Vec<String>,
+    kept_tags: Vec<String>,
 }
 
 impl DerivationObserver for SurfaceCapture {
@@ -198,6 +199,9 @@ impl SurfaceContext {
 impl RedactionSurfaces for SurfaceContext {
     fn formatted_symbols(&self) -> &[String] {
         &self.capture.symbols
+    }
+    fn formatted_kept_tags(&self) -> &[String] {
+        &self.capture.kept_tags
     }
     fn validate(&self, document: &ExtractedDocument) -> crate::Result<()> {
         if let Some(markup) = &self.capture.markup {
@@ -493,8 +497,7 @@ pub(crate) fn derive_with_surfaces(
         include_document_structure,
         output_format,
         capture,
-        (false, false),
-        Vec::new(),
+        ((false, false), Vec::new(), Vec::new()),
     )
 }
 
@@ -522,15 +525,45 @@ pub(crate) fn derive_with_configured_surfaces(
         .unwrap_or_default();
     #[cfg(not(feature = "html"))]
     let symbols = Vec::new();
+    // Only Markdown has raw inline HTML: the other formats show the tags as text. ~keep
+    let kept_tags = if capture && matches!(config.output_format, crate::core::config::OutputFormat::Markdown) {
+        kept_tags(&doc)
+    } else {
+        Vec::new()
+    };
     derive_observed(
         config.plugins(),
         doc,
         include_document_structure,
         config.output_format.clone(),
         capture,
-        delimiters,
-        symbols,
+        (delimiters, symbols, kept_tags),
     )
+}
+
+/// The distinct inline tags that the Markdown writer copies from the source of `doc`, sorted.
+fn kept_tags(doc: &crate::types::internal::InternalDocument) -> Vec<String> {
+    use crate::types::document_structure::TextAnnotation;
+    use crate::types::internal::{raw_inline, raw_inline_markdown};
+
+    let tag = |text: &str, annotation: &TextAnnotation| {
+        let span = text.get(annotation.start as usize..annotation.end as usize)?;
+        raw_inline(span, &annotation.kind).map(raw_inline_markdown)
+    };
+    let in_elements = doc.elements.iter().flat_map(|element| {
+        element
+            .annotations
+            .iter()
+            .filter_map(move |annotation| tag(&element.text, annotation))
+    });
+    let in_cells = doc.tables.iter().flat_map(|table| {
+        table.cell_annotations.iter().filter_map(move |record| {
+            let cell = table.cells.get(record.row as usize)?.get(record.col as usize)?;
+            tag(cell, &record.annotation)
+        })
+    });
+    let tags: std::collections::BTreeSet<String> = in_elements.chain(in_cells).collect();
+    tags.into_iter().collect()
 }
 
 /// Whether any text of `doc` is a subscript, a superscript or underlined.
@@ -577,8 +610,7 @@ fn derive_observed(
     include_document_structure: bool,
     output_format: crate::core::config::OutputFormat,
     capture: bool,
-    unsupported_delimiters: (bool, bool),
-    symbols: Vec<String>,
+    (unsupported_delimiters, symbols, kept_tags): ((bool, bool), Vec<String>, Vec<String>),
 ) -> DerivedResult {
     if !capture {
         return DerivedResult::new(
@@ -594,6 +626,7 @@ fn derive_observed(
             unsupported_delimiters,
         ),
         symbols,
+        kept_tags,
         ..Default::default()
     };
     let document = super::super::derive(

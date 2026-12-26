@@ -619,7 +619,7 @@ async fn should_leave_page_chrome_out_of_markdown_only_by_default() {
     let body = "<header>Running head</header><nav><p>Links</p></nav><p>Body</p>";
 
     let markdown = extract_chapter(body, &uncached(OutputFormat::Markdown)).await;
-    let plain = extract_chapter(body, &ExtractionConfig::default()).await;
+    let plain = extract_chapter(body, &uncached(OutputFormat::Plain)).await;
 
     assert_eq!(element_texts(&markdown), ["Body"]);
     assert_eq!(element_texts(&plain), ["Running head", "Links", "Body"]);

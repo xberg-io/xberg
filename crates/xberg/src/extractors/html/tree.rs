@@ -9,13 +9,14 @@
 
 use super::flattened::place_flattened_tables;
 use super::{SourceTable, push_link_uris_from_annotations};
-use crate::extraction::html::structure::is_void_element;
+use crate::extraction::html::is_void_element;
 use crate::extractors::security::SecurityBudget;
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 use crate::types::internal::{
     HARD_LINE_BREAKS_ATTRIBUTE, INLINE_IMAGE_MARK, InternalDocument, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE,
-    MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, PICTURE_PLACEHOLDER_ATTRIBUTE,
-    TASK_STATE_ATTRIBUTE, inserted_annotation, is_inserted_annotation, picture_annotation, raw_inline_annotation,
+    MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MARKDOWN_PLAIN_TEXT_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages,
+    PICTURE_PLACEHOLDER_ATTRIBUTE, TASK_STATE_ATTRIBUTE, inserted_annotation, is_inserted_annotation,
+    picture_annotation, raw_inline_annotation,
 };
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::uri::{ExtractedUri, classify_uri};
@@ -431,19 +432,7 @@ impl Inline {
                     });
                 }
             }
-            Event::InlineHtml(html) => {
-                if self.image.is_none() && self.keeps(&html, &links.preserve_tags) {
-                    let start = self.text.len();
-                    self.push_literal(&html);
-                    self.annotations.push(TextAnnotation {
-                        start: start as u32,
-                        end: self.text.len() as u32,
-                        kind: raw_inline_annotation(),
-                    });
-                } else {
-                    self.read_html(&html, line_break);
-                }
-            }
+            Event::InlineHtml(html) => self.inline_html(&html, &links.preserve_tags, line_break),
             Event::SoftBreak => self.push_literal(" "),
             Event::HardBreak => {
                 self.hard_break = true;
@@ -512,6 +501,21 @@ impl Inline {
             start: start as u32,
             end: self.text.len() as u32,
             kind: picture_annotation(&image),
+        });
+    }
+
+    /// Keep `html` as it stands when the caller asked for its element, and read it otherwise.
+    fn inline_html(&mut self, html: &str, preserve_tags: &[String], line_break: char) {
+        if self.image.is_some() || !self.keeps(html, preserve_tags) {
+            self.read_html(html, line_break);
+            return;
+        }
+        let start = self.text.len();
+        self.push_literal(html);
+        self.annotations.push(TextAnnotation {
+            start: start as u32,
+            end: self.text.len() as u32,
+            kind: raw_inline_annotation(),
         });
     }
 
@@ -961,9 +965,18 @@ impl Tree<'_> {
         push_link_uris_from_annotations(&inline.annotations, &inline.text, &mut self.b);
         let element = self.b.push_heading(level, &inline.text, None, None);
         self.b.set_annotations(element, inline.annotations);
-        let in_sentence = marked.is_some();
+        if let Some(marked) = &marked {
+            let plain = with_alternative_text(marked, &inline.images);
+            self.b.merge_attribute(element, MARKDOWN_PLAIN_TEXT_ATTRIBUTE, plain);
+        }
         self.attach(element, marked, &inline.images);
-        self.pictures(inline.images, in_sentence)
+        // The heading itself holds each picture, so a block of its own would repeat it. ~keep
+        for mut picture in inline.images {
+            self.take_source(&mut picture);
+            let description = (!picture.alt.is_empty()).then(|| picture.alt.clone());
+            self.picture_uris(&picture, description);
+        }
+        Ok(())
     }
 
     /// Give `picture` the address and link of its `<img>`, and mark that one as written.
@@ -1274,6 +1287,21 @@ fn marked_text(inline: &Inline) -> String {
     }
     marked.push_str(&inline.text[consumed..]);
     marked
+}
+
+/// `marked` with the alternative text of each picture in place of its mark.
+fn with_alternative_text(marked: &str, images: &[Picture]) -> String {
+    let mut images = images.iter();
+    let mut plain = String::with_capacity(marked.len());
+    for (position, piece) in marked.split(INLINE_IMAGE_MARK).enumerate() {
+        if position > 0
+            && let Some(image) = images.next()
+        {
+            plain.push_str(&image.alt);
+        }
+        plain.push_str(piece);
+    }
+    plain.trim().to_string()
 }
 
 /// The characters of a table's cells, without blanks.

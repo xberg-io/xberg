@@ -100,9 +100,12 @@ fn collapse_excess_newlines(input: &str) -> Cow<'_, str> {
 
 pub(crate) fn markdown_tag_exemptions_are_owned(doc: &InternalDocument) -> bool {
     // Raw blocks and annotation values bypass Text escaping; parsing their tags cannot establish ownership. ~keep
-    !doc.elements
-        .iter()
-        .any(|element| matches!(element.kind, crate::types::internal::ElementKind::RawBlock))
+    // Nor can text read from markup: its rendering stays untrusted however it was written. ~keep
+    !matches!(doc.source_format.as_str(), "html" | "epub" | "fictionbook")
+        && !doc
+            .elements
+            .iter()
+            .any(|element| matches!(element.kind, crate::types::internal::ElementKind::RawBlock))
         && doc.annotations.as_deref().is_none_or(|annotations| {
             annotations.iter().all(|annotation| {
                 annotation.author.as_deref().is_none_or(str::is_empty) && annotation_display_text(annotation).is_none()
@@ -270,10 +273,92 @@ pub(super) fn write_document<'a>(doc: &InternalDocument, arena: &'a Arena<'a>, r
     finish_markdown(written, doc)
 }
 
+/// comrak writes `&` before a letter in a link address as `&amp;`, where a bare `&` reads the
+/// same unless it would then start a character reference.
+fn bare_destination_ampersands(input: &str) -> Cow<'_, str> {
+    if !input.contains("&amp;") {
+        return Cow::Borrowed(input);
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut copied = 0;
+    for (open, _) in input.match_indices("](") {
+        let backslashes = input[..open].bytes().rev().take_while(|&byte| byte == b'\\').count();
+        if open < copied || backslashes % 2 == 1 {
+            continue;
+        }
+        let mut escaped = false;
+        for (offset, character) in input[open + 2..].char_indices() {
+            if !escaped && matches!(character, ')' | ' ' | '\n') {
+                break;
+            }
+            escaped = !escaped && character == '\\';
+            let at = open + 2 + offset;
+            let Some(after) = input[at..].strip_prefix("&amp;") else {
+                continue;
+            };
+            let name_end = after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'));
+            if name_end.is_some_and(|end| end > 0 && after[end..].starts_with(';')) {
+                continue;
+            }
+            out.push_str(&input[copied..=at]);
+            copied = at + "&amp;".len();
+        }
+    }
+    out.push_str(&input[copied..]);
+    Cow::Owned(out)
+}
+
+/// comrak writes two empty quote lines ahead of a table that starts a quote. Such a table goes on
+/// the line that opens the quote.
+fn open_quotes_on_their_table(input: &str) -> Cow<'_, str> {
+    if !input.contains('>') || !input.contains('|') {
+        return Cow::Borrowed(input);
+    }
+    let opens_quote = |line: &str| {
+        line.trim_end().ends_with('>')
+            && line
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '>' | '.' | ')' | '-' | '*' | '+'))
+    };
+    let lines: Vec<&str> = input.split('\n').collect();
+    let mut out: Vec<Cow<'_, str>> = Vec::with_capacity(lines.len());
+    let mut at = 0;
+    while at < lines.len() {
+        let open = lines[at];
+        if opens_quote(open)
+            && let Some(&[blank, row]) = lines.get(at + 1..at + 3)
+            && opens_quote(blank)
+            && blank.trim_end().len() == open.trim_end().len()
+            && let Some(cells) = row.strip_prefix(blank).filter(|rest| rest.starts_with('|'))
+        {
+            out.push(Cow::Owned(format!("{open}{cells}")));
+            at += 3;
+        } else {
+            out.push(Cow::Borrowed(open));
+            at += 1;
+        }
+    }
+    if out.len() == lines.len() {
+        return Cow::Borrowed(input);
+    }
+    Cow::Owned(out.join("\n"))
+}
+
 /// The passes below rewrite the output as text, so block math and code are masked while they run.
 fn finish_markdown(output: String, doc: &InternalDocument) -> String {
     let (output, spans) = literal_span::mask(output);
-    let output = filter_page_marker_comments(output, doc.page_marker_format.as_deref());
+    let mut output = filter_page_marker_comments(output, doc.page_marker_format.as_deref());
+    // Before the bracket unescaping, while every `](` still opens a destination. ~keep
+    if matches!(doc.source_format.as_str(), "html" | "epub" | "email")
+        && let Cow::Owned(s) = bare_destination_ampersands(&output)
+    {
+        output = s;
+    }
+    if matches!(doc.source_format.as_str(), "html" | "epub")
+        && let Cow::Owned(s) = open_quotes_on_their_table(&output)
+    {
+        output = s;
+    }
     let mut output = unescape_keeping(output, doc.escape_markdown, &doc.render_settings);
     if let Cow::Owned(s) = collapse_excess_newlines(&output) {
         output = s;

@@ -250,7 +250,7 @@ fn should_write_a_thematic_break_and_give_it_no_structure_node() {
     };
     assert_eq!(render_markdown(&doc()), "a\n\n-----\n\nb\n");
     assert_eq!(render_djot(&doc()), "a\n\n---\n\nb\n");
-    assert_eq!(render_plain(&doc()), "a\n\nb\n");
+    assert_eq!(render_plain(&doc()), "a\n\nb");
     let result = crate::extraction::derive::derive_extraction_result(doc(), true, OutputFormat::Plain);
     assert_eq!(result.document.map(|structure| structure.nodes.len()), Some(2));
 }

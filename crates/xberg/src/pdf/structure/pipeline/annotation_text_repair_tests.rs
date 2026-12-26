@@ -174,7 +174,7 @@ fn ocr_space_absorption_remaps_annotation_ranges() {
 
 #[test]
 fn multibyte_prefix_and_unrelated_annotation_keep_their_boundaries() {
-    let source = "é #ne 31";
+    let source = "é \u{FB01}ne 31";
     let expected = "é fine 31";
     let ranges = |text| {
         vec![

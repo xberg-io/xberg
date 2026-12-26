@@ -714,7 +714,9 @@ fn element_tree(
         keep_flattened_tables: matches!(config.output_format, OutputFormat::Markdown | OutputFormat::Djot),
     };
     let mut document = tree::build_tree(&markdown, sources, equations.as_ref(), settings, budget)?;
-    if document.elements.is_empty() && !markdown.trim().is_empty() {
+    // A tree left empty by pictures that take no placeholder has their addresses. ~keep
+    let pictures_left_out = !inject_placeholders && !document.uris.is_empty();
+    if document.elements.is_empty() && !markdown.trim().is_empty() && !pictures_left_out {
         let mut b = InternalDocumentBuilder::new("html");
         b.push_paragraph(markdown.trim(), vec![], None, None);
         let mut paragraph = b.build();

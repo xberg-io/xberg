@@ -1158,7 +1158,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **HTML:** layout and nested tables that Markdown writes without pipes now have a table element in the document tree with Markdown and Djot output; their text is written as before (#5078).
 - **HTML:** `html_options.whitespace_mode = strict` no longer keeps runs of spaces and source newlines in Markdown or Djot prose (#5078).
 - **tables:** public table cell annotations and JSON output no longer include the internal picture record (#5078).
-- **HTML:** inline tags named in `preserve_tags` are written as HTML in Markdown and Djot instead of escaped text (#5078).
+- **HTML:** inline tags named in `preserve_tags` are written unescaped in Markdown and Djot (#5078).
 - **HTML, EPUB:** every HTML entity name is decoded in link addresses, link titles and image attributes (#5078).
 - **epub, email:** tables keep bold, italics, code, scripts, underline, strikethrough, highlight and links inside their cells; line and paragraph breaks in a cell no longer join words, and EPUB table links are listed in `uris`. (#5078)
 - **odp:** a slide's header, footer and fixed date text, the alternative text of its objects, text written on a picture and numbered paragraphs are no longer lost; the text of plain shapes, which LibreOffice makes from PPTX shapes, is read (#5137).

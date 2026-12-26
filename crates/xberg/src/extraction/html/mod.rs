@@ -119,7 +119,28 @@ fn character_reference(text: &str) -> Option<(std::borrow::Cow<'_, str>, usize)>
     Some((decoded, end + 2))
 }
 
+/// Whether `tag` names an element that has no content and no end tag.
+pub(crate) fn is_void_element(tag: &str) -> bool {
+    matches!(
+        tag,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
 /// The small set of named HTML entities these decoders recognize.
+#[cfg(any(feature = "office", feature = "email"))]
 fn named_entity_char(name: &str) -> Option<char> {
     Some(match name {
         "amp" => '&',

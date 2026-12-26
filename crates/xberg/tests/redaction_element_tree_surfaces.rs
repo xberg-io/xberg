@@ -211,13 +211,58 @@ async fn a_term_split_by_a_custom_mark_is_absent_from_markdown() {
 
     let cell = "<table><tr><th>Mark</th></tr><tr><td>Zarnak<sup>Quill</sup></td></tr></table>";
     let input = ExtractInput::from_bytes(cell.as_bytes().to_vec(), "text/html", None);
-    // A refusal gives the caller no output at all.
-    if let Ok(redacted) = extract(input, &config(true)).await {
-        for document in &redacted.results {
-            let output = serialized(document);
-            assert!(!output.contains("Quill"), "{output}");
-        }
+    let baseline = extract(input, &config(false)).await.expect("baseline");
+    let content = &baseline.results[0].content;
+    assert!(content.contains("Zarnak!Quill!"), "{content}");
+
+    let input = ExtractInput::from_bytes(cell.as_bytes().to_vec(), "text/html", None);
+    let redacted = extract(input, &config(true)).await.expect("redaction");
+    let output = serialized(&redacted.results[0]);
+    assert!(!output.contains("Quill"), "{output}");
+    assert!(output.contains("[REDACTED]"), "{output}");
+}
+
+#[tokio::test]
+async fn markdown_with_a_term_split_by_a_kept_tag_is_refused() {
+    let config = |term: Option<&str>| ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        use_cache: false,
+        html_options: Some(xberg::ConversionOptions {
+            preserve_tags: vec!["kbd".to_string()],
+            ..Default::default()
+        }),
+        redaction: term.map(|term| RedactionConfig {
+            strategy: RedactionStrategy::Mask,
+            custom_terms: vec![RedactionTerm::labeled("private", term)],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let input = |html: &str| ExtractInput::from_bytes(html.as_bytes().to_vec(), "text/html", None);
+
+    for (html, written) in [
+        ("<p>Zarnak<kbd>Quill</kbd></p>", "Zarnak<kbd>Quill</kbd>"),
+        (
+            "<table><tr><th>Mark</th></tr><tr><td>Zarnak<kbd>Quill</kbd></td></tr></table>",
+            "Zarnak<kbd>Quill</kbd>",
+        ),
+    ] {
+        let baseline = extract(input(html), &config(None)).await.expect("baseline");
+        let content = &baseline.results[0].content;
+        assert!(content.contains(written), "{content}");
+
+        extract(input(html), &config(Some("ZarnakQuill")))
+            .await
+            .expect_err("a term that only the kept tags split must be refused");
     }
+
+    let html = r#"<p><kbd title="key">K</kbd> then ZarnakQuill.</p>"#;
+    let redacted = extract(input(html), &config(Some("ZarnakQuill")))
+        .await
+        .expect("redaction");
+    let content = &redacted.results[0].content;
+    assert!(content.contains(r#"<kbd title="key">K</kbd>"#), "{content}");
+    assert!(!content.contains("ZarnakQuill"), "{content}");
 }
 
 #[tokio::test]

@@ -137,8 +137,31 @@ fn should_write_a_kept_tag_as_markup_in_markdown_and_djot() {
         assert!(content.contains("<kbd>Q</kbd>"), "{content}");
     }
 
-    let content = extract_with(html, OutputFormat::Html, Some(options)).content;
+    let content = extract_with(html, OutputFormat::Html, Some(options.clone())).content;
     assert!(content.contains("&lt;kbd&gt;K&lt;/kbd&gt;"), "{content}");
+
+    let attributed = r#"<p><kbd title="key">K</kbd></p>"#;
+    let content = extract_with(attributed, OutputFormat::Html, Some(options)).content;
+    assert!(content.contains("&lt;kbd title="), "{content}");
+    assert!(!content.contains("<kbd"), "{content}");
+}
+
+#[test]
+fn should_write_the_alternative_text_of_a_picture_whose_address_is_not_allowed() {
+    let options = ConversionOptions {
+        keep_inline_images_in: vec!["h1".to_string()],
+        ..Default::default()
+    };
+    let html = concat!(
+        r#"<h1>Title <img src="file:///a.png" alt="logo"></h1>"#,
+        r#"<p>See <img src="file:///b.png" alt="cat"> here.</p>"#,
+    );
+
+    let content = extract_with(html, OutputFormat::Markdown, Some(options)).content;
+
+    assert!(content.contains("# Title logo\n"), "{content}");
+    assert!(content.contains("See cat here."), "{content}");
+    assert!(!content.contains("file:"), "{content}");
 }
 
 #[test]
@@ -258,8 +281,9 @@ fn should_read_chunk_headings_from_the_body_of_a_plain_extraction() {
     let html = "<html><head><title>Cover</title></head><body><h1>Report</h1><p>Body text.</p></body></html>";
     let config = ExtractionConfig {
         output_format: OutputFormat::Plain,
+        // The semantic chunker with overlap looks its headings up in the Markdown rendering.
         chunking: Some(xberg::ChunkingConfig {
-            chunker_type: xberg::ChunkerType::Markdown,
+            chunker_type: xberg::ChunkerType::Semantic,
             ..Default::default()
         }),
         use_cache: false,

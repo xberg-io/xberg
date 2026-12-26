@@ -571,8 +571,9 @@ fn write_math_as_code<'a>(node: &'a AstNode<'a>, math: NodeMath) {
         node.detach();
         return;
     }
-    // A backtick can pair with one in a neighbouring code span, so that TeX keeps the code forms.
-    if math.literal.contains('`') {
+    // A backtick can pair with one in a neighbouring code span. Inline math writes it as a
+    // character reference; a `$$` block, or TeX that could open markup, keeps the code forms. ~keep
+    if math.literal.contains('`') && (math.display_math || math.literal.contains(['$', '<'])) {
         let alone = math.display_math && node.parent().is_some_and(|parent| holds_only(parent, node));
         write_backtick_math_as_code(node, math, alone);
         return;
@@ -1064,10 +1065,17 @@ fn place_inline_images<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>
                 }) = images.next()
             {
                 let title = title.as_deref().unwrap_or("");
-                let image = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url.clone(), title))));
-                if !alt.is_empty() {
-                    image.append(mk_text(arena, alt));
-                }
+                // A refused address leaves the alternative text in the picture's place. ~keep
+                let image = match safe_image_url(url) {
+                    Some(url) => {
+                        let image = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url.to_owned(), title))));
+                        if !alt.is_empty() {
+                            image.append(mk_text(arena, alt));
+                        }
+                        image
+                    }
+                    None => mk_text(arena, alt),
+                };
                 // A picture already inside a link keeps that one: links do not nest. ~keep
                 let in_link = node
                     .ancestors()
@@ -1502,11 +1510,7 @@ fn append_annotated_span<'a>(
         return;
     }
     if let Some(html) = crate::types::internal::raw_inline(span, kind) {
-        // A line end or a `|` would end the heading or the table cell around the tag. ~keep
-        let html = html
-            .replace("\r\n", " ")
-            .replace(['\r', '\n'], " ")
-            .replace('|', "&#124;");
+        let html = crate::types::internal::raw_inline_markdown(html);
         parent.append(mk(arena, NodeValue::HtmlInline(html)));
         return;
     }
@@ -2130,7 +2134,6 @@ enum ContainerKind {
 pub(crate) fn build_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
     let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Markdown, false);
     trim_inline_ends(root);
-    escape_kept_tags(root);
     root
 }
 
@@ -2142,7 +2145,8 @@ fn escape_kept_tags<'a>(root: &'a AstNode<'a>) {
         if let NodeValue::HtmlInline(html) = &mut data.value
             && html != "<br>"
         {
-            let text = std::mem::take(html);
+            // HTML has no table syntax for the `|` to end, so it is shown as written. ~keep
+            let text = std::mem::take(html).replace("&#124;", "|");
             data.value = NodeValue::Text(text.into());
         }
     }
@@ -2160,6 +2164,7 @@ pub(crate) fn build_comrak_ast_streaming<'a>(doc: &InternalDocument, arena: &'a 
 pub(crate) fn build_html_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
     let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Html, false);
     trim_inline_ends(root);
+    escape_kept_tags(root);
     root
 }
 

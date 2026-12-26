@@ -7,7 +7,7 @@
 
 use ahash::AHashMap;
 
-use super::{decode_attribute, named_entity_char};
+use super::{decode_attribute, is_void_element, named_entity_char};
 use crate::cancellation::CancellationToken;
 use crate::extractors::security::SecurityLimits;
 use crate::types::TableCellAnnotation;
@@ -987,25 +987,6 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             self.dt_text.clear();
         }
     }
-}
-
-pub(crate) fn is_void_element(tag: &str) -> bool {
-    matches!(
-        tag,
-        "area"
-            | "base"
-            | "br"
-            | "col"
-            | "embed"
-            | "hr"
-            | "img"
-            | "input"
-            | "link"
-            | "meta"
-            | "source"
-            | "track"
-            | "wbr"
-    )
 }
 
 /// The offset in `html`, which follows a start tag of `tag`, just past the end tag that closes it,

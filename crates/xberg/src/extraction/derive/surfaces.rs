@@ -203,6 +203,10 @@ pub(crate) trait RedactionSurfaces: Send + Sync {
     fn formatted_symbols(&self) -> &[String] {
         &[]
     }
+    /// The inline tags of the source that the Markdown writer writes as they stand, sorted.
+    fn formatted_kept_tags(&self) -> &[String] {
+        &[]
+    }
     fn formatted_literal_backup(&self) -> Option<&str> {
         None
     }
