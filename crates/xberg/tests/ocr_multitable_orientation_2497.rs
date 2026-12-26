@@ -423,6 +423,8 @@ async fn a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_
     if !in_pinned_child("a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_tables") {
         return;
     }
+    let expected: Vec<Vec<Vec<String>>> =
+        serde_json::from_str(include_str!("fixtures/ocr/turned_upright_number/cells.json")).unwrap();
     for (name, pdf) in [
         (
             "between two columns, found by the second read",
@@ -435,16 +437,8 @@ async fn a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_
     ] {
         let document = extract(pdf, None).await;
         assert!(document.metadata.ocr_used);
-        let [upper, lower] = document.tables.as_slice() else {
-            panic!("two tables for a number {name}, not {}", document.tables.len());
-        };
-        let words = |table: &xberg::Table| -> Vec<String> {
-            let cells = table.cells.iter().flatten();
-            cells
-                .flat_map(|cell| cell.split_whitespace())
-                .map(str::to_owned)
-                .collect()
-        };
+        let tables = document.tables.iter().map(|table| &table.cells).collect::<Vec<_>>();
+        assert_eq!(tables, expected.iter().collect::<Vec<_>>(), "a number {name}");
         let lines = document.content.lines().filter(|line| line.trim() == "482");
         assert_eq!(
             lines.count(),
@@ -453,8 +447,10 @@ async fn a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_
             document.content
         );
         let mut printed = page_words(&document);
+        let numbers = printed.iter().filter(|word| **word == "482").count();
+        assert_eq!(numbers, 1, "a number {name} prints once: {}", document.content);
         printed.retain(|word| *word != "482");
-        assert_eq!(printed, [words(upper), words(lower)].concat(), "a number {name}");
+        assert_eq!(printed, expected.concat().concat(), "a number {name}");
         let [page] = document.pages.as_deref().unwrap() else {
             panic!("one page");
         };

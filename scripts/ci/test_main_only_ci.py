@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 WORKFLOWS = Path(__file__).parents[2] / ".github" / "workflows"
 MAIN_GUARD = ast.dump(ast.parse("github.ref == 'refs/heads/main'", mode="eval").body)
 EXPECTED_WORKFLOWS = 20
-EXPECTED_JOBS = 93
-EXPECTED_CHECKOUTS = 92
+EXPECTED_JOBS = 94
+EXPECTED_CHECKOUTS = 93
 # Focused regression tests on main pushes and main dispatches; tested separately for its dispatch modes.
 FOCUSED_PR_WORKFLOW = "ci-focused-pr.yaml"
 ACTIONS_BUMP_WORKFLOW = "maintenance-actions-bump.yaml"
@@ -570,6 +570,12 @@ CORPUS_BASELINE_WORKFLOW = "ci-corpus-baseline.yaml"
 PUBLISHING_RUN = "github.event_name == 'schedule' || inputs.rebaseline"
 # A manual run without rebaseline is a complete run that compares with the reference, so it reports like the nightly run.
 COMPLETE_MANUAL_RUN = "github.event_name == 'workflow_dispatch' && !inputs.rebaseline"
+# This job writes an old reference again, unchanged, with the lists of a red nightly run beside it for the newer rules.
+COMPLETE_JOB = "complete"
+COMPLETE_CONDITION = (
+    "${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && "
+    "github.event_name == 'schedule' && needs.check.result == 'failure' }}"
+)
 
 
 REQUIRE_REFERENCE = "--require-reference"
@@ -627,6 +633,8 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
                 violations.append(f"{name}: the library check must run after the system libraries are installed")
             publishes = str(step.get("uses", "")).startswith("actions/upload-artifact@")
             keeps_to_publishing_run = PUBLISHING_RUN in (job.get("if", "") + step.get("if", ""))
+            if name == COMPLETE_JOB:
+                keeps_to_publishing_run = job.get("if") == COMPLETE_CONDITION and job.get("needs") == ["check"]
             if publishes and step["with"]["name"].startswith("corpus-words") and not keeps_to_publishing_run:
                 violations.append(f"{name}: only the nightly run and a rebaseline run may upload word lists")
             findings = publishes and step["with"]["name"].startswith("corpus-findings")
@@ -681,6 +689,50 @@ def nightly_test_violations(workflow: dict, mise_tasks: str) -> list[str]:
     if len(steps) != 1 or files[0] != files[1] or not files[1] >= REPORT_TEST_FILES:
         return ["the test job and the mise task run the same files, the tests of the report included"]
     return []
+
+
+# The fake `gh` answers the artifact list from payload.json and page-2.json as the real one does: the first page alone
+# without --paginate, the pages in one array with --slurp, and a `--jq` text on each page by itself. The jq is the real
+# one, so the expression that picks the reference is on the tested path. A download takes exactly one run.
+FAKE_GH = (
+    "#!/bin/sh\n"
+    'echo "$*" >> calls\n'
+    'case "$1" in\n'
+    '  run) test -z "$FAKE_DOWNLOAD_FAILS" || exit 1\n'
+    '    case "$3" in "" | *[!0-9]*) exit 9 ;; esac\n'
+    '    mkdir -p "$7"; echo "d.txt" > "$7/manifest.tsv"; echo "run-$3" > "$7/commit.txt" ;;\n'
+    '  api) test -z "$FAKE_API_FAILS" || exit 1\n'
+    "    expr=. pages=payload.json slurp=\n"
+    '    while [ $# -gt 0 ]; do case "$1" in --jq) expr="$2" ;; --slurp) slurp=-s ;;\n'
+    '      --paginate) test ! -e page-2.json || pages="payload.json page-2.json" ;;\n'
+    "      */compare/*) pages=compare.json ;; esac; shift; done\n"
+    '    jq -r $slurp "$expr" $pages ;;\n'
+    "esac\n"
+)
+# Every step that reads the reference: (workflow, job, step).
+REFERENCE_READERS = (
+    (CORPUS_BASELINE_WORKFLOW, "check", "Download the reference lists"),
+    (CORPUS_BASELINE_WORKFLOW, COMPLETE_JOB, "Add the lists of this run to a reference that lacks them"),
+    (FOCUSED_PR_WORKFLOW, CORPUS_WORDS_JOB, "Download the reference lists"),
+)
+
+
+def artifact(
+    run: int,
+    created: str,
+    expired: bool = False,
+    branch: str = "main",
+    repository: int | None = 1,
+    head_repository: int | None = 1,
+) -> dict:
+    """An entry of the artifact list, by default from main of the repository 1."""
+    origin = {"repository_id": repository, "head_repository_id": head_repository}
+    return {
+        "name": "corpus-words",
+        "expired": expired,
+        "created_at": created,
+        "workflow_run": {"id": run, "head_branch": branch, "head_sha": f"sha-{run}", **origin},
+    }
 
 
 class CorpusBaselineWorkflowTests(unittest.TestCase):
@@ -805,30 +857,9 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
 
     def test_corpus_baseline_check_takes_the_newest_live_artifact_of_main_as_the_reference(self) -> None:
         text = self.check_step("Download the reference lists")["run"]
-        # The fake `gh` answers the artifact list from payload.json and applies the step's own `--jq` text with the real
-        # jq, so the expression that picks the reference is on the tested path.
-        gh = (
-            "#!/bin/sh\n"
-            'echo "$1 $2 $3" >> calls\n'
-            'case "$1" in\n'
-            '  run) test -z "$FAKE_DOWNLOAD_FAILS" || exit 1\n'
-            '    mkdir -p "$7"; echo "d.txt" > "$7/manifest.tsv"; echo "run-$3" > "$7/commit.txt" ;;\n'
-            '  api) test -z "$FAKE_API_FAILS" || exit 1\n'
-            '    while [ $# -gt 0 ]; do test "$1" = --jq && expr="$2"; shift; done\n'
-            '    jq -r "$expr" payload.json ;;\n'
-            "esac\n"
-        )
-
-        def artifact(run: int, created: str, expired: bool = False, branch: str = "main") -> dict:
-            return {
-                "name": "corpus-words",
-                "expired": expired,
-                "created_at": created,
-                "workflow_run": {"id": run, "head_branch": branch},
-            }
 
         def run_download(artifacts: list[dict], **env: str) -> tuple[int, str, str | None]:
-            files = {"bin/gh": gh, "payload.json": json.dumps({"artifacts": artifacts})}
+            files = {"bin/gh": FAKE_GH, "payload.json": json.dumps({"artifacts": artifacts})}
             done, root = self.run_script(text, files, env)
             self.addCleanup(shutil.rmtree, root)
             calls = (root / "calls").read_text() if (root / "calls").exists() else ""
@@ -844,7 +875,8 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         code, calls, reference = run_download([scheduled])
         assert (code, reference) == (0, "run-7")
         listing = "repos/o/r/actions/artifacts?name=corpus-words&per_page=100"
-        assert calls.splitlines() == [f"api {listing} --jq", "run download 7"]
+        download = "run download 7 --name corpus-words --dir reference"
+        assert calls.splitlines() == [f"api --paginate --slurp {listing}", download]
 
         def no_reference(artifacts: list[dict]) -> bool:
             code, calls, reference = run_download(artifacts)
@@ -857,7 +889,7 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         # only artifacts from main count
         other = artifact(11, "2026-12-11T10:00:00Z", branch="feature")
         assert run_download([other, scheduled])[::2] == (0, "run-7")
-        assert no_reference([other])
+        assert run_download([other])[0] == 1
         assert no_reference([])
         # a rebaseline run asks nothing of GitHub, and the input reaches the step
         assert self.check_step("Download the reference lists")["env"]["REBASELINE"] == "${{ inputs.rebaseline }}"
@@ -866,6 +898,96 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         # a failed download of a live artifact, or a failed lookup, is no silent pass
         assert run_download([scheduled], FAKE_DOWNLOAD_FAILS="1")[0] != 0
         assert run_download([scheduled], FAKE_API_FAILS="1")[0] != 0
+
+    def test_every_job_that_reads_the_reference_takes_the_newest_live_one_of_main_of_this_repository(self) -> None:
+        own = artifact(7, "2026-12-09T03:20:00Z")
+        later = "2026-12-10T10:00:00Z"
+        refused = {
+            "expired": artifact(9, later, expired=True),
+            "another branch": artifact(9, later, branch="feature"),
+            "another repository": artifact(9, later, head_repository=2),
+            "a repository that is gone": artifact(9, later, head_repository=None),
+            "no repository named": artifact(9, later, repository=None, head_repository=None),
+        }
+        for workflow, job, name in REFERENCE_READERS:
+            steps = yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][job]["steps"]
+            text = next(s["run"] for s in steps if s.get("name") == name)
+
+            def downloaded(*pages: list[dict], text: str = text) -> list[str] | None:
+                """The runs that the step downloads when the list has these pages; none when the step fails."""
+                files = {"bin/gh": FAKE_GH, "bin/python3": "#!/bin/sh\n", "parts/0/findings.json": "{}"}
+                for file, page in zip(("payload.json", "page-2.json"), pages, strict=False):
+                    files[file] = json.dumps({"artifacts": page})
+                done, root = self.run_script(text, files, {})
+                self.addCleanup(shutil.rmtree, root)
+                calls = (root / "calls").read_text().splitlines()
+                runs = [line.split()[2] for line in calls if line.startswith("run download ")]
+                assert done.returncode == 0 or (done.returncode, runs) == (1, []), done.stderr
+                return runs if done.returncode == 0 else None
+
+            with self.subTest(job=job, newest="its own"):
+                assert downloaded([own, artifact(8, later)]) == ["8"]
+            for case, other in refused.items():
+                with self.subTest(job=job, newest=case):
+                    assert downloaded([other, own]) == ["7"]
+                    # an expired list is no reference, as if none was published; a live one that does not count is an error
+                    assert downloaded([other]) == ([] if case == "expired" else None)
+            with self.subTest(job=job, newest="nothing"):
+                assert downloaded([]) == []
+            with self.subTest(job=job, newest="a full page of others"):
+                others = [artifact(100 + n, later, head_repository=2) for n in range(100)]
+                assert downloaded(others, [own]) == ["7"]
+                assert downloaded(others, [refused["expired"]]) is None
+            with self.subTest(job=job, newest="one of its own on each page"):
+                assert downloaded([artifact(8, later)], [own]) == ["8"]
+                assert downloaded([own], [artifact(8, later)]) == ["8"]
+
+    def test_publish_keeps_a_reference_of_a_newer_commit(self) -> None:
+        steps = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())["jobs"]["publish"]["steps"]
+        upload = next(s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
+        assert upload.get("if") == "${{ steps.newer.outputs.newer == 'false' }}"
+        step = next(s for s in steps if s.get("id") == "newer")
+        assert steps.index(step) < steps.index(upload)
+
+        def newer(status: str, *pages: list[dict], **env: str) -> tuple[int, str, list[str]]:
+            """The exit code, the output and the comparisons, when the newest reference is `status` of this commit."""
+            files = {"bin/gh": FAKE_GH, "compare.json": json.dumps({"status": status})}
+            for file, page in zip(("payload.json", "page-2.json"), pages, strict=False):
+                files[file] = json.dumps({"artifacts": page})
+            done, root = self.run_script(step["run"], files, {"GITHUB_SHA": "own", "GITHUB_OUTPUT": "out", **env})
+            self.addCleanup(shutil.rmtree, root)
+            out = (root / "out").read_text().strip() if (root / "out").exists() else ""
+            calls = (root / "calls").read_text().splitlines()
+            return done.returncode, out, [c.split("/compare/")[1].split()[0] for c in calls if "/compare/" in c]
+
+        old, late = artifact(7, "2026-12-09T03:20:00Z"), artifact(8, "2026-12-10T10:00:00Z")
+        # a re-run of an older run must not replace the reference of a later commit
+        assert newer("ahead", [old, late]) == (0, "newer=true", ["own...sha-8"])
+        assert newer("ahead", [old], [late]) == (0, "newer=true", ["own...sha-8"])
+        for status in ("identical", "behind", "diverged"):
+            assert newer(status, [late, old]) == (0, "newer=false", ["own...sha-8"]), status
+        # an artifact that is no reference stops nothing, so a rebaseline can always replace a lost reference
+        assert newer("ahead", []) == (0, "newer=false", [])
+        for other in (
+            artifact(9, "2026-12-11T10:00:00Z", expired=True),
+            artifact(9, "2026-12-11T10:00:00Z", branch="feature"),
+            artifact(9, "2026-12-11T10:00:00Z", head_repository=2),
+            artifact(9, "2026-12-11T10:00:00Z", repository=None, head_repository=None),
+        ):
+            assert newer("ahead", [other]) == (0, "newer=false", [])
+        # a failed lookup publishes nothing
+        code, out, _ = newer("ahead", [late], FAKE_API_FAILS="1")
+        assert (code != 0, out) == (True, "")
+
+    def test_no_other_step_reads_the_reference(self) -> None:
+        readers = [
+            (path.name, name, step.get("name"))
+            for path in sorted(WORKFLOWS.glob("*.y*ml"))
+            for name, job in (yaml.safe_load(path.read_text()).get("jobs") or {}).items()
+            for step in job.get("steps", [])
+            if "corpus-words" in step.get("run", "") and "gh run download" in step["run"]
+        ]
+        assert readers == list(REFERENCE_READERS)
 
     def test_corpus_baseline_every_run_reads_each_document_twice_by_the_script_default(self) -> None:
         step = self.check_step("Read the documents")
@@ -933,6 +1055,14 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         def publish_from_every_manual_run(workflow: dict) -> None:
             job = workflow["jobs"]["publish"]
             job["if"] = job["if"].replace("inputs.rebaseline", "github.event_name == 'workflow_dispatch'")
+
+        def complete_from_a_manual_run(workflow: dict) -> None:
+            job = workflow["jobs"][COMPLETE_JOB]
+            job["if"] = job["if"].replace("github.event_name == 'schedule'", "github.event_name != 'push'")
+
+        def complete_after_a_green_check(workflow: dict) -> None:
+            job = workflow["jobs"][COMPLETE_JOB]
+            job["if"] = job["if"].replace(" && needs.check.result == 'failure'", "")
 
         def rebaseline_by_default(workflow: dict) -> None:
             workflow[True]["workflow_dispatch"]["inputs"]["rebaseline"]["default"] = True
@@ -1006,6 +1136,8 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             grant_write_to_a_job,
             publish_from_a_manual_run,
             publish_from_every_manual_run,
+            complete_from_a_manual_run,
+            complete_after_a_green_check,
             rebaseline_by_default,
             take_a_second_manual_input,
             drop_the_rebaseline_input,
