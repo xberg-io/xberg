@@ -5,7 +5,7 @@
 //! - Token reduction
 //! - Language detection
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use crate::types::ExtractedDocument;
 

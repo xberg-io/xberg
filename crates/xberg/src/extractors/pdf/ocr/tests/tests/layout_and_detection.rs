@@ -1107,11 +1107,11 @@ fn should_collect_backend_tables_and_elements_on_mixed_ocr_page() {
     let mut result = crate::types::ExtractedDocument {
         content: "scanned prose".to_string(),
         tables: vec![std::sync::Arc::new(ocr_table("| x | y |", 0))],
-        ocr_elements: Some(vec![crate::types::OcrElement {
+        ocr_elements: vec![crate::types::OcrElement {
             text: "word".to_string(),
             page_number: 1,
             ..Default::default()
-        }]),
+        }],
         ..Default::default()
     };
     let public_config = crate::core::config::OcrConfig {
@@ -1147,7 +1147,7 @@ fn should_collect_backend_tables_and_elements_on_mixed_ocr_page() {
     assert_eq!(elements[0].text, "word");
     assert_eq!(elements[0].page_number, 3);
     assert!(
-        result.tables.is_empty() && result.ocr_elements.is_none(),
+        result.tables.is_empty() && result.ocr_elements.is_empty(),
         "payload is moved, not copied"
     );
 }

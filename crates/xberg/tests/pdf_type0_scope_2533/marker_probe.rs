@@ -187,7 +187,7 @@ async fn extract(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 }
 
 fn page_words(document: &ExtractedDocument, page: usize) -> Vec<&str> {
-    let pages = document.pages.as_deref().expect("page output requested");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[page].page_number as usize, page + 1);
     pages[page].content.split_whitespace().collect()
@@ -309,7 +309,7 @@ async fn check_marker_probe() {
     );
     for page in 0..2 {
         assert_eq!(
-            automatic.pages.as_deref().unwrap()[page]
+            automatic.pages[page]
                 .content
                 .matches(char::REPLACEMENT_CHARACTER)
                 .count(),

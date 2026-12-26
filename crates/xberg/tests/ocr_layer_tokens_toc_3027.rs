@@ -56,7 +56,7 @@ async fn the_table_of_contents_page_keeps_its_clean_read_without_the_layers_ques
         .await
         .expect("extract the document");
     assert!(output.errors.is_empty(), "{:?}", output.errors);
-    let pages = output.results[0].pages.as_ref().expect("per-page output requested");
+    let pages = &output.results[0].pages;
     let text = &pages[PAGE - 1].content;
     assert!(!text.contains('?'), "the layer's unmapped glyphs came back:\n{text}");
     assert!(

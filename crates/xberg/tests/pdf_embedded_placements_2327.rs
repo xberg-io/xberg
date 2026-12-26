@@ -147,7 +147,7 @@ async fn extract(bytes: Vec<u8>) -> ExtractedDocument {
 }
 
 fn nested(document: &ExtractedDocument) -> String {
-    let images = document.images.as_deref().expect("retained images");
+    let images = &document.images;
     images
         .iter()
         .filter_map(|image| image.ocr_result.as_ref())
@@ -166,7 +166,8 @@ async fn picture_on_a_later_page_gets_its_missing_line_once() {
         }))
         .await;
         assert_eq!(result.content.matches(MISSING).count(), 1, "leading={leading}");
-        let pages = result.pages.as_deref().expect("tracked pages");
+        let pages = &result.pages;
+        assert!(!pages.is_empty(), "leading={leading}: page output was requested");
         for page in pages {
             let expected = usize::from(page.page_number == panel_page);
             assert_eq!(

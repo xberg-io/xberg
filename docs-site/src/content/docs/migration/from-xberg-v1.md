@@ -585,7 +585,7 @@ Other changes to results:
 - MIME types are canonical: a declared alias such as `text/xml` or `video/webm` is returned as `application/xml` or
   `audio/webm`, and `supported_mime_types()` lists canonical types only. Compare with `canonical_mime_type(value)`.
   `SupportedFormat` has a new `aliases` field, and a type without a file extension has an empty `extension`.
-- `created_at` and `modified_at` from office, RTF, HWPX, email, MSG, PST, markup, e-book and audio files are RFC 3339 or
+- `created_at` and `modified_at` from PDF, office, RTF, HWPX, email, MSG, PST, markup, e-book and audio files are RFC 3339 or
   absent. Text that names no date is in `metadata.additional["source_date"]` or `["source_modified_date"]`.
 - The GeoJSON summary moved from `metadata.additional.geojson_summary` to `metadata.format` (`format_type` `geojson`).
 - `extraction_method` and keys that start with `xberg:` are no longer copied from a document into `metadata.additional`.
@@ -600,9 +600,12 @@ Other changes to results:
   characters.
 - `detected_languages`, `chunks`, `elements`, `annotations`, `children`, `uris`, `revisions`, `llm_usage`, `entities`,
   `ocr_page_failures`, `detected_language_confidences`, `pdf_page_coordinate_frames`, `ocr_page_coordinate_frames`,
-  `extracted_keywords`, `page_classifications`, `layout_regions`, `viewports` and `qr_codes` are plain lists: replace
-  `Option` handling with an empty check. JSON omits an empty list, `tables` included, and `null` for one of these fields
+  `extracted_keywords`, `page_classifications`, `layout_regions`, `viewports`, `qr_codes`, `images`, `pages`,
+  `ocr_elements` and the `boundaries` and `pages` of `PageStructure` are plain lists: replace `Option` handling with an
+  empty check. JSON omits an empty list, `tables` included, and `null` for one of these fields
   no longer deserializes. A result no longer tells a step that found nothing from a step that did not run.
+- The `metadata` of an element omits unset keys and an empty `additional` instead of writing `null` or `{}`. Treat an
+  absent key as unset.
 - Table cells of EPUB files and HTML emails have their white space collapsed and trimmed, and the tables carry
   `cell_annotations`.
 - Two 1.x JSON keys are no longer read: `cleaned_text` of email results (use `content`) and `class` of layout regions
@@ -1657,8 +1660,19 @@ go run github.com/xberg-io/xberg/packages/go/v2/cmd/setup
 | Elixir  | `Xberg.classify_chunks_owned(result, config)` | `Xberg.classify_chunks_owned(result: result, config: config)` |
 | Dart    | `classifyChunksOwned(result, config)`         | `classifyChunksOwned(result, config: config)`                 |
 
-In Python, the positional order of `ChunkClassificationConfig` and `StructuredExtractionConfig` follows the declared
-field order, so pass their arguments by keyword. Several fields of these configs are now optional: in TypeScript `llm`,
+In Python, the option classes take keyword arguments only: write `OcrConfig(backend="tesseract")`, not
+`OcrConfig("tesseract")`.
+
+In Node, Rust `u64` values such as byte counts are returned as `bigint`. Inputs take a `bigint` or a safe-integer
+`number`.
+
+In PHP and Dart, a negative value for an unsigned limit such as `max_archive_size` is an error. Omit the field to keep
+the default.
+
+In Go, `ExtractInput.Kind` is a pointer, and nil means the default. `ExtractInputFromBytes` and `ExtractInputFromURI`
+set it.
+
+Several fields of these configs are now optional: in TypeScript `llm`,
 `minImageArea`, `definitions`, `batchSize`, `maxConcurrency`, `schema`, `schemaName` and `strict`; in Python `llm` and
 `schema` can be `None`. `StructuredExtractionConfig.Schema` is `JsonElement?` in C#. In WebAssembly, the constructors of
 `CaptioningConfig`, `ChunkClassificationConfig`, `ImageClassificationConfig` and `StructuredExtractionConfig` take

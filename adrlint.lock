@@ -536,6 +536,11 @@ number = 111
 status = "accepted"
 blake3 = "0d2c235e3c85a38886dc449a3041a9e4e37419802e28c14c3a919bb4100d5457"
 
+[adrs."adrs/0120-derive-the-extraction-cache-generation-from-the-sources.md"]
+number = 120
+status = "accepted"
+blake3 = "da8ff4dcd494dea6ab9c00d60b7eeb362dbe6fdd4b009992dcf7ea423cec2e17"
+
 [adrs."adrs/0121-declare-a-stable-subset-of-the-c-abi.md"]
 number = 121
 status = "accepted"

@@ -276,12 +276,10 @@ fn element(text: &str, left: u32, top: u32) -> OcrElement {
 fn read_of(content: &str, words: &[(&str, u32, u32)]) -> ExtractedDocument {
     ExtractedDocument {
         content: content.to_owned(),
-        ocr_elements: Some(
-            words
-                .iter()
-                .map(|(text, left, top)| element(text, *left, *top))
-                .collect(),
-        ),
+        ocr_elements: words
+            .iter()
+            .map(|(text, left, top)| element(text, *left, *top))
+            .collect(),
         ..Default::default()
     }
 }
@@ -303,7 +301,7 @@ fn a_correction_rewrites_the_token_everywhere_the_read_holds_it() {
         &|| false
     ));
     assert_eq!(read.content, "Alpha B0X92Q\n\nBeta");
-    assert_eq!(read.ocr_elements.as_ref().unwrap()[1].text, "B0X92Q");
+    assert_eq!(read.ocr_elements[1].text, "B0X92Q");
 }
 
 #[test]
@@ -326,7 +324,7 @@ fn an_added_word_becomes_its_own_block_between_the_blocks_above_and_below_it() {
     );
     assert!(apply(&mut read, &[], &[added("80", 200, 200)], &|| false));
     assert_eq!(read.content, "Title\n\n100\n\n80\n\nLabels");
-    assert_eq!(read.ocr_elements.as_ref().unwrap().len(), 4);
+    assert_eq!(read.ocr_elements.len(), 4);
 }
 
 #[test]

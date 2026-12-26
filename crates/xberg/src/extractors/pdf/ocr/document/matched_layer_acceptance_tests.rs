@@ -72,7 +72,7 @@ fn selected_read(pdf: &xberg_native_pdf::PdfDocument) -> ExtractedDocument {
     let mut read = ExtractedDocument {
         content: crate::rendering::common::render_table_markdown(&table.cells),
         tables: vec![std::sync::Arc::new(table)],
-        ocr_elements: Some(vec![
+        ocr_elements: vec![
             iterator_word(
                 "769",
                 bounds.x as u32,
@@ -81,7 +81,7 @@ fn selected_read(pdf: &xberg_native_pdf::PdfDocument) -> ExtractedDocument {
                 bounds.height.ceil() as u32,
             ),
             iterator_word("OcrOnly", 40, 120, 55, 15),
-        ]),
+        ],
         ..Default::default()
     };
     for key in [

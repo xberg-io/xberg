@@ -145,8 +145,7 @@ fn default_config() -> ExtractionConfig {
 fn first_page_content(result: &xberg::ExtractedDocument) -> &str {
     result
         .pages
-        .as_ref()
-        .and_then(|pages| pages.first())
+        .first()
         .map(|page| page.content.as_str())
         .expect("a single-page DOCX must populate pages[0]")
 }

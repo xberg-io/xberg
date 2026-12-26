@@ -502,7 +502,6 @@ mod tests {
             let images: Vec<&[u8]> = output.results[0]
                 .images
                 .iter()
-                .flatten()
                 .map(|extracted| extracted.data.as_ref())
                 .collect();
             assert_eq!(images, image.map(str::as_bytes).into_iter().collect::<Vec<_>>());

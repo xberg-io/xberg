@@ -24,6 +24,6 @@ fn cmyk_mab_profile_extracts_images_without_panicking() {
     let result = extract_bytes_document_blocking(PDF, "application/pdf", &config)
         .expect("the document must extract without error");
     assert!(result.content.contains("CMYK profile"), "got {:?}", result.content);
-    let images = result.images.expect("extract_images=true must populate result.images");
+    let images = result.images;
     assert_eq!(images.len(), 1, "the soft-masked CMYK image must be extracted");
 }

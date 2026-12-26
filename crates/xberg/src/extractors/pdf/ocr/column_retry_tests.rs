@@ -105,19 +105,17 @@ pub(super) fn page_read(psm: i32, content: &str, words: &[Word<'_>]) -> crate::t
     use crate::types::{ExtractedDocument, FormatMetadata, OcrConfidence, OcrElement, OcrElementLevel, OcrMetadata};
     let mut read = ExtractedDocument {
         content: content.to_string(),
-        ocr_elements: Some(
-            words
-                .iter()
-                .map(|word| {
-                    OcrElement::new(
-                        word.text,
-                        super::rectangle(word.bounds),
-                        OcrConfidence::from_tesseract(95.0),
-                    )
-                    .with_level(OcrElementLevel::Word)
-                })
-                .collect(),
-        ),
+        ocr_elements: words
+            .iter()
+            .map(|word| {
+                OcrElement::new(
+                    word.text,
+                    super::rectangle(word.bounds),
+                    OcrConfidence::from_tesseract(95.0),
+                )
+                .with_level(OcrElementLevel::Word)
+            })
+            .collect(),
         ocr_internal_document: Some(Default::default()),
         ..Default::default()
     };
@@ -173,7 +171,7 @@ async fn an_eligible_deadline_cut_hands_off_primary_and_blocks_cache_publication
                 .expect("soft deadline keeps the successful primary");
                 assert!(witness.is_none());
                 assert_eq!(read.content, "completed primary");
-                assert_eq!(read.ocr_elements.as_ref().unwrap().len(), words.len());
+                assert_eq!(read.ocr_elements.len(), words.len());
                 assert_eq!(read.processing_warnings.len(), 1);
                 assert!(token.result_is_partial());
                 assert!(!cacheability::can_publish_outer_result());
@@ -251,7 +249,7 @@ async fn rejects_reordered_read_that_loses_a_source_passage_at_adoption() {
     .await
     .unwrap();
     assert_eq!(baseline.content, "primary");
-    assert_eq!(baseline.ocr_elements.as_ref().unwrap().len(), words.len());
+    assert_eq!(baseline.ocr_elements.len(), words.len());
     assert!(baseline.processing_warnings.is_empty());
 }
 
@@ -311,7 +309,7 @@ fn structured_read(psm: i32, words: &[Word<'_>], first_row_split: Option<u32>) -
 
     let mut read = page_read(psm, "", words);
     let doc = read.ocr_internal_document.as_mut().unwrap();
-    let public = read.ocr_elements.as_mut().unwrap();
+    let public = &mut read.ocr_elements;
     let original = std::mem::take(public);
     let mut offset = 0;
     for row in words.chunk_by(|a, b| {
@@ -414,7 +412,7 @@ async fn restores_exact_source_occurrences_to_blocks_lines_and_words_or_keeps_pr
     );
 
     let mut ambiguous = retry;
-    let elements = ambiguous.ocr_elements.as_mut().unwrap();
+    let elements = &mut ambiguous.ocr_elements;
     let first_line = elements
         .iter()
         .find(|element| element.level == OcrElementLevel::Line)
@@ -592,7 +590,7 @@ fn row_spanning_read(words: &[Word<'_>]) -> crate::types::ExtractedDocument {
 
     let mut read = page_read(11, "", words);
     let doc = read.ocr_internal_document.as_mut().unwrap();
-    let public = read.ocr_elements.as_mut().unwrap();
+    let public = &mut read.ocr_elements;
     let original = std::mem::take(public);
     let mut offset = 0;
     for row in words.chunk_by(|a, b| a.bounds[1] == b.bounds[1]) {

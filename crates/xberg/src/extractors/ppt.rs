@@ -163,21 +163,19 @@ fn build_ppt_page_structure(slide_count: usize) -> Option<PageStructure> {
     Some(PageStructure {
         total_count: slide_count as u32,
         unit_type: PageUnitType::Slide,
-        boundaries: None,
-        pages: Some(
-            (1..=slide_count)
-                .map(|num| PageInfo {
-                    number: num as u32,
-                    title: None,
-                    dimensions: None,
-                    image_count: None,
-                    table_count: None,
-                    hidden: None,
-                    is_blank: None,
-                    has_vector_graphics: false,
-                })
-                .collect(),
-        ),
+        boundaries: Vec::new(),
+        pages: (1..=slide_count)
+            .map(|num| PageInfo {
+                number: num as u32,
+                title: None,
+                dimensions: None,
+                image_count: None,
+                table_count: None,
+                hidden: None,
+                is_blank: None,
+                has_vector_graphics: false,
+            })
+            .collect(),
     })
 }
 
@@ -778,7 +776,7 @@ mod tests {
         let result =
             crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
         assert!(
-            result.pages.is_none(),
+            result.pages.is_empty(),
             "PPT should not produce pages; speaker notes are in metadata.additional"
         );
         if let Some(notes) = result.metadata.additional.get("speaker_notes") {

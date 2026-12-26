@@ -4,7 +4,6 @@ use super::*;
 use crate::core::config::OutputFormat;
 use crate::types::Metadata;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
-use serial_test::serial;
 use std::borrow::Cow;
 
 #[cfg(any(feature = "summarization", feature = "redaction"))]
@@ -159,6 +158,19 @@ fn make_doc_with_metadata(content: &str, mime: &str, metadata: Metadata) -> Inte
     doc
 }
 
+/// The built-in plugins in registries no other test can change.
+fn own_plugin_set() -> std::sync::Arc<crate::plugins::set::PluginSet> {
+    std::sync::Arc::new(crate::plugins::set::PluginSet::new().expect("the built-ins register"))
+}
+
+fn in_own_set(config: &ExtractionConfig) -> ExtractionConfig {
+    config.clone().with_plugin_set(own_plugin_set())
+}
+
+async fn run_pipeline_in_own_set(doc: InternalDocument, config: &ExtractionConfig) -> Result<ExtractedDocument> {
+    run_pipeline(doc, &in_own_set(config)).await
+}
+
 const VALIDATION_MARKER_KEY: &str = "registry_validation_marker";
 #[cfg(feature = "quality")]
 const QUALITY_VALIDATION_MARKER: &str = "quality_validation_test";
@@ -166,7 +178,6 @@ const POSTPROCESSOR_VALIDATION_MARKER: &str = "postprocessor_validation_test";
 const ORDER_VALIDATION_MARKER: &str = "order_validation_test";
 
 #[tokio::test]
-#[serial]
 async fn test_run_pipeline_basic() {
     let mut doc = make_doc("test", "text/plain");
     doc.metadata.additional.insert(
@@ -181,12 +192,11 @@ async fn test_run_pipeline_basic() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     assert_eq!(processed.content, "test\n");
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(not(feature = "classification"))]
 async fn a_requested_classification_without_the_feature_is_reported() {
     let config: ExtractionConfig = serde_json::from_value(serde_json::json!({
@@ -196,7 +206,9 @@ async fn a_requested_classification_without_the_feature_is_reported() {
     }))
     .unwrap();
 
-    let processed = run_pipeline(make_doc("test", "text/plain"), &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(make_doc("test", "text/plain"), &config)
+        .await
+        .unwrap();
 
     let reported: Vec<&str> = processed
         .processing_warnings
@@ -209,7 +221,7 @@ async fn a_requested_classification_without_the_feature_is_reported() {
         ["page-classification", "chunk-classification", "image-classification"]
     );
 
-    let processed = run_pipeline(make_doc("test", "text/plain"), &ExtractionConfig::default())
+    let processed = run_pipeline_in_own_set(make_doc("test", "text/plain"), &ExtractionConfig::default())
         .await
         .unwrap();
     assert!(
@@ -265,7 +277,6 @@ fn make_failing_structured_extraction_config() -> crate::core::config::llm::Stru
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "heuristics")]
 async fn test_requested_structured_extraction_without_output_does_not_score_schema_all_valid() {
     let doc = make_doc("Ordinary paragraph with enough text for coverage.", "text/plain");
@@ -274,7 +285,7 @@ async fn test_requested_structured_extraction_without_output_does_not_score_sche
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
 
     assert!(
         processed.structured_output.is_none(),
@@ -295,7 +306,6 @@ async fn test_requested_structured_extraction_without_output_does_not_score_sche
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(all(feature = "heuristics", feature = "liter-llm", not(target_arch = "wasm32")))]
 async fn structured_extraction_is_skipped_and_reported_once_the_time_limit_is_reached() {
     let token = crate::cancellation::CancellationToken::new();
@@ -306,7 +316,7 @@ async fn structured_extraction_is_skipped_and_reported_once_the_time_limit_is_re
         ..Default::default()
     };
 
-    let processed = run_pipeline(make_doc("Ordinary paragraph.", "text/plain"), &config)
+    let processed = run_pipeline_in_own_set(make_doc("Ordinary paragraph.", "text/plain"), &config)
         .await
         .unwrap();
 
@@ -332,7 +342,6 @@ async fn structured_extraction_is_skipped_and_reported_once_the_time_limit_is_re
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(all(feature = "heuristics", feature = "liter-llm", not(target_arch = "wasm32")))]
 async fn structured_extraction_runs_when_the_time_limit_is_not_reached() {
     let token = crate::cancellation::CancellationToken::new();
@@ -342,7 +351,7 @@ async fn structured_extraction_runs_when_the_time_limit_is_not_reached() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(make_doc("Ordinary paragraph.", "text/plain"), &config)
+    let processed = run_pipeline_in_own_set(make_doc("Ordinary paragraph.", "text/plain"), &config)
         .await
         .unwrap();
 
@@ -358,13 +367,12 @@ async fn structured_extraction_runs_when_the_time_limit_is_not_reached() {
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "heuristics")]
 async fn test_ordinary_extraction_without_structured_config_keeps_full_schema_score() {
     let doc = make_doc("Ordinary paragraph with enough text for coverage.", "text/plain");
     let config = ExtractionConfig::default();
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
 
     let confidence = processed
         .extraction_confidence
@@ -901,7 +909,6 @@ fn concurrent_builtin_recovery_waits_for_complete_registration_child() {
 }
 
 #[tokio::test]
-#[serial]
 async fn test_pipeline_without_quality_processing() {
     let doc = make_doc("test", "text/plain");
     let config = ExtractionConfig {
@@ -913,12 +920,11 @@ async fn test_pipeline_without_quality_processing() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     assert!(processed.quality_score.is_none());
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "chunking")]
 async fn test_pipeline_with_chunking() {
     let doc = make_doc(
@@ -936,13 +942,12 @@ async fn test_pipeline_with_chunking() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     let chunks = processed.chunks.as_slice();
     assert!(chunks.len() > 1);
 }
 
 #[tokio::test]
-#[serial]
 async fn test_pipeline_without_chunking() {
     let doc = make_doc("test", "text/plain");
     let config = ExtractionConfig {
@@ -954,12 +959,11 @@ async fn test_pipeline_without_chunking() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     assert!(processed.chunks.is_empty());
 }
 
 #[tokio::test]
-#[serial]
 async fn test_pipeline_preserves_metadata() {
     use ahash::AHashMap;
     let mut additional = AHashMap::new();
@@ -982,7 +986,7 @@ async fn test_pipeline_preserves_metadata() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     assert_eq!(
         processed.metadata.additional.get("source").unwrap(),
         &serde_json::json!("test")
@@ -994,7 +998,6 @@ async fn test_pipeline_preserves_metadata() {
 }
 
 #[tokio::test]
-#[serial]
 async fn test_pipeline_preserves_tables() {
     use crate::types::Table;
 
@@ -1015,7 +1018,7 @@ async fn test_pipeline_preserves_tables() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     assert_eq!(processed.tables.len(), 1);
     assert_eq!(processed.tables[0].cells.len(), 1);
 }
@@ -1097,7 +1100,6 @@ Natural language processing enables computers to understand human language.
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
 async fn test_pipeline_without_keyword_config() {
     let doc = make_doc("Machine learning and artificial intelligence.", "text/plain");
@@ -1107,7 +1109,7 @@ async fn test_pipeline_without_keyword_config() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
 
     assert!(!processed.metadata.additional.contains_key("keywords"));
 }
@@ -1578,7 +1580,7 @@ async fn captioning_prepass_keeps_redaction_and_chunks_consistent() {
     #[async_trait]
     impl PostProcessor for StubCaptioningProcessor {
         async fn process(&self, result: &mut ExtractedDocument, _config: &ExtractionConfig) -> Result<()> {
-            for image in result.images.iter_mut().flatten() {
+            for image in &mut result.images {
                 let caption = format!("{CAPTION_PREFIX} {ORIGINAL_PII}");
                 image.description = Some(caption.clone());
                 image.caption = Some(caption);
@@ -1676,8 +1678,7 @@ async fn captioning_prepass_keeps_redaction_and_chunks_consistent() {
 
     let caption = processed
         .images
-        .as_deref()
-        .and_then(|images| images.first())
+        .first()
         .and_then(|image| image.caption.as_deref())
         .expect("captioning must retain the image caption");
     assert!(caption.contains(CAPTION_PREFIX), "image caption was lost: {caption}");
@@ -1802,7 +1803,6 @@ async fn captioning_prepass_preserves_the_full_code_intelligence_payload() {
 }
 
 #[tokio::test]
-#[serial]
 async fn test_run_pipeline_with_output_format_plain() {
     let doc = make_doc("test content", "text/plain");
 
@@ -1811,13 +1811,12 @@ async fn test_run_pipeline_with_output_format_plain() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     assert_eq!(processed.content, "test content");
     assert_eq!(processed.metadata.output_format, Some("plain".to_string()));
 }
 
 #[tokio::test]
-#[serial]
 async fn should_report_plain_output_when_a_post_processor_removes_the_rendering() {
     use crate::plugins::{Plugin, PostProcessor, ProcessingStage};
     use async_trait::async_trait;
@@ -1848,7 +1847,8 @@ async fn should_report_plain_output_when_a_post_processor_removes_the_rendering(
         let config = ExtractionConfig {
             output_format: output_format.clone(),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(own_plugin_set());
 
         let processed = run_pipeline_with_isolated_registry(make_doc("test content", "text/plain"), &config, state)
             .await
@@ -1895,12 +1895,7 @@ async fn run_with_processor(
     output_format: OutputFormat,
     processor: Option<std::sync::Arc<dyn crate::plugins::PostProcessor>>,
 ) -> ExtractedDocument {
-    run_with_processor_in(
-        std::sync::Arc::clone(crate::plugins::set::default_plugin_set()),
-        output_format,
-        processor,
-    )
-    .await
+    run_with_processor_in(own_plugin_set(), output_format, processor).await
 }
 
 /// [`run_with_processor`] with the renderers of `plugins`.
@@ -1932,7 +1927,6 @@ fn output_format_warnings(result: &ExtractedDocument) -> usize {
 }
 
 #[tokio::test]
-#[serial]
 async fn should_keep_the_format_name_when_a_post_processor_moves_the_rendering_into_content() {
     let untouched = run_with_processor(OutputFormat::Html, None).await;
 
@@ -1951,7 +1945,6 @@ async fn should_keep_the_format_name_when_a_post_processor_moves_the_rendering_i
 
 #[cfg(feature = "quality")]
 #[tokio::test]
-#[serial]
 async fn should_not_reduce_tokens_of_a_rendering_that_a_post_processor_moved_into_content() {
     let untouched = run_with_processor(OutputFormat::Html, None).await;
     let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
@@ -1963,7 +1956,8 @@ async fn should_not_reduce_tokens_of_a_rendering_that_a_post_processor_moved_int
             preserve_important_words: true,
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(own_plugin_set());
 
     let processed = run_pipeline_with_isolated_registry(make_doc("test content", "text/plain"), &config, state)
         .await
@@ -2016,7 +2010,6 @@ async fn should_keep_a_custom_format_name_when_a_post_processor_moves_the_render
 }
 
 #[tokio::test]
-#[serial]
 async fn should_not_repeat_the_downgrade_warning_a_post_processor_already_pushed() {
     struct RemovesAndReportsRendering;
 
@@ -2080,7 +2073,6 @@ impl crate::plugins::PostProcessor for AppendsText {
 }
 
 #[tokio::test]
-#[serial]
 async fn should_mark_the_result_downgraded_when_a_post_processor_edits_the_text() {
     let processed = run_with_processor(OutputFormat::Markdown, Some(std::sync::Arc::new(AppendsText))).await;
 
@@ -2096,7 +2088,6 @@ async fn should_mark_the_result_downgraded_when_a_post_processor_edits_the_text(
 }
 
 #[tokio::test]
-#[serial]
 async fn should_not_mark_the_result_downgraded_when_the_rendering_is_kept() {
     for (output_format, processor) in [
         (OutputFormat::Markdown, None),
@@ -2114,7 +2105,6 @@ async fn should_not_mark_the_result_downgraded_when_the_rendering_is_kept() {
 
 #[cfg(feature = "redaction")]
 #[tokio::test]
-#[serial]
 async fn should_keep_the_rendering_when_the_built_in_redaction_edits_the_text() {
     use crate::core::config::redaction::{RedactionConfig, RedactionTerm};
 
@@ -2129,11 +2119,11 @@ async fn should_keep_the_rendering_when_the_built_in_redaction_edits_the_text() 
         }),
         ..plain_config.clone()
     };
-    let untouched = run_pipeline(make_doc("the secret word", "text/plain"), &plain_config)
+    let untouched = run_pipeline_in_own_set(make_doc("the secret word", "text/plain"), &plain_config)
         .await
         .unwrap();
 
-    let processed = run_pipeline(make_doc("the secret word", "text/plain"), &redacting_config)
+    let processed = run_pipeline_in_own_set(make_doc("the secret word", "text/plain"), &redacting_config)
         .await
         .unwrap();
 
@@ -2183,7 +2173,6 @@ async fn should_mark_the_result_downgraded_when_redaction_runs_after_a_text_edit
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "captioning")]
 async fn should_report_plain_output_when_captioning_rewrites_the_text_of_a_rendered_document() {
     use crate::core::config::{CaptioningConfig, LlmConfig};
@@ -2222,7 +2211,8 @@ async fn should_report_plain_output_when_captioning_rewrites_the_text_of_a_rende
         }),
         output_format: OutputFormat::Html,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(own_plugin_set());
 
     let processed = run_pipeline_with_isolated_registry(make_doc("test content", "text/plain"), &config, state)
         .await
@@ -2239,14 +2229,13 @@ async fn should_report_plain_output_when_captioning_rewrites_the_text_of_a_rende
 }
 
 #[tokio::test]
-#[serial]
 async fn test_pipeline_honors_include_watermarks_for_markdown() {
     let watermark = "Research title 7 arXiv:2401.12345v2 [cs.CL] 9 Jan 2024";
     let default_config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
         ..Default::default()
     };
-    let stripped = run_pipeline(make_doc(watermark, "application/pdf"), &default_config)
+    let stripped = run_pipeline_in_own_set(make_doc(watermark, "application/pdf"), &default_config)
         .await
         .unwrap();
 
@@ -2258,7 +2247,7 @@ async fn test_pipeline_honors_include_watermarks_for_markdown() {
         }),
         ..Default::default()
     };
-    let preserved = run_pipeline(make_doc(watermark, "application/pdf"), &preserve_config)
+    let preserved = run_pipeline_in_own_set(make_doc(watermark, "application/pdf"), &preserve_config)
         .await
         .unwrap();
 
@@ -2267,7 +2256,6 @@ async fn test_pipeline_honors_include_watermarks_for_markdown() {
 }
 
 #[tokio::test]
-#[serial]
 async fn test_run_pipeline_with_output_format_djot() {
     let doc = make_doc("test content", "text/djot");
 
@@ -2276,13 +2264,12 @@ async fn test_run_pipeline_with_output_format_djot() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     assert!(!processed.content.is_empty());
     assert_eq!(processed.metadata.output_format, Some("djot".to_string()));
 }
 
 #[tokio::test]
-#[serial]
 async fn test_run_pipeline_with_output_format_html() {
     let doc = make_doc("test content", "text/plain");
 
@@ -2291,13 +2278,12 @@ async fn test_run_pipeline_with_output_format_html() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     assert!(processed.content.contains("test content"));
     assert_eq!(processed.metadata.output_format, Some("html".to_string()));
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "quality")]
 async fn test_nfc_normalization_decomposes_to_composed() {
     let doc = make_doc("caf\u{0065}\u{0301}", "text/plain");
@@ -2310,13 +2296,12 @@ async fn test_nfc_normalization_decomposes_to_composed() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     assert_eq!(processed.content, "caf\u{00e9}");
     assert!(!processed.content.contains('\u{0301}'));
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "quality")]
 async fn test_nfc_normalization_idempotent_on_ascii() {
     let doc = make_doc("Hello, world! 123", "text/plain");
@@ -2329,12 +2314,11 @@ async fn test_nfc_normalization_idempotent_on_ascii() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     assert_eq!(processed.content, "Hello, world! 123");
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "quality")]
 async fn test_nfc_normalization_applies_to_page_content() {
     let mut doc = InternalDocument::new("plain");
@@ -2353,14 +2337,13 @@ async fn test_nfc_normalization_applies_to_page_content() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     assert!(processed.content.contains("r\u{00e9}sum\u{00e9}"));
-    let pages = processed.pages.unwrap();
+    let pages = processed.pages;
     assert_eq!(pages[0].content, "r\u{00e9}sum\u{00e9}");
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "quality")]
 async fn nfc_normalization_applies_to_the_kept_text_layer() {
     let mut doc = InternalDocument::new("plain");
@@ -2395,14 +2378,13 @@ async fn nfc_normalization_applies_to_the_kept_text_layer() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
-    let pages = processed.pages.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
+    let pages = processed.pages;
     assert_eq!(pages[0].native_content.as_deref(), Some("caf\u{00e9}"));
     assert_eq!(pages[0].content, "r\u{00e9}sum\u{00e9}");
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "quality")]
 async fn nfc_normalization_applies_to_every_rendered_format() {
     for output_format in [OutputFormat::Markdown, OutputFormat::Djot] {
@@ -2415,7 +2397,7 @@ async fn nfc_normalization_applies_to_every_rendered_format() {
             ..Default::default()
         };
 
-        let processed = run_pipeline(make_doc("re\u{0301}sume\u{0301}", "text/plain"), &config)
+        let processed = run_pipeline_in_own_set(make_doc("re\u{0301}sume\u{0301}", "text/plain"), &config)
             .await
             .unwrap();
 
@@ -2427,7 +2409,7 @@ async fn nfc_normalization_applies_to_every_rendered_format() {
             ..Default::default()
         };
 
-        let processed = run_pipeline(make_doc("re\u{0301}sume\u{0301}", "text/plain"), &config)
+        let processed = run_pipeline_in_own_set(make_doc("re\u{0301}sume\u{0301}", "text/plain"), &config)
             .await
             .unwrap();
 
@@ -2441,13 +2423,14 @@ async fn nfc_normalization_applies_to_every_rendered_format() {
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "quality")]
 async fn nfc_normalization_keeps_the_bytes_of_a_link_target_in_markdown() {
     let mut doc = make_doc("cafe\u{0301}", "text/plain");
     doc.elements[0].annotations = vec![crate::types::builder::link(0, 6, "cafe\u{0301}.html", None)];
 
-    let processed = run_pipeline(doc, &ExtractionConfig::default()).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &ExtractionConfig::default())
+        .await
+        .unwrap();
 
     assert_eq!(processed.content, "[caf\u{00e9}](cafe\u{0301}.html)\n");
 }
@@ -2466,7 +2449,6 @@ fn nfc_keeps_every_byte_of_kept_spans_that_overlap() {
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "quality")]
 async fn page_ranges_index_the_markdown_content_after_nfc_shortens_it() {
     let config = ExtractionConfig {
@@ -2477,7 +2459,7 @@ async fn page_ranges_index_the_markdown_content_after_nfc_shortens_it() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(three_page_doc_with_decomposed_page_two(), &config)
+    let processed = run_pipeline_in_own_set(three_page_doc_with_decomposed_page_two(), &config)
         .await
         .unwrap();
 
@@ -2485,7 +2467,7 @@ async fn page_ranges_index_the_markdown_content_after_nfc_shortens_it() {
         processed.content,
         "First page text\n\nSecond r\u{00e9}sum\u{00e9} and \u{03a9} text\n\nThird page text\n"
     );
-    let boundaries = processed.metadata.pages.unwrap().boundaries.unwrap();
+    let boundaries = processed.metadata.pages.unwrap().boundaries;
     let ranged: Vec<_> = boundaries
         .iter()
         .map(|boundary| processed.content.get(boundary.byte_start..boundary.byte_end))
@@ -2518,22 +2500,19 @@ fn three_page_doc_with_decomposed_page_two() -> InternalDocument {
     doc.metadata.pages = Some(PageStructure {
         total_count: 3,
         unit_type: PageUnitType::Page,
-        boundaries: Some(
-            (1..=3)
-                .map(|page_number| PageBoundary {
-                    byte_start: 0,
-                    byte_end: 0,
-                    page_number,
-                })
-                .collect(),
-        ),
-        pages: None,
+        boundaries: (1..=3)
+            .map(|page_number| PageBoundary {
+                byte_start: 0,
+                byte_end: 0,
+                page_number,
+            })
+            .collect(),
+        pages: Vec::new(),
     });
     doc
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "quality")]
 async fn page_ranges_index_the_content_after_nfc_shortens_it() {
     let config = ExtractionConfig {
@@ -2549,7 +2528,7 @@ async fn page_ranges_index_the_content_after_nfc_shortens_it() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(three_page_doc_with_decomposed_page_two(), &config)
+    let processed = run_pipeline_in_own_set(three_page_doc_with_decomposed_page_two(), &config)
         .await
         .unwrap();
 
@@ -2558,8 +2537,8 @@ async fn page_ranges_index_the_content_after_nfc_shortens_it() {
         "NFC must have composed page two: {:?}",
         processed.content
     );
-    let boundaries = processed.metadata.pages.unwrap().boundaries.unwrap();
-    let pages = processed.pages.unwrap();
+    let boundaries = processed.metadata.pages.unwrap().boundaries;
+    let pages = processed.pages;
     assert_eq!(boundaries.len(), 3);
     for (boundary, page) in boundaries.iter().zip(&pages) {
         assert!(
@@ -2584,7 +2563,6 @@ async fn page_ranges_index_the_content_after_nfc_shortens_it() {
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "quality")]
 async fn page_ranges_of_a_document_without_nfc_changes_stay_put() {
     let mut doc = three_page_doc_with_decomposed_page_two();
@@ -2601,10 +2579,10 @@ async fn page_ranges_of_a_document_without_nfc_changes_stay_put() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
 
-    let boundaries = processed.metadata.pages.unwrap().boundaries.unwrap();
-    let pages = processed.pages.unwrap();
+    let boundaries = processed.metadata.pages.unwrap().boundaries;
+    let pages = processed.pages;
     for (boundary, page) in boundaries.iter().zip(&pages) {
         assert_eq!(
             processed.content.get(boundary.byte_start..boundary.byte_end),
@@ -2623,12 +2601,12 @@ fn result_with_one_range(content: &str, byte_start: usize, byte_end: usize) -> E
     result.metadata.pages = Some(PageStructure {
         total_count: 1,
         unit_type: PageUnitType::Page,
-        boundaries: Some(vec![PageBoundary {
+        boundaries: vec![PageBoundary {
             byte_start,
             byte_end,
             page_number: 1,
-        }]),
-        pages: None,
+        }],
+        pages: Vec::new(),
     });
     result
 }
@@ -2643,7 +2621,7 @@ fn nfc_omits_a_page_range_that_was_not_on_a_character_boundary_and_says_so() {
 
         assert_eq!(result.content, "\u{00e9}ab");
         assert!(
-            result.metadata.pages.unwrap().boundaries.is_none(),
+            result.metadata.pages.unwrap().boundaries.is_empty(),
             "range {start}..{end}"
         );
         assert!(result.processing_warnings.iter().any(|w| w.source == "page_boundaries"));
@@ -2657,7 +2635,7 @@ fn nfc_moves_a_page_range_past_the_text_it_shortened() {
 
     normalize_nfc(&mut result, &[]);
 
-    let boundary = &result.metadata.pages.unwrap().boundaries.unwrap()[0];
+    let boundary = &result.metadata.pages.unwrap().boundaries[0];
     assert_eq!(result.content.get(boundary.byte_start..boundary.byte_end), Some("ab"));
 }
 
@@ -2668,7 +2646,7 @@ fn nfc_leaves_the_page_ranges_of_content_it_did_not_change_as_they_were() {
 
     normalize_nfc(&mut result, &[]);
 
-    let boundary = &result.metadata.pages.unwrap().boundaries.unwrap()[0];
+    let boundary = &result.metadata.pages.unwrap().boundaries[0];
     assert_eq!((boundary.byte_start, boundary.byte_end), (0, 99));
     assert!(result.processing_warnings.is_empty());
 }
@@ -2686,18 +2664,18 @@ fn nfc_moves_unordered_empty_and_touching_page_ranges() {
     };
     // "e\u{0301}" is 3 bytes before NFC and 2 after.
     let mut result = result_with_one_range("e\u{0301}ab\ne\u{0301}", 0, 0);
-    result.metadata.pages.as_mut().unwrap().boundaries = Some(vec![
+    result.metadata.pages.as_mut().unwrap().boundaries = vec![
         range(6, 9, 3),
         range(3, 3, 2),
         range(0, 3, 1),
         range(3, 5, 4),
         range(5, 6, 5),
-    ]);
+    ];
 
     normalize_nfc(&mut result, &[]);
 
     assert_eq!(result.content, "\u{00e9}ab\n\u{00e9}");
-    let boundaries = result.metadata.pages.unwrap().boundaries.unwrap();
+    let boundaries = result.metadata.pages.unwrap().boundaries;
     let slices: Vec<(u32, &str)> = boundaries
         .iter()
         .map(|b| (b.page_number, &result.content[b.byte_start..b.byte_end]))
@@ -2716,12 +2694,11 @@ fn nfc_leaves_the_page_ranges_of_a_rendered_output_to_the_rendering_step() {
 
     normalize_nfc(&mut result, &[]);
 
-    let boundary = &result.metadata.pages.unwrap().boundaries.unwrap()[0];
+    let boundary = &result.metadata.pages.unwrap().boundaries[0];
     assert_eq!((boundary.byte_start, boundary.byte_end), (3, 5));
 }
 
 #[tokio::test]
-#[serial]
 async fn test_run_pipeline_applies_output_format_last() {
     let doc = make_doc("test", "text/plain");
 
@@ -2731,12 +2708,11 @@ async fn test_run_pipeline_applies_output_format_last() {
         ..Default::default()
     };
 
-    let processed = run_pipeline(doc, &config).await.unwrap();
+    let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
     assert_eq!(processed.metadata.output_format, Some("djot".to_string()));
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(all(feature = "pdf", feature = "chunking"))]
 async fn test_chunking_populates_page_numbers_for_pdf() {
     use crate::core::config::ChunkingConfig;
@@ -2756,7 +2732,8 @@ async fn test_chunking_populates_page_numbers_for_pdf() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(own_plugin_set());
 
     let result = crate::core::extractor::extract_bytes(&pdf_bytes, "application/pdf", &config)
         .await
@@ -2775,7 +2752,6 @@ async fn test_chunking_populates_page_numbers_for_pdf() {
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "chunking")]
 async fn test_pipeline_chunks_content_matches_output_format_markdown() {
     use crate::core::config::{ChunkerType, ChunkingConfig};
@@ -2806,7 +2782,7 @@ async fn test_pipeline_chunks_content_matches_output_format_markdown() {
         ..Default::default()
     };
 
-    let result = run_pipeline(doc, &config).await.unwrap();
+    let result = run_pipeline_in_own_set(doc, &config).await.unwrap();
 
     assert_eq!(result.metadata.output_format, Some("markdown".to_string()));
     assert!(
@@ -2826,7 +2802,6 @@ async fn test_pipeline_chunks_content_matches_output_format_markdown() {
 }
 
 #[tokio::test]
-#[serial]
 #[cfg(feature = "chunking")]
 async fn should_give_semantic_chunks_of_plain_output_the_heading_of_the_document() {
     use crate::core::config::{ChunkerType, ChunkingConfig};
@@ -2857,7 +2832,7 @@ async fn should_give_semantic_chunks_of_plain_output_the_heading_of_the_document
             ..Default::default()
         };
 
-        let result = run_pipeline(doc, &config).await.unwrap();
+        let result = run_pipeline_in_own_set(doc, &config).await.unwrap();
 
         let chunks = result.chunks;
         assert_eq!(chunks.len(), 1, "{chunks:#?}");
@@ -2926,11 +2901,10 @@ fn test_append_ocr_text_for_pptx_images() {
 /// source format, and one time for a picture that has an inline placeholder and an image element.
 #[cfg(feature = "tokio-runtime")]
 mod picture_ocr_text_rendering_tests {
-    use super::{image_ocr_text_rendering, images_without_an_element, run_pipeline};
+    use super::{image_ocr_text_rendering, images_without_an_element, run_pipeline_in_own_set};
     use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OutputFormat};
     use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
     use crate::types::{ExtractedDocument, ExtractedImage};
-    use serial_test::serial;
 
     const PICTURE_WORDS: &str = "CRATE 17 KEEP DRY";
     const OTHER_PICTURE_WORDS: &str = "PALLET 4 THIS SIDE UP";
@@ -3007,13 +2981,12 @@ mod picture_ocr_text_rendering_tests {
     }
 
     #[tokio::test]
-    #[serial]
     async fn markdown_has_the_picture_words_after_the_placeholder_by_default() {
         for (images, case) in [
             (None, "no images block"),
             (Some(ImageExtractionConfig::default()), "default images block"),
         ] {
-            let result = run_pipeline(document_with_a_picture_element(), &markdown_config(images))
+            let result = run_pipeline_in_own_set(document_with_a_picture_element(), &markdown_config(images))
                 .await
                 .unwrap();
 
@@ -3036,14 +3009,15 @@ mod picture_ocr_text_rendering_tests {
     }
 
     #[tokio::test]
-    #[serial]
     async fn markdown_has_the_placeholder_alone_when_append_ocr_text_is_off() {
         let config = markdown_config(Some(ImageExtractionConfig {
             append_ocr_text: false,
             ..Default::default()
         }));
 
-        let result = run_pipeline(document_with_a_picture_element(), &config).await.unwrap();
+        let result = run_pipeline_in_own_set(document_with_a_picture_element(), &config)
+            .await
+            .unwrap();
 
         assert!(result.content.contains("!["), "content: {:?}", result.content);
         assert_eq!(
@@ -3055,14 +3029,15 @@ mod picture_ocr_text_rendering_tests {
     }
 
     #[tokio::test]
-    #[serial]
     async fn markdown_has_the_words_and_no_placeholder_with_ocr_text_only() {
         let config = markdown_config(Some(ImageExtractionConfig {
             ocr_text_only: true,
             ..Default::default()
         }));
 
-        let result = run_pipeline(document_with_a_picture_element(), &config).await.unwrap();
+        let result = run_pipeline_in_own_set(document_with_a_picture_element(), &config)
+            .await
+            .unwrap();
 
         assert!(!result.content.contains("!["), "content: {:?}", result.content);
         assert_eq!(
@@ -3075,7 +3050,6 @@ mod picture_ocr_text_rendering_tests {
 
     /// The HTML extractor makes an inline placeholder and an image element for one picture.
     #[tokio::test]
-    #[serial]
     async fn a_picture_with_an_inline_placeholder_and_an_element_gives_its_words_once() {
         for format in [OutputFormat::Plain, OutputFormat::Markdown, OutputFormat::Djot] {
             for ocr_text_only in [false, true] {
@@ -3092,7 +3066,7 @@ mod picture_ocr_text_rendering_tests {
                     ..Default::default()
                 };
 
-                let result = run_pipeline(document, &config).await.unwrap();
+                let result = run_pipeline_in_own_set(document, &config).await.unwrap();
 
                 assert_eq!(
                     result.content.matches(PICTURE_WORDS).count(),
@@ -3129,7 +3103,6 @@ mod picture_ocr_text_rendering_tests {
 
     #[cfg(all(any(feature = "pdf", feature = "office"), feature = "ocr"))]
     #[tokio::test]
-    #[serial]
     async fn an_inline_placeholder_does_not_take_the_words_of_a_picture_with_an_ocr_text_anchor() {
         for (images, case) in [
             (None, "no images block"),
@@ -3150,7 +3123,9 @@ mod picture_ocr_text_rendering_tests {
                 ..Default::default()
             };
 
-            let result = run_pipeline(document, &config).await.expect("the pipeline runs");
+            let result = run_pipeline_in_own_set(document, &config)
+                .await
+                .expect("the pipeline runs");
 
             assert!(
                 result.content.contains(INLINE_PLACEHOLDER),
@@ -3178,7 +3153,7 @@ mod picture_ocr_text_rendering_tests {
         assert_eq!(document.elements[1].page, Some(2));
         assert_eq!(document.elements[1].depth, 3);
         let result = crate::extraction::derive::derive_extraction_result(document, false, OutputFormat::Markdown);
-        let pages = result.pages.expect("the tagged page is derived");
+        let pages = result.pages;
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0].page_number, 2);
         assert_eq!(pages[0].content.matches(PICTURE_WORDS).count(), 1);
@@ -3228,8 +3203,8 @@ mod full_page_image_ocr_tests {
         document.metadata.pages = Some(PageStructure {
             total_count: 2,
             unit_type: PageUnitType::Page,
-            boundaries: None,
-            pages: Some(vec![page_info(1), page_info(2)]),
+            boundaries: Vec::new(),
+            pages: vec![page_info(1), page_info(2)],
         });
         document
     }
@@ -3540,10 +3515,10 @@ mod output_format_pass_tests {
     #[test]
     fn both_images_re_encoded_to_png_no_warnings() {
         let mut result = ExtractedDocument {
-            images: Some(vec![
+            images: vec![
                 make_image(make_jpeg_bytes(), "jpeg"),
                 make_image(make_png_bytes(), "png"),
-            ]),
+            ],
             ..Default::default()
         };
 
@@ -3554,7 +3529,7 @@ mod output_format_pass_tests {
 
         apply_output_format_pass(&mut result, &cfg);
 
-        let images = result.images.as_ref().expect("images must be present");
+        let images = &result.images;
         assert_eq!(images[0].format.as_ref(), "png", "jpeg must be re-encoded to png");
         assert_eq!(images[1].format.as_ref(), "png", "already-png must remain png");
         assert!(
@@ -3573,10 +3548,7 @@ mod output_format_pass_tests {
         let original_svg = svg_bytes.clone();
 
         let mut result = ExtractedDocument {
-            images: Some(vec![
-                make_image(make_jpeg_bytes(), "jpeg"),
-                make_image(svg_bytes, "svg"),
-            ]),
+            images: vec![make_image(make_jpeg_bytes(), "jpeg"), make_image(svg_bytes, "svg")],
             ..Default::default()
         };
 
@@ -3587,7 +3559,7 @@ mod output_format_pass_tests {
 
         apply_output_format_pass(&mut result, &cfg);
 
-        let images = result.images.as_ref().expect("images must be present");
+        let images = &result.images;
         assert_eq!(images[0].format.as_ref(), "png", "jpeg must be re-encoded");
         assert_eq!(images[1].format.as_ref(), "svg", "svg must be untouched");
         assert_eq!(images[1].data, original_svg, "svg bytes must be untouched");
@@ -3608,10 +3580,7 @@ mod output_format_pass_tests {
         let svg_bytes = Bytes::from_static(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
 
         let mut result = ExtractedDocument {
-            images: Some(vec![
-                make_image(make_jpeg_bytes(), "jpeg"),
-                make_image(svg_bytes, "svg"),
-            ]),
+            images: vec![make_image(make_jpeg_bytes(), "jpeg"), make_image(svg_bytes, "svg")],
             ..Default::default()
         };
 
@@ -3622,7 +3591,7 @@ mod output_format_pass_tests {
 
         apply_output_format_pass(&mut result, &cfg);
 
-        let images = result.images.as_ref().expect("images must be present");
+        let images = &result.images;
         assert_eq!(images[0].format.as_ref(), "png", "jpeg must be re-encoded to png");
         assert_eq!(images[1].format.as_ref(), "png", "svg must be rasterized to png");
         assert!(
@@ -3637,7 +3606,7 @@ mod output_format_pass_tests {
     fn native_target_is_no_op() {
         let original = make_jpeg_bytes();
         let mut result = ExtractedDocument {
-            images: Some(vec![make_image(original.clone(), "jpeg")]),
+            images: vec![make_image(original.clone(), "jpeg")],
             ..Default::default()
         };
 
@@ -3648,7 +3617,7 @@ mod output_format_pass_tests {
 
         apply_output_format_pass(&mut result, &cfg);
 
-        let images = result.images.as_ref().expect("images must be present");
+        let images = &result.images;
         assert_eq!(images[0].data, original, "bytes must be untouched for Native");
         assert_eq!(images[0].format.as_ref(), "jpeg", "format must be untouched");
         assert!(result.processing_warnings.is_empty());
@@ -3675,7 +3644,7 @@ mod output_format_pass_tests {
             .await
             .expect("pipeline");
 
-        assert_eq!(result.images.expect("images")[0].format.as_ref(), "jpeg");
+        assert_eq!(result.images[0].format.as_ref(), "jpeg");
         assert!(result.content.contains("(image_0.jpeg)"), "{}", result.content);
     }
 
@@ -3683,7 +3652,7 @@ mod output_format_pass_tests {
     fn request_security_limit_reaches_output_encoder() {
         let original = make_png_bytes();
         let mut result = ExtractedDocument {
-            images: Some(vec![make_image(original.clone(), "png")]),
+            images: vec![make_image(original.clone(), "png")],
             ..Default::default()
         };
         let config = ImageExtractionConfig {
@@ -3696,13 +3665,13 @@ mod output_format_pass_tests {
         };
 
         apply_output_format_pass_with_security_limits(
-            result.images.as_deref_mut().expect("images"),
+            &mut result.images,
             &mut result.processing_warnings,
             &config,
             Some(&limits),
         );
 
-        let image = &result.images.as_ref().expect("image result")[0];
+        let image = &result.images[0];
         assert_eq!(
             image.data, original,
             "rejected output conversion must preserve source data"
@@ -3736,8 +3705,8 @@ mod document_counts {
         PageStructure {
             total_count,
             unit_type: PageUnitType::Page,
-            boundaries: None,
-            pages: None,
+            boundaries: Vec::new(),
+            pages: Vec::new(),
         }
     }
 
@@ -3772,8 +3741,8 @@ mod document_counts {
                 std::sync::Arc::new(Table::default()),
                 std::sync::Arc::new(Table::default()),
             ],
-            images: Some(vec![ExtractedImage::default()]),
-            pages: None,
+            images: vec![ExtractedImage::default()],
+            pages: Vec::new(),
             ..Default::default()
         };
         populate_document_counts(&mut result, 0, None);
@@ -3786,7 +3755,7 @@ mod document_counts {
     fn pages_fall_back_to_materialized_pages_len() {
         let mut result = ExtractedDocument {
             metadata: Metadata::default(),
-            pages: Some(vec![page(1), page(2), page(3)]),
+            pages: vec![page(1), page(2), page(3)],
             ..Default::default()
         };
         populate_document_counts(&mut result, 0, None);
@@ -3814,7 +3783,7 @@ mod document_counts {
                 pages: Some(page_structure(0)),
                 ..Default::default()
             },
-            pages: Some(vec![page(1), page(2)]),
+            pages: vec![page(1), page(2)],
             ..Default::default()
         };
         populate_document_counts(&mut result, 0, None);
@@ -3841,7 +3810,7 @@ mod document_counts {
                 })),
                 ..Default::default()
             },
-            pages: None,
+            pages: Vec::new(),
             ..Default::default()
         };
         populate_document_counts(&mut result, 0, None);
@@ -3863,7 +3832,7 @@ mod document_counts {
                 format: Some(FormatMetadata::Excel(ExcelMetadata::default())),
                 ..Default::default()
             },
-            pages: None,
+            pages: Vec::new(),
             ..Default::default()
         };
         populate_document_counts(&mut result, 0, None);
@@ -4115,28 +4084,21 @@ mod embedded_image_ocr_text_fold_tests {
         document.metadata.pages = Some(crate::types::PageStructure {
             total_count: 1,
             unit_type: crate::types::PageUnitType::Page,
-            boundaries: Some(vec![crate::types::PageBoundary {
+            boundaries: vec![crate::types::PageBoundary {
                 byte_start: 0,
                 byte_end: 1,
                 page_number: 1,
-            }]),
-            pages: None,
+            }],
+            pages: Vec::new(),
         });
         let result = crate::extraction::derive::derive_extraction_result(
             document,
             true,
             crate::core::config::OutputFormat::Plain,
         );
-        let page = &result.pages.as_ref().expect("pages")[0];
+        let page = &result.pages[0];
         assert_eq!(page.content, format!("{NATIVE_TEXT}\n\n{PICTURE_WORDS}"));
-        let boundary = &result
-            .metadata
-            .pages
-            .as_ref()
-            .unwrap()
-            .boundaries
-            .as_ref()
-            .expect("boundary kept")[0];
+        let boundary = &result.metadata.pages.as_ref().unwrap().boundaries[0];
         assert_eq!(
             result.content.get(boundary.byte_start..boundary.byte_end),
             Some(page.content.as_str())
@@ -4414,7 +4376,7 @@ mod embedded_image_ocr_text_fold_tests {
             crate::core::config::OutputFormat::Markdown,
         );
 
-        let pages = result.pages.expect("the prebuilt pages are returned");
+        let pages = result.pages;
         assert_eq!(
             pages[0].content.matches(NATIVE_TEXT).count(),
             1,
@@ -4510,7 +4472,6 @@ mod image_file_ocr_eligibility_tests {
 }
 
 #[tokio::test]
-#[serial]
 async fn should_cluster_the_tiles_of_one_figure_only_when_images_are_extracted() {
     async fn cluster_ids(config: ExtractionConfig) -> Vec<Option<u32>> {
         let mut doc = make_doc("figure", "text/plain");
@@ -4524,8 +4485,8 @@ async fn should_cluster_the_tiles_of_one_figure_only_when_images_are_extracted()
                 ..Default::default()
             });
         }
-        let processed = run_pipeline(doc, &config).await.unwrap();
-        let images = processed.images.expect("the images stay in the result");
+        let processed = run_pipeline_in_own_set(doc, &config).await.unwrap();
+        let images = processed.images;
         images.iter().map(|image| image.cluster_id).collect()
     }
 
@@ -4826,7 +4787,6 @@ fn chunk_reader_registry(
 
 #[cfg(all(feature = "chunking", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
-#[serial]
 fn each_cpu_bound_stage_leaves_the_async_worker_for_large_text_only() {
     let config = ExtractionConfig {
         language_detection: Some(crate::core::config::LanguageDetectionConfig {
@@ -4842,7 +4802,8 @@ fn each_cpu_bound_stage_leaves_the_async_worker_for_large_text_only() {
         runtime: crate::core::config::ExtractionRuntime::with_token(Default::default()),
         use_cache: false,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(own_plugin_set());
     let offloaded = |text: String| {
         let state = chunk_reader_registry(&std::sync::Arc::default());
         let doc = make_doc(&text, "text/plain");
@@ -4877,6 +4838,7 @@ mod waiting_for_an_inference_permit {
     use crate::core::config::{ChunkerType, ChunkingConfig, EmbeddingConfig, EmbeddingModelType, ExtractionRuntime};
     use crate::core::runtime::block_on_shared_runtime;
     use crate::embeddings::hold_every_local_inference_permit;
+    use serial_test::serial;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
@@ -4924,7 +4886,11 @@ mod waiting_for_an_inference_permit {
 
         block_on_shared_runtime(async {
             let _held = hold_every_local_inference_permit().await;
-            assert_waits_then_cancels(run_pipeline(make_doc("solar panels", "text/plain"), &config), &token).await;
+            assert_waits_then_cancels(
+                run_pipeline_in_own_set(make_doc("solar panels", "text/plain"), &config),
+                &token,
+            )
+            .await;
         })
         .unwrap();
     }
@@ -4935,6 +4901,7 @@ mod waiting_for_an_inference_permit {
         let token = CancellationToken::new();
         let mut config = preset_config(ChunkerType::Text);
         config.runtime = ExtractionRuntime::with_token(token.clone());
+        let config = in_own_set(&config);
         let ran = Arc::new(AtomicBool::new(false));
         let state = chunk_reader_registry(&ran);
 
@@ -4955,6 +4922,7 @@ mod waiting_for_an_inference_permit {
         for chunker_type in [ChunkerType::Text, ChunkerType::Semantic] {
             let mut config = preset_config(chunker_type);
             config.extraction_timeout_secs = 1;
+            let config = in_own_set(&config);
             let text = b"solar panels on the roof\n\nwind turbines at sea".to_vec();
             let input = crate::ExtractInput::from_bytes(text, "text/plain", None);
 

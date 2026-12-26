@@ -444,7 +444,7 @@ pub(super) fn recover_page(
     if !read_confirms_layer(page_layer, &read.content) {
         return false;
     }
-    let Some(elements) = read.ocr_elements.as_deref() else {
+    let Some(elements) = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty()) else {
         return false;
     };
     let word_indices: Vec<usize> = elements
@@ -564,11 +564,7 @@ fn apply(
         }
         changed |= correct(read, from, to);
     }
-    let page = read
-        .ocr_elements
-        .as_deref()
-        .and_then(|elements| elements.first())
-        .map_or(1, |element| element.page_number);
+    let page = read.ocr_elements.first().map_or(1, |element| element.page_number);
     let mut ordered: Vec<&AddedWord> = additions.iter().collect();
     ordered.sort_by_key(|(_, (left, top, _, _))| (*top, *left));
     let mut text = PageText::of(read);
@@ -584,7 +580,7 @@ fn apply(
 /// How many whole tokens of `from` the read's every surface holds, or `None` when the surfaces
 /// disagree about it, which means the token is not the plain word the OCR words say it is.
 fn surfaces_agree(read: &ExtractedDocument, from: &str) -> Option<usize> {
-    let elements = read.ocr_elements.as_deref().unwrap_or_default();
+    let elements = read.ocr_elements.as_slice();
     let words = elements
         .iter()
         .filter(|element| element.level == OcrElementLevel::Word && element.text.trim() == from)
@@ -636,7 +632,7 @@ fn correct(read: &mut ExtractedDocument, from: &str, to: &str) -> bool {
         return false;
     }
     replace_token(&mut read.content, from, to);
-    for element in read.ocr_elements.iter_mut().flatten() {
+    for element in &mut read.ocr_elements {
         replace_token(&mut element.text, from, to);
     }
     for table in &mut read.tables {
@@ -675,7 +671,7 @@ struct PageText {
 impl PageText {
     fn of(read: &ExtractedDocument) -> Self {
         let mut boxes: HashMap<String, Vec<PixelBox>> = HashMap::new();
-        for element in read.ocr_elements.iter().flatten() {
+        for element in read.ocr_elements.iter() {
             if element.level == OcrElementLevel::Word
                 && let Some(place) = PixelBox::of(element)
             {
@@ -749,7 +745,8 @@ fn insert_recovered_text(
         width,
         height,
     };
-    if let Some(elements) = read.ocr_elements.as_mut() {
+    if !read.ocr_elements.is_empty() {
+        let elements = &mut read.ocr_elements;
         elements.push(OcrElement {
             text: token.to_owned(),
             geometry: geometry.clone(),

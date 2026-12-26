@@ -20,14 +20,12 @@ pub(super) fn serialize_results(
 }
 
 fn clear_response_image_bytes(document: &mut ExtractedDocument) {
-    if let Some(images) = document.images.as_mut() {
-        for image in images {
-            // Only the completed response owns this handle; shared cache/OCR bytes stay intact.
-            // Clear before creating Value so omitted image data is never encoded. ~keep
-            image.data = bytes::Bytes::new();
-            if let Some(ocr) = image.ocr_result.as_mut() {
-                clear_response_image_bytes(ocr);
-            }
+    for image in &mut document.images {
+        // Only the completed response owns this handle; shared cache/OCR bytes stay intact.
+        // Clear before creating Value so omitted image data is never encoded. ~keep
+        image.data = bytes::Bytes::new();
+        if let Some(ocr) = image.ocr_result.as_mut() {
+            clear_response_image_bytes(ocr);
         }
     }
     for child in &mut document.children {
@@ -70,13 +68,13 @@ mod tests {
             .metadata
             .additional
             .insert("images".into(), json!([{"data": "unrelated metadata"}]));
-        document.images = Some(vec![
+        document.images = vec![
             serde_json::from_value::<ExtractedImage>(json!({
                 "data": [1, 2, 3], "format": "png", "image_index": 0,
                 "caption": "retained caption"
             }))
             .expect("image fixture"),
-        ]);
+        ];
         document
     }
 
@@ -95,7 +93,7 @@ mod tests {
     #[test]
     fn should_remove_only_image_data_from_nested_documents() {
         let mut document = document_with_image();
-        document.images.as_mut().expect("images")[0].ocr_result = Some(Box::new(document_with_image()));
+        document.images[0].ocr_result = Some(Box::new(document_with_image()));
         document.children = vec![ArchiveEntry {
             path: "child.rst".to_owned(),
             mime_type: "text/plain".to_owned(),
@@ -127,7 +125,7 @@ mod tests {
     #[test]
     fn should_preserve_shared_source_bytes_when_omitting_response_data() {
         let document = document_with_image();
-        let source = document.images.as_ref().expect("images")[0].data.clone();
+        let source = document.images[0].data.clone();
         let results = ExtractionResult {
             results: vec![document],
             ..Default::default()
@@ -136,12 +134,7 @@ mod tests {
         let output = serialize_results(results, false).expect("serialized");
         assert!(output["results"][0]["images"][0].get("data").is_none());
         assert_eq!(source.as_ref(), &[1, 2, 3]);
-        assert_eq!(
-            cached.results[0].images.as_ref().expect("cached images")[0]
-                .data
-                .as_ref(),
-            &[1, 2, 3]
-        );
+        assert_eq!(cached.results[0].images[0].data.as_ref(), &[1, 2, 3]);
         let cached_json = serde_json::to_value(cached).expect("cached JSON");
         assert_eq!(cached_json["results"][0]["images"][0]["data"], json!("AQID"));
         assert!(cached_json["results"][0]["images"][0].get("data_base64").is_none());

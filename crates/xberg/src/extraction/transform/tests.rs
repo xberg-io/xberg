@@ -216,11 +216,7 @@ fn repeated_paragraph_result() -> ExtractedDocument {
     ExtractedDocument {
         content: "Same text.\n\nSame text.".to_string(),
         metadata: test_metadata(Some("Document Title".to_string())),
-        pages: Some(vec![page_content_for_test(
-            1,
-            "Same text.\n\n# Head\n\nSame text.",
-            None,
-        )]),
+        pages: vec![page_content_for_test(1, "Same text.\n\n# Head\n\nSame text.", None)],
         ..Default::default()
     }
 }
@@ -252,7 +248,7 @@ fn test_element_ids_are_stable_across_runs() {
 fn test_document_title_is_not_reported_as_filename() {
     let paged = repeated_paragraph_result();
     let mut flat = repeated_paragraph_result();
-    flat.pages = None;
+    flat.pages = Vec::new();
     let mut doc = InternalDocument::new("text");
     doc.push_element(InternalElement::text(ElementKind::Paragraph, "Same text.", 0));
     let mut internal = repeated_paragraph_result();
@@ -349,7 +345,7 @@ fn test_transform_with_pages_and_hierarchy() {
         content: "Full document content".to_string(),
         mime_type: Cow::Borrowed("application/pdf"),
         metadata: test_metadata(Some("Test Document".to_string())),
-        pages: Some(vec![
+        pages: vec![
             page_content_for_test(
                 1,
                 "This is a test paragraph.\n\nAnother paragraph here.",
@@ -372,7 +368,7 @@ fn test_transform_with_pages_and_hierarchy() {
                 }),
             ),
             page_content_for_test(2, "- List item 1\n- List item 2", None),
-        ]),
+        ],
         ..Default::default()
     };
 
@@ -458,8 +454,8 @@ fn test_transform_with_tables_and_images() {
         content: "Test content".to_string(),
         mime_type: Cow::Borrowed("application/pdf"),
         metadata: test_metadata(Some("Test".to_string())),
-        images: Some(vec![image]),
-        pages: Some(vec![page]),
+        images: vec![image],
+        pages: vec![page],
         ..Default::default()
     };
 
@@ -616,7 +612,7 @@ fn test_body_hierarchy_blocks_get_coordinates() {
         content: "Some body text here.".to_string(),
         mime_type: Cow::Borrowed("application/pdf"),
         metadata: test_metadata(Some("Doc".to_string())),
-        pages: Some(vec![PageContent {
+        pages: vec![PageContent {
             page_number: 1,
             content: "Some body text here.".to_string(),
             tables: vec![],
@@ -648,7 +644,7 @@ fn test_body_hierarchy_blocks_get_coordinates() {
             native_content: None,
             geometry: None,
             viewports: Vec::new(),
-        }]),
+        }],
         ..Default::default()
     };
 
@@ -694,7 +690,7 @@ fn test_body_hierarchy_without_bbox_emits_once_without_coordinates() {
         content: "Paragraph one.\n\nParagraph two.".to_string(),
         mime_type: Cow::Borrowed("application/pdf"),
         metadata: test_metadata(None),
-        pages: Some(vec![PageContent {
+        pages: vec![PageContent {
             page_number: 1,
             content: "Paragraph one.\n\nParagraph two.".to_string(),
             tables: vec![],
@@ -718,7 +714,7 @@ fn test_body_hierarchy_without_bbox_emits_once_without_coordinates() {
             native_content: None,
             geometry: None,
             viewports: Vec::new(),
-        }]),
+        }],
         ..Default::default()
     };
 

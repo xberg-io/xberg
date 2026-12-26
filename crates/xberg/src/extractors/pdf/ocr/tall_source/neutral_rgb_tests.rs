@@ -86,26 +86,25 @@ fn line_report(png: &[u8], lines: Lines) -> ExtractedDocument {
     }
     let text = vec!["alpha bravo"; runs.len()].join("\n");
     let mut result = recognized(&text, 95.0, 0.0, 2 * runs.len() as u32);
-    result.ocr_elements = Some(
-        runs.iter()
-            .map(|run| {
-                let shift = if lines == Lines::Misplaced { 20 } else { 0 };
-                crate::types::OcrElement::new(
-                    "alpha bravo",
-                    crate::types::OcrBoundingGeometry::Rectangle {
-                        left: INK_COLUMNS.start as u32,
-                        top: run.start + shift,
-                        width: (INK_COLUMNS.end - INK_COLUMNS.start) as u32,
-                        height: run.end - run.start,
-                    },
-                    crate::types::OcrConfidence {
-                        detection: None,
-                        recognition: 0.95,
-                    },
-                )
-            })
-            .collect(),
-    );
+    result.ocr_elements = runs
+        .iter()
+        .map(|run| {
+            let shift = if lines == Lines::Misplaced { 20 } else { 0 };
+            crate::types::OcrElement::new(
+                "alpha bravo",
+                crate::types::OcrBoundingGeometry::Rectangle {
+                    left: INK_COLUMNS.start as u32,
+                    top: run.start + shift,
+                    width: (INK_COLUMNS.end - INK_COLUMNS.start) as u32,
+                    height: run.end - run.start,
+                },
+                crate::types::OcrConfidence {
+                    detection: None,
+                    recognition: 0.95,
+                },
+            )
+        })
+        .collect();
     result.metadata.additional.extend([
         (Cow::Borrowed(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY), width.into()),
         (Cow::Borrowed(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY), height.into()),

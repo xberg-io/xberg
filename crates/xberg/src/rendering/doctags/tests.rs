@@ -36,8 +36,8 @@ fn with_page_dims(mut doc: InternalDocument, dimensions: Option<(f64, f64)>) -> 
     doc.metadata.pages = Some(crate::types::PageStructure {
         total_count: 1,
         unit_type: crate::types::PageUnitType::Page,
-        boundaries: None,
-        pages: Some(vec![crate::types::PageInfo {
+        boundaries: Vec::new(),
+        pages: vec![crate::types::PageInfo {
             number: 1,
             title: None,
             dimensions: dimensions.map(Into::into),
@@ -46,7 +46,7 @@ fn with_page_dims(mut doc: InternalDocument, dimensions: Option<(f64, f64)>) -> 
             hidden: None,
             is_blank: None,
             has_vector_graphics: false,
-        }]),
+        }],
     });
     doc
 }

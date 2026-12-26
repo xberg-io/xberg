@@ -64,14 +64,14 @@ fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
         ..Default::default()
     };
     let document = helpers::extract_bytes_document_blocking(&bytes, "application/pdf", &config).unwrap();
-    let pages = document.pages.as_deref().expect("requested page output");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 9);
     let page = &pages[8];
     assert_eq!(page.page_number, 9);
     let confidence = page.ocr_confidence.as_ref().expect("accepted page OCR");
     assert_eq!(confidence.backend, "tesseract");
     assert_eq!(confidence.word_count, 521);
-    assert!(document.ocr_elements.is_none(), "internal evidence must stay private");
+    assert!(document.ocr_elements.is_empty(), "internal evidence must stay private");
 
     assert_eq!(document.content.matches(CAPTION_START).count(), 1);
     assert_eq!(page.content.matches(CAPTION_START).count(), 1);
@@ -99,7 +99,7 @@ fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
     let mut control_config = config;
     control_config.ocr.as_mut().unwrap().element_config = Some(OcrElementConfig::default());
     let control = helpers::extract_bytes_document_blocking(&bytes, "application/pdf", &control_config).unwrap();
-    let original_pages = control.pages.as_deref().unwrap();
+    let original_pages = &control.pages;
     assert_eq!(original_pages.len(), 9);
     assert_eq!(control.content, document.content, "Plain document text is unchanged");
     assert_eq!(

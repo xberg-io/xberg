@@ -524,7 +524,7 @@ async fn captioning_tasks_use_the_injected_client() {
         .await
         .expect("extraction succeeds");
 
-    let images = output.results[0].images.as_ref().expect("images");
+    let images = &output.results[0].images;
     assert_eq!(images[0].caption.as_deref(), Some("A blank page"));
     assert_eq!(client.sources(), ["vlm_ocr"]);
 }

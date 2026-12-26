@@ -107,7 +107,7 @@ fn declined_mixed_plain_keeps_accepted_prose_and_renders_table_rows() {
     unregister_ocr_backend(BACKEND).unwrap();
     let result = result.unwrap();
     assert_eq!(result.extraction_method, Some(ExtractionMethod::Mixed));
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(
         pages[0].content.trim(),

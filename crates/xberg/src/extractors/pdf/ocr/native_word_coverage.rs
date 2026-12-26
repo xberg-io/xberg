@@ -24,7 +24,7 @@ pub(super) fn covers_complete_native_page(
     if layer.contains(super::super::unmapped_glyphs::is_lost_glyph) {
         return false;
     }
-    let Some(elements) = read.ocr_elements.as_deref() else {
+    let Some(elements) = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty()) else {
         return false;
     };
     let words = || elements.iter().filter(|element| element.level == OcrElementLevel::Word);
@@ -110,7 +110,7 @@ pub(super) fn native_text_paints_all_read_ink(
     if !native_layer_decodes_cleanly(&layer, thresholds) || !ocr_confirms_layer(&layer, &read.content, thresholds) {
         return false;
     }
-    let Some(elements) = read.ocr_elements.as_deref() else {
+    let Some(elements) = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty()) else {
         return false;
     };
     let words = || elements.iter().filter(|element| element.level == OcrElementLevel::Word);
@@ -204,7 +204,7 @@ pub(super) fn read_words_at_native_place(
     page_index: usize,
     read: &ExtractedDocument,
 ) -> std::collections::HashSet<String> {
-    let Some(elements) = read.ocr_elements.as_deref() else {
+    let Some(elements) = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty()) else {
         return std::collections::HashSet::new();
     };
     let mut words = elements
@@ -249,7 +249,7 @@ const MAX_LAYER_BOX_COMPARISONS: usize = 4_000_000;
 /// laid over the picture does not. `None` when the read holds no placed word, the page holds no
 /// native word, or the comparison exceeds its budget: the layer is then not proved to be a transcript.
 pub(super) fn layer_words_on_read_words(pdf: &PdfDocument, page_index: usize, read: &ExtractedDocument) -> Option<f64> {
-    let elements = read.ocr_elements.as_deref()?;
+    let elements = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let placement = ReadPlacement::of(pdf, page_index, read)?;
     let read_boxes: Vec<LineBox> = elements
         .iter()

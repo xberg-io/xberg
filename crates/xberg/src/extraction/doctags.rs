@@ -433,21 +433,19 @@ fn reconstructed_pages(count: u32) -> crate::types::PageStructure {
     crate::types::PageStructure {
         total_count: count,
         unit_type: crate::types::PageUnitType::Page,
-        boundaries: None,
-        pages: Some(
-            (1..=count)
-                .map(|number| crate::types::PageInfo {
-                    number,
-                    title: None,
-                    dimensions: Some((LOC_GRID, LOC_GRID).into()),
-                    image_count: None,
-                    table_count: None,
-                    hidden: None,
-                    is_blank: None,
-                    has_vector_graphics: false,
-                })
-                .collect(),
-        ),
+        boundaries: Vec::new(),
+        pages: (1..=count)
+            .map(|number| crate::types::PageInfo {
+                number,
+                title: None,
+                dimensions: Some((LOC_GRID, LOC_GRID).into()),
+                image_count: None,
+                table_count: None,
+                hidden: None,
+                is_blank: None,
+                has_vector_graphics: false,
+            })
+            .collect(),
     }
 }
 

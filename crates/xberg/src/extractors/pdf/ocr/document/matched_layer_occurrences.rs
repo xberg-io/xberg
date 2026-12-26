@@ -803,9 +803,8 @@ fn iterator_words(
 ) -> Option<(Vec<LineAt>, WordIndices<'_>)> {
     use super::super::native_word_coverage::{is_iterator_word, ocr_word_in_page_points};
 
-    let read_words = read
-        .ocr_elements
-        .as_ref()?
+    let read_words = Some(read.ocr_elements.as_slice())
+        .filter(|items| !items.is_empty())?
         .iter()
         .filter(|word| word.level == crate::types::OcrElementLevel::Word);
     let mut words = Vec::new();

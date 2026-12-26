@@ -237,7 +237,7 @@ fn assert_every_page_marked(bytes: &[u8], mime: &str, pages: u32, label: &str) {
                 assert_eq!(got, expected, "{what}: markers in content {:?}", result.content);
             }
             assert_eq!(result.counts.pages, pages as usize, "{what}: page count");
-            let listed = result.pages.as_ref().map_or(0, Vec::len);
+            let listed = result.pages.len();
             assert_eq!(listed, pages as usize, "{what}: pages array");
         }
     }

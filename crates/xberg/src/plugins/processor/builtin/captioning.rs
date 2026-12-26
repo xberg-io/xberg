@@ -61,7 +61,8 @@ impl PostProcessor for CaptioningProcessor {
         };
         // Take the image vec out of `result` so the concurrent drain loop below can
         // record per-image warnings and usage on `result` without a borrow conflict.
-        let Some(mut images) = result.images.take() else {
+        let mut images = std::mem::take(&mut result.images);
+        if images.is_empty() {
             result.processing_warnings.push(crate::types::ProcessingWarning {
                 source: std::borrow::Cow::Borrowed("captioning"),
                 message: std::borrow::Cow::Borrowed(
@@ -70,15 +71,11 @@ impl PostProcessor for CaptioningProcessor {
                 ),
             });
             return Ok(());
-        };
-        if images.is_empty() {
-            result.images = Some(images);
-            return Ok(());
         }
 
         let captured_usage = caption_images_with_vlm(result, &mut images, caption_config, config).await;
 
-        result.images = Some(images);
+        result.images = images;
 
         result.llm_usage.extend(captured_usage);
         Ok(())
@@ -451,7 +448,7 @@ mod tests {
             ..Default::default()
         };
         let mut result = ExtractedDocument {
-            images: Some(vec![image_with(Some(64), Some(64), false)]),
+            images: vec![image_with(Some(64), Some(64), false)],
             ..Default::default()
         };
 
@@ -460,7 +457,7 @@ mod tests {
             .expect("captioning succeeds");
 
         assert_eq!(client.sources(), ["vlm_ocr"]);
-        let images = result.images.expect("images are kept");
+        let images = result.images;
         assert_eq!(images[0].caption.as_deref(), Some("A red square"));
     }
 
@@ -482,7 +479,7 @@ mod tests {
         let small = image_with(Some(4), Some(4), false);
         let large = image_with(Some(64), Some(64), false);
         let mut result = ExtractedDocument {
-            images: Some(vec![small, large.clone(), large.clone(), large]),
+            images: vec![small, large.clone(), large.clone(), large],
             ..Default::default()
         };
 
@@ -491,12 +488,7 @@ mod tests {
             .expect("captioning succeeds");
 
         assert_eq!(client.sources().len(), 2);
-        let captioned: Vec<bool> = result
-            .images
-            .expect("images are kept")
-            .iter()
-            .map(|image| image.caption.is_some())
-            .collect();
+        let captioned: Vec<bool> = result.images.iter().map(|image| image.caption.is_some()).collect();
         assert_eq!(captioned, [false, true, true, false]);
         assert_eq!(result.processing_warnings.len(), 1);
         assert_eq!(

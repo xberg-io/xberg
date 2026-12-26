@@ -400,8 +400,8 @@ fn build_page_structure(
     let page_structure = boundaries.as_ref().map(|bounds| crate::types::PageStructure {
         total_count: slide_count as u32,
         unit_type: crate::types::PageUnitType::Slide,
-        boundaries: Some(bounds.clone()),
-        pages: page_contents.as_ref().map(|pcs| {
+        boundaries: bounds.clone(),
+        pages: page_contents.as_ref().map_or_else(Vec::new, |pcs| {
             pcs.iter()
                 .map(|pc| crate::types::PageInfo {
                     number: pc.page_number,

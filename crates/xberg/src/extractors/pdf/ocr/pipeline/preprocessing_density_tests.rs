@@ -186,10 +186,7 @@ async fn read_public_dimensions(config: &ExtractionConfig, bytes: &[u8]) -> (usi
     .unwrap();
     assert!(output.errors.is_empty(), "{:?}", output.errors);
     assert_eq!(output.results.len(), 1);
-    let metadata = output.results[0].pages.as_ref().unwrap()[0]
-        .image_preprocessing
-        .as_ref()
-        .unwrap();
+    let metadata = output.results[0].pages[0].image_preprocessing.as_ref().unwrap();
     (metadata.original_dimensions.width, metadata.original_dimensions.height)
 }
 

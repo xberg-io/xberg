@@ -108,9 +108,7 @@ fn batch_toon_output(
     }
     let dir = image_dir.unwrap_or(Path::new("."));
     for (result, prefix) in output.results.iter().zip(&image_prefixes) {
-        if let Some(images) = &result.images {
-            write_extracted_images(images, dir, prefix)?;
-        }
+        write_extracted_images(&result.images, dir, prefix)?;
     }
     let envelope = BatchEnvelope {
         results: output.results,

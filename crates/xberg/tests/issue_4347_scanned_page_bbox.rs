@@ -45,7 +45,7 @@ async fn node_boxes_of_a_fully_scanned_pdf_are_in_page_points() {
             .metadata
             .pages
             .as_ref()
-            .and_then(|pages| pages.pages.as_ref())
+            .map(|pages| &pages.pages)
             .and_then(|pages| pages.first())
             .and_then(|page| page.dimensions)
             .expect("page dimensions");

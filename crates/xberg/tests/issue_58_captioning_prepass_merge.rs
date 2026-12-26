@@ -55,7 +55,7 @@ impl Plugin for StubCaptioner {
 #[async_trait]
 impl PostProcessor for StubCaptioner {
     async fn process(&self, result: &mut ExtractedDocument, _config: &ExtractionConfig) -> Result<()> {
-        let mut images = result.images.take().unwrap_or_default();
+        let mut images = std::mem::take(&mut result.images);
         for (idx, image) in images.iter_mut().enumerate() {
             image.description = Some(format!("caption-{idx}"));
             image.caption = Some(format!("caption-{idx}"));
@@ -68,7 +68,7 @@ impl PostProcessor for StubCaptioner {
             caption: Some(ADDED_IMAGE_DESCRIPTION.to_string()),
             ..Default::default()
         });
-        result.images = Some(images);
+        result.images = images;
 
         result
             .metadata
@@ -154,7 +154,7 @@ async fn captioning_prepass_keeps_images_added_by_the_processor() {
         .await
         .expect("pipeline succeeds");
 
-    let images = result.images.expect("images must be present");
+    let images = result.images;
     assert_eq!(
         images.len(),
         3,

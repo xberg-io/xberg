@@ -130,8 +130,6 @@ fn extract(pdf: &[u8], images: ImageExtractionConfig) -> ExtractedDocument {
 fn image_on_page(document: &ExtractedDocument, page: u32) -> Vec<&xberg::types::ExtractedImage> {
     document
         .images
-        .as_deref()
-        .unwrap_or(&[])
         .iter()
         .filter(|image| image.page_number == Some(page))
         .collect()

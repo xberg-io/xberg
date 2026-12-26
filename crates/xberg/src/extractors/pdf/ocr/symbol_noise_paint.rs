@@ -92,7 +92,7 @@ fn later_paint(pdf: &PdfDocument, page: usize, media: Rect) -> Option<(ObjectRef
 }
 
 fn owner(read: &ExtractedDocument, raster: (u32, u32), media: Rect, paint: Rect) -> Option<&crate::types::OcrElement> {
-    let elements = read.ocr_elements.as_deref()?;
+    let elements = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     if elements.len() > 8192 {
         return None;
     }

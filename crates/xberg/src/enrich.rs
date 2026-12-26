@@ -177,7 +177,7 @@ pub struct EnrichedResult {
     /// Per-image captions indexed parallel to `extraction.images`
     /// (populated by the captioning stage).
     ///
-    /// `captions[i]` is the caption for `extraction.images.as_deref().unwrap()[i]`.
+    /// `captions[i]` is the caption for `extraction.images[i]`.
     /// Images whose `data` bytes were empty produce an empty string rather than a
     /// VLM call.
     #[cfg(feature = "captioning")]
@@ -346,7 +346,7 @@ async fn caption_images_onto(
         images: Vec<crate::types::ExtractedImage>,
         usages: Vec<crate::types::LlmUsage>,
     ) {
-        extraction.images = Some(images);
+        extraction.images = images;
         if !usages.is_empty() {
             extraction.llm_usage.extend(usages);
         }
@@ -354,9 +354,10 @@ async fn caption_images_onto(
 
     // Taken out so `extraction.llm_usage` can be written inside the loop without holding a
     // second mutable borrow of `extraction`.
-    let Some(mut images) = extraction.images.take() else {
+    let mut images = std::mem::take(&mut extraction.images);
+    if images.is_empty() {
         return Ok(Vec::new());
-    };
+    }
 
     let mut captions = Vec::with_capacity(images.len());
     let mut usages: Vec<crate::types::LlmUsage> = Vec::new();
@@ -424,7 +425,7 @@ mod tests {
             })
             .collect();
         ExtractedDocument {
-            images: Some(images),
+            images,
             ..Default::default()
         }
     }
@@ -479,7 +480,7 @@ mod tests {
             .await
             .expect_err("the reply has no content");
 
-        assert_eq!(extraction.images.expect("images are kept").len(), 1);
+        assert_eq!(extraction.images.len(), 1);
         let usage = extraction.llm_usage;
         assert_eq!(usage.len(), 1);
         assert_eq!(usage[0].source, "captioning");

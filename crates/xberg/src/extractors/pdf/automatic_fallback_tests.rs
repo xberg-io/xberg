@@ -319,7 +319,7 @@ fn plain_page_acceptance_keeps_only_accepted_segmentation_modes_in_page_order() 
 fn accepted_ocr_text_without_a_prebuilt_sidecar_keeps_its_derived_spatial_element() {
     let page = recognized_page(2);
     let control = crate::extraction::derive::derive_extraction_result(page.clone(), false, crate::OutputFormat::Plain);
-    assert_eq!(control.ocr_elements.as_ref().unwrap().len(), 1);
+    assert_eq!(control.ocr_elements.len(), 1);
     let pages = ahash::AHashMap::from([(2, page)]);
     let replacements = ahash::AHashMap::from([(2, "accepted OCR text".into())]);
     let (mut document, _, _) = super::select_pdf_document(
@@ -398,10 +398,7 @@ fn mixed_rejected_page_keeps_native_tables_and_excludes_its_ocr_payload() {
             .contains_key(crate::ocr_metadata_keys::OCR_PAGE_SEGMENTATION_MODES_METADATA_KEY)
     );
     let actual = crate::extraction::derive::derive_extraction_result(document, false, crate::OutputFormat::Plain);
-    let elements = actual
-        .ocr_elements
-        .as_ref()
-        .expect("the accepted page carries OCR text");
+    let elements = &actual.ocr_elements;
     assert_eq!(elements.len(), 1);
     assert_eq!(elements[0].page_number, 2);
     assert_eq!(elements[0].text, "accepted OCR text");

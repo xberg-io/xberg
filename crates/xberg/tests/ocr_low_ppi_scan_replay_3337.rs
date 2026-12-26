@@ -149,8 +149,10 @@ fn nine_pixel_tinted_scan_keeps_its_measured_baseline() {
     let document = extract_scan(&bytes);
 
     let kept = assert_rows_preserved(&document.content, KEPT_ROWS_100_DPI_9PX, "tinted-100-9px.pdf");
-    if let Some(pages) = document.pages.as_deref() {
-        let [page] = pages else { panic!("one source page") };
+    if !document.pages.is_empty() {
+        let [page] = document.pages.as_slice() else {
+            panic!("one source page")
+        };
         assert_eq!(
             assert_rows_preserved(&page.content, KEPT_ROWS_100_DPI_9PX, "tinted-100-9px.pdf page"),
             kept

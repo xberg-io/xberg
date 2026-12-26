@@ -634,7 +634,7 @@ fn build_document(output: BlockingOutput, languages: Vec<String>, config: &OcrCo
         mime_type: Cow::Borrowed("text/plain"),
         metadata,
         detected_languages: to_iso639_3(&languages),
-        ocr_elements,
+        ocr_elements: ocr_elements.unwrap_or_default(),
         ocr_internal_document: Some(internal_document),
         processing_warnings,
         ..Default::default()

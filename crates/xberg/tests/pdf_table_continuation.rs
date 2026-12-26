@@ -107,7 +107,6 @@ fn should_share_one_table_id_across_a_page_break() {
     let page_ids: Vec<_> = document
         .pages
         .iter()
-        .flatten()
         .flat_map(|page| page.tables.iter().map(|table| table.table_id.as_deref()))
         .collect();
     assert_eq!(page_ids, ids);
