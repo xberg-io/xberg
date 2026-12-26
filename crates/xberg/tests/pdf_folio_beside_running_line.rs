@@ -434,22 +434,39 @@ fn should_keep_a_number_on_a_short_page_whose_running_header_is_hidden() {
     assert_eq!(printed(&short_page_under_a_running_line(true)), (0, 1));
 }
 
-#[test]
-fn should_print_no_bare_number_from_a_running_line_whose_numbering_starts_again() {
-    let pages: Vec<String> = (1..=PAGES)
-        .map(|number| {
-            page(
-                number,
-                Some((568.0, ((number - 1) % 3 + 1).to_string())),
-                Some((243.0, LINE)),
-            )
+/// Pages with `label` and one number far right of it, high in the bottom tenth: above the band of
+/// the footer rule, so only the removal of repeated lines can take the line.
+fn raised_line(label: &str, numbers: &[usize]) -> Vec<String> {
+    numbers
+        .iter()
+        .enumerate()
+        .map(|(index, number)| {
+            let mut content = page(index + 1, None, None);
+            content.push_str(&artifact(10.0, 500.0, 72.0, &number.to_string()));
+            content.push_str(&artifact(9.5, 72.0, 72.0, label));
+            content
         })
-        .collect();
-    let content = extract(&pages, false);
-    assert_eq!(content.matches(LINE).count(), 1, "{content}");
-    let bare: Vec<&str> = content
+        .collect()
+}
+
+fn bare_numbers(content: &str) -> Vec<&str> {
+    content
         .lines()
         .filter(|line| line.trim().parse::<u32>().is_ok())
-        .collect();
-    assert_eq!(bare, Vec::<&str>::new(), "{content}");
+        .collect()
+}
+
+#[test]
+fn should_print_no_figure_without_its_label_when_the_figures_do_not_follow_the_pages() {
+    let pages = raised_line("Households counted", &[139, 512, 207, 860, 333, 478, 261, 905]);
+    let content = extract(&pages, false);
+    assert_eq!(bare_numbers(&content), Vec::<&str>::new(), "{content}");
+}
+
+#[test]
+fn should_print_no_bare_number_from_a_running_line_whose_numbering_starts_again() {
+    let pages = raised_line(LINE, &[1, 2, 3, 1, 2, 3, 1, 2]);
+    let content = extract(&pages, false);
+    assert_eq!(content.matches(LINE).count(), 1, "{content}");
+    assert_eq!(bare_numbers(&content), Vec::<&str>::new(), "{content}");
 }
