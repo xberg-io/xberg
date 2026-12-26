@@ -75,7 +75,7 @@ pub struct PropertyChange {
 ///
 /// Populated by per-format extractors that understand change-tracking metadata
 /// (DOCX `w:ins`/`w:del`/`w:rPrChange`, ODT `text:change-*`, …). Every
-/// extractor defaults to `ExtractedDocument.revisions = None` until a
+/// extractor leaves `ExtractedDocument.revisions` empty until a
 /// format-specific implementation is added.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
@@ -116,6 +116,7 @@ pub struct DocumentRevision {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum RevisionKind {
     /// Text or content was inserted.
     Insertion,

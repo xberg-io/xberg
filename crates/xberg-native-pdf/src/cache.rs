@@ -21,7 +21,7 @@ pub(crate) trait MutexExt<T> {
 impl<T> MutexExt<T> for Mutex<T> {
     fn lock_or_recover(&self) -> std::sync::MutexGuard<'_, T> {
         self.lock().unwrap_or_else(|poisoned| {
-            tracing::warn!("mutex was poisoned by a panicking thread; recovering");
+            crate::diagnostics::diag_warn!("mutex was poisoned by a panicking thread; recovering");
             poisoned.into_inner()
         })
     }

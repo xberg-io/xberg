@@ -59,7 +59,7 @@ async fn should_name_every_bookkeeping_entry_filtered_from_archive_children() {
          from archive children: .DS_Store, __pycache__/mod.cpython-311.pyc"
     );
 
-    let children = result.children.expect("the real document must still be extracted");
+    let children = result.children;
     assert_eq!(children.len(), 1, "only report.txt should survive: {children:?}");
     assert_eq!(children[0].path, "report.txt");
 }

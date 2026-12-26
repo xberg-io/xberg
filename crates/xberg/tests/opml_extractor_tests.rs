@@ -332,7 +332,10 @@ async fn test_opml_mime_type_handling() {
         .await
         .expect("Should extract with text/x-opml MIME type");
 
-    assert_eq!(result.mime_type, "text/x-opml", "MIME type should be preserved");
+    assert_eq!(
+        result.mime_type, "application/xml+opml",
+        "an alias returns the canonical type"
+    );
 
     let result2 = extract_bytes_document(&content, "application/xml+opml", &ExtractionConfig::default())
         .await

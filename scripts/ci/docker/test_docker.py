@@ -314,6 +314,31 @@ def test_readonly_mount(t: TestRunner) -> None:
 API_TEST_TOKEN = secrets.token_hex(16)
 API_TOKEN_ENV_ARGS = ["-e", f"XBERG_API_TOKEN={API_TEST_TOKEN}"]
 API_AUTH_CURL_ARGS = ["-H", f"Authorization: Bearer {API_TEST_TOKEN}"]
+# The /admin routes take their own token and answer 403 without one.
+ADMIN_TEST_TOKEN = secrets.token_hex(16)
+ADMIN_TOKEN_ENV_ARGS = ["-e", f"XBERG_ADMIN_TOKEN={ADMIN_TEST_TOKEN}"]
+ADMIN_AUTH_CURL_ARGS = ["-H", f"Authorization: Bearer {ADMIN_TEST_TOKEN}"]
+
+
+HEALTHCHECK_COMMAND = ["curl", "-fsS", "--noproxy", "*", "http://127.0.0.1:8000/health"]
+
+
+def _wait_for_healthy(name: str, retries: int = 45) -> str:
+    """Return the container's health status, waiting until it is `healthy` or the retries run out."""
+    status = ""
+    for _ in range(retries):
+        r = subprocess.run(
+            ["docker", "inspect", "--format", "{{.State.Health.Status}}", name],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        status = r.stdout.strip()
+        if status == "healthy":
+            break
+        time.sleep(2)
+    return status
 
 
 def _wait_for_api(port: int, retries: int = 10) -> bool:
@@ -328,12 +353,10 @@ def _wait_for_api(port: int, retries: int = 10) -> bool:
     return False
 
 
-def _api_get(port: int, path: str) -> str | None:
+def _api_get(port: int, path: str, token: str = API_TEST_TOKEN) -> str | None:
     import urllib.request
 
-    request = urllib.request.Request(
-        f"http://localhost:{port}{path}", headers={"Authorization": f"Bearer {API_TEST_TOKEN}"}
-    )
+    request = urllib.request.Request(f"http://localhost:{port}{path}", headers={"Authorization": f"Bearer {token}"})
     try:
         with urllib.request.urlopen(request, timeout=10) as resp:  # noqa: S310
             return resp.read().decode()
@@ -418,7 +441,6 @@ def test_ocr_extraction(t: TestRunner) -> None:
         "extract",
         "/data/images/ocr_image.jpg",
         "--ocr",
-        "true",
     )
     t.check_extraction("OCR extraction", r, OCR_TEXT)
 
@@ -476,7 +498,6 @@ def run_offline_ocr(
         "extract",
         "/data/images/ocr_image.jpg",
         "--ocr",
-        "true",
         *ocr_args,
     )
 
@@ -568,7 +589,6 @@ def test_paddle_ocr_extraction(t: TestRunner) -> None:
         "extract",
         "/data/images/ocr_image.jpg",
         "--ocr",
-        "true",
         "--ocr-backend",
         "paddle-ocr",
     )
@@ -588,7 +608,7 @@ def test_paddle_ocr_offline(t: TestRunner) -> None:
         "2g",
         "--tmpfs",
         "/app/.xberg:mode=1777",
-        ocr_args=("--ocr-backend", "paddle-ocr", "--no-cache", "true"),
+        ocr_args=("--ocr-backend", "paddle-ocr", "--no-cache"),
     )
     t.check_extraction("Offline PaddleOCR", r, OCR_TEXT)
 
@@ -656,6 +676,13 @@ def test_api_health(t: TestRunner) -> None:
         t.pass_test()
     else:
         t.fail_test("API health check", "No response from /health")
+
+    t.start("Container health check reports the server healthy")
+    status = _wait_for_healthy(name)
+    if status == "healthy":
+        t.pass_test()
+    else:
+        t.fail_test("Container health check", f"Health status is {status!r}")
 
     t.start("Plugin initialization validation")
     failure = plugin_health_failure(health, t.base_variant)
@@ -759,7 +786,7 @@ def test_api_extract(t: TestRunner) -> None:
         f.write("Test content for API extraction")
         tmp = f.name
 
-    resp = _api_post_file(port, "/extract", tmp)
+    resp = _api_post_file(port, "/v2/extract", tmp)
     os.unlink(tmp)
     t.debug(f"API response: {resp}")
 
@@ -770,8 +797,8 @@ def test_api_extract(t: TestRunner) -> None:
     t.docker_rm(name)
 
 
-def test_api_info(t: TestRunner) -> None:
-    t.start("API /info endpoint")
+def test_api_version(t: TestRunner) -> None:
+    t.start("API /v2/version endpoint")
     port = 9000 + random.randint(0, 999)
     name = t.docker_run_detached(
         "--memory",
@@ -784,21 +811,21 @@ def test_api_info(t: TestRunner) -> None:
         t.image,
     )
     if not _wait_for_api(port):
-        t.fail_test("API /info", "Server not ready")
+        t.fail_test("API /v2/version", "Server not ready")
         t.docker_rm(name)
         return
 
-    resp = _api_get(port, "/info")
-    t.debug(f"/info response: {resp}")
-    if resp and "version" in resp and "rust_backend" in resp:
+    resp = _api_get(port, "/v2/version")
+    t.debug(f"/v2/version response: {resp}")
+    if resp and "version" in resp:
         t.pass_test()
     else:
-        t.fail_test("API /info endpoint", "Response missing expected fields")
+        t.fail_test("API /v2/version endpoint", "Response missing expected fields")
     t.docker_rm(name)
 
 
 def test_api_openapi(t: TestRunner) -> None:
-    t.start("API /openapi.json endpoint")
+    t.start("API /v2/openapi.json endpoint")
     port = 9000 + random.randint(0, 999)
     name = t.docker_run_detached(
         "--memory",
@@ -811,21 +838,21 @@ def test_api_openapi(t: TestRunner) -> None:
         t.image,
     )
     if not _wait_for_api(port):
-        t.fail_test("API /openapi.json", "Server not ready")
+        t.fail_test("API /v2/openapi.json", "Server not ready")
         t.docker_rm(name)
         return
 
-    resp = _api_get(port, "/openapi.json")
-    t.debug(f"/openapi.json response (first 200 chars): {(resp or '')[:200]}")
+    resp = _api_get(port, "/v2/openapi.json")
+    t.debug(f"/v2/openapi.json response (first 200 chars): {(resp or '')[:200]}")
     if resp and '"openapi"' in resp and '"paths"' in resp:
         t.pass_test()
     else:
-        t.fail_test("API /openapi.json endpoint", "Response missing OpenAPI schema fields")
+        t.fail_test("API /v2/openapi.json endpoint", "Response missing OpenAPI schema fields")
     t.docker_rm(name)
 
 
 def test_api_cache(t: TestRunner) -> None:
-    t.start("API /cache/stats endpoint")
+    t.start("API /admin/cache/stats endpoint")
     port = 9000 + random.randint(0, 999)
     name = t.docker_run_detached(
         "--memory",
@@ -835,23 +862,24 @@ def test_api_cache(t: TestRunner) -> None:
         "-p",
         f"{port}:8000",
         *API_TOKEN_ENV_ARGS,
+        *ADMIN_TOKEN_ENV_ARGS,
         t.image,
     )
     if not _wait_for_api(port):
-        t.fail_test("API /cache/stats", "Server not ready")
+        t.fail_test("API /admin/cache/stats", "Server not ready")
         t.docker_rm(name)
         return
 
-    resp = _api_get(port, "/cache/stats")
-    t.debug(f"/cache/stats response: {resp}")
+    resp = _api_get(port, "/admin/cache/stats", ADMIN_TEST_TOKEN)
+    t.debug(f"/admin/cache/stats response: {resp}")
     if resp and "total_files" in resp:
         t.pass_test()
     else:
-        t.fail_test("API /cache/stats endpoint", "Response missing expected fields")
+        t.fail_test("API /admin/cache/stats endpoint", "Response missing expected fields")
 
-    t.start("API /cache/clear endpoint")
+    t.start("API /admin/cache/clear endpoint")
     r = subprocess.run(
-        ["curl", "-f", "-s", *API_AUTH_CURL_ARGS, "-X", "DELETE", f"http://localhost:{port}/cache/clear"],
+        ["curl", "-f", "-s", *ADMIN_AUTH_CURL_ARGS, "-X", "DELETE", f"http://localhost:{port}/admin/cache/clear"],
         check=False,
         capture_output=True,
         text=True,
@@ -860,7 +888,7 @@ def test_api_cache(t: TestRunner) -> None:
     if r.returncode == 0 and "removed_files" in r.stdout:
         t.pass_test()
     else:
-        t.fail_test("API /cache/clear endpoint", "Response missing expected fields")
+        t.fail_test("API /admin/cache/clear endpoint", "Response missing expected fields")
     t.docker_rm(name)
 
 
@@ -897,7 +925,7 @@ def test_api_batch(t: TestRunner) -> None:
             *API_AUTH_CURL_ARGS,
             "-X",
             "POST",
-            f"http://localhost:{port}/extract",
+            f"http://localhost:{port}/v2/extract",
             "-F",
             f"files=@{tmp1.name}",
             "-F",
@@ -1238,7 +1266,7 @@ def run_core_full_tests(t: TestRunner) -> None:
     test_jemalloc_preloaded(t)
     test_api_requires_token_off_loopback(t)
     test_api_extract(t)
-    test_api_info(t)
+    test_api_version(t)
     test_api_openapi(t)
     test_api_cache(t)
     test_api_batch(t)

@@ -233,7 +233,7 @@ def test_per_page_with_tables(mock_extract: AsyncMock) -> None:
     loader = XbergLoader(file_path="doc.pdf", config=config)
     docs = loader.load()
 
-    assert "| X |" in docs[0].page_content
+    assert docs[0].page_content == "Text"
 
 
 @patch("langchain_xberg.loader.extract", new_callable=AsyncMock)
@@ -420,8 +420,7 @@ def test_table_extraction_in_content(mock_extract: AsyncMock) -> None:
     loader = XbergLoader(file_path="doc.pdf")
     docs = loader.load()
 
-    assert "Main text" in docs[0].page_content
-    assert "| Col1 | Col2 |" in docs[0].page_content
+    assert docs[0].page_content == "Main text"
 
 
 @patch("langchain_xberg.loader.extract", new_callable=AsyncMock)
@@ -447,7 +446,7 @@ def test_multiple_tables_in_content(mock_extract: AsyncMock) -> None:
     loader = XbergLoader(file_path="doc.pdf")
     docs = loader.load()
 
-    assert docs[0].page_content == "Text\n\n| T1 |\n| --- |\n\n| T2 |\n| --- |"
+    assert docs[0].page_content == "Text"
 
 
 @patch("langchain_xberg.loader.extract", new_callable=AsyncMock)

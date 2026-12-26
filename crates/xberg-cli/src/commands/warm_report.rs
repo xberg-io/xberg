@@ -16,7 +16,11 @@ use crate::{WireFormat, style};
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 #[expect(
     clippy::print_stdout,
@@ -108,7 +112,11 @@ pub(super) fn print_warm_summary(
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 fn warm_output(
     cache_base: &Path,

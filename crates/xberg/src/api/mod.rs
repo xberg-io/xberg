@@ -5,99 +5,102 @@
 //!
 //! # Endpoints
 //!
-//! - `POST /extract` - Extract text from uploaded files (multipart form data)
-//! - `POST /detect` - Detect MIME type of an uploaded file (multipart form data)
+//! The native routes are under `/v2`. `/health`, `/ready` and the OpenWebUI and Docling routes are
+//! at the root. The OpenWebUI and Docling routes need the `api-compat` feature.
+//!
+//! The `/admin` routes require [`ServerConfig::admin_token`](crate::ServerConfig) and answer 403
+//! without one.
+//!
+//! - `POST /v2/extract` - Extract text from uploaded files (multipart form data)
+//! - `POST /v2/detect` - Detect MIME type of an uploaded file (multipart form data)
 //! - `GET /health` - Health check endpoint
 //! - `GET /ready` - Readiness endpoint: 503 until `XBERG_WARM` warm-up finishes, then 200
-//! - `GET /info` - Server information
-//! - `GET /version` - Version information
-//! - `GET /cache/stats` - Get cache statistics
-//! - `GET /cache/manifest` - Get model manifest with checksums and sizes
-//! - `POST /cache/warm` - Pre-download models to cache
-//! - `DELETE /cache/clear` - Clear all cached files
+//! - `GET /v2/version` - Version information
+//! - `GET /admin/cache/stats` - Get cache statistics
+//! - `GET /admin/cache/manifest` - Get model manifest with checksums and sizes
+//! - `POST /admin/cache/warm` - Pre-download models to cache
+//! - `DELETE /admin/cache/clear` - Clear all cached files
 //! - `PUT /process` - OpenWebUI "External" engine compatibility
 //! - `POST /v1/convert/file` - OpenWebUI "Docling" engine compatibility (docling-serve drop-in)
 //! - `POST /v1/convert/file/async` - Docling-compatible asynchronous conversion task submission
 //! - `GET /v1/status/poll/{task_id}` - Poll a Docling conversion task's status
 //! - `GET /v1/result/{task_id}` - Fetch a Docling conversion task's result
-//! - `GET /metrics` - Prometheus text-format extraction metrics (requires the `prometheus` feature)
+//! - `GET /admin/metrics` - Prometheus text-format extraction metrics (requires the `prometheus` feature)
 //!
 //! # Examples
 //!
 //! ## Starting the server
 //!
 //! ```no_run
-//! use xberg::api::serve;
+//! use xberg::{ExtractionConfig, ServerConfig, api::serve};
 //!
 //! #[tokio::main]
 //! async fn main() -> xberg::Result<()> {
-//!     // Local development
-//!     serve("127.0.0.1", 8000).await?;
-//!     Ok(())
+//!     let mut server = ServerConfig::default();
+//!     server.apply_env_overrides()?;
+//!     serve(ExtractionConfig::default(), server).await
 //! }
 //! ```
 //!
 //! ## Embedding the router in your app
 //!
 //! ```no_run
-//! use xberg::{ExtractionConfig, api::create_router};
 //! use axum::Router;
+//! use xberg::{ExtractionConfig, ServerConfig, api::router};
 //!
-//! #[tokio::main]
-//! async fn main() -> xberg::Result<()> {
-//!     // Load config (from file or use default)
-//!     let config = ExtractionConfig::default();
-//!     let xberg_router = create_router(config);
+//! # fn main() -> xberg::Result<()> {
+//! let mut server = ServerConfig::default();
+//! server.apply_env_overrides()?;
+//! let xberg_router = router(ExtractionConfig::default(), server)?;
 //!
-//!     // Nest under /api prefix
-//!     let app = Router::new().nest("/api", xberg_router);
-//!
-//!     // Add your own routes
-//!     // ...
-//!
-//!     Ok(())
-//! }
+//! // Nest under an /api prefix, next to your own routes.
+//! let app: Router = Router::new().nest("/api", xberg_router);
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! # cURL Examples
 //!
 //! ```bash
 //! # Single file extraction
-//! curl -F "files=@document.pdf" http://localhost:8000/extract
+//! curl -F "files=@document.pdf" http://localhost:8000/v2/extract
 //!
 //! # Multiple files with OCR config
 //! curl -F "files=@doc1.pdf" -F "files=@doc2.jpg" \
 //!      -F 'config={"ocr":{"language":"eng"}}' \
-//!      http://localhost:8000/extract
+//!      http://localhost:8000/v2/extract
 //!
 //! # Omit Base64 image data and return metadata only
 //! curl -F "files=@document.pdf" -F 'include_image_data=false' \
 //!      -F 'config={"images":{"extract_images":true}}' \
-//!      http://localhost:8000/extract
+//!      http://localhost:8000/v2/extract
 //!
 //! # Health check
 //! curl http://localhost:8000/health
 //!
-//! # Server info
-//! curl http://localhost:8000/info
+//! # Version
+//! curl http://localhost:8000/v2/version
 //!
 //! # Cache statistics
-//! curl http://localhost:8000/cache/stats
+//! curl http://localhost:8000/admin/cache/stats
 //!
 //! # Clear cache
-//! curl -X DELETE http://localhost:8000/cache/clear
+//! curl -X DELETE http://localhost:8000/admin/cache/clear
 //!
 //! ```
 
 mod admission;
 pub(crate) mod auth;
-mod config;
+mod connections;
+mod envelope;
 mod error;
 mod handlers;
 #[cfg(feature = "api")]
 pub(crate) mod jobs;
+mod multipart;
 #[cfg(feature = "api")]
 pub mod openapi;
+#[cfg(feature = "api-compat")]
 mod openweb;
 pub(crate) mod readiness;
 mod response;
@@ -105,17 +108,20 @@ mod router;
 mod startup;
 mod types;
 
-pub use auth::ApiAuth;
+#[cfg(feature = "mcp-http")]
+pub(crate) use admission::RequestBounds;
+#[cfg(feature = "mcp-http")]
+pub(crate) use connections::{DRAIN_DEADLINE, HEADER_READ_TIMEOUT, serve_connections, shutdown_signal};
 pub use error::ApiError;
-#[allow(unused_imports)]
-pub use router::{create_router, create_router_with_auth, create_router_with_limits};
-#[allow(unused_imports)]
-pub use startup::{
-    serve, serve_default, serve_with_config, serve_with_config_and_limits, serve_with_server_config,
-    serve_with_server_config_and_warm,
-};
+pub use router::router;
+#[cfg(feature = "mcp-http")]
+pub(crate) use router::{harden_mcp_routes, resolve_max_concurrent_requests};
+pub use startup::serve;
 pub use types::{
-    ApiSizeLimits, ApiState, CacheClearResponse, CacheStatsResponse, DetectResponse, DoclingCompatDocument,
-    DoclingCompatError, DoclingCompatResponse, ErrorResponse, HealthResponse, InfoResponse, ManifestEntryResponse,
-    ManifestResponse, OpenWebDocumentMetadata, OpenWebDocumentResponse, VersionResponse, WarmRequest, WarmResponse,
+    ApiSizeLimits, ApiState, CacheClearResponse, CacheStatsResponse, DetectResponse, ErrorCode, ErrorResponse,
+    HealthResponse, ManifestEntryResponse, ManifestResponse, VersionResponse, WarmRequest, WarmResponse,
+};
+#[cfg(feature = "api-compat")]
+pub use types::{
+    DoclingCompatDocument, DoclingCompatError, DoclingCompatResponse, OpenWebDocumentMetadata, OpenWebDocumentResponse,
 };

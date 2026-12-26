@@ -20,7 +20,7 @@ pub(super) fn automatic_page_acceptance_supported(config: &ExtractionConfig) -> 
         {
             return false;
         }
-        let registry = crate::plugins::registry::get_ocr_backend_registry();
+        let registry = config.plugins().ocr();
         let registry = registry.read();
         registry
             .get(&ocr_config.backend)

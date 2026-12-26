@@ -1,10 +1,10 @@
 //! Validate backend-consumed BIFF12 framing before its record buffer can grow.
 
+use super::preflight_budget;
 use std::io::{BufReader, Read, Seek};
 
-use quick_xml::events::Event;
-
-use super::{SecurityBudget, SecurityLimits};
+use super::SecurityLimits;
+use crate::extraction::ooxml::rels::parse_relationships_with;
 use crate::{Result, XbergError};
 
 fn framing_error(error: impl std::fmt::Display) -> XbergError {
@@ -44,42 +44,30 @@ fn collect_sheet_paths<R: Read + Seek>(
     let Ok(member) = archive.by_name("xl/_rels/workbook.bin.rels") else {
         return Ok(());
     };
-    let mut reader = quick_xml::Reader::from_reader(BufReader::new(
-        member.take((limits.max_archive_size as u64).saturating_add(1)),
-    ));
-    reader.config_mut().expand_empty_elements = true;
-    let mut buffer = Vec::new();
-    let mut budget = SecurityBudget::from_limits(limits);
-    loop {
-        budget.step()?;
-        buffer.clear();
-        let event = reader.read_event_into(&mut buffer).map_err(framing_error)?;
-        if reader.buffer_position() > limits.max_archive_size as u64 {
-            return Err(framing_error("relationships exceed archive size"));
-        }
-        match event {
-            Event::Start(start) if start.name().as_ref() == "Relationship" => {
-                for attribute in start.attributes().with_checks(false) {
-                    let attribute = attribute.map_err(framing_error)?;
-                    if attribute.key.as_ref() != "Target" {
-                        continue;
-                    }
-                    let target = attribute
-                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                        .map_err(framing_error)?;
-                    let path = format!("xl/{target}");
-                    if matches!(
-                        path.split('/').nth(1),
-                        Some("worksheets" | "chartsheets" | "dialogsheets")
-                    ) {
-                        paths.insert(path.replace('\\', "/").to_ascii_lowercase());
-                    }
-                }
-            }
-            Event::Eof => return Ok(()),
-            _ => {}
+    let mut bytes = Vec::new();
+    member
+        .take((limits.max_archive_size as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(framing_error)?;
+    if bytes.len() > limits.max_archive_size {
+        return Err(framing_error("relationships exceed archive size"));
+    }
+    let xml = std::str::from_utf8(&bytes).map_err(framing_error)?;
+    let mut budget = preflight_budget(limits);
+    let relationships = parse_relationships_with(xml, || budget.step())?;
+    if let Some(error) = relationships.error {
+        return Err(framing_error(error));
+    }
+    for relationship in relationships.entries {
+        let path = format!("xl/{}", relationship.target);
+        if matches!(
+            path.split('/').nth(1),
+            Some("worksheets" | "chartsheets" | "dialogsheets")
+        ) {
+            paths.insert(path.replace('\\', "/").to_ascii_lowercase());
         }
     }
+    Ok(())
 }
 
 fn read_byte(reader: &mut impl Read, remaining: &mut u64) -> Result<u8> {
@@ -92,7 +80,7 @@ fn read_byte(reader: &mut impl Read, remaining: &mut u64) -> Result<u8> {
 }
 
 fn validate_records(mut reader: impl Read, mut remaining: u64, limits: &SecurityLimits) -> Result<()> {
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = preflight_budget(limits);
     while remaining > 0 {
         budget.step()?;
         let kind = read_byte(&mut reader, &mut remaining)?;
@@ -154,6 +142,47 @@ mod tests {
         for record in [&[0x80][..], &[1, 0x80][..], &[1, 5, 1][..]] {
             assert!(validate_records(Cursor::new(record), record.len() as u64, &SecurityLimits::default()).is_err());
         }
+    }
+
+    fn relationships_archive(relationships: &str) -> zip::ZipArchive<Cursor<Vec<u8>>> {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file("xl/_rels/workbook.bin.rels", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(relationships.as_bytes()).unwrap();
+        zip::ZipArchive::new(Cursor::new(writer.finish().unwrap().into_inner())).unwrap()
+    }
+
+    #[test]
+    fn should_collect_escaped_sheet_targets_and_reject_damaged_or_oversized_relationships() {
+        let whole = r#"<Relationships><Relationship Id="a" Target="worksheets/A&amp;B.bin"/><Relationship Id="b" Target="theme/theme1.xml"/></Relationships>"#;
+        let mut paths = ahash::AHashSet::new();
+        collect_sheet_paths(
+            &mut relationships_archive(whole),
+            &SecurityLimits::default(),
+            &mut paths,
+        )
+        .unwrap();
+        assert_eq!(paths, ahash::AHashSet::from_iter(["xl/worksheets/a&b.bin".to_string()]));
+
+        let damaged = r#"<Relationships><Relationship Id="a" Target="worksheets/sheet1.bin"/>"#;
+        let error = collect_sheet_paths(
+            &mut relationships_archive(damaged),
+            &SecurityLimits::default(),
+            &mut paths,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("Invalid XLSB record framing"), "{error}");
+
+        let limits = SecurityLimits {
+            max_archive_size: whole.len() - 1,
+            ..Default::default()
+        };
+        let error = collect_sheet_paths(&mut relationships_archive(whole), &limits, &mut paths).unwrap_err();
+        assert!(
+            error.to_string().contains("relationships exceed archive size"),
+            "{error}"
+        );
     }
 
     #[test]

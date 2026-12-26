@@ -108,7 +108,7 @@ fn native_png_and_sidecar(pdf: &[u8], spot: bool) -> Vec<u8> {
 
 async fn structured_pdf_at_budget(pdf: &[u8], max_content_size: usize) -> Result<Vec<u8>, RasterizeError> {
     let mut pages = pages_for_call_with_security_limits(
-        pdf,
+        Bytes::copy_from_slice(pdf),
         PDF_MIME,
         StructuredCallMode::VisionOnly,
         DPI,

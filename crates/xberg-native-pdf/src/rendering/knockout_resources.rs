@@ -1,3 +1,4 @@
+use super::super::{MAX_FORM_INVOCATIONS, MAX_PAINT_OPERATIONS};
 use crate::error::{Error, Result};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -5,7 +6,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const MAX_WORKING_BYTES: usize = 512 * 1024 * 1024;
 const MAX_SURFACE_WORK: u64 = 1024 * 1024 * 1024;
 pub(super) const MAX_NESTING_DEPTH: usize = 64;
-const MAX_PAINT_OPERATIONS: usize = 1_000_000;
 
 pub(super) struct KnockoutResources {
     limit: usize,
@@ -15,6 +15,11 @@ pub(super) struct KnockoutResources {
     paint_operations: usize,
     #[cfg(test)]
     paint_operation_limit: usize,
+    form_invocations: usize,
+    #[cfg(test)]
+    form_invocation_limit: usize,
+    /// Set once a Form was refused; no later attempt at this page runs another.
+    forms_refused: bool,
     failure: Option<String>,
     /// The soft-mask plane kept past its paint. It is counted in `live` but evictable: a refused
     /// reservation drops it and retries, so keeping it never changes what a page can allocate.
@@ -36,6 +41,10 @@ impl Default for KnockoutResources {
             paint_operations: 0,
             #[cfg(test)]
             paint_operation_limit: MAX_PAINT_OPERATIONS,
+            form_invocations: 0,
+            #[cfg(test)]
+            form_invocation_limit: MAX_FORM_INVOCATIONS,
+            forms_refused: false,
             failure: None,
             plane: None,
             workspace_shortfall: None,
@@ -86,10 +95,12 @@ impl KnockoutResources {
     pub(super) fn reset(&mut self, limit: Option<usize>) {
         self.limit = limit.unwrap_or(MAX_WORKING_BYTES).min(MAX_WORKING_BYTES);
         self.paint_operations = 0;
+        self.form_invocations = 0;
+        self.forms_refused = false;
         self.reset_attempt();
     }
 
-    /// A DPI retry gets fresh raster state but spends the same page's paint budget.
+    /// A DPI retry gets fresh raster state but spends the same page's paint and Form budgets.
     pub(super) fn reset_attempt(&mut self) {
         self.plane = None;
         self.live.store(0, Ordering::Relaxed);
@@ -270,6 +281,30 @@ impl KnockoutResources {
             _workspace: reservation,
             native: Arc::clone(&self.native),
         }))
+    }
+
+    /// Count one Form invocation of the page.
+    pub(super) fn form(&mut self) -> Result<()> {
+        #[cfg(test)]
+        let limit = self.form_invocation_limit;
+        #[cfg(not(test))]
+        let limit = MAX_FORM_INVOCATIONS;
+        if self.form_invocations >= limit {
+            self.forms_refused = true;
+            return self.refuse("form invocations");
+        }
+        self.form_invocations += 1;
+        Ok(())
+    }
+
+    /// Fails once a Form was refused, so the streams still running stop at their next `Do`.
+    pub(super) fn check_forms(&self) -> Result<()> {
+        if self.forms_refused {
+            return Err(Error::InvalidOperation(
+                "PDF page form invocations exceeds render working limits".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn paint(&mut self, pixels: usize) -> Result<()> {

@@ -1,5 +1,5 @@
 //! Note: `zip` >= 9.0.1 also fails reads that exceed the declared uncompressed size, so a
-//! lying archive is now rejected earlier; `Read::take` remains as the second bound.
+//! lying archive is now rejected earlier; the package reader's bound remains as the second one.
 //!
 //! Regression test: an ODT ZIP member's *declared* uncompressed size is not
 //! what actually gets read out of the archive.
@@ -17,18 +17,11 @@
 //! `uncompressed_size` while its real deflate stream expands to far more than
 //! that, and `ZipBombValidator` sees only the lie.
 //!
-//! The fix bounds every ZIP member read with `Read::take(MAX_ODT_MEMBER_SIZE)`
-//! at the point the bytes are actually pulled out (`pre_extract_images`,
-//! `pre_extract_formulas`, and both `content.xml`/`styles.xml` reads in
-//! `crates/xberg/src/extractors/odt.rs`), independent of what the central
-//! directory declared. This file proves that mechanism specifically for
-//! `pre_extract_images`, whose output (raw, unparsed bytes) can be measured by
-//! length exactly: an embedded image's real decompressed size is held fixed at
-//! and one byte over `MAX_ODT_MEMBER_SIZE`, while the ZIP central directory is
-//! made to lie and declare a 5-byte image. Against unfixed code (`read_to_end`
-//! with no `.take()`) the "at cap" test still passes, but the "over cap" test
-//! fails: the returned image would be `MAX_ODT_MEMBER_SIZE + 1` bytes long
-//! (the full real payload, unbounded) instead of truncated to the cap.
+//! Every member is read through the bounded package reader, which pulls at most
+//! `max_content_size + 1` bytes whatever the central directory declared, and reports a
+//! member over that limit as a security error. This file proves it for an embedded
+//! image, whose output (raw, unparsed bytes) can be measured by length exactly: at the
+//! limit every byte survives, and one byte over it the member never comes back.
 //!
 //! Building the crafted archive does not need a raw ZIP-byte hand-assembly
 //! like `issue_197_archive_size_accounting_overflow.rs` uses: `zip::ZipWriter`
@@ -49,10 +42,8 @@ use helpers::extract_bytes_document_blocking;
 
 const ODT_MIME: &str = "application/vnd.oasis.opendocument.text";
 
-/// Mirrors `MAX_ODT_MEMBER_SIZE` in `crates/xberg/src/extractors/odt.rs`
-/// (`pub(crate)`, so not importable from an external integration test). Keep
-/// this in sync if that constant changes.
-const MAX_ODT_MEMBER_SIZE: usize = 100 * 1024 * 1024;
+/// The default `SecurityLimits::max_content_size`, the largest member that can be read.
+const MEMBER_CAP: usize = 100 * 1024 * 1024;
 
 const CENTRAL_DIRECTORY_HEADER_SIGNATURE: u32 = 0x0201_4b50;
 
@@ -164,7 +155,6 @@ fn extract_big_picture_bytes(bytes: &[u8]) -> XbergResult<Option<Vec<u8>>> {
         security_limits: Some(SecurityLimits {
             max_compression_ratio: 100_000,
             max_archive_size: 1024 * 1024 * 1024,
-            max_content_size: 1024 * 1024 * 1024,
             ..SecurityLimits::default()
         }),
         ..Default::default()
@@ -176,19 +166,19 @@ fn extract_big_picture_bytes(bytes: &[u8]) -> XbergResult<Option<Vec<u8>>> {
     }))
 }
 
-/// At exactly `MAX_ODT_MEMBER_SIZE`, every real byte must survive: the cap is
+/// At exactly `MEMBER_CAP`, every real byte must survive: the cap is
 /// a ceiling on truncation, not a reason to reject or shrink a document that
 /// sits right at the boundary.
 #[test]
 fn test_odt_picture_read_is_not_truncated_at_the_cap() {
-    let bytes = odt_with_picture_size(MAX_ODT_MEMBER_SIZE, false);
+    let bytes = odt_with_picture_size(MEMBER_CAP, false);
     let data = extract_big_picture_bytes(&bytes)
         .expect("an image exactly at the cap must still extract")
         .expect("extraction must populate the images field for an ODT with an embedded picture");
 
     assert_eq!(
         data.len(),
-        MAX_ODT_MEMBER_SIZE,
+        MEMBER_CAP,
         "an image whose real size exactly equals the cap must not lose any bytes"
     );
     assert!(
@@ -199,16 +189,24 @@ fn test_odt_picture_read_is_not_truncated_at_the_cap() {
 
 /// One byte over the cap with a central directory that declares 5 bytes. `zip` >= 9.0.1
 /// fails reads that exceed the declared size, so the lie is now rejected before
-/// `Read::take` is reached; either outcome is safe, but the member must never come
+/// the cap is reached; either outcome is safe, but the member must never come
 /// back larger than the cap.
 #[test]
 fn test_odt_picture_read_never_exceeds_the_cap_when_the_declared_size_lies() {
-    let bytes = odt_with_picture_size(MAX_ODT_MEMBER_SIZE + 1, true);
+    let bytes = odt_with_picture_size(MEMBER_CAP + 1, true);
     if let Ok(Some(data)) = extract_big_picture_bytes(&bytes) {
         assert!(
-            data.len() <= MAX_ODT_MEMBER_SIZE,
+            data.len() <= MEMBER_CAP,
             "a member over the cap must be truncated or dropped, got {} bytes",
             data.len()
         );
     }
+}
+
+#[test]
+fn test_odt_picture_over_the_cap_is_a_security_error() {
+    let bytes = odt_with_picture_size(MEMBER_CAP + 1, false);
+    let error = extract_big_picture_bytes(&bytes).expect_err("a member over the cap must fail the extraction");
+
+    assert!(matches!(error, xberg::XbergError::Security { .. }), "{error:?}");
 }

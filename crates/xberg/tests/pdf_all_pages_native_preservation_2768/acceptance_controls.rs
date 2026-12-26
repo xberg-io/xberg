@@ -205,10 +205,8 @@ async fn forced_ocr_at_the_all_pages_seam_returns_the_full_recognized_text() {
 async fn explicit_tesseract_options_keep_the_original_native_table_once() {
     let models = tempfile::tempdir().unwrap();
     let mut config = super::plain_config(models.path());
-    config.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig {
-        use_cache: false,
-        ..Default::default()
-    });
+    config.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig::default());
+    config.ocr.as_mut().unwrap().backend_options = Some(serde_json::json!({ "use_cache": false }));
     let bytes = super::excerpt(&[super::SOURCE_PAGE]);
     let native = read(&bytes, &native_config(&config)).await;
     let automatic = read(&bytes, &config).await;

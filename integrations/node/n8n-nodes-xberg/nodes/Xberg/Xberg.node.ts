@@ -18,6 +18,7 @@ import {
   type UrlExtractionConfig,
 } from "@xberg-io/xberg";
 
+import { imageAttachments, type XbergImage } from "./images";
 import { DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE } from "./Xberg.node.constants";
 import { xbergNodeProperties } from "./Xberg.node.properties";
 
@@ -64,7 +65,7 @@ interface XbergDocument {
   metadata?: unknown;
   tables?: unknown[];
   chunks?: unknown[];
-  images?: unknown[];
+  images?: XbergImage[];
   entities?: unknown[];
   summary?: unknown;
 }
@@ -166,6 +167,25 @@ async function buildBinaryOutput(
   };
 }
 
+// Attach each extracted image as a binary property and describe it under `images`.
+async function attachImages(
+  context: IExecuteFunctions,
+  item: INodeExecutionData,
+  document: XbergDocument,
+  fileName: string | undefined,
+): Promise<void> {
+  const attachments = imageAttachments(document.images ?? [], fileName);
+  if (attachments.length === 0) {
+    return;
+  }
+
+  item.binary ??= {};
+  for (const { property, data, fileName: imageName, mimeType } of attachments) {
+    item.binary[property] = await context.helpers.prepareBinaryData(Buffer.from(data), imageName, mimeType);
+  }
+  item.json.images = attachments.map((attachment) => attachment.json as IDataObject);
+}
+
 // Resolve the extraction input for one item from either uploaded binary data or
 // a URL/path string, per the node's Input Source parameter. ~keep
 async function buildExtractInput(
@@ -240,6 +260,9 @@ async function runExtract(context: IExecuteFunctions): Promise<INodeExecutionDat
       if (options.returnBinary === true) {
         outputItem.binary = await buildBinaryOutput(context, document, fileName, outputFormat, options);
       }
+      if (options.extractImages === true) {
+        await attachImages(context, outputItem, document, fileName);
+      }
       returnData.push(outputItem);
     } catch (error) {
       if (context.continueOnFail()) {
@@ -312,6 +335,9 @@ async function runExtractBatch(context: IExecuteFunctions): Promise<INodeExecuti
     };
     if (options.returnBinary === true) {
       outputItem.binary = await buildBinaryOutput(context, document, fileNames[itemIndex], outputFormat, options);
+    }
+    if (options.extractImages === true) {
+      await attachImages(context, outputItem, document, fileNames[itemIndex]);
     }
     returnData.push(outputItem);
   }

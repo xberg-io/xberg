@@ -7,7 +7,7 @@ use image::{ColorType, GrayImage, ImageDecoder, RgbImage};
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
 use crate::ocr::tesseract_backend::TesseractBackend;
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+use crate::ocr_receipt::OcrReadReceipt;
 use crate::plugins::OcrBackend;
 use crate::types::formats::{ImagePreprocessingConfig, TesseractConfig};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -116,8 +116,9 @@ fn supports_output(config: &ExtractionConfig) -> bool {
 }
 
 fn is_default_english_profile(ocr: &OcrConfig) -> bool {
-    ocr.language == ["eng"]
+    crate::ocr_language::is_default_language(&ocr.language)
         && ocr.tesseract_config.is_none()
+        && ocr.preprocessing.is_none()
         && !ocr.has_tuning_backend_options()
         && ocr.element_config.is_none()
         && ocr.output_format.is_none()
@@ -136,15 +137,10 @@ fn is_default_english_profile(ocr: &OcrConfig) -> bool {
 }
 
 fn processed_frame(document: &ExtractedDocument, psm: &str) -> Option<(u32, u32)> {
-    let metadata = &document.metadata.additional;
-    if metadata.get("psm")?.as_str()? != psm {
+    if crate::ocr_receipt::psm_text(&document.metadata)? != psm {
         return None;
     }
-    let dimension = |key| u32::try_from(metadata.get(key)?.as_u64()?).ok();
-    Some((
-        dimension(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)?,
-        dimension(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)?,
-    ))
+    OcrReadReceipt::from_metadata(&document.metadata).processed_size
 }
 
 /// The primary read's frame, when its boxes count pixels of the source image. The title is cut
@@ -453,26 +449,35 @@ async fn read_mask(
     let Some(budget) = budget.checked_sub(bytes.capacity()) else {
         return Ok(None);
     };
+    if !primary_config.admit_optional_read() {
+        return Ok(None);
+    }
+    let config = mask_read_config(primary_config, budget);
+    let evidence = backend.process_image_owned(bytes::Bytes::from(bytes), &config).await?;
+    Ok(certify_words(&evidence, mask))
+}
+
+/// The mask carries no density, so its DPI travels in `backend_options`.
+fn mask_read_config(primary_config: &OcrConfig, budget: usize) -> OcrConfig {
     let mut config = primary_config.clone();
     // The mask is a crop of the unturned source, so it is never turned on its own. ~keep
     config.auto_rotate = Some(false);
     config.backend_options = Some(serde_json::json!({ "source_dpi": MASK_DPI, "use_cache": false }));
+    config.call_context = Default::default();
     config.security_limits.get_or_insert_default().max_content_size = budget;
     config.tesseract_config = Some(TesseractConfig {
         psm: Some(7),
         enable_table_detection: false,
-        use_cache: false,
-        preprocessing: Some(ImagePreprocessingConfig {
-            target_dpi: MASK_DPI,
-            deskew: false,
-            binarization_method: "none".into(),
-            ..Default::default()
-        }),
+        ..Default::default()
+    });
+    config.preprocessing = Some(ImagePreprocessingConfig {
+        target_dpi: MASK_DPI,
+        deskew: false,
+        binarization_method: "none".into(),
         ..Default::default()
     });
     super::enable_image_ocr_elements(&mut config, true);
-    let evidence = backend.process_image_owned(bytes::Bytes::from(bytes), &config).await?;
-    Ok(certify_words(&evidence, mask))
+    config
 }
 
 pub(super) struct Title {
@@ -484,18 +489,19 @@ pub(super) struct Title {
 pub(super) async fn recover_if_eligible(
     source: Option<(&TesseractBackend, Arc<Vec<u8>>)>,
     config: &OcrConfig,
-    primary: &ExtractedDocument,
+    primary: &mut ExtractedDocument,
     cancel: Option<&CancellationToken>,
 ) -> Result<Option<Title>> {
     let Some((backend, bytes)) = source else {
         return Ok(None);
     };
-    match recover(backend, bytes, config, primary, cancel).await {
+    let recovered = recover(backend, bytes, config, primary, cancel).await;
+    match recovered {
         Ok(title) => Ok(title),
         Err(error @ XbergError::Cancelled) => Err(error),
         Err(error) => {
-            crate::core::extractor::cacheability::invalidate_current();
             tracing::warn!(%error, "standalone photo title recovery failed");
+            super::optional_read_failed(&mut primary.processing_warnings, "photo title", &error);
             Ok(None)
         }
     }
@@ -531,7 +537,7 @@ async fn recover(
             Ok::<_, XbergError>(make_masks(&bytes, frame, budget))
         })
         .await
-        .map_err(|error| XbergError::Other(format!("standalone title mask worker failed: {error}")))??
+        .map_err(crate::core::runtime::join_error)??
     };
     #[cfg(not(feature = "tokio-runtime"))]
     let masks = make_masks(&bytes, frame, budget);
@@ -679,14 +685,14 @@ fn place_alone(
         image_preprocessing: None,
         hierarchy: None,
         is_blank: None,
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         ocr_confidence,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
     }]);
 }
 
@@ -770,8 +776,14 @@ mod tests {
         let mut read = ExtractedDocument::default();
         let facts = [
             ("psm", serde_json::json!("11")),
-            (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, serde_json::json!(800)),
-            (OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, serde_json::json!(600)),
+            (
+                crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+                serde_json::json!(800),
+            ),
+            (
+                crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY,
+                serde_json::json!(600),
+            ),
         ];
         for (key, value) in facts {
             read.metadata.additional.insert(key.into(), value);
@@ -806,6 +818,16 @@ mod tests {
             !eligible(&uncached, &tuned, "image/png"),
             "a real backend tuning still opts out"
         );
+    }
+
+    #[test]
+    fn an_english_alias_keeps_the_default_photo_title_route() {
+        let with_language = |name: &str| OcrConfig {
+            language: vec![name.to_owned()],
+            ..OcrConfig::default()
+        };
+        assert!(is_default_english_profile(&with_language("en")));
+        assert!(!is_default_english_profile(&with_language("de")));
     }
 
     fn words() -> [MaskWord; 2] {
@@ -923,6 +945,22 @@ mod tests {
             .write_to(&mut bytes, image::ImageFormat::Png)
             .unwrap();
         bytes.into_inner()
+    }
+
+    #[test]
+    fn mask_read_states_its_source_dpi_and_bypasses_the_cache() {
+        let primary = OcrConfig {
+            backend_options: Some(serde_json::json!({ "source_dpi": 72, "use_cache": true })),
+            ..Default::default()
+        };
+
+        let config = mask_read_config(&primary, 1024);
+
+        assert_eq!(
+            config.backend_options,
+            Some(serde_json::json!({ "source_dpi": 150, "use_cache": false }))
+        );
+        assert_eq!(config.preprocessing.map(|p| p.target_dpi), Some(150));
     }
 
     #[test]

@@ -1,11 +1,11 @@
 ```rust title="Rust"
-use xberg::{extract, ExtractionConfig, ExtractInput, TokenReductionOptions};
+use xberg::{extract, ExtractionConfig, ExtractInput, ReductionLevel, TokenReductionOptions};
 
 #[tokio::main]
 async fn main() -> xberg::Result<()> {
     let config = ExtractionConfig {
         token_reduction: Some(TokenReductionOptions {
-            mode: "moderate".to_string(),
+            mode: ReductionLevel::Moderate,
             preserve_important_words: true,
         }),
         ..Default::default()

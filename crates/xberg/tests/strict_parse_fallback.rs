@@ -28,7 +28,7 @@ async fn should_fall_back_to_plain_text_for_helm_template_yaml() {
         .expect("lenient extraction must succeed");
     assert!(doc.content.contains("kind: StatefulSet"), "got: {}", doc.content);
     assert!(
-        has_fallback_warning(&doc, "application/x-yaml"),
+        has_fallback_warning(&doc, "application/yaml"),
         "{:?}",
         doc.processing_warnings
     );
@@ -43,7 +43,7 @@ async fn should_fall_back_for_yaml_read_from_a_file() {
         .await
         .expect("lenient file extraction must succeed");
     assert!(doc.content.contains("kind: StatefulSet"), "got: {}", doc.content);
-    assert!(has_fallback_warning(&doc, "application/x-yaml"));
+    assert!(has_fallback_warning(&doc, "application/yaml"));
 
     let err = extract_uri_document(&path, Some("application/x-yaml"), &strict())
         .await

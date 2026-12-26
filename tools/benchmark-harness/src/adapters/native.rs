@@ -224,7 +224,7 @@ fn build_batch_inputs(
 
 /// Turn one successful batch envelope into one row per input file.
 ///
-/// Xberg returns successful documents in discovery order, each carrying `source_index`, and
+/// Xberg returns successful documents in discovery order, each carrying `metadata.source.index`, and
 /// reports failed inputs separately by request index. Reject ambiguous or missing outcomes, then
 /// emit exactly one request-ordered row. Multi-document inputs fail closed because their child
 /// timing and metadata cannot be truthfully collapsed into one performance row. ~keep
@@ -239,13 +239,12 @@ fn assemble_batch_rows(
     for (position, result) in output.results.iter().enumerate() {
         let source_index = result
             .metadata
-            .additional
-            .get("source_index")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|value| usize::try_from(value).ok())
+            .source
+            .as_ref()
+            .and_then(|source| usize::try_from(source.index).ok())
             .ok_or_else(|| {
                 Error::Benchmark(format!(
-                    "native batch result at position {position} is missing a valid metadata.additional.source_index"
+                    "native batch result at position {position} is missing a valid metadata.source.index"
                 ))
             })?;
         let Some(slot) = results_by_input.get_mut(source_index) else {
@@ -408,13 +407,7 @@ fn batch_success_result(
 
     let file_extension = file_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
 
-    let (success, error_message, error_kind) = if extraction_result.metadata.error.is_some() {
-        (
-            false,
-            extraction_result.metadata.error.as_ref().map(|e| e.message.clone()),
-            ErrorKind::FrameworkError,
-        )
-    } else if extraction_result.content.trim().is_empty() {
+    let (success, error_message, error_kind) = if extraction_result.content.trim().is_empty() {
         (
             false,
             Some("Framework returned empty content".to_string()),
@@ -491,19 +484,15 @@ pub struct NativeAdapter {
     /// Reject an extraction whose layout pass failed, so a row can never be scored as a
     /// layout-pipeline result when the requested detector never ran. ~keep
     reject_layout_failures: bool,
+    /// Thread budget of each extraction call; `None` keeps the process default.
+    max_threads: Option<usize>,
 }
 
-/// Sets the fixture's OCR language. An existing `tesseract_config` is kept in step, but none is
-/// materialized: its mere presence switches off xberg's default-route OCR stages, and the
-/// config's request-level `use_cache: false` already keeps the OCR result cache cold. ~keep
+/// Sets the fixture's OCR language. No `tesseract_config` is materialized: its mere presence
+/// switches off xberg's default-route OCR stages, and the config's request-level
+/// `use_cache: false` already keeps the OCR result cache cold. ~keep
 fn apply_ocr_language(ocr: &mut xberg::OcrConfig, language: &str) {
     ocr.language = crate::adapter::canonicalize_ocr_languages(language);
-    if ocr.backend == "tesseract"
-        && let Some(tesseract) = ocr.tesseract_config.as_mut()
-    {
-        tesseract.language.clone_from(&ocr.language);
-        tesseract.use_cache = false;
-    }
 }
 
 impl NativeAdapter {
@@ -521,6 +510,7 @@ impl NativeAdapter {
             cold_adapter: None,
             engine: xberg::engine::Engine::new_default(),
             reject_layout_failures: false,
+            max_threads: None,
         }
     }
 
@@ -565,6 +555,7 @@ impl NativeAdapter {
             cold_adapter: None,
             engine: xberg::engine::Engine::new_default(),
             reject_layout_failures: false,
+            max_threads: None,
         }
     }
 
@@ -579,6 +570,7 @@ impl NativeAdapter {
             cold_adapter: Some(cold_adapter),
             engine: xberg::engine::Engine::new_default(),
             reject_layout_failures: false,
+            max_threads: None,
         }
     }
 
@@ -589,6 +581,25 @@ impl NativeAdapter {
             cold_adapter: None,
             engine: xberg::engine::Engine::new_default(),
             reject_layout_failures: false,
+            max_threads: None,
+        }
+    }
+
+    /// Sets the thread budget of every extraction call.
+    pub fn with_max_threads(mut self, max_threads: Option<usize>) -> Self {
+        self.max_threads = max_threads;
+        self
+    }
+
+    /// The options every extraction call runs under.
+    fn extract_options(
+        &self,
+        cancel_token: &xberg::cancellation::CancellationToken,
+    ) -> xberg::cancellation::ExtractOptions {
+        let options = xberg::cancellation::ExtractOptions::new().with_cancel(cancel_token.clone());
+        match self.max_threads {
+            Some(max_threads) => options.with_max_threads(max_threads),
+            None => options,
         }
     }
 
@@ -682,7 +693,7 @@ impl FrameworkAdapter for NativeAdapter {
 
         let config = self.extraction_config_for(force_ocr, ocr_language);
         let cancel_token = xberg::cancellation::CancellationToken::new();
-        let options = xberg::cancellation::ExtractOptions::new().with_cancel(cancel_token.clone());
+        let options = self.extract_options(&cancel_token);
 
         let start = Instant::now();
 
@@ -775,7 +786,7 @@ impl FrameworkAdapter for NativeAdapter {
         }
         let config = self.config.clone();
         let cancel_token = xberg::cancellation::CancellationToken::new();
-        let options = xberg::cancellation::ExtractOptions::new().with_cancel(cancel_token.clone());
+        let options = self.extract_options(&cancel_token);
         let inputs = build_batch_inputs(file_paths, force_ocr, ocr_languages, &config)?;
 
         reject_zero_timeout(timeout, &cancel_token)?;
@@ -788,11 +799,7 @@ impl FrameworkAdapter for NativeAdapter {
 
         let start = Instant::now();
 
-        let timed_result = tokio::time::timeout(
-            timeout,
-            self.engine.extract_batch_with_options(inputs, &config, &options),
-        )
-        .await;
+        let timed_result = tokio::time::timeout(timeout, self.engine.extract_batch(inputs, &config, &options)).await;
         let timed_out = timed_result.is_err();
         // Keep the whole envelope: output.errors carries per-input failures (with
         // their original index) that must not be dropped, or successful results
@@ -863,7 +870,7 @@ impl FrameworkAdapter for NativeAdapter {
     }
 
     fn configured_thread_budget(&self) -> Option<usize> {
-        self.config.concurrency.as_ref().and_then(|value| value.max_threads)
+        self.max_threads
     }
 
     fn configured_tessdata_model(&self) -> Option<xberg::TessdataModel> {
@@ -973,10 +980,8 @@ mod tests {
     }
 
     #[test]
-    fn configured_thread_budget_reports_embedded_config() {
-        let mut config = ExtractionConfig::default();
-        config.concurrency.get_or_insert_with(Default::default).max_threads = Some(3);
-        let adapter = NativeAdapter::with_config(config);
+    fn configured_thread_budget_reports_the_adapter_budget() {
+        let adapter = NativeAdapter::with_config(ExtractionConfig::default()).with_max_threads(Some(3));
 
         assert_eq!(adapter.configured_thread_budget(), Some(3));
     }

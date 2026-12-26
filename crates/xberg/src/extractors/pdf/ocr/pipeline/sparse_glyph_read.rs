@@ -37,14 +37,9 @@ pub(super) fn eligible_pages(
         || margin_filtering_active(config)
         || config.include_document_structure
         || config.result_format == crate::types::ResultFormat::ElementBased
-        || ocr
-            .tesseract_config
-            .as_ref()
-            .is_some_and(|settings| settings.preprocessing.is_some())
-        || ocr.effective_tesseract_language().as_slice() != ["eng"]
-        || !crate::plugins::registry::get_ocr_backend_registry()
-            .read()
-            .is_builtin_tesseract(backend)
+        || ocr.preprocessing.is_some()
+        || ocr.tesseract_languages().as_slice() != ["eng"]
+        || !config.plugins().ocr().read().is_builtin_tesseract(backend)
     {
         return Default::default();
     }
@@ -80,11 +75,8 @@ pub(super) fn implicit_pipeline_pages(
     {
         return Default::default();
     }
-    crate::plugins::ensure_ocr_backends_initialized();
-    let backend = crate::plugins::registry::get_ocr_backend_registry()
-        .read()
-        .get(&ocr.backend)
-        .ok();
+    crate::plugins::ensure_ocr_backends_initialized(config.plugins());
+    let backend = config.plugins().ocr().read().get(&ocr.backend).ok();
     eligible_pages(config, pdf, layers, backend.as_ref())
 }
 
@@ -101,9 +93,11 @@ fn allows_implicit_trial(
         && ocr.auto_rotate != Some(false)
         && !config.requests_scanned_pages()
         && super::uses_default_ocr_pipeline(ocr)
+        // ~keep Names, not capabilities: the trial belongs to the synthesized Tesseract-to-Paddle pair.
         && pipeline.is_some_and(|pipeline| {
             matches!(pipeline.stages.as_slice(), [first, second]
-                if first.backend == "tesseract" && second.backend == "paddleocr")
+                if crate::plugins::registry::backend_is(&first.backend, crate::plugins::registry::TESSERACT)
+                    && crate::plugins::registry::backend_is(&second.backend, crate::plugins::registry::PADDLE_OCR))
         })
 }
 
@@ -131,6 +125,7 @@ struct PipelineTrial {
     pipeline: crate::core::config::OcrPipelineConfig,
     page: TrialPage,
     words: MarkedWords,
+    page_hold: super::super::page_permits::PageHold,
 }
 
 #[cfg(paddle_ocr)]
@@ -178,20 +173,24 @@ impl PipelineTrial {
         let limits = self.config.security_limits.clone().unwrap_or_default();
         let idx = self.index;
         let rotation = self.page.rotation;
-        let (((_, image), dpi), warnings) =
-            crate::extractors::pdf::spawn_pdf_blocking_until_stopped(self.config.cancel_token.as_ref(), move || {
-                crate::pdf::render::capture_render_warnings(|| {
-                    super::super::rendering::render_one_selected_page(
-                        &pdf,
-                        rotation,
-                        idx,
-                        &limits,
-                        Some(&images_config()),
-                        None,
-                    )
-                })
-            })
-            .await?;
+        let hold = self.page_hold.clone();
+        let (((_, image), dpi), warnings, _hold) = crate::extractors::pdf::spawn_pdf_blocking_until_stopped(
+            self.config.runtime.cancel_token.as_ref(),
+            move || {
+                let mut warnings = Vec::new();
+                super::super::rendering::render_one_selected_page(
+                    &pdf,
+                    rotation,
+                    idx,
+                    &limits,
+                    Some(&images_config()),
+                    None,
+                    &mut warnings,
+                )
+                .map(|rendered| (rendered, warnings, hold))
+            },
+        )
+        .await?;
         self.check_stop()?;
         Ok((image, dpi, warnings))
     }
@@ -200,6 +199,7 @@ impl PipelineTrial {
         super::super::super::ensure_pdf_not_cancelled(&self.config)?;
         if self
             .config
+            .runtime
             .cancel_token
             .as_ref()
             .is_some_and(|token| token.time_limit_reached())
@@ -422,30 +422,34 @@ fn matches_marked_word(native: &str, recognized: &str) -> bool {
             .all(|(expected, actual)| expected == actual || (expected == LOST_GLYPH_MARKER && actual.is_alphanumeric()))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn retry(
+    plugins: &crate::plugins::set::PluginSet,
     pdf: Arc<PdfDocument>,
     index: usize,
     backend: &Arc<dyn OcrBackend>,
     (original, mut effective): (&OcrConfig, OcrConfig),
     limits: crate::extractors::security::SecurityLimits,
     cancel: Option<&crate::cancellation::CancellationToken>,
+    page_hold: super::super::page_permits::PageHold,
 ) -> crate::Result<(ExtractedDocument, u32, u32, crate::pdf::render::OcrRasterDpi)> {
     if cancel.is_some_and(|token| token.stop_requested()) {
         return Err(crate::XbergError::Cancelled);
     }
     let render_doc = Arc::clone(&pdf);
-    let (((_, bytes, width, height), raster_dpi), warnings) =
+    let (((_, bytes, width, height), raster_dpi), warnings, _hold) =
         crate::extractors::pdf::spawn_pdf_blocking_until_stopped(cancel, move || {
-            crate::pdf::render::capture_render_warnings(|| {
-                super::super::rendering::render_one_full_pdf_ocr_page_with_dpi(
-                    &render_doc,
-                    &[],
-                    index,
-                    &limits,
-                    None,
-                    None,
-                )
-            })
+            let mut warnings = Vec::new();
+            super::super::rendering::render_one_full_pdf_ocr_page_with_dpi(
+                &render_doc,
+                &[],
+                index,
+                &limits,
+                None,
+                None,
+                &mut warnings,
+            )
+            .map(|rendered| (rendered, warnings, page_hold))
         })
         .await
         .map_err(|error| {
@@ -460,13 +464,9 @@ pub(super) async fn retry(
         return Err(crate::XbergError::Cancelled);
     }
     let dpi = super::rendered_page_source_dpi(&pdf, index, width);
-    if let Some(dpi) = dpi.and_then(serde_json::Number::from_f64)
-        && let Some(options) = effective
-            .backend_options
-            .as_mut()
-            .and_then(serde_json::Value::as_object_mut)
-    {
-        options.insert(crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION.into(), dpi.into());
+    if let Some(dpi) = dpi {
+        effective.call_context.source_dpi = Some(dpi);
+        effective.publish_call_hint(plugins, crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION, dpi.into());
     }
     // An encoded page is charged by its bytes. A raster page is not charged beside the backend's
     // working copy (see `retained_ocr_source_bytes`). ~keep
@@ -475,8 +475,9 @@ pub(super) async fn retry(
         super::super::rendering::PageSource::Raster(_) => 0,
     };
     let (original, effective) =
-        crate::extractors::image::reserve_retained_ocr_raster(backend, (original.clone(), effective), held)?;
+        crate::extractors::image::reserve_retained_ocr_raster(plugins, backend, (original.clone(), effective), held)?;
     let result = crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
+        plugins,
         backend,
         bytes.ocr_page(),
         &original,
@@ -505,10 +506,8 @@ pub(super) fn images_config() -> ImageExtractionConfig {
 
 pub(super) fn ocr_config(mut config: OcrConfig, eligible: bool) -> OcrConfig {
     if eligible {
-        config
-            .tesseract_config
-            .get_or_insert_with(Default::default)
-            .preprocessing = Some(crate::types::ImagePreprocessingConfig {
+        config.tesseract_config.get_or_insert_with(Default::default);
+        config.preprocessing = Some(crate::types::ImagePreprocessingConfig {
             target_dpi: READ_DPI,
             deskew: false,
             binarization_method: "none".into(),
@@ -964,19 +963,18 @@ fn implicit_trial_renderer_uses_the_resolved_page_rotation() {
             words: Vec::new(),
         };
         let config = ExtractionConfig::default();
-        let (((_, expected), _), _) = crate::pdf::render::capture_render_warnings(|| {
-            super::super::rendering::render_one_selected_page(
-                &pdf,
-                rotations[0],
-                0,
-                &Default::default(),
-                Some(&images_config()),
-                None,
-            )
-        })
+        let ((_, expected), _) = super::super::rendering::render_one_selected_page(
+            &pdf,
+            rotations[0],
+            0,
+            &Default::default(),
+            Some(&images_config()),
+            None,
+            &mut Vec::new(),
+        )
         .unwrap();
         let trial = PipelineTrial {
-            pdf: Arc::new(pdf),
+            pdf,
             index: 0,
             config,
             pipeline: OcrConfig::default().effective_pipeline().unwrap(),
@@ -986,6 +984,7 @@ fn implicit_trial_renderer_uses_the_resolved_page_rotation() {
                 orientation_retry: None,
             },
             words,
+            page_hold: None,
         };
         let (actual, _, warnings) = trial.render().await.unwrap();
         assert!(warnings.is_empty());

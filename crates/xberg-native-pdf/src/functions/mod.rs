@@ -165,11 +165,20 @@ pub const MAX_STACK: usize = 256;
 /// budget return [`Error::Type4Runtime`].
 pub const MAX_INSTRUCTIONS: usize = 100_000;
 
+/// Longest Type 4 program accepted, in bytes.
+const MAX_PROGRAM_BYTES: usize = 1024 * 1024;
+
 /// Parse a Type 4 PostScript calculator program from raw bytes.
 ///
 /// The program must be enclosed in `{ }`. Nested braces define procedure
 /// bodies used with `if` and `ifelse`.
 fn parse(program: &[u8]) -> Result<Vec<Instruction>> {
+    if program.len() > MAX_PROGRAM_BYTES {
+        return Err(Error::InvalidPdf(format!(
+            "Type 4 program is {} bytes (max {MAX_PROGRAM_BYTES})",
+            program.len()
+        )));
+    }
     let s = std::str::from_utf8(program)
         .map_err(|e| Error::InvalidPdf(format!("Type 4 function is not valid UTF-8: {e}")))?;
     let s = s.trim();
@@ -317,19 +326,17 @@ fn parse_numeric_literal(token: &str) -> Result<Instruction> {
 /// Post-process: attach preceding procedure bodies to `if`/`ifelse` and reject
 /// orphan procedure bodies that aren't consumed by a conditional.
 fn resolve_conditionals(instructions: &mut Vec<Instruction>) -> Result<()> {
-    let mut i = 0;
-    while i < instructions.len() {
-        match &instructions[i] {
+    // A second vector, since `Vec::remove` would shift the whole tail once per conditional. ~keep
+    let mut resolved = Vec::with_capacity(instructions.len());
+    for instruction in instructions.drain(..) {
+        let instruction = match instruction {
             Instruction::If(body) if body.is_empty() => {
                 // `if`: one preceding procedure body ~keep
-                if i == 0 {
+                if resolved.is_empty() {
                     return Err(Error::InvalidPdf("Type 4 `if` without preceding procedure body".into()));
                 }
-                match instructions.remove(i - 1) {
-                    Instruction::ProcedureBody(body) => {
-                        instructions[i - 1] = Instruction::If(body);
-                        // Don't increment i; we removed an element before ~keep
-                    }
+                match resolved.pop() {
+                    Some(Instruction::ProcedureBody(body)) => Instruction::If(body),
                     _ => {
                         return Err(Error::InvalidPdf("Type 4 `if` requires a procedure body".into()));
                     }
@@ -337,35 +344,25 @@ fn resolve_conditionals(instructions: &mut Vec<Instruction>) -> Result<()> {
             }
             Instruction::IfElse(true_b, false_b) if true_b.is_empty() && false_b.is_empty() => {
                 // `ifelse`: two preceding procedure bodies ~keep
-                if i < 2 {
+                if resolved.len() < 2 {
                     return Err(Error::InvalidPdf(
                         "Type 4 `ifelse` without two preceding procedure bodies".into(),
                     ));
                 }
-                let false_branch = match instructions.remove(i - 1) {
-                    Instruction::ProcedureBody(body) => body,
-                    _ => {
-                        return Err(Error::InvalidPdf(
-                            "Type 4 `ifelse` requires two procedure bodies".into(),
-                        ));
-                    }
+                let (Some(Instruction::ProcedureBody(false_branch)), Some(Instruction::ProcedureBody(true_branch))) =
+                    (resolved.pop(), resolved.pop())
+                else {
+                    return Err(Error::InvalidPdf(
+                        "Type 4 `ifelse` requires two procedure bodies".into(),
+                    ));
                 };
-                let true_branch = match instructions.remove(i - 2) {
-                    Instruction::ProcedureBody(body) => body,
-                    _ => {
-                        return Err(Error::InvalidPdf(
-                            "Type 4 `ifelse` requires two procedure bodies".into(),
-                        ));
-                    }
-                };
-                instructions[i - 2] = Instruction::IfElse(true_branch, false_branch);
-                i = i.saturating_sub(1);
+                Instruction::IfElse(true_branch, false_branch)
             }
-            _ => {
-                i += 1;
-            }
-        }
+            other => other,
+        };
+        resolved.push(instruction);
     }
+    *instructions = resolved;
     // Any procedure body that survives the resolve pass is an orphan — a
     // `{ ... }` block not followed by `if`/`ifelse`. PLRM has no concept of
     // executing a procedure object directly from this subset; reject it. ~keep

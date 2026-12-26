@@ -292,6 +292,7 @@ async fn a_latex_ocr_answer_keeps_the_equation_number_of_the_text_it_replaces() 
         &[image::RgbImage::new(612, 792)],
         &[detection],
         &context,
+        &mut Vec::new(),
     )
     .await
     .expect("recognition is not cancelled");
@@ -373,6 +374,7 @@ async fn a_failed_formula_recognition_adds_a_processing_warning_naming_the_provi
             &[image::RgbImage::new(612, 792)],
             &[detection],
             &context,
+            &mut Vec::new(),
         )
         .await
         .expect("recognition is not cancelled");
@@ -391,4 +393,101 @@ async fn a_failed_formula_recognition_adds_a_processing_warning_naming_the_provi
     assert_eq!(warning.source, "formula_recognition");
     assert!(warning.message.contains("page 1"), "{}", warning.message);
     assert!(warning.message.contains("coreml"), "{}", warning.message);
+}
+
+#[test]
+fn regions_are_placed_in_the_user_space_of_the_media_box() {
+    use lopdf::{Document, Object, dictionary};
+
+    for (bottom, expected) in [
+        (0, pt_box(0.0, 396.0, 306.0, 792.0)),
+        (100, pt_box(0.0, 496.0, 306.0, 892.0)),
+    ] {
+        let mut pdf = Document::with_version("1.7");
+        let pages = pdf.new_object_id();
+        let page = pdf.add_object(dictionary! {"Type"=>"Page", "Parent"=>pages,
+        "MediaBox"=>vec![0.into(), bottom.into(), 612.into(), (bottom + 792).into()]});
+        pdf.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! {"Type"=>"Pages", "Kids"=>vec![page.into()], "Count"=>1}),
+        );
+        let root = pdf.add_object(dictionary! {"Type"=>"Catalog", "Pages"=>pages});
+        pdf.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).expect("fixture serializes");
+        let document = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture opens");
+        let region = LayoutDetection::new(LayoutClass::Formula, 0.9, BBox::new(0.0, 0.0, 306.0, 396.0));
+
+        let points = super::regions_in_points(&[&region], (612, 792), super::page_box_pt(&document, 0));
+
+        assert_eq!(points, [expected], "bottom {bottom}");
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[tokio::test]
+#[serial_test::serial]
+async fn a_formula_element_of_an_ocr_read_keeps_the_frame_of_its_page_image() {
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+    use lopdf::{Document, Object, dictionary};
+
+    let _stub = StubRecognizer;
+    *crate::formula_recognition::STUB_RECOGNIZER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(latex_without_number);
+    let layout = crate::core::config::LayoutDetectionConfig {
+        formula_model: Some(crate::core::config::layout::FormulaModel::LatexOcr),
+        ..Default::default()
+    };
+    // The detected region, from the page image's corner.
+    let image_box = pt_box(100.0, 682.0, 110.0, 692.0);
+    for (bottom, user_box) in [(0, image_box), (100, pt_box(100.0, 782.0, 110.0, 792.0))] {
+        let mut pdf = Document::with_version("1.7");
+        let pages = pdf.new_object_id();
+        let page = pdf.add_object(dictionary! {"Type"=>"Page", "Parent"=>pages,
+        "MediaBox"=>vec![0.into(), bottom.into(), 612.into(), (bottom + 792).into()]});
+        pdf.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! {"Type"=>"Pages", "Kids"=>vec![page.into()], "Count"=>1}),
+        );
+        let root = pdf.add_object(dictionary! {"Type"=>"Catalog", "Pages"=>pages});
+        pdf.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).expect("fixture serializes");
+        let content = bytes::Bytes::from(bytes);
+        let context = super::FormulaContext {
+            layout: std::borrow::Cow::Borrowed(&layout),
+            model: layout.formula_model,
+            vlm: None,
+            content: &content,
+            reopen: Default::default(),
+            cancel_token: None,
+        };
+        let mut paired = InternalElement::text(ElementKind::Formula, "a = b (7)", 0).with_page(1);
+        paired.bbox = Some(image_box);
+
+        // A read with a formula element, then one without: the second gets a synthesized element.
+        for (elements, side_channel) in [(vec![paired], Vec::new()), (Vec::new(), vec![Some(user_box)])] {
+            let mut doc = InternalDocument::default();
+            doc.elements = elements;
+            let mut formulas = Vec::new();
+            let detection = DetectionResult::new(612, 792, vec![det(LayoutClass::Formula, 100.0, 100.0)]);
+
+            super::recognize_pdf_formula_regions(
+                Some(&mut doc),
+                &mut formulas,
+                &[image::RgbImage::new(612, 792)],
+                &[detection],
+                &context,
+                &mut Vec::new(),
+            )
+            .await
+            .expect("recognition is not cancelled");
+
+            let boxes: Vec<_> = doc.elements.iter().map(|element| element.bbox).collect();
+            assert_eq!(boxes, [Some(image_box)], "bottom {bottom}");
+            let formula_boxes: Vec<_> = formulas.iter().map(|formula| formula.bbox).collect();
+            assert_eq!(formula_boxes, side_channel, "bottom {bottom}");
+        }
+    }
 }

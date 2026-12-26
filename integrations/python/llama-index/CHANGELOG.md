@@ -10,4 +10,3 @@ This is a multi-package repository. Each package maintains its own changelog:
 ### Changed
 
 - Python 3.11 is now the minimum supported version; Python 3.10 reached end of life.
-

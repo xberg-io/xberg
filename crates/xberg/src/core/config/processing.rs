@@ -3,7 +3,6 @@
 //! Defines configuration for post-processing pipelines, text chunking,
 //! and embedding generation.
 
-use ahash::AHashSet;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -39,7 +38,7 @@ pub enum TableChunkingMode {
 /// * `Yaml` - YAML-aware splitter, creates one chunk per top-level key
 /// * `Semantic` - Topic-aware chunker. With an `EmbeddingConfig`, splits at
 ///   embedding-based topic shifts tuned by `topic_threshold` (default 0.75,
-///   lower = more splits). Without an embedding, falls back to a
+///   higher = more splits). Without an embedding, falls back to a
 ///   structural-boundary heuristic (ALL-CAPS headers, numbered sections,
 ///   blank-line paragraphs) and merges groups into chunks capped at
 ///   `max_size` (default 1000). `topic_threshold` has no effect in the
@@ -56,6 +55,27 @@ pub enum ChunkerType {
     Yaml,
     /// Topic-aware chunker that splits at embedding-based topic shifts.
     Semantic,
+}
+
+impl std::str::FromStr for ChunkerType {
+    type Err = crate::XbergError;
+
+    fn from_str(name: &str) -> crate::Result<Self> {
+        crate::core::config::formats::parse_serde_name(name, || {
+            format!("invalid chunker type `{name}`: expected one of text, markdown, yaml, semantic")
+        })
+    }
+}
+
+impl std::fmt::Display for ChunkerType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Text => "text",
+            Self::Markdown => "markdown",
+            Self::Yaml => "yaml",
+            Self::Semantic => "semantic",
+        })
+    }
 }
 
 /// How chunk size is measured.
@@ -131,30 +151,6 @@ pub struct PostProcessorConfig {
     /// Blacklist of processor names to skip (None = none disabled)
     #[serde(default)]
     pub disabled_processors: Option<Vec<String>>,
-
-    /// Pre-computed AHashSet for O(1) enabled processor lookup
-    #[serde(skip)]
-    pub enabled_set: Option<AHashSet<String>>,
-
-    /// Pre-computed AHashSet for O(1) disabled processor lookup
-    #[serde(skip)]
-    pub disabled_set: Option<AHashSet<String>>,
-}
-
-impl PostProcessorConfig {
-    /// Pre-compute HashSets for O(1) processor name lookups.
-    ///
-    /// This method converts the enabled/disabled processor Vec to HashSet
-    /// for constant-time lookups in the pipeline.
-    #[cfg(test)]
-    pub(crate) fn build_lookup_sets(&mut self) {
-        if let Some(ref enabled) = self.enabled_processors {
-            self.enabled_set = Some(enabled.iter().cloned().collect());
-        }
-        if let Some(ref disabled) = self.disabled_processors {
-            self.disabled_set = Some(disabled.iter().cloned().collect());
-        }
-    }
 }
 
 impl Default for PostProcessorConfig {
@@ -163,8 +159,6 @@ impl Default for PostProcessorConfig {
             enabled: true,
             enabled_processors: None,
             disabled_processors: None,
-            enabled_set: None,
-            disabled_set: None,
         }
     }
 }
@@ -256,8 +250,8 @@ pub struct ChunkingConfig {
     ///
     /// Only used when `chunker_type` is `Semantic` and an `EmbeddingConfig` is
     /// provided. You almost never need to set this. When omitted, defaults to
-    /// `0.75` which works well for most documents. Lower values detect more
-    /// topic boundaries (more, smaller chunks); higher values detect fewer.
+    /// `0.75` which works well for most documents. Higher values detect more
+    /// topic boundaries (more, smaller chunks); lower values detect fewer.
     /// Range: `0.0..=1.0`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic_threshold: Option<f32>,
@@ -400,19 +394,23 @@ pub struct EmbeddingConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acceleration: Option<super::acceleration::AccelerationConfig>,
 
-    /// Maximum wall-clock duration (in seconds) for a single `embed()` call when
-    /// using [`EmbeddingModelType::Plugin`].
+    /// Time limit in seconds for one embed call, whichever model runs it.
     ///
-    /// Applies only to the in-process plugin path — protects against hung
-    /// host-language backends (e.g. a Python callback deadlocked on the GIL,
-    /// a model stuck on CUDA OOM retries, etc.). On timeout, the dispatcher
-    /// returns [`crate::XbergError::Plugin`] instead of blocking forever.
+    /// The clock starts once a local model is loaded, so downloading and loading it are not
+    /// counted. It covers the wait for an inference slot and the inference, or the hosted request.
+    /// Expiry returns [`crate::XbergError::Timeout`]. Local inference is checked between batches and cannot be
+    /// interrupted: a synchronous call returns when the running batch ends, and an async call returns
+    /// at the limit while that batch finishes in the background.
+    /// An async call that queues for a slot behind a first call still loading its model does spend
+    /// its own limit on that wait; warm the model first, or raise the limit, to avoid it.
     ///
-    /// `None` disables the timeout. The default (60 seconds) is conservative
-    /// for common in-process inference; increase for large batches on slow
-    /// hardware.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_embed_duration_secs: Option<u64>,
+    /// `0` disables the limit. The default is 60 seconds; raise it for many or long texts on a
+    /// CPU. Not enforced on wasm32.
+    #[serde(
+        default = "default_embed_timeout_secs",
+        deserialize_with = "crate::core::config::timeout::null_as::<60, _>"
+    )]
+    pub embed_timeout_secs: u64,
 
     /// Maximum number of tokens fed to the tokenizer before truncation when
     /// embedding a chunk with a local ONNX model (Preset/Custom).
@@ -428,6 +426,18 @@ pub struct EmbeddingConfig {
     /// tokenization.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_sequence_length: Option<usize>,
+
+    /// Shorten every vector to this many values, or keep the model's size with `None`.
+    ///
+    /// A local, static or plugin model's vector is cut to its first `dimensions` values. A hosted
+    /// model is also asked for this size. With [`normalize`](Self::normalize) the shortened vector
+    /// is normalized again. Zero, or more than the model returns, is an error. Only a model trained
+    /// for truncation (Matryoshka) keeps its retrieval quality.
+    ///
+    /// This is not the `dimensions` of [`EmbeddingModelType::Custom`], which states the size the
+    /// model itself returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimensions: Option<usize>,
 }
 
 impl Default for EmbeddingConfig {
@@ -439,10 +449,15 @@ impl Default for EmbeddingConfig {
             show_download_progress: false,
             cache_dir: None,
             acceleration: None,
-            max_embed_duration_secs: Some(60),
+            embed_timeout_secs: default_embed_timeout_secs(),
             max_sequence_length: None,
+            dimensions: None,
         }
     }
+}
+
+fn default_embed_timeout_secs() -> u64 {
+    60
 }
 
 /// Embedding model types supported by Xberg.
@@ -459,8 +474,24 @@ pub enum EmbeddingModelType {
     Custom {
         /// HuggingFace model repository ID (e.g. "BAAI/bge-small-en-v1.5").
         model_id: String,
-        /// Number of dimensions in the model's output embedding vectors.
+        /// Number of values in each vector the model returns. A model that returns another number
+        /// is an error.
         dimensions: usize,
+        /// Path of the ONNX model file inside the repository. Defaults to `onnx/model.onnx`.
+        /// Files it reads, such as external data, go in `additional_files`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model_file: Option<String>,
+        /// Repository revision (branch, tag or commit) to fetch. `None` follows `main`. A preset
+        /// repository is always read at its pinned revision, and naming another one is an error.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<String>,
+        /// How the token embeddings become one vector: `"mean"` (default), `"cls"` or `"last"`.
+        /// Use the one the model was trained with; `BAAI/bge-small-en-v1.5`, for one, needs `"cls"`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pooling: Option<String>,
+        /// Files of the repository to download beside `model_file`, such as `onnx/model.onnx_data`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        additional_files: Vec<String>,
     },
 
     /// Provider-hosted embedding model via liter-llm.
@@ -485,8 +516,8 @@ pub enum EmbeddingModelType {
     /// no HuggingFace download, no ONNX Runtime requirement, no HTTP sidecar.
     ///
     /// When this variant is selected, only the following [`EmbeddingConfig`] fields
-    /// apply: `normalize` (post-call L2 normalization) and `max_embed_duration_secs`
-    /// (dispatcher timeout). Model-loading fields (`batch_size`, `cache_dir`,
+    /// apply: `normalize` (post-call L2 normalization), `dimensions` (post-call
+    /// truncation) and `embed_timeout_secs` (dispatcher timeout). Model-loading fields (`batch_size`, `cache_dir`,
     /// `show_download_progress`, `acceleration`) are ignored — the host owns the
     /// model lifecycle, so there is no download to report progress for.
     ///
@@ -588,3 +619,18 @@ where
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod chunker_type_tests {
+    use super::ChunkerType;
+    use crate::core::config::formats::assert_parse_matches_serde;
+
+    #[test]
+    fn chunker_type_parses_and_displays_its_serde_names() {
+        let names = ["text", "markdown", "yaml", "semantic"];
+        assert_parse_matches_serde::<ChunkerType>(&names, &["Text", "x", ""]);
+        for name in names {
+            assert_eq!(name.parse::<ChunkerType>().unwrap().to_string(), name);
+        }
+    }
+}

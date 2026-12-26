@@ -107,7 +107,7 @@ impl<'doc> TextExtractor<'doc> {
     /// hold no ASCII word opens a hold group for that text, judged by
     /// `span_verdicts` on the decoded text (#3921).
     pub(super) fn open_placed_page_verdict(&mut self, content_stream: &[u8]) {
-        let verdict = Self::placed_pdf_text_dominates(content_stream);
+        let verdict = Self::placed_pdf_text_dominates(content_stream, self.max_operators(), self.interrupt());
         self.placed_pdf_keep = verdict == Some(true);
         self.placed_page_group = if verdict.is_none() {
             self.placed_hold_groups += 1;
@@ -308,22 +308,34 @@ impl<'doc> TextExtractor<'doc> {
         self.inside_placed_pdf = self.marked_content_stack.iter().any(|ctx| ctx.is_placed_pdf);
     }
 
+    /// The MCID of the innermost open marked-content sequence that carries one.
+    pub(super) fn enclosing_mcid(&self) -> Option<u32> {
+        self.marked_content_stack
+            .iter()
+            .rev()
+            .find_map(|ctx| ctx.own_mcid.as_ref().map(|(mcid, _)| *mcid))
+    }
+
     /// Whether a content stream contains a marked-content tag decoded as `/PlacedPDF`.
-    pub(super) fn has_placed_tag(content_stream: &[u8]) -> bool {
+    pub(super) fn has_placed_tag(content_stream: &[u8], max_operators: usize, interrupt: Option<&Interrupt>) -> bool {
         if !content_stream.windows(b"PlacedPDF".len()).any(|w| w == b"PlacedPDF") && !content_stream.contains(&b'#') {
             return false;
         }
         // Full parsing can return a capped prefix while text execution still reaches
         // a later tag after skipping graphics. Use the same scanner as execution. ~keep
         let mut found = false;
-        let result = parse_and_execute_text_only(content_stream, |operator| {
-            found |= matches!(
-                operator,
-                Operator::BeginMarkedContent { tag } | Operator::BeginMarkedContentDict { tag, .. }
-                    if tag == "PlacedPDF"
-            );
-            Ok(())
-        });
+        let mut scanned = 0_usize;
+        let result =
+            parse_and_execute_text_only_with_fonts(content_stream, max_operators, &mut |_| false, |operator| {
+                check_interrupt_at(interrupt, scanned)?;
+                scanned += 1;
+                found |= matches!(
+                    operator,
+                    Operator::BeginMarkedContent { tag } | Operator::BeginMarkedContentDict { tag, .. }
+                        if tag == "PlacedPDF"
+                );
+                Ok(())
+            });
         // A failed scan cannot prove the form's spans independent of the page. ~keep
         result.is_err() || found
     }
@@ -371,12 +383,16 @@ impl<'doc> TextExtractor<'doc> {
     /// Returns `None` when gate 3 is reached and the placed operands hold no
     /// ASCII word: they are character codes (one-byte codes above 127, or
     /// Identity-H two-byte codes), and only their decoded text can show a copy.
-    pub(super) fn placed_pdf_text_dominates(content_stream: &[u8]) -> Option<bool> {
+    pub(super) fn placed_pdf_text_dominates(
+        content_stream: &[u8],
+        max_operators: usize,
+        interrupt: Option<&Interrupt>,
+    ) -> Option<bool> {
         // Escaped names must reach the parser, which decides whether the tag is PlacedPDF. ~keep
         if !content_stream.windows(b"PlacedPDF".len()).any(|w| w == b"PlacedPDF") && !content_stream.contains(&b'#') {
             return Some(false);
         }
-        let Ok(operators) = parse_content_stream(content_stream) else {
+        let Ok(operators) = parse_operators(content_stream, max_operators, interrupt) else {
             return Some(false);
         };
 

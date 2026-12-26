@@ -93,9 +93,7 @@ pub fn rc4_crypt(key: &[u8], data: &[u8]) -> crate::Result<Vec<u8>> {
             crate::crypto::Error::AlgorithmNotPermitted { .. } => crate::Error::InvalidPdf(format!(
                 "RC4 rejected by active CryptoProvider '{}': {}. \
                      RC4 is required for PDF Standard Security R≤4. \
-                     Re-encrypt at R=6 (AES-256), or do not install a \
-                     legacy-rejecting CryptoProvider at process startup \
-                     if opening R≤4 documents is required.",
+                     Re-encrypt at R=6 (AES-256).",
                 crate::crypto::active().name(),
                 e
             )),

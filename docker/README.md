@@ -83,12 +83,12 @@ docker build -f docker/Dockerfile.core --target best \
 Compressed (registry) sizes. The best figures add the ~124 MB of compressed `tessdata_best`
 models to the measured fast images and are estimates until the first published build.
 
-| Image     | Tag                             | Compressed size |
-| --------- | ------------------------------- | --------------- |
-| Core      | `VERSION-core`, `core`          | ~239 MB         |
-| Full      | `VERSION`, `latest`             | ~1179 MB        |
+| Image     | Tag                              | Compressed size |
+| --------- | -------------------------------- | --------------- |
+| Core      | `VERSION-core`, `core`           | ~239 MB         |
+| Full      | `VERSION`, `latest`              | ~1179 MB        |
 | Core best | `VERSION-core-best`, `core-best` | ~363 MB (est.)  |
-| Full best | `VERSION-best`, `latest-best`   | ~1303 MB (est.) |
+| Full best | `VERSION-best`, `latest-best`    | ~1303 MB (est.) |
 
 ## Image User
 
@@ -124,6 +124,7 @@ docker run -p 8000:8000 -e XBERG_API_TOKEN="$XBERG_API_TOKEN" xberg:core serve -
 The images bind `0.0.0.0`, so the server exits at startup unless `XBERG_API_TOKEN` is set (clients send
 `Authorization: Bearer <token>`; `GET /health` stays open). Set `XBERG_ALLOW_UNAUTHENTICATED=true`
 instead only on a trusted network, for example behind a reverse proxy. The token must be ASCII.
+The cache and metrics routes under `/admin` need a second token, `XBERG_ADMIN_TOKEN`, and are refused without it.
 
 ### 2. CLI Mode
 
@@ -136,8 +137,14 @@ docker run -v $(pwd):/data xberg:core batch /data/*.pdf
 ### 3. MCP Server Mode
 
 ```bash
-docker run xberg:core mcp
+docker run -i --no-healthcheck xberg:core mcp
+
+# With local documents
+docker run -i --no-healthcheck -v "$(pwd)/documents:/data:ro" -e XBERG_MCP_ROOTS=/data xberg:core mcp
 ```
+
+The MCP server reads a local file only if it resolves inside a root, which is `/app` in the images unless the client
+declares roots or `XBERG_MCP_ROOTS` is set.
 
 ## Testing
 

@@ -7,13 +7,14 @@
 //! # Thread safety
 //!
 //! `WhisperEngine` is `Send + Sync`. Each of the three sessions (encoder,
-//! decoder, decoder_with_past) is served by a [`crate::ort_pool::SessionPool`];
+//! decoder, decoder_with_past) is served by a [`crate::ort_pool::SessionPool`],
+//! and both decoder passes of a merged layout share one pool;
 //! a session lock is held for one `run` call at a time, never across decode
 //! steps or for two sessions at once.
 //!
 //! # Architecture
 //!
-//! For each 30-second audio chunk the engine:
+//! For each audio chunk of at most 30 seconds, ended in a pause where one is near, the engine:
 //! 1. Computes a log-mel spectrogram (shape `[1, n_mels, 3000]`) using the in-tree [`LogMelFrontend`](crate::transcription::mel).
 //! 2. Runs the encoder to obtain cross-attention key-value states.
 //! 3. Seeds the decoder with a prompt
@@ -21,7 +22,9 @@
 //!    (the trailing `<|notimestamps|>` token is omitted when timestamps are
 //!    requested — see [`build_decoder_prompt_tokens`]).
 //! 4. Greedily generates tokens by running `decoder` (step 0) and then
-//!    `decoder_with_past` (steps 1…N), accumulating KV-cache tensors.
+//!    `decoder_with_past` (steps 1…N), accumulating KV-cache tensors. A merged
+//!    decoder (one graph for both passes) is also told which branch to run
+//!    through its `use_cache_branch` input.
 //! 5. Stops on `<|endoftext|>` or a configurable max-token limit (448).
 //! 6. When timestamps were requested, pairs up the emitted `<|x.xx|>` tokens
 //!    into per-segment `(start_ms, end_ms, text)` triples (see
@@ -33,9 +36,11 @@
 //!    or they leak into the transcript as literal `<|x.xx|>` text.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use crate::core::config::acceleration::AccelerationConfig;
 use crate::fork_safety::PidSession;
-use ndarray::{Array2, Array3};
+use ndarray::{Array1, Array2, Array3, Array4};
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Value;
@@ -50,6 +55,10 @@ use crate::transcription::model::WhisperModelPaths;
 const WHISPER_SAMPLE_RATE: usize = 16_000;
 /// 30-second window in samples.
 const WHISPER_CHUNK_SAMPLES: usize = WHISPER_SAMPLE_RATE * 30;
+/// How far before a window's end a quieter point is looked for to end it at.
+const WHISPER_CUT_SEARCH_SAMPLES: usize = WHISPER_SAMPLE_RATE * 5;
+/// Stretch of audio whose energy decides how quiet a cut point is: 100 ms.
+const WHISPER_CUT_FRAME_SAMPLES: usize = WHISPER_SAMPLE_RATE / 10;
 /// Number of STFT frames in a 30-second window (480000 / 160).
 const WHISPER_N_FRAMES: usize = 3_000;
 /// Whisper STFT n_fft.
@@ -72,11 +81,38 @@ const WHISPER_MAX_TOKENS: usize = 448;
 /// `<|0.00|>`; each successive ID represents 20 ms later, up to `<|30.00|>`
 /// (1501 tokens spanning the 30 s chunk window).
 const WHISPER_TIMESTAMP_TICK_MS: u32 = 20;
+/// Boolean input of a merged decoder that selects its cached branch.
+const USE_CACHE_BRANCH_INPUT: &str = "use_cache_branch";
 
 /// Number of tokens the greedy loop may generate for a prompt of `prompt_len`
 /// tokens, so that prompt + generated never exceeds the decoder context.
 fn decoder_token_budget(prompt_len: usize) -> usize {
     WHISPER_MAX_TOKENS.saturating_sub(prompt_len)
+}
+
+/// The language codes of Whisper's multilingual vocabulary (`<|en|>`, `<|de|>`, …).
+const WHISPER_LANGUAGES: &[&str] = &[
+    "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs", "ca", "cs", "cy", "da", "de", "el", "en",
+    "es", "et", "eu", "fa", "fi", "fo", "fr", "gl", "gu", "ha", "haw", "he", "hi", "hr", "ht", "hu", "hy", "id", "is",
+    "it", "ja", "jw", "ka", "kk", "km", "kn", "ko", "la", "lb", "lo", "lt", "lv", "mg", "mi", "mk", "ml", "mn", "mr",
+    "ms", "mt", "my", "ne", "nl", "nn", "no", "oc", "pa", "pl", "ps", "pt", "ro", "ru", "sa", "sd", "si", "sk", "sl",
+    "sn", "so", "sq", "sr", "su", "sv", "sw", "ta", "te", "tg", "th", "tk", "tl", "tr", "tt", "uk", "ur", "uz", "vi",
+    "yi", "yo", "zh",
+];
+
+/// The Whisper code `language` names, ignoring letter case and any region or script subtag.
+fn whisper_language(language: &str) -> Option<&'static str> {
+    let primary = language.split(['-', '_']).next().unwrap_or_default();
+    WHISPER_LANGUAGES
+        .iter()
+        .copied()
+        .find(|code| code.eq_ignore_ascii_case(primary))
+}
+
+/// The Whisper code for a `transcription.language` value, where `None` selects English.
+pub(crate) fn resolve_language(language: Option<&str>) -> Result<&'static str, TranscriptionError> {
+    let language = language.unwrap_or("en");
+    whisper_language(language).ok_or_else(|| TranscriptionError::UnsupportedLanguage(language.to_string()))
 }
 
 /// Errors that can occur during Whisper inference.
@@ -107,6 +143,9 @@ pub enum TranscriptionError {
     /// The ONNX Runtime library could not be resolved or loaded.
     #[error("{0}")]
     RuntimeUnavailable(String),
+    /// The requested language is not one the model can be prompted with.
+    #[error("unsupported language \"{0}\": use an ISO 639-1 code such as \"en\" or \"de\"")]
+    UnsupportedLanguage(String),
 }
 
 impl TranscriptionError {
@@ -190,17 +229,8 @@ impl SpecialTokens {
         let no_timestamps = resolve("<|notimestamps|>")?;
         let timestamp_begin = resolve("<|0.00|>")?;
 
-        let language_codes = [
-            "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs", "ca", "cs", "cy", "da", "de", "el",
-            "en", "es", "et", "eu", "fa", "fi", "fo", "fr", "gl", "gu", "ha", "haw", "he", "hi", "hr", "ht", "hu",
-            "hy", "id", "is", "it", "ja", "jw", "ka", "kk", "km", "kn", "ko", "la", "lb", "lo", "lt", "lv", "mg", "mi",
-            "mk", "ml", "mn", "mr", "ms", "mt", "my", "ne", "nl", "nn", "no", "oc", "pa", "pl", "ps", "pt", "ro", "ru",
-            "sa", "sd", "si", "sk", "sl", "sn", "so", "sq", "sr", "su", "sv", "sw", "ta", "te", "tg", "th", "tk", "tl",
-            "tr", "tt", "uk", "ur", "uz", "vi", "yi", "yo", "zh",
-        ];
-
         let mut language_ids = HashMap::new();
-        for code in language_codes {
+        for &code in WHISPER_LANGUAGES {
             let token = format!("<|{code}|>");
             if let Some(id) = tokenizer.token_to_id(&token) {
                 language_ids.insert(code.to_string(), id);
@@ -228,14 +258,11 @@ impl SpecialTokens {
     }
 
     /// Look up the language token ID for `lang` (e.g. `"en"`).
-    ///
-    /// Falls back to English when the language code is unrecognised.
-    fn language_id(&self, lang: &str) -> u32 {
-        if let Some(&id) = self.language_ids.get(lang) {
-            return id;
-        }
-        tracing::warn!(language = lang, "Unknown language code; falling back to English",);
-        *self.language_ids.get("en").unwrap_or(&self.start_of_transcript)
+    fn language_id(&self, lang: &str) -> Result<u32, TranscriptionError> {
+        self.language_ids
+            .get(lang)
+            .copied()
+            .ok_or_else(|| TranscriptionError::UnsupportedLanguage(lang.to_string()))
     }
 }
 
@@ -279,16 +306,21 @@ pub fn timestamp_token_to_ms(token_id: u32, timestamp_begin_id: u32) -> u32 {
 /// tokens (IDs `>= timestamp_begin_id`) and returns the plain-vocabulary
 /// tokens found strictly between each pair as that segment's text tokens.
 ///
-/// Tokens before the first timestamp token, and a trailing unpaired
-/// timestamp token (generation stopped before the model closed its final
-/// segment) together with any text after it, are dropped — there is no
-/// complete `(start, end)` pair to report them under.
+/// Tokens before the first timestamp token are dropped. When generation stops
+/// (token limit or end-of-text) before the model closes its final segment, that
+/// segment ends at `window_end_id`, the timestamp token of the end of the
+/// decoded window, or at its own start when that is later. A trailing
+/// timestamp token with no text after it adds no segment.
 ///
 /// Returns an empty `Vec` when `token_ids` contains no timestamp tokens at
 /// all (e.g. `timestamps` was `false`, so `<|notimestamps|>` suppressed
 /// them) — callers should fall back to treating the whole sequence as one
 /// untimed block of text in that case.
-pub fn parse_timestamped_segments(token_ids: &[u32], timestamp_begin_id: u32) -> Vec<(u32, u32, Vec<u32>)> {
+pub fn parse_timestamped_segments(
+    token_ids: &[u32],
+    timestamp_begin_id: u32,
+    window_end_id: u32,
+) -> Vec<(u32, u32, Vec<u32>)> {
     let mut segments = Vec::new();
     let mut open_start: Option<u32> = None;
     let mut current_text: Vec<u32> = Vec::new();
@@ -310,27 +342,31 @@ pub fn parse_timestamped_segments(token_ids: &[u32], timestamp_begin_id: u32) ->
         }
     }
 
+    if let Some(start) = open_start
+        && !current_text.is_empty()
+    {
+        segments.push((start, window_end_id.max(start), current_text));
+    }
+
     segments
 }
 
-/// Build one ORT session from a model file path with the Whisper builder configuration:
-/// all-graph optimization, intra-thread budget from the concurrency resolver, the bundled ORT
-/// execution providers, and the pool's shared prepacked weights and initializers.
+/// Build one ORT session from a model file path: the standard session of
+/// [`crate::ort_session::session_builder`], with the execution providers `acceleration` selects, plus
+/// all-graph optimization and the pool's shared prepacked weights and initializers.
 fn build_session(
     path: &std::path::Path,
+    acceleration: Option<&AccelerationConfig>,
     weights: Option<&ort::session::builder::PrepackedWeights>,
     shared_initializers: &[(String, std::sync::Arc<ort::value::DynValue>)],
 ) -> Result<Session, TranscriptionError> {
     crate::ort_discovery::ensure_ort_available();
-    let thread_budget = crate::core::config::concurrency::resolve_thread_budget(None);
+    let thread_budget = crate::ort_options::intra_thread_count(&crate::ort_options::ort_session_options());
 
-    let environment = crate::ort_discovery::ort_environment().map_err(TranscriptionError::from_ort_session)?;
-    let mut builder = Session::builder(environment)?;
-    builder = builder
+    let mut builder = crate::ort_session::session_builder(acceleration, thread_budget, true)
+        .map_err(TranscriptionError::from_ort_session)?
         .with_optimization_level(GraphOptimizationLevel::All)
         .map_err(|e| ort::Error::new(e.message()))?;
-    builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
-    builder = crate::ort_discovery::apply_execution_providers(builder, None)?;
     if let Some(weights) = weights {
         builder = builder
             .with_prepacked_weights(weights)
@@ -342,13 +378,34 @@ fn build_session(
 }
 
 /// Build the [`crate::ort_pool::SessionPool`] for one Whisper model file.
-fn build_session_pool(path: &std::path::Path) -> Result<crate::ort_pool::SessionPool, TranscriptionError> {
-    crate::ort_pool::build_pool(path, |weights, shared| build_session(path, weights, shared))
+fn build_session_pool(
+    path: &std::path::Path,
+    acceleration: Option<&AccelerationConfig>,
+) -> Result<crate::ort_pool::SessionPool, TranscriptionError> {
+    crate::ort_pool::build_pool(path, |weights, shared| {
+        build_session(path, acceleration, weights, shared)
+    })
 }
 
 fn pool_io_names(pool: &crate::ort_pool::SessionPool) -> (Vec<String>, Vec<String>) {
     let session = pool.acquire();
     session_io_names(&session)
+}
+
+/// Build the encoder pool and the two decoder pools. A merged layout names one decoder file for
+/// both passes, and one pool serves them.
+fn load_pools<T>(
+    paths: &WhisperModelPaths,
+    mut build: impl FnMut(&std::path::Path) -> Result<T, TranscriptionError>,
+) -> Result<(T, Arc<T>, Arc<T>), TranscriptionError> {
+    let encoder = build(&paths.encoder)?;
+    let decoder = Arc::new(build(&paths.decoder)?);
+    let decoder_with_past = if paths.decoder_with_past == paths.decoder {
+        Arc::clone(&decoder)
+    } else {
+        Arc::new(build(&paths.decoder_with_past)?)
+    };
+    Ok((encoder, decoder, decoder_with_past))
 }
 
 /// Whisper ONNX inference engine.
@@ -358,8 +415,8 @@ fn pool_io_names(pool: &crate::ort_pool::SessionPool) -> (Vec<String>, Vec<Strin
 #[cfg_attr(alef, alef(skip))]
 pub struct WhisperEngine {
     encoder: crate::ort_pool::SessionPool,
-    decoder: crate::ort_pool::SessionPool,
-    decoder_with_past: crate::ort_pool::SessionPool,
+    decoder: Arc<crate::ort_pool::SessionPool>,
+    decoder_with_past: Arc<crate::ort_pool::SessionPool>,
     tokenizer: Tokenizer,
     special_tokens: SpecialTokens,
     mel_frontend: LogMelFrontend,
@@ -369,10 +426,15 @@ pub struct WhisperEngine {
 impl WhisperEngine {
     /// Load a Whisper engine from the given model paths.
     ///
-    /// Builds three ONNX sessions and resolves special-token IDs from the
+    /// Builds the ONNX sessions and resolves special-token IDs from the
     /// bundled tokenizer. This is a blocking, CPU-heavy operation — callers
     /// on an async runtime should wrap it in `tokio::task::spawn_blocking`.
-    pub fn load(paths: &WhisperModelPaths) -> Result<Self, TranscriptionError> {
+    ///
+    /// `acceleration` selects the execution provider; `None` picks one for the platform.
+    pub fn load(
+        paths: &WhisperModelPaths,
+        acceleration: Option<&AccelerationConfig>,
+    ) -> Result<Self, TranscriptionError> {
         tracing::debug!(
             encoder = ?paths.encoder,
             decoder = ?paths.decoder,
@@ -381,9 +443,7 @@ impl WhisperEngine {
             "Loading WhisperEngine sessions",
         );
 
-        let encoder = build_session_pool(&paths.encoder)?;
-        let decoder = build_session_pool(&paths.decoder)?;
-        let decoder_with_past = build_session_pool(&paths.decoder_with_past)?;
+        let (encoder, decoder, decoder_with_past) = load_pools(paths, |path| build_session_pool(path, acceleration))?;
 
         let (encoder_inputs, encoder_outputs) = pool_io_names(&encoder);
         let (decoder_inputs, decoder_outputs) = pool_io_names(&decoder);
@@ -430,7 +490,7 @@ impl WhisperEngine {
     /// [`crate::transcription::decode::decode_audio_to_pcm`]. Passing audio
     /// at a different sample rate will produce garbage output without an error.
     ///
-    /// For audio longer than 30 seconds the input is split into 30-second
+    /// For audio longer than 30 seconds the input is split into at-most-30-second
     /// chunks; each chunk is transcribed independently and the results are
     /// joined with a single space.
     ///
@@ -462,7 +522,7 @@ impl WhisperEngine {
     /// [`crate::transcription::decode::decode_audio_to_pcm`]. Passing audio
     /// at a different sample rate will produce garbage output without an error.
     ///
-    /// For audio longer than 30 seconds the input is split into 30-second
+    /// For audio longer than 30 seconds the input is split into at-most-30-second
     /// chunks; each chunk is transcribed independently. Timestamps in the
     /// returned segments are absolute — measured from the start of the full
     /// `pcm` buffer, not from the start of each chunk.
@@ -502,11 +562,11 @@ impl WhisperEngine {
         timestamps: bool,
         stop: impl Fn() -> bool,
     ) -> Result<Option<TranscribedSegments>, TranscriptionError> {
+        let lang = resolve_language(language)?;
         if pcm.samples.is_empty() {
             return Ok(Some((Vec::new(), Vec::new())));
         }
 
-        let lang = language.unwrap_or("en");
         let ms_per_sample = 1000_f64 / pcm.sample_rate_hz.max(1) as f64;
 
         let Some((segments, warnings, first_error, any_success)) =
@@ -530,9 +590,8 @@ impl WhisperEngine {
     ///
     /// Returns chunk-relative `(start_ms, end_ms, text)` segments — relative
     /// to the start of *this* chunk, not the overall PCM buffer. When
-    /// `timestamps` is `false`, or the model fails to emit a complete
-    /// timestamp pair, this returns a single segment spanning
-    /// `0..chunk_duration_ms`.
+    /// `timestamps` is `false`, or the model emits no timestamped segment,
+    /// this returns a single segment spanning `0..chunk_duration_ms`.
     fn transcribe_chunk(
         &self,
         chunk: &[f32],
@@ -552,7 +611,7 @@ impl WhisperEngine {
 
         let encoder_hidden_states = self.run_encoder(mel_flat)?;
 
-        let lang_id = self.special_tokens.language_id(lang);
+        let lang_id = self.special_tokens.language_id(lang)?;
         let prompt = build_decoder_prompt_tokens(
             self.special_tokens.start_of_transcript,
             lang_id,
@@ -564,7 +623,9 @@ impl WhisperEngine {
         let token_ids = self.greedy_decode(prompt, &encoder_hidden_states)?;
 
         if timestamps {
-            let timed = parse_timestamped_segments(&token_ids, self.special_tokens.timestamp_begin);
+            let timestamp_begin = self.special_tokens.timestamp_begin;
+            let window_end_id = timestamp_begin + chunk_duration_ms / WHISPER_TIMESTAMP_TICK_MS;
+            let timed = parse_timestamped_segments(&token_ids, timestamp_begin, window_end_id);
             if !timed.is_empty() {
                 let mut out = Vec::with_capacity(timed.len());
                 for (start_id, end_id, text_tokens) in timed {
@@ -578,8 +639,7 @@ impl WhisperEngine {
                 }
                 return Ok(out);
             }
-            // Fall through: the model didn't emit a complete timestamp pair
-            // (e.g. it hit WHISPER_MAX_TOKENS before closing a segment).
+            // Fall through: the model emitted no timestamp token followed by text.
             // Decode everything, dropping any stray timestamp tokens
             // ourselves — they are ordinary vocabulary entries in the
             // tokenizer (not marked `special`), so `skip_special_tokens`
@@ -723,6 +783,8 @@ impl WhisperEngine {
                 .cloned()
                 .unwrap_or_else(|| "logits".to_string()),
             with_past_wants_encoder_states: dwp_input_names.iter().any(|n| n.contains("encoder_hidden_states")),
+            decoder_wants_cache_branch: dec_input_names.iter().any(|n| n == USE_CACHE_BRANCH_INPUT),
+            with_past_wants_cache_branch: dwp_input_names.iter().any(|n| n == USE_CACHE_BRANCH_INPUT),
         }
     }
 
@@ -735,12 +797,16 @@ impl WhisperEngine {
         let input_ids =
             Array2::from_shape_vec((1, prompt.len()), prompt).map_err(|e| TranscriptionError::Shape(e.to_string()))?;
         let ids_value: Value = Value::from_array(input_ids)?.into();
-        let encoder_states = clone_value_f32(encoder_hidden_states)?;
-        let inputs = ort::inputs![
+        let mut inputs = ort::inputs![
             "input_ids" => ids_value,
-            &names.encoder_hidden_states_input => encoder_states,
+            &names.encoder_hidden_states_input => encoder_hidden_states,
         ];
         let mut decoder = self.decoder.acquire();
+        if names.decoder_wants_cache_branch {
+            for (name, value) in uncached_branch_inputs(&decoder)? {
+                inputs.push((name.into(), value.into()));
+            }
+        }
         let outputs = decoder.run(inputs)?;
         Ok(owned_outputs(outputs))
     }
@@ -762,7 +828,7 @@ impl WhisperEngine {
                 break;
             }
             generated.push(next_token);
-            let new_decoder_kvs = decoder_cache_outputs(outputs, &names.with_past_logits_output);
+            let new_decoder_kvs = updated_decoder_cache(outputs, &names.with_past_logits_output);
             if !new_decoder_kvs.is_empty() {
                 cache.decoder_kvs = new_decoder_kvs;
             }
@@ -782,16 +848,16 @@ impl WhisperEngine {
         let ids_value: Value = Value::from_array(last_id_arr)?.into();
         let mut inputs = ort::inputs!["input_ids" => ids_value];
         if names.with_past_wants_encoder_states {
-            let encoder_states = clone_value_f32(encoder_hidden_states)?;
-            inputs.push((names.encoder_hidden_states_input.as_str().into(), encoder_states.into()));
+            inputs.push((
+                names.encoder_hidden_states_input.as_str().into(),
+                encoder_hidden_states.into(),
+            ));
         }
-        for (kv_name, kv_val) in &cache.decoder_kvs {
-            let kv_clone = clone_value_f32(kv_val)?;
-            inputs.push((kv_name.as_str().into(), kv_clone.into()));
+        for (kv_name, kv_val) in cache.decoder_kvs.iter().chain(&cache.encoder_kvs) {
+            inputs.push((kv_name.as_str().into(), kv_val.into()));
         }
-        for (kv_name, kv_val) in &cache.encoder_kvs {
-            let kv_clone = clone_value_f32(kv_val)?;
-            inputs.push((kv_name.as_str().into(), kv_clone.into()));
+        if names.with_past_wants_cache_branch {
+            inputs.push((USE_CACHE_BRANCH_INPUT.into(), cache_branch_flag(true)?.into()));
         }
         let mut decoder_with_past = self.decoder_with_past.acquire();
         let outputs = decoder_with_past.run(inputs)?;
@@ -804,6 +870,8 @@ struct DecoderIoNames {
     logits_output: String,
     with_past_logits_output: String,
     with_past_wants_encoder_states: bool,
+    decoder_wants_cache_branch: bool,
+    with_past_wants_cache_branch: bool,
 }
 
 struct WhisperDecoderCache {
@@ -816,7 +884,7 @@ impl WhisperDecoderCache {
         let mut encoder_kvs = Vec::new();
         let mut decoder_kvs = Vec::new();
         for (name, value) in decoder_cache_outputs(outputs, logits_name) {
-            if name.contains(".encoder.") {
+            if is_cross_attention_cache(&name) {
                 encoder_kvs.push((name, value));
             } else {
                 decoder_kvs.push((name, value));
@@ -860,7 +928,80 @@ fn decoder_cache_outputs(outputs: Vec<(String, Value)>, logits_name: &str) -> Ve
         .collect()
 }
 
-/// Walk the recording in 30-second windows, calling `transcribe_chunk` for
+fn is_cross_attention_cache(name: &str) -> bool {
+    name.contains(".encoder.")
+}
+
+/// Self-attention cache produced by a cached decoder step.
+///
+/// A merged decoder also emits empty `present.*.encoder.*` tensors on that branch. Keeping them
+/// would duplicate, and blank, the cross-attention cache held from the first pass. ~keep
+fn updated_decoder_cache(outputs: Vec<(String, Value)>, logits_name: &str) -> Vec<(String, Value)> {
+    decoder_cache_outputs(outputs, logits_name)
+        .into_iter()
+        .filter(|(name, _)| !is_cross_attention_cache(name))
+        .collect()
+}
+
+fn cache_branch_flag(use_cache: bool) -> Result<Value, TranscriptionError> {
+    Ok(Value::from_array(Array1::from_vec(vec![use_cache]))?.into())
+}
+
+/// A zero-length past tensor for one cache input declared as `[batch, heads, sequence, head_dim]`.
+///
+/// Batch and sequence are symbolic in the exports; heads and head size must be fixed. ~keep
+fn empty_past(name: &str, declared_shape: &[i64]) -> Result<Value, TranscriptionError> {
+    let fixed = |dimension: i64| usize::try_from(dimension).ok().filter(|&size| size > 0);
+    let dimensions = match *declared_shape {
+        [_, heads, _, head_dim] => fixed(heads).zip(fixed(head_dim)),
+        _ => None,
+    };
+    let (heads, head_dim) = dimensions.ok_or_else(|| {
+        TranscriptionError::Shape(format!("Unsupported shape {declared_shape:?} for decoder input {name}"))
+    })?;
+    Ok(Value::from_array(Array4::<f32>::zeros((1, heads, 0, head_dim)))?.into())
+}
+
+/// The inputs that run a merged decoder's uncached branch: the branch flag set to `false` and an
+/// empty tensor for every past key-value input.
+fn uncached_branch_inputs(decoder: &PidSession) -> Result<Vec<(String, Value)>, TranscriptionError> {
+    let mut inputs = vec![(USE_CACHE_BRANCH_INPUT.to_string(), cache_branch_flag(false)?)];
+    for input in decoder.inputs() {
+        if input.name().starts_with("past_key_values.") {
+            let declared_shape = input
+                .dtype()
+                .tensor_shape()
+                .map(|shape| shape.to_vec())
+                .unwrap_or_default();
+            inputs.push((input.name().to_string(), empty_past(input.name(), &declared_shape)?));
+        }
+    }
+    Ok(inputs)
+}
+
+/// Where to end a full window that has more audio after it: the middle of the quietest stretch near
+/// its end, so that a word is not split between two windows. The window keeps its full length unless
+/// an earlier stretch is quieter than the one it ends with.
+fn window_cut(window: &[f32]) -> usize {
+    let energy = |frame: &[f32]| frame.iter().map(|sample| sample * sample).sum::<f32>();
+    let search_start = window.len().saturating_sub(WHISPER_CUT_SEARCH_SAMPLES);
+    let mut quietest = energy(&window[window.len() - WHISPER_CUT_FRAME_SAMPLES.min(window.len())..]);
+    let mut cut = window.len();
+    // Latest frame first, so that equally quiet stretches keep the longest window. ~keep
+    for (index, frame) in window[search_start..]
+        .rchunks_exact(WHISPER_CUT_FRAME_SAMPLES)
+        .enumerate()
+    {
+        let frame_energy = energy(frame);
+        if frame_energy < quietest {
+            quietest = frame_energy;
+            cut = window.len() - index * WHISPER_CUT_FRAME_SAMPLES - WHISPER_CUT_FRAME_SAMPLES / 2;
+        }
+    }
+    cut
+}
+
+/// Walk the recording in windows of at most 30 seconds, calling `transcribe_chunk` for
 /// each, and isolate per-window failures.
 ///
 /// Returns `(segments, warnings, first_error, any_success)`. A failing window
@@ -888,7 +1029,10 @@ where
         if stop() {
             return None;
         }
-        let chunk_end = (offset + WHISPER_CHUNK_SAMPLES).min(samples.len());
+        let mut chunk_end = (offset + WHISPER_CHUNK_SAMPLES).min(samples.len());
+        if chunk_end < samples.len() {
+            chunk_end = offset + window_cut(&samples[offset..chunk_end]);
+        }
         let chunk = &samples[offset..chunk_end];
         let chunk_offset_ms = (offset as f64 * ms_per_sample) as u32;
         let chunk_duration_ms = ((chunk_end - offset) as f64 * ms_per_sample) as u32;
@@ -921,7 +1065,7 @@ where
             }
         }
 
-        offset += WHISPER_CHUNK_SAMPLES;
+        offset = chunk_end;
     }
 
     Some((segments, warnings, first_error, any_success))
@@ -966,34 +1110,25 @@ fn greedy_argmax_last(logits: &Value) -> Result<u32, TranscriptionError> {
     Ok(best)
 }
 
-/// Clone an `ort::value::Value` by extracting its f32 data and rebuilding a
-/// new tensor with the same shape.
-///
-/// This is necessary because `ort::value::Value` is not `Clone` and ORT
-/// session inputs consume values by move.
-fn clone_value_f32(value: &Value) -> Result<Value, TranscriptionError> {
-    let arr = value.try_extract_array::<f32>().map_err(TranscriptionError::Ort)?;
-    let shape: Vec<usize> = arr.shape().to_vec();
-    let flat: Vec<f32> = arr.iter().cloned().collect();
-    let owned = ndarray::ArrayD::from_shape_vec(ndarray::IxDyn(&shape), flat)
-        .map_err(|e| TranscriptionError::Shape(e.to_string()))?;
-    let result: Value = Value::from_array(owned)?.into();
-    Ok(result)
-}
-
 #[cfg(test)]
 impl WhisperEngine {
     /// Load a tiny real Whisper engine for cache-clear tests, or `None` when ORT is unavailable.
     pub(crate) fn test_engine_for_cache() -> Option<Self> {
         crate::ort_discovery::test_ort_environment("whisper_cache_clear_test")?;
         let directory = tempfile::tempdir().ok()?;
-        let model_path = directory.path().join("tiny-initializer.onnx");
+        let paths = Self::tiny_model_paths(directory.path())?;
+        Self::load(&paths, None).ok()
+    }
+
+    /// Write a loadable tiny model and tokenizer into `directory`.
+    fn tiny_model_paths(directory: &std::path::Path) -> Option<WhisperModelPaths> {
+        let model_path = directory.join("tiny-initializer.onnx");
         std::fs::write(
             &model_path,
             crate::ort_pool::test_support::tiny_initializer_model_bytes(8, 2.0),
         )
         .ok()?;
-        let tokenizer_path = directory.path().join("tokenizer.json");
+        let tokenizer_path = directory.join("tokenizer.json");
         let vocabulary: ahash::AHashMap<String, u32> = [
             "<|startoftranscript|>",
             "<|endoftext|>",
@@ -1013,15 +1148,14 @@ impl WhisperEngine {
             .ok()?;
         let tokenizer = Tokenizer::new(tokenizer_model);
         tokenizer.save(&tokenizer_path, false).ok()?;
-        let paths = crate::transcription::model::WhisperModelPaths {
+        Some(WhisperModelPaths {
             encoder: model_path.clone(),
             decoder: model_path.clone(),
             decoder_with_past: model_path,
             tokenizer: tokenizer_path,
-            config: directory.path().join("config.json"),
+            config: directory.join("config.json"),
             n_mels: 80,
-        };
-        Self::load(&paths).ok()
+        })
     }
 }
 

@@ -737,6 +737,24 @@ jobs:
         if: ${{ steps.check.outputs.push == 'true' }}
         uses: docker/setup-buildx-action@v4
 
+      - name: Checkout the stable channel check
+        if: ${{ steps.check.outputs.push == 'true' }}
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/publish/check-highest-stable.sh
+
+      # Checked right before tagging: the builds take hours and a newer release may have landed. ~keep
+      - name: Check whether this version moves the floating tags
+        id: channel
+        if: ${{ steps.check.outputs.push == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: scripts/publish/check-highest-stable.sh
+
       - name: Extract Docker metadata
         id: docker_meta
         if: ${{ steps.check.outputs.push == 'true' }}
@@ -745,7 +763,7 @@ jobs:
           images: ${{ matrix.image }}
           tags: |
             type=raw,value=${{ needs.prepare.outputs.version }}${{ matrix.tag_suffix }}
-            type=raw,value=${{ matrix.extra_tag }},enable=${{ needs.prepare.outputs.is_prerelease != 'true' }}
+            type=raw,value=${{ matrix.extra_tag }},enable=${{ needs.prepare.outputs.is_prerelease != 'true' && steps.channel.outputs.highest == 'true' }}
 
       - name: Create and push manifest
         if: ${{ steps.check.outputs.push == 'true' }}

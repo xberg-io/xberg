@@ -63,10 +63,8 @@ fn assert_real_ocr_returns_the_source_words(fixtures: &[(&str, &[u8])]) {
                 }),
                 ocr: Some(OcrConfig {
                     tessdata_path: Some(tessdata.path().to_path_buf()),
-                    tesseract_config: Some(TesseractConfig {
-                        use_cache: false,
-                        ..Default::default()
-                    }),
+                    tesseract_config: Some(TesseractConfig::default()),
+                    backend_options: Some(serde_json::json!({ "use_cache": false })),
                     ..Default::default()
                 }),
                 ..Default::default()

@@ -1,7 +1,138 @@
 use super::*;
 use crate::core::config::ExtractionConfig;
 use crate::extractors::security::SecurityLimits;
-use lopdf::dictionary;
+use lopdf::{Document, dictionary};
+
+/// Open `pdf_bytes` as extraction does, then list and process its attachments.
+async fn extract_and_process_embedded_files(
+    pdf_bytes: &[u8],
+    config: &ExtractionConfig,
+) -> (Vec<ArchiveEntry>, Vec<ProcessingWarning>) {
+    let opened = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(
+        bytes::Bytes::copy_from_slice(pdf_bytes),
+        crate::extractors::pdf::configured_passwords(config),
+        crate::pdf::native::limits::config_native_limits(config),
+    );
+    let attachments = match &opened {
+        Ok(document) => collect_embedded_files(&document.doc, config),
+        Err(_) => AttachmentSources::default(),
+    };
+    process_embedded_files(attachments, config).await
+}
+
+/// The attachment's filespec sits in an object stream larger than the configured content size,
+/// so listing it must respect that limit.
+#[tokio::test]
+async fn attachment_listing_reads_objects_under_the_configured_limits() {
+    let mut doc = Document::load_mem(&pdf_with_attachments(&[("note.txt", b"attached note")])).expect("load");
+    doc.add_object(Object::string_literal(vec![b'a'; 8192]));
+    let mut pdf = Vec::new();
+    doc.save_modern(&mut pdf).expect("save with object streams");
+
+    let (children, warnings) = extract_and_process_embedded_files(&pdf, &ExtractionConfig::default()).await;
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].path, "note.txt");
+
+    let config = ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_content_size: 1024,
+            ..SecurityLimits::default()
+        }),
+        ..Default::default()
+    };
+    let (children, _warnings) = extract_and_process_embedded_files(&pdf, &config).await;
+    assert!(children.is_empty());
+}
+
+/// A one-page PDF whose attachment filespec is the only member of a compressed object stream
+/// that decodes to more than 8000 bytes; every other object is stored directly.
+fn pdf_with_filespec_in_a_large_object_stream() -> Vec<u8> {
+    let filespec = "<< /Type /Filespec /F (note.txt) /EF << /F 5 0 R >> >>";
+    let padding: String = (0..1000).map(|index| format!("{index:08x}")).collect();
+    let header = "6 0 ";
+    let members = format!("{header}{filespec}\n%{padding}\n");
+    let encoded = deflate(members.as_bytes());
+
+    let plain = |body: &str| body.as_bytes().to_vec();
+    let stream = |dict: String, data: &[u8]| {
+        let mut body = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+        body.extend_from_slice(data);
+        body.extend_from_slice(b"\nendstream");
+        body
+    };
+    let objects = [
+        (1, plain("<< /Type /Catalog /Pages 2 0 R /Names 3 0 R >>")),
+        (2, plain("<< /Type /Pages /Kids [4 0 R] /Count 1 >>")),
+        (3, plain("<< /EmbeddedFiles << /Names [(note.txt) 6 0 R] >> >>")),
+        (4, plain("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")),
+        (5, stream("/Type /EmbeddedFile".to_string(), b"attached note")),
+        (
+            7,
+            stream(
+                format!("/Type /ObjStm /N 1 /First {} /Filter /FlateDecode", header.len()),
+                &encoded,
+            ),
+        ),
+    ];
+
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = std::collections::BTreeMap::new();
+    for (number, body) in objects {
+        offsets.insert(number, pdf.len() as u32);
+        pdf.extend_from_slice(format!("{number} 0 obj\n").as_bytes());
+        pdf.extend_from_slice(&body);
+        pdf.extend_from_slice(b"\nendobj\n");
+    }
+    let xref_offset = pdf.len() as u32;
+    let mut entries = Vec::new();
+    for number in 0..=8u32 {
+        let (kind, field, index) = match number {
+            0 => (0u8, 0, 65535u16),
+            6 => (2, 7, 0),
+            8 => (1, xref_offset, 0),
+            _ => (1, offsets[&number], 0),
+        };
+        entries.push(kind);
+        entries.extend_from_slice(&field.to_be_bytes());
+        entries.extend_from_slice(&index.to_be_bytes());
+    }
+    pdf.extend_from_slice(b"8 0 obj\n");
+    pdf.extend_from_slice(&stream(
+        "/Type /XRef /Size 9 /W [1 4 2] /Root 1 0 R".to_string(),
+        &entries,
+    ));
+    pdf.extend_from_slice(format!("\nendobj\nstartxref\n{xref_offset}\n%%EOF\n").as_bytes());
+    pdf
+}
+
+#[tokio::test]
+async fn attachment_left_out_by_a_load_limit_is_reported() {
+    let pdf = pdf_with_filespec_in_a_large_object_stream();
+
+    let (children, warnings) = extract_and_process_embedded_files(&pdf, &ExtractionConfig::default()).await;
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].path, "note.txt");
+
+    let config = ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_content_size: 1024,
+            ..SecurityLimits::default()
+        }),
+        ..Default::default()
+    };
+    let (children, warnings) = extract_and_process_embedded_files(&pdf, &config).await;
+
+    assert!(children.is_empty());
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0]
+            .message
+            .starts_with("Embedded files may be missing: a PDF object could not be loaded: "),
+        "{warnings:?}"
+    );
+}
 
 fn extract_embedded_files(document: &Document) -> Vec<EmbeddedFile> {
     let limits = AttachmentLimits {
@@ -436,6 +567,23 @@ fn other_filter_attachment_over_the_byte_cap_is_skipped_undecoded() {
 }
 
 #[test]
+fn filter_chain_attachment_stops_at_the_byte_cap() {
+    let limits = AttachmentLimits {
+        max_ratio: usize::MAX / 2,
+        max_embedded_file_bytes: Some(20_000),
+    };
+    let mut chained = source(ascii85(&deflate(&vec![0u8; 8 << 20])), StreamEncoding::Other);
+    chained.dict = dictionary! {
+        "Filter" => vec![Object::Name(b"ASCII85Decode".to_vec()), Object::Name(b"FlateDecode".to_vec())]
+    };
+    let warning = decode_attachment(chained, &limits).expect_err("over the cap");
+    assert_eq!(
+        warning.message,
+        "Skipped embedded file 'a.txt': size exceeds cap 20000 bytes (decoding stopped at 20000 B)"
+    );
+}
+
+#[test]
 fn corrupt_flate_data_falls_back_to_the_stored_bytes() {
     let limits = AttachmentLimits {
         max_ratio: 100,
@@ -674,4 +822,85 @@ async fn repeated_stream_references_hit_the_aggregate_encoded_byte_cap() {
         "warning must name the byte cap: {}",
         warnings[0].message
     );
+}
+
+#[tokio::test]
+async fn should_stop_at_the_first_attachment_over_the_shared_output_budget() {
+    let limits = SecurityLimits {
+        max_content_size: 20,
+        ..SecurityLimits::default()
+    };
+    let config = ExtractionConfig {
+        runtime: crate::core::config::extraction::ExtractionRuntime {
+            archive_budget: Some(std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(
+                &limits,
+            ))),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let child_config = config.child_for_container();
+    let file = |name: &str, data: &[u8]| EmbeddedFile {
+        name: name.to_string(),
+        data: data.to_vec(),
+        compressed_size: data.len(),
+        mime_type: Some("text/plain".to_string()),
+    };
+    let mut children = Vec::new();
+    let mut warnings = Vec::new();
+
+    let first = process_attachment(
+        file("one.txt", b"First payload"),
+        &child_config,
+        &mut children,
+        &mut warnings,
+    )
+    .await;
+    let second = process_attachment(
+        file("two.txt", b"Second payload"),
+        &child_config,
+        &mut children,
+        &mut warnings,
+    )
+    .await;
+
+    assert!(first.is_continue());
+    assert!(second.is_break());
+    let paths: Vec<&str> = children.iter().map(|child| child.path.as_str()).collect();
+    assert_eq!(paths, ["one.txt"]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0]
+            .message
+            .starts_with("Skipped 'two.txt' and the remaining embedded files")
+    );
+}
+
+#[tokio::test]
+async fn attachment_without_a_declared_type_is_typed_from_its_bytes_or_reported() {
+    let pdf = pdf_with_attachments(&[
+        ("contract", b"signed by both parties"),
+        ("blob", &[0x00, 0x9f, 0x92, 0x96, 0x00, 0x81, 0x00, 0x8d]),
+    ]);
+    let (children, warnings) = extract_and_process_embedded_files(&pdf, &ExtractionConfig::default()).await;
+
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].path, "contract");
+    assert_eq!(children[0].mime_type, "text/plain");
+    assert!(children[0].result.content.contains("signed by both parties"));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(
+        warnings[0].message,
+        "Skipped embedded file 'blob': its file type was not recognised"
+    );
+}
+
+#[tokio::test]
+async fn attachment_file_name_outranks_what_its_bytes_look_like() {
+    let pdf = pdf_with_attachments(&[("note.txt", br#"{"a": 1}"#)]);
+    let (children, warnings) = extract_and_process_embedded_files(&pdf, &ExtractionConfig::default()).await;
+
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].mime_type, "text/plain");
 }

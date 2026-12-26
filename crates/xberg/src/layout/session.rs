@@ -1,11 +1,12 @@
-use ort::session::{Session, builder::SessionBuilder};
+#[cfg(all(test, unix))]
+use ort::session::builder::SessionBuilder;
 
 use crate::fork_safety::PidSession;
 
 use crate::core::config::acceleration::AccelerationConfig;
 use crate::layout::error::LayoutError;
 
-/// Names the session options [`session_builder`] sets, for the saved-graph cache key. Change it
+/// Names the session options [`crate::ort_session::session_builder`] sets, for the saved-graph cache key. Change it
 /// whenever those options change in a way that can change the optimised graph.
 #[cfg(unix)]
 pub(crate) const SESSION_RECIPE: &str = "layout::session threads=budget/1 initializers=device v1";
@@ -29,11 +30,44 @@ pub(crate) fn build_session(
     accel: Option<&AccelerationConfig>,
     thread_budget: usize,
 ) -> Result<PidSession, LayoutError> {
-    let configure = || session_builder(accel, thread_budget);
+    commit_session(path, accel, thread_budget, true)
+}
+
+/// [`build_session`] that retries CPU-only when an auto-detected provider fails to build. An
+/// explicitly requested provider returns its error. `label` names the model in the log.
+#[cfg(any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"))]
+pub(crate) fn build_session_with_cpu_retry(
+    path: &str,
+    accel: Option<&AccelerationConfig>,
+    thread_budget: usize,
+    label: &str,
+) -> Result<PidSession, LayoutError> {
+    // Ahead of the first commit: the CPU retry skips the providers and would hide it. ~keep
+    crate::ort_discovery::validate_execution_provider_override()
+        .map_err(|error| LayoutError::Inference(error.to_string()))?;
+    let first_error = match build_session(path, accel, thread_budget) {
+        Ok(session) => return Ok(session),
+        Err(error) => error,
+    };
+    if !crate::ort_session::should_retry_on_cpu(crate::ort_discovery::is_explicit_provider_request(accel)) {
+        return Err(first_error);
+    }
+    tracing::warn!("{label}: platform EP failed ({first_error}), retrying with CPU-only");
+    commit_session(path, accel, thread_budget, false)
+        .inspect_err(|error| tracing::warn!("{label}: CPU-only also failed: {error}"))
+}
+
+fn commit_session(
+    path: &str,
+    accel: Option<&AccelerationConfig>,
+    thread_budget: usize,
+    with_eps: bool,
+) -> Result<PidSession, LayoutError> {
+    let configure = || crate::ort_session::session_builder(accel, thread_budget, with_eps);
     #[cfg(unix)]
     let session = crate::inference::ort_optimized::commit_from_file(
         std::path::Path::new(path),
-        crate::ort_discovery::session_is_cpu_only(accel, true),
+        crate::ort_discovery::session_is_cpu_only(accel, with_eps),
         SESSION_RECIPE,
         configure,
     );
@@ -48,15 +82,12 @@ pub(crate) fn build_session(
     session.map(PidSession::new).map_err(LayoutError::from_ort_session)
 }
 
-/// Everything but the optimisation level of a layout session: thread budget, a single inter-op
-/// thread, initializers outside the arena, and the execution providers `accel` selects.
+/// The options of a layout session: [`crate::ort_session::session_builder`] with the execution
+/// providers `accel` selects.
+#[cfg(all(test, unix))]
 pub(crate) fn session_builder(
     accel: Option<&AccelerationConfig>,
     thread_budget: usize,
 ) -> Result<SessionBuilder, crate::ort_discovery::OrtSessionError> {
-    let builder = Session::builder(crate::ort_discovery::ort_environment()?)?
-        .with_device_allocated_initializers()
-        .map_err(|e| ort::Error::new(e.message()))?;
-    let builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
-    Ok(crate::ort_discovery::apply_execution_providers(builder, accel)?)
+    crate::ort_session::session_builder(accel, thread_budget, true)
 }

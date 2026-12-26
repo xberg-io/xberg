@@ -70,6 +70,13 @@ run_validation() {
 	xberg_assert_output_contains 'non-release test profile'
 }
 
+@test "benchmark workflow guard should require the harness library tests" {
+	rewrite_fixture 's/--no-fail-fast --lib$/--no-fail-fast/' workflow.yaml
+	run_validation
+	xberg_assert_status 1
+	xberg_assert_output_contains 'non-release test profile'
+}
+
 @test "benchmark workflow guard should reject a missing artifact contract target" {
 	rewrite_fixture 's/--test lossless_aggregation/--test unrelated_target/' workflow.yaml
 	run_validation

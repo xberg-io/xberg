@@ -104,11 +104,8 @@ async fn docx_extraction_does_not_copy_input_it_has_no_need_to() {
     let content = std::fs::read(&path).unwrap();
     let token = CancellationToken::new();
     token.cancel();
-    #[allow(deprecated)]
-    let cancelled = ExtractionConfig {
-        cancel_token: Some(token),
-        ..config
-    };
+    let mut cancelled = config;
+    cancelled.runtime.set_cancel_token(token);
     let mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
     LARGEST.store(0, Ordering::SeqCst);

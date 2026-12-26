@@ -1,10 +1,5 @@
 //! Main PDF-to-Markdown pipeline orchestrator (native backend).
 
-// TODO(xberg-io/xberg#1567): 4 cyclomatic-complexity and 25 size/complexity findings
-// in this file, currently excluded via the quality-debt baseline in alef.toml. Splitting
-// these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
-// note and the file's baseline entry together once it goes green. Help wanted.
-
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -5771,6 +5766,99 @@ pub(crate) struct SegmentStructureConfig<'a> {
     pub split_at_formula_regions: bool,
 }
 
+/// `segments` moved so that the lower-left corner of the page's MediaBox is at `(0, 0)`, the
+/// frame of the page image and of the table words.
+fn segments_in_page_frame(segments: &[SegmentData], (dx, dy): (f32, f32)) -> Cow<'_, [SegmentData]> {
+    if dx == 0.0 && dy == 0.0 {
+        return Cow::Borrowed(segments);
+    }
+    segments
+        .iter()
+        .cloned()
+        .map(|mut segment| {
+            segment.x -= dx;
+            segment.y -= dy;
+            segment.baseline_y -= dy;
+            segment
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+
+/// Move the boxes of tables read in the page frame back to user space.
+#[cfg(feature = "layout-detection")]
+fn tables_to_user_space(
+    tables: &mut [crate::types::Table],
+    grids: &mut [super::table_grid::TableGridSidecar],
+    results: &[super::types::PageLayoutResult],
+) {
+    let origin_of = |page_number: u32| {
+        results
+            .get(page_number.saturating_sub(1) as usize)
+            .map_or((0.0, 0.0), |result| result.page_origin_pts)
+    };
+    let shift = |bbox: &mut Option<crate::types::BoundingBox>, (dx, dy): (f32, f32)| {
+        if let Some(bbox) = bbox {
+            bbox.x0 += f64::from(dx);
+            bbox.x1 += f64::from(dx);
+            bbox.y0 += f64::from(dy);
+            bbox.y1 += f64::from(dy);
+        }
+    };
+    for table in tables {
+        shift(&mut table.bounding_box, origin_of(table.page_number));
+    }
+    for sidecar in grids {
+        let origin = origin_of(sidecar.table.page_number);
+        shift(&mut sidecar.table.bounding_box, origin);
+        for cell in &mut sidecar.grid.cells {
+            shift(&mut cell.bbox, origin);
+        }
+    }
+}
+
+/// Drop the layout tables that are a page letterhead; a layout model can classify one as a table,
+/// and its box would then hide the source text. Boxes are in the page frame: the check measures
+/// them from the bottom of the page. A table with a grid keeps its cells and grid. ~keep
+fn drop_letterhead_tables(
+    tables: &mut Vec<crate::types::Table>,
+    page_heights: &[f32],
+    has_grid: impl Fn(&crate::types::Table) -> bool,
+) {
+    let count = tables.len();
+    tables.retain(|table| {
+        let page_height = page_heights.get(table.page_number.saturating_sub(1) as usize).copied();
+        has_grid(table) || !crate::pdf::table_normalize::is_page_letterhead_table(table, page_height)
+    });
+    if tables.len() != count {
+        tracing::debug!(
+            rejected = count - tables.len(),
+            "rejected layout page letterhead table(s)"
+        );
+    }
+}
+
+/// Filter the tables read in the page frame, then move the kept ones and their grids to user space.
+/// A table with a grid is never dropped, so no grid outlives its table.
+#[cfg(feature = "layout-detection")]
+fn finish_layout_tables(
+    tables: &mut Vec<crate::types::Table>,
+    grids: &mut [super::table_grid::TableGridSidecar],
+    page_heights: &[f32],
+    results: Option<&[super::types::PageLayoutResult]>,
+) {
+    drop_letterhead_tables(tables, page_heights, |table| {
+        grids.iter().any(|sidecar| {
+            sidecar.table.page_number == table.page_number
+                && sidecar.table.bounding_box == table.bounding_box
+                && sidecar.table.cells == table.cells
+        })
+    });
+    if let Some(results) = results {
+        tables_to_user_space(tables, grids, results);
+    }
+}
+
 #[cfg(feature = "layout-detection")]
 fn slanet_variant_for_table_model(table_model: crate::core::config::layout::TableModel) -> Option<&'static str> {
     use crate::core::config::layout::TableModel;
@@ -6057,9 +6145,8 @@ pub(crate) fn extract_document_structure_from_native_pages(
     schemas: &[crate::pdf::native::table::repeated_schema_header::VerifiedSchema],
     config: SegmentStructureConfig<'_>,
 ) -> Result<crate::types::internal::InternalDocument> {
-    let _span =
-        tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::structure_pipeline", pages = native_pages.len())
-            .entered();
+    let _span = tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.structure_pipeline", pages = native_pages.len())
+        .entered();
     // The pages keep only their script owners, prose rows and math glyphs from here on: every
     // later pass is handed the segments that survived paragraph assembly instead. ~keep
     let segments = native_pages
@@ -6296,6 +6383,7 @@ fn build_document_structure_with_native(
             page_idx: usize,
             words: Vec<crate::pdf::table_reconstruct::HocrWord>,
             page_height: f32,
+            hints: Vec<LayoutHint>,
         }
         let mut table_pages: Vec<TablePageData> = Vec::new();
         // Geometric fallback (#1316): pages the ML detector left without any
@@ -6317,19 +6405,29 @@ fn build_document_structure_with_native(
             let Some(hints) = hints_pages.get(page_idx) else {
                 continue;
             };
+            #[cfg(feature = "layout-detection")]
+            let (page_height, page_origin) = layout_results
+                .and_then(|results| results.get(page_idx))
+                .map_or((page_heights[page_idx], (0.0, 0.0)), |pr| {
+                    (pr.page_height_pts, pr.page_origin_pts)
+                });
+            #[cfg(not(feature = "layout-detection"))]
+            let (page_height, page_origin) = (page_heights[page_idx], (0.0_f32, 0.0_f32));
+            // Words, hints and the page image all start at the MediaBox corner from here on. ~keep
+            #[cfg(feature = "layout-detection")]
+            let hints: Vec<LayoutHint> = hints
+                .iter()
+                .map(|hint| hint.translated((-page_origin.0, -page_origin.1)))
+                .collect();
+            #[cfg(not(feature = "layout-detection"))]
+            let hints = hints.clone();
             let ml_table_hints: Vec<&LayoutHint> = hints
                 .iter()
                 .filter(|h| h.class_name == super::types::LayoutHintClass::Table)
                 .collect();
             let has_table_hint = !ml_table_hints.is_empty();
-            #[cfg(feature = "layout-detection")]
-            let page_height = layout_results
-                .and_then(|results| results.get(page_idx))
-                .map(|pr| pr.page_height_pts)
-                .unwrap_or(page_heights[page_idx]);
-            #[cfg(not(feature = "layout-detection"))]
-            let page_height = page_heights[page_idx];
-            let words = crate::pdf::table_reconstruct::segments_to_words(&all_page_segments[page_idx], page_height);
+            let segments = segments_in_page_frame(&all_page_segments[page_idx], page_origin);
+            let words = crate::pdf::table_reconstruct::segments_to_words(&segments, page_height);
             if words.is_empty() {
                 tracing::trace!(
                     page = page_idx,
@@ -6363,6 +6461,7 @@ fn build_document_structure_with_native(
                     page_idx,
                     words,
                     page_height,
+                    hints,
                 });
             }
         }
@@ -6406,8 +6505,11 @@ fn build_document_structure_with_native(
                 let available = (loaders.available)(table_model, acceleration, table_thread_budget);
 
                 if !available {
-                    table_model_warning =
-                        Some(crate::layout::table_model_unavailable_warning("pdf_tables", model_name));
+                    table_model_warning = Some(crate::layout::table_model_unavailable_warning(
+                        "pdf_tables",
+                        model_name,
+                        acceleration,
+                    ));
                 }
                 available
             } else {
@@ -6416,7 +6518,7 @@ fn build_document_structure_with_native(
             let heuristic_tables = |tp: &TablePageData| {
                 super::regions::extract_tables_from_layout_hints(
                     &tp.words,
-                    &hints_pages[tp.page_idx],
+                    &tp.hints,
                     tp.page_idx,
                     tp.page_height,
                     0.5,
@@ -6443,7 +6545,7 @@ fn build_document_structure_with_native(
                                 if let (Some(page_image), Some(page_result)) =
                                     (images.get(tp.page_idx), results.get(tp.page_idx))
                                 {
-                                    let hints = &hints_pages[tp.page_idx];
+                                    let hints = &tp.hints;
                                     let mut classifier_pair = if is_auto {
                                         load_auto_table_models(loaders, acceleration, table_thread_budget, warning)
                                     } else {
@@ -6478,7 +6580,7 @@ fn build_document_structure_with_native(
                                 if let (Some(page_image), Some(page_result)) =
                                     (images.get(tp.page_idx), results.get(tp.page_idx))
                                 {
-                                    let hints = &hints_pages[tp.page_idx];
+                                    let hints = &tp.hints;
                                     let tatr_tables = super::regions::recognize_tables_for_native_page(
                                         page_image,
                                         hints,
@@ -6513,7 +6615,7 @@ fn build_document_structure_with_native(
                             if let (Some(page_image), Some(page_result)) =
                                 (images.get(tp.page_idx), results.get(tp.page_idx))
                             {
-                                let hints = &hints_pages[tp.page_idx];
+                                let hints = &tp.hints;
                                 let Some(mut tatr) = (loaders.tatr)(acceleration, session_thread_budget) else {
                                     table_model_warning.get_or_insert_with(|| table_model_load_failed_warning("TATR"));
                                     return heuristic_tables(tp).into();
@@ -6569,7 +6671,7 @@ fn build_document_structure_with_native(
                 tracing::debug!("native structure pipeline: cancelled during heuristic table extraction");
                 break;
             }
-            let hints = &hints_pages[tp.page_idx];
+            let hints = &tp.hints;
             layout_tables.extend(super::regions::extract_tables_from_layout_hints(
                 &tp.words,
                 hints,
@@ -6624,37 +6726,15 @@ fn build_document_structure_with_native(
     let overlap_preference = table_overlap_preference;
     #[cfg(not(feature = "layout-detection"))]
     let overlap_preference = crate::core::config::layout::TableOverlapPreference::Content;
-    // A layout model can classify the page letterhead as a table. Reject it
-    // before the emission/suppression map so its bbox cannot hide the source
-    // text; the real layout table keeps its cells and grid. ~keep
     #[cfg(feature = "layout-detection")]
-    let layout_table_has_grid = |table: &crate::types::Table| {
-        table_grid_sidecars.iter().any(|sidecar| {
-            sidecar.table.page_number == table.page_number
-                && sidecar.table.bounding_box == table.bounding_box
-                && sidecar.table.cells == table.cells
-        })
-    };
+    finish_layout_tables(
+        &mut layout_tables,
+        &mut table_grid_sidecars,
+        &page_heights,
+        layout_results,
+    );
     #[cfg(not(feature = "layout-detection"))]
-    let layout_table_has_grid = |_: &crate::types::Table| false;
-    let layout_page_height = |table: &crate::types::Table| {
-        page_heights
-            .get((table.page_number.saturating_sub(1)) as usize)
-            .copied()
-    };
-    let layout_table_count = layout_tables.len();
-    layout_tables.retain(|table| {
-        layout_table_has_grid(table)
-            || !crate::pdf::table_normalize::is_page_letterhead_table(table, layout_page_height(table))
-    });
-    // A layout table with a grid sidecar is exempt above, so no sidecar can
-    // outlive its rejected table. ~keep
-    if layout_tables.len() != layout_table_count {
-        tracing::debug!(
-            rejected = layout_table_count - layout_tables.len(),
-            "rejected layout page letterhead table(s)"
-        );
-    }
+    drop_letterhead_tables(&mut layout_tables, &page_heights, |_| false);
 
     let stitched_native_tables =
         stitch_fragmented_tables(tables, &all_page_segments, ruled_table_count, complete_table_mask);
@@ -6706,7 +6786,11 @@ fn build_document_structure_with_native(
                 if let (Some(img), Some(res), Some(hints)) =
                     (images.get(page_idx), results.get(page_idx), hints_pages.get(page_idx))
                 {
-                    let validations = super::regions::layout_validation::validate_page_regions(img, hints, res);
+                    let hints: Vec<LayoutHint> = hints
+                        .iter()
+                        .map(|hint| hint.translated((-res.page_origin_pts.0, -res.page_origin_pts.1)))
+                        .collect();
+                    let validations = super::regions::layout_validation::validate_page_regions(img, &hints, res);
                     if validations.contains(&super::regions::layout_validation::RegionValidation::Empty) {
                         tracing::debug!(
                             page = page_idx,
@@ -6769,7 +6853,8 @@ fn build_document_structure_with_native(
                         if box_is_usable {
                             page_band_frames.get(i).copied()
                         } else {
-                            Some(PageBandFrame::from_height(layout.page_height_pts))
+                            let bottom = layout.page_origin_pts.1;
+                            Some(PageBandFrame::new(bottom + layout.page_height_pts, bottom))
                         }
                     }),
                 #[cfg(not(feature = "layout-detection"))]
@@ -7063,6 +7148,7 @@ fn build_document_structure_with_native(
     tracing::trace!(target: "xberg::pdf::cmsy", matched = inline_math_bounds.iter().map(Vec::len).sum::<usize>(), "paragraph offsets recovered");
 
     super::display_math::split_display_formulas(&mut all_page_paragraphs);
+    label_furniture_by_page_half(&mut all_page_paragraphs, &page_band_frames);
     let total_paragraphs: usize = all_page_paragraphs.iter().map(|p| p.len()).sum();
     tracing::debug!(
         total_paragraphs,
@@ -8196,6 +8282,32 @@ pub(crate) fn strip_repeating_text_from_pages(
         retain_page_furniture_safely(page);
     }
     deduplicate_paragraphs(pages);
+    label_furniture_by_page_half(pages, &frames);
+}
+
+/// Name furniture that no earlier pass classed a header or a footer by the half of its page it
+/// sits in. Assembly has no page frame, and a baseline alone does not place a line on a page
+/// whose box does not start at zero or is not measured in points.
+///
+/// Runs after the last removal pass: assembly treats a header or footer class as furniture even
+/// on a paragraph that a safety valve has unmarked.
+fn label_furniture_by_page_half(pages: &mut [Vec<PdfParagraph>], frames: &[PageBandFrame]) {
+    for (page, frame) in pages.iter_mut().zip(frames) {
+        let middle = (frame.top + frame.bottom) * 0.5;
+        for paragraph in page {
+            if !paragraph.is_page_furniture || paragraph.layout_class.is_some() {
+                continue;
+            }
+            let Some((_, bottom, _, top)) = finite_paragraph_bbox(paragraph) else {
+                continue;
+            };
+            paragraph.layout_class = Some(if (bottom + top) * 0.5 >= middle {
+                LayoutHintClass::PageHeader
+            } else {
+                LayoutHintClass::PageFooter
+            });
+        }
+    }
 }
 
 /// Filter page furniture paragraphs with a safety valve.
@@ -9157,11 +9269,29 @@ fn try_split_run_in_list(para: &PdfParagraph) -> Option<Vec<PdfParagraph>> {
         return None;
     }
 
-    let mut split = Vec::with_capacity(items.len() + 1);
-    split.push(run_in_list_fragment(para, lead.to_string(), false));
-    for item in items {
-        split.push(run_in_list_fragment(para, item.to_string(), true));
-    }
+    let texts: Vec<&str> = std::iter::once(lead).chain(items).collect();
+    // A recorded `text` that no longer matches the segments cannot be divided among them. ~keep
+    let lines: &[PdfLine] = if lines_hold_texts(&para.lines, &texts) {
+        &para.lines
+    } else {
+        &[]
+    };
+    let formatted = !lines.is_empty() && carries_inline_formatting(para);
+    let split = texts
+        .iter()
+        .zip(split_lines_at_texts(lines, &texts))
+        .enumerate()
+        .map(|(index, (text, lines))| {
+            let mut fragment = run_in_list_fragment(para, (*text).to_string(), index > 0);
+            fragment.block_bbox = fragment_bbox(para, &lines);
+            // Assembly reads inline formatting from segments, and only of a paragraph without `text`.
+            if formatted {
+                fragment.text = String::new();
+                fragment.lines = lines;
+            }
+            fragment
+        })
+        .collect();
     Some(split)
 }
 
@@ -9173,6 +9303,121 @@ fn is_probable_run_in_list_item(item: &str) -> bool {
     item.split_whitespace().count() >= RUN_IN_LIST_MIN_ITEM_WORDS
         && item.chars().next().is_some_and(char::is_lowercase)
         && matches!(item.chars().last(), Some(';' | '.'))
+}
+
+fn carries_inline_formatting(para: &PdfParagraph) -> bool {
+    para.lines
+        .iter()
+        .flat_map(|line| &line.segments)
+        .any(|segment| segment.is_bold || segment.is_italic || segment.text_style.is_some())
+        || super::assembly::paragraph_has_scripts(para)
+}
+
+/// Whether the segments of `lines` hold the non-whitespace characters of `texts`, in order.
+fn lines_hold_texts(lines: &[PdfLine], texts: &[&str]) -> bool {
+    lines
+        .iter()
+        .flat_map(|line| &line.segments)
+        .flat_map(|segment| segment.text.chars())
+        .filter(|c| !c.is_whitespace())
+        .eq(texts
+            .iter()
+            .flat_map(|text| text.chars())
+            .filter(|c| !c.is_whitespace()))
+}
+
+/// Divide `lines` among `texts`, which hold the non-whitespace characters of the lines in order.
+fn split_lines_at_texts(lines: &[PdfLine], texts: &[&str]) -> Vec<Vec<PdfLine>> {
+    let count = |text: &str| text.chars().filter(|c| !c.is_whitespace()).count();
+    let mut fragments: Vec<Vec<PdfLine>> = vec![Vec::new(); texts.len()];
+    let mut index = 0;
+    let mut wanted = texts.first().map_or(0, |text| count(text));
+    for line in lines {
+        let mut segments = Vec::new();
+        let flush = |segments: &mut Vec<SegmentData>, fragment: &mut Vec<PdfLine>| {
+            if !segments.is_empty() {
+                fragment.push(PdfLine {
+                    segments: std::mem::take(segments),
+                    ..line.clone()
+                });
+            }
+        };
+        for segment in &line.segments {
+            let mut start = 0;
+            while index < texts.len() {
+                let rest = &segment.text[start..];
+                let held = count(rest);
+                if held <= wanted {
+                    wanted -= held;
+                    if held > 0 {
+                        segments.push(slice_segment(segment, start, segment.text.len()));
+                    }
+                    break;
+                }
+                let cut = rest
+                    .char_indices()
+                    .filter(|(_, c)| !c.is_whitespace())
+                    .nth(wanted)
+                    .map_or(segment.text.len(), |(offset, _)| start + offset);
+                if wanted > 0 {
+                    segments.push(slice_segment(segment, start, cut));
+                }
+                flush(&mut segments, &mut fragments[index]);
+                start = cut;
+                index += 1;
+                wanted = texts.get(index).map_or(0, |text| count(text));
+            }
+        }
+        if let Some(fragment) = fragments.get_mut(index) {
+            flush(&mut segments, fragment);
+        }
+    }
+    fragments
+}
+
+/// The bytes `start..end` of a segment, with surrounding whitespace removed. An upright segment's
+/// width is shared out by character count.
+fn slice_segment(segment: &SegmentData, start: usize, end: usize) -> SegmentData {
+    let raw = &segment.text[start..end];
+    let start = start + raw.len() - raw.trim_start().len();
+    let text = raw.trim();
+    if text.len() == segment.text.len() {
+        return segment.clone();
+    }
+    let total = segment.text.chars().count();
+    let first = segment.text[..start].chars().count();
+    let length = text.chars().count();
+    let mut slice = segment.clone();
+    slice.text = text.to_string();
+    if segment.is_unrotated() {
+        slice.x = segment.x + segment.width * first as f32 / total as f32;
+        slice.width = segment.width * length as f32 / total as f32;
+    }
+    slice.text_style = segment
+        .text_style
+        .as_ref()
+        .filter(|style| style.len() == total)
+        .and_then(|style| style.slice(first, first + length));
+    slice.inferred_space_offsets = segment
+        .inferred_space_offsets
+        .iter()
+        .filter(|offset| (start..start + text.len()).contains(*offset))
+        .map(|offset| offset - start)
+        .collect();
+    slice
+}
+
+/// The box of a fragment's own segments, or the source paragraph's box when the source has none
+/// or a segment carries no size.
+fn fragment_bbox(source: &PdfParagraph, lines: &[PdfLine]) -> Option<(f32, f32, f32, f32)> {
+    let segments = || lines.iter().flat_map(|line| &line.segments);
+    if source.block_bbox.is_none() || segments().any(|segment| segment.width <= 0.0 || segment.height <= 0.0) {
+        return source.block_bbox;
+    }
+    segments()
+        .map(segment_bbox)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+        .or(source.block_bbox)
 }
 
 /// Build one split-off fragment, inheriting the source paragraph's

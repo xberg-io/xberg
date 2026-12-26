@@ -80,6 +80,43 @@ Container image reference.
 {{- end }}
 
 {{/*
+Image reference from a {repository, tag, digest} map.
+*/}}
+{{- define "xberg.helperImage" -}}
+{{- .repository }}
+{{- with .tag }}:{{ . }}{{- end }}
+{{- with .digest }}@{{ . }}{{- end }}
+{{- end }}
+
+{{/*
+Container env entries for the xberg.limits keys that are set. 0 is a value, so presence is tested
+with hasKey rather than truthiness; int64 keeps large byte counts out of exponent notation.
+A variable that extraEnv also sets is left to extraEnv: server-side apply rejects a repeated env name.
+*/}}
+{{- define "xberg.limitsEnv" -}}
+{{- $limits := .Values.xberg.limits | default dict }}
+{{- $extraNames := list }}
+{{- range .Values.extraEnv }}
+{{- $extraNames = append $extraNames .name }}
+{{- end }}
+{{- range $pair := list
+  (list "requestTimeoutSecs" "XBERG_REQUEST_TIMEOUT_SECS")
+  (list "maxInputsPerRequest" "XBERG_MAX_INPUTS_PER_REQUEST")
+  (list "maxConcurrentRequests" "XBERG_MAX_CONCURRENT_REQUESTS")
+  (list "maxQueuedJobBytes" "XBERG_MAX_QUEUED_JOB_BYTES")
+  (list "maxRequestBodyBytes" "XBERG_MAX_REQUEST_BODY_BYTES")
+  (list "maxMultipartFieldBytes" "XBERG_MAX_MULTIPART_FIELD_BYTES")
+  (list "jobTimeoutSecs" "XBERG_JOB_TIMEOUT_SECS")
+}}
+{{- $key := index $pair 0 }}
+{{- if and (hasKey $limits $key) (not (has (index $pair 1) $extraNames)) }}
+- name: {{ index $pair 1 }}
+  value: {{ get $limits $key | int64 | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
 "true" for the values the server reads as an enabled flag; otherwise empty.
 */}}
 {{- define "xberg.truthy" -}}
@@ -123,6 +160,9 @@ xberg.toml
 Reject values that cannot work together.
 */}}
 {{- define "xberg.validate" -}}
+{{- if and (eq .Values.ocr.tesseractModelSet "fast") (hasSuffix "-best" (include "xberg.imageTag" .)) }}
+{{- fail "a -best image tag needs ocr.tesseractModelSet=best: XBERG_OCR_TESSDATA_MODEL overrides the image's model set, and the -best images lack some fast models" }}
+{{- end }}
 {{- if and (eq .Values.ocr.tesseractModelSet "best") .Values.xberg.tessdataPrefix }}
 {{- fail "xberg.tessdataPrefix must be empty with ocr.tesseractModelSet=best: TESSDATA_PREFIX is used as given for every model set, so it would replace the best models" }}
 {{- end }}

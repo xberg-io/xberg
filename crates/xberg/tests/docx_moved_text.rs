@@ -139,7 +139,7 @@ fn an_insertion_inside_a_move_source_keeps_its_revision_text() {
         "the move source must stay out of the content: {:?}",
         doc.content
     );
-    let revisions = doc.revisions.expect("the insertion must be recorded");
+    let revisions = doc.revisions;
     let insertion = revisions
         .iter()
         .find(|revision| revision.revision_id == "7")

@@ -97,13 +97,13 @@ fn explicit_preprocessing() -> OcrConfig {
     OcrConfig {
         tesseract_config: Some(TesseractConfig {
             psm: Some(6),
-            preprocessing: Some(ImagePreprocessingConfig {
-                target_dpi: 280,
-                deskew: false,
-                contrast_enhance: true,
-                binarization_method: "none".into(),
-                ..Default::default()
-            }),
+            ..Default::default()
+        }),
+        preprocessing: Some(ImagePreprocessingConfig {
+            target_dpi: 280,
+            deskew: false,
+            contrast_enhance: true,
+            binarization_method: "none".into(),
             ..Default::default()
         }),
         ..Default::default()

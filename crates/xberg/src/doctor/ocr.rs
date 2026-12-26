@@ -6,8 +6,8 @@ use std::sync::Arc;
 use super::DoctorCheck;
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineStage};
 use crate::plugins::OcrBackend;
-#[cfg(paddle_ocr)]
 use crate::plugins::OcrBackendType;
+use crate::plugins::registry::{SCEPTRE, TESSERACT, VLM, backend_is, canonical_ocr_backend_name};
 
 #[derive(Clone)]
 struct EffectiveProbeConfig {
@@ -18,40 +18,45 @@ struct EffectiveProbeConfig {
 pub(super) fn probe_ocr(config: &ExtractionConfig) -> Vec<DoctorCheck> {
     #[cfg(not(target_arch = "wasm32"))]
     #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
-    crate::plugins::ensure_ocr_backends_initialized();
+    crate::plugins::ensure_ocr_backends_initialized(config.plugins());
 
-    let registered = {
-        let registry = crate::plugins::registry::get_ocr_backend_registry();
-        let guard = registry.read();
-        guard.registered_snapshot()
-    };
+    let registry = config.plugins().ocr();
+    let registered = registry.read().registered_snapshot();
     let expected = crate::plugins::registry::builtin_ocr_backend_names();
     let mut config = config.clone();
     config.resolve_tessdata_model();
-    audit_ocr_capabilities_from(&config, &expected, registered)
+    audit_ocr_capabilities_with(&config, &expected, registered, &|name| {
+        registry.read().resolve_key(name).map(str::to_string)
+    })
 }
 
-fn builtin_fallback_name(name: &str) -> String {
-    match name.to_ascii_lowercase().as_str() {
-        "paddleocr" => "paddle-ocr".to_string(),
-        normalized => normalized.to_string(),
-    }
-}
-
+/// [`audit_ocr_capabilities_with`] for a backend list that no registry holds.
+#[cfg(test)]
 fn audit_ocr_capabilities_from(
     config: &ExtractionConfig,
     expected: &[&str],
     registered: Vec<(String, Arc<dyn OcrBackend>)>,
 ) -> Vec<DoctorCheck> {
-    let expected: BTreeSet<_> = expected.iter().map(|name| builtin_fallback_name(name)).collect();
+    audit_ocr_capabilities_with(config, expected, registered, &|_| None)
+}
+
+/// `registry_key` gives the name of the registered backend that extraction would use for a
+/// configured name.
+fn audit_ocr_capabilities_with(
+    config: &ExtractionConfig,
+    expected: &[&str],
+    registered: Vec<(String, Arc<dyn OcrBackend>)>,
+    registry_key: &dyn Fn(&str) -> Option<String>,
+) -> Vec<DoctorCheck> {
+    let expected: BTreeSet<_> = expected.iter().map(|name| canonical_ocr_backend_name(name)).collect();
     let registered: BTreeMap<_, _> = registered.into_iter().collect();
-    let mut required_configs = configured_backend_configs(config, &expected, &registered);
+    let mut required_configs = configured_backend_configs(config, &expected, &registered, registry_key);
     let implicit_tesseract = config.ocr.is_none() && expected.contains("tesseract");
     let unavailable_implicit_tesseract = config.ocr.is_none() && !expected.contains("tesseract");
     let forced_ocr = config.requests_forced_ocr() || config.requests_ocr_pages();
     if implicit_tesseract || forced_ocr && config.ocr.is_none() {
         required_configs
-            .entry("tesseract".to_string())
+            .entry(resolve_backend_name(TESSERACT, &expected, &registered, registry_key))
             .or_default()
             .push(EffectiveProbeConfig {
                 ordinal: 1,
@@ -104,7 +109,7 @@ fn unregistered_backend_check(
     required: bool,
     unavailable_implicit_tesseract: bool,
 ) -> DoctorCheck {
-    if name == "tesseract" && unavailable_implicit_tesseract && !required {
+    if backend_is(name, TESSERACT) && unavailable_implicit_tesseract && !required {
         return DoctorCheck::skip(
             "ocr.tesseract",
             "default OCR backend is not compiled in (enable `ocr` or `ocr-wasm`)",
@@ -123,8 +128,9 @@ fn unregistered_backend_check(
 }
 
 /// Probe a registered backend with every configuration that selected it, falling back to a single
-/// default configuration when nothing did. A failing probe on an optional backend is downgraded to
-/// a warning so an uninstalled extra does not fail the whole doctor run. ~keep
+/// default configuration when nothing did. Sceptre and the Candle backends are probed only when
+/// selected: their probe reports the models a run would download. A failing probe on an optional
+/// backend is downgraded to a warning so an uninstalled extra does not fail the whole doctor run. ~keep
 fn probe_registered_backend(
     backend: &dyn OcrBackend,
     name: &str,
@@ -135,6 +141,9 @@ fn probe_registered_backend(
     #[cfg(paddle_ocr)]
     if backend.backend_type() == OcrBackendType::PaddleOCR && !required {
         return optional_paddle_check();
+    }
+    if !required && (backend_is(name, SCEPTRE) || backend.backend_type() == OcrBackendType::Candle) {
+        return DoctorCheck::skip(format!("ocr.{name}"), "not selected by the configuration");
     }
 
     let default_config = [EffectiveProbeConfig {
@@ -175,6 +184,7 @@ fn configured_backend_configs(
     config: &ExtractionConfig,
     expected: &BTreeSet<String>,
     registered: &BTreeMap<String, Arc<dyn OcrBackend>>,
+    registry_key: &dyn Fn(&str) -> Option<String>,
 ) -> BTreeMap<String, Vec<EffectiveProbeConfig>> {
     let Some(ocr) = config.ocr.as_ref() else {
         return BTreeMap::new();
@@ -182,7 +192,7 @@ fn configured_backend_configs(
     let configs = effective_backend_configs(ocr);
     let mut by_backend: BTreeMap<String, Vec<EffectiveProbeConfig>> = BTreeMap::new();
     for mut effective in configs {
-        let resolved = resolve_backend_name(&effective.config.backend, expected, registered);
+        let resolved = resolve_backend_name(&effective.config.backend, expected, registered, registry_key);
         effective.config.backend = resolved.clone();
         by_backend.entry(resolved).or_default().push(effective);
     }
@@ -193,11 +203,15 @@ fn resolve_backend_name(
     requested: &str,
     expected: &BTreeSet<String>,
     registered: &BTreeMap<String, Arc<dyn OcrBackend>>,
+    registry_key: &dyn Fn(&str) -> Option<String>,
 ) -> String {
+    if let Some(key) = registry_key(requested).filter(|key| registered.contains_key(key)) {
+        return key;
+    }
     if registered.contains_key(requested) {
         return requested.to_string();
     }
-    let fallback = builtin_fallback_name(requested);
+    let fallback = canonical_ocr_backend_name(requested);
     if registered.contains_key(&fallback) || expected.contains(&fallback) {
         fallback
     } else {
@@ -273,10 +287,13 @@ fn stage_backend_config(parent: &OcrConfig, stage: &OcrPipelineStage) -> OcrConf
     if let Some(tesseract) = stage.tesseract_config.as_ref() {
         config.tesseract_config = Some(tesseract.clone());
     }
+    if let Some(preprocessing) = stage.preprocessing.as_ref() {
+        config.preprocessing = Some(preprocessing.clone());
+    }
     if stage.paddle_ocr_settings.is_some() {
         config.paddle_ocr_settings = stage.paddle_ocr_settings.clone();
     }
-    config.vlm_config = if stage.backend.eq_ignore_ascii_case("vlm") {
+    config.vlm_config = if backend_is(&stage.backend, VLM) {
         stage.vlm_config.clone().or_else(|| parent.vlm_config.clone())
     } else {
         stage.vlm_config.clone()
@@ -444,6 +461,45 @@ mod tests {
     }
 
     #[test]
+    fn an_unselected_sceptre_or_candle_backend_is_not_probed() {
+        let selected = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: "configured".to_string(),
+                backend_options: Some(serde_json::json!({"task": "table"})),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let checks = audit_ocr_capabilities_from(
+            &selected,
+            &[],
+            vec![
+                backend_of_type("candle-x", crate::doctor::ProbeStatus::Fail, OcrBackendType::Candle),
+                backend("configured", crate::doctor::ProbeStatus::Pass),
+                backend("sceptre", crate::doctor::ProbeStatus::Fail),
+            ],
+        );
+
+        let reported: Vec<_> = checks
+            .iter()
+            .map(|check| (check.name.as_str(), check.status, check.message.as_str()))
+            .collect();
+        let unselected = "not selected by the configuration";
+        assert_eq!(
+            reported,
+            [
+                ("ocr.candle-x", crate::doctor::ProbeStatus::Skip, unselected),
+                (
+                    "ocr.configured",
+                    crate::doctor::ProbeStatus::Pass,
+                    "synthetic probe failure"
+                ),
+                ("ocr.sceptre", crate::doctor::ProbeStatus::Skip, unselected),
+            ]
+        );
+    }
+
+    #[test]
     fn missing_compiled_backend_is_reported_and_required_tesseract_is_fatal() {
         let checks = audit_ocr_capabilities_from(&ExtractionConfig::default(), &["optional", "tesseract"], vec![]);
         assert_eq!(
@@ -485,6 +541,7 @@ mod tests {
                         backend: "missing-stage".to_string(),
                         priority: 100,
                         language: Some(vec!["deu".to_string()]),
+                        preprocessing: None,
                         tesseract_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
@@ -547,6 +604,7 @@ mod tests {
                         backend: "recording".to_string(),
                         priority: 100,
                         language: Some(vec!["deu".to_string()]),
+                        preprocessing: None,
                         tesseract_config: Some(Default::default()),
                         paddle_ocr_settings: Some(
                             crate::paddle_ocr::PaddleOcrConfig::new("en").with_model_tier("server"),
@@ -600,6 +658,7 @@ mod tests {
                             backend: "vlm".to_string(),
                             priority: 100,
                             language: None,
+                            preprocessing: None,
                             tesseract_config: None,
                             paddle_ocr_settings: None,
                             vlm_config: None,
@@ -609,6 +668,7 @@ mod tests {
                             backend: "recording".to_string(),
                             priority: 50,
                             language: None,
+                            preprocessing: None,
                             tesseract_config: None,
                             paddle_ocr_settings: None,
                             vlm_config: None,
@@ -757,6 +817,7 @@ mod tests {
                         backend: "vlm".to_string(),
                         priority: 100,
                         language: None,
+                        preprocessing: None,
                         tesseract_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
@@ -775,6 +836,43 @@ mod tests {
         );
         let pipeline_vlm = pipeline_checks.iter().find(|check| check.name == "ocr.vlm").unwrap();
         assert_eq!(pipeline_vlm.status, crate::doctor::ProbeStatus::Fail);
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn a_backend_standing_in_for_a_built_in_is_the_one_probed() {
+        let mut registry = crate::plugins::registry::OcrBackendRegistry::new_empty();
+        registry
+            .register_builtin(backend("paddle-ocr", crate::doctor::ProbeStatus::Fail).1)
+            .unwrap();
+        registry
+            .register(backend("paddleocr", crate::doctor::ProbeStatus::Pass).1)
+            .unwrap();
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: "paddle-ocr".to_string(),
+                pipeline: Some(crate::core::config::OcrPipelineConfig {
+                    stages: vec![serde_json::from_value(serde_json::json!({"backend": "paddleocr"})).unwrap()],
+                    quality_thresholds: Default::default(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let checks = audit_ocr_capabilities_with(&config, &[], registry.registered_snapshot(), &|name| {
+            registry.resolve_key(name).map(str::to_string)
+        });
+
+        let caller = checks.iter().find(|check| check.name == "ocr.paddleocr").unwrap();
+        assert_eq!(caller.status, crate::doctor::ProbeStatus::Pass);
+        assert_eq!(caller.message, "synthetic probe failure");
+        assert!(
+            checks
+                .iter()
+                .all(|check| check.name != "ocr.paddle-ocr" || check.status != crate::doctor::ProbeStatus::Fail),
+            "the displaced built-in is not required"
+        );
     }
 
     #[test]
@@ -812,6 +910,7 @@ mod tests {
             backend: backend.to_string(),
             priority,
             language: Some(vec![language.to_string()]),
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,

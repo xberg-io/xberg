@@ -104,9 +104,37 @@ helm install xberg oci://ghcr.io/xberg-io/charts/xberg \
   -f values.yaml
 ```
 
+## Admin routes
+
+The cache routes (`/admin/cache/*`), `/admin/metrics` and the MCP `cache_clear` and `cache_warm` tools over HTTP need
+the admin token, which the chart reads from `xberg.adminTokenSecret`. Until it is set they are refused.
+
+```bash title="Terminal"
+kubectl create secret generic xberg-admin-token --from-literal=token="$(openssl rand -hex 32)"
+helm upgrade xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0 \
+  --reuse-values --set xberg.adminTokenSecret.name=xberg-admin-token
+```
+
+A Prometheus scrape job reads the token from a mounted copy of the Secret:
+
+```yaml title="prometheus.yml"
+metrics_path: /admin/metrics
+authorization:
+  credentials_file: /etc/prometheus/secrets/xberg-admin-token/token
+```
+
 ## Config file and extra settings
 
-`xberg.config` takes the contents of a TOML config file, which the chart mounts at `/etc/xberg` and passes to `xberg serve --config`. A change to the contents rolls the pods. `XBERG_*` variables override the file. The chart always sets `XBERG_OCR_LANGUAGE` and `XBERG_OCR_TESSDATA_MODEL`, so the OCR language and Tesseract model set in the file have no effect; set them through `xberg.ocrLanguage` and `ocr.tesseractModelSet`. The file may hold only extraction settings: a `[server]` table or a root-level server key makes `serve` exit with an unknown field error. Set server settings through `XBERG_*` variables in `extraEnv`, for example `XBERG_CORS_ORIGINS`.
+`xberg.config` takes the contents of a TOML config file, which the chart mounts at `/etc/xberg` and passes to `xberg serve --config`. A change to the contents rolls the pods. `XBERG_*` variables override the file, but only set values in sections the config has; they never create one.
+
+The chart always sets `XBERG_OCR_LANGUAGE` and `XBERG_OCR_TESSDATA_MODEL`. The Tesseract model always applies, so set it through `ocr.tesseractModelSet`. The language applies only when the file has an `[ocr]` table, and then replaces the file's `ocr.language`, so set it through `xberg.ocrLanguage`. Without the table OCR reads English, and three things are off, on a default install too: images embedded in documents are not OCR'd, a PDF goes to the OCR fallback only when it has no native text at all, and layout detection does not guide the OCR of image files. To restore them, add the table to `xberg.config`:
+
+```toml title="xberg.toml"
+[ocr]
+backend = "tesseract"
+```
+
+The file holds extraction settings and may also hold a `[server]` table for server settings, such as `cors_origins`. A root-level server key makes `serve` exit with an unknown field error. `XBERG_*` variables in `extraEnv`, for example `XBERG_CORS_ORIGINS`, override the table, and the chart's `--host` and `--port` flags override its `host` and `port`.
 
 ```yaml title="values.yaml"
 xberg:
@@ -120,6 +148,37 @@ xberg:
 To use a ConfigMap you manage, set `xberg.existingConfigMap.name` and `xberg.existingConfigMap.key` instead, and restart the deployment after editing it.
 
 `extraArgs`, `extraVolumes`, `extraVolumeMounts` and `envFrom` are passed through to the server container and pod. A non-empty `envFrom` satisfies the chart's authentication check, so one of the referenced objects must provide `XBERG_API_TOKEN` or `XBERG_ALLOW_UNAUTHENTICATED` unless you set the token another way.
+
+## Server limits, shutdown and network policy
+
+Set server limits under `xberg.limits`. Each key that is set renders one environment variable, and an unset key leaves the server's default:
+
+```yaml title="values.yaml"
+xberg:
+  limits:
+    requestTimeoutSecs: 120 # XBERG_REQUEST_TIMEOUT_SECS
+    maxInputsPerRequest: 16 # XBERG_MAX_INPUTS_PER_REQUEST
+    maxConcurrentRequests: 8 # XBERG_MAX_CONCURRENT_REQUESTS
+    maxQueuedJobBytes: 536870912 # XBERG_MAX_QUEUED_JOB_BYTES
+    maxRequestBodyBytes: 209715200 # XBERG_MAX_REQUEST_BODY_BYTES
+    maxMultipartFieldBytes: 209715200 # XBERG_MAX_MULTIPART_FIELD_BYTES
+    jobTimeoutSecs: 900 # XBERG_JOB_TIMEOUT_SECS
+```
+
+`terminationGracePeriodSeconds` (default `45`) is the time Kubernetes gives the pod after SIGTERM. Keep it above the server's 30 second shutdown drain.
+
+To restrict traffic to the server pods, enable the NetworkPolicy. It admits the HTTP port only, from the sources in `ingressFrom` (any source when empty), and leaves egress unrestricted unless you list `egress` rules:
+
+```yaml title="values.yaml"
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+```
+
+For registries that mirror images, `initImage` and `testImage` (each `repository`, `tag`, `digest`) replace the `busybox` images used by the cache init container and `helm test`.
 
 ## Tesseract models
 
@@ -159,16 +218,17 @@ The server runs as UID and GID `10001`. A cache volume written by an earlier rel
 
 ## What's included
 
-| Resource | Description | Conditional |
-|----------|-------------|-------------|
-| Deployment | API server with health probes and a hardened, non-root, read-only-root security context | Always |
-| Service | ClusterIP on port 80 → container 8000 | Always |
-| ServiceAccount | Dedicated service account | `serviceAccount.create` |
-| PersistentVolumeClaim | Cache for models and downloaded assets | `cache.enabled` |
-| ConfigMap | Config file for `xberg serve` | `xberg.config` |
-| Ingress | HTTP(S) ingress with optional TLS | `ingress.enabled` |
-| HorizontalPodAutoscaler | CPU/memory-based autoscaling | `autoscaling.enabled` |
-| PodDisruptionBudget | Availability during voluntary disruptions | `podDisruptionBudget.enabled` |
+| Resource                | Description                                                                             | Conditional                   |
+| ----------------------- | --------------------------------------------------------------------------------------- | ----------------------------- |
+| Deployment              | API server with health probes and a hardened, non-root, read-only-root security context | Always                        |
+| Service                 | ClusterIP on port 80 → container 8000                                                   | Always                        |
+| ServiceAccount          | Dedicated service account                                                               | `serviceAccount.create`       |
+| PersistentVolumeClaim   | Cache for models and downloaded assets                                                  | `cache.enabled`               |
+| ConfigMap               | Config file for `xberg serve`                                                           | `xberg.config`                |
+| Ingress                 | HTTP(S) ingress with optional TLS                                                       | `ingress.enabled`             |
+| NetworkPolicy           | Restricts traffic to the server pods                                                    | `networkPolicy.enabled`       |
+| HorizontalPodAutoscaler | CPU/memory-based autoscaling                                                            | `autoscaling.enabled`         |
+| PodDisruptionBudget     | Availability during voluntary disruptions                                               | `podDisruptionBudget.enabled` |
 
 All values are documented in the chart's [`values.yaml`](https://github.com/xberg-io/xberg/blob/main/charts/xberg/values.yaml) and validated on install against the bundled [`values.schema.json`](https://github.com/xberg-io/xberg/blob/main/charts/xberg/values.schema.json), so a malformed override or a misspelt key fails fast with a clear error.
 

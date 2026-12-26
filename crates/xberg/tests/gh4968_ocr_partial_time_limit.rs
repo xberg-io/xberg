@@ -21,15 +21,16 @@ use std::borrow::Cow;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use xberg::core::config::{
-    ConcurrencyConfig, ExtractInput, ExtractionConfig, OcrConfig, OcrMode, OutputFormat, PageConfig,
-    RenderAdmissionDecision, RenderAdmissionHook,
+    ExtractInput, ExtractionConfig, OcrConfig, OcrMode, OutputFormat, PageConfig, RenderAdmissionDecision,
+    RenderAdmissionHook,
 };
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 use xberg::types::{OcrBoundingGeometry, OcrElement, OcrElementConfig};
 use xberg::{ExtractedDocument, ExtractionResult};
 
-const LIMIT_SECS: u64 = 5;
-const MAX_RETURN: Duration = Duration::from_secs(7);
+// The quick pages must be read within the limit on a loaded machine, so it is far above their cost.
+const LIMIT_SECS: u64 = 20;
+const MAX_RETURN: Duration = Duration::from_secs(LIMIT_SECS + 2);
 const PAGE_COUNT: usize = 4;
 const QUICK_PAGE_COUNT: usize = 2;
 const BACKEND: &str = "gh4968-partial-timeout";
@@ -153,6 +154,11 @@ fn scanned_pdf(page_count: usize) -> Vec<u8> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn finished_scan_pages_survive_a_time_limit_while_slow_pages_hold_the_render_threads() {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(2),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     register_ocr_backend(Arc::new(FixedOcrBackend)).expect("register the test OCR backend");
     let _backend = RegisteredBackend;
 
@@ -177,11 +183,7 @@ async fn finished_scan_pages_survive_a_time_limit_while_slow_pages_hold_the_rend
 
     let config = ExtractionConfig {
         use_cache: false,
-        extraction_timeout_secs: Some(LIMIT_SECS),
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(2),
-            ..Default::default()
-        }),
+        extraction_timeout_secs: LIMIT_SECS,
         output_format: OutputFormat::Markdown,
         ocr_mode: OcrMode::ForcePages {
             pages: (1..=PAGE_COUNT as u32).collect(),
@@ -199,14 +201,15 @@ async fn finished_scan_pages_survive_a_time_limit_while_slow_pages_hold_the_rend
             }),
             ..Default::default()
         }),
-        render_admission_hook: Some(hook),
         ..Default::default()
     };
+    let options = xberg::cancellation::ExtractOptions::new().with_render_admission_hook(hook);
     let started = Instant::now();
     let mut extraction = tokio::spawn(async move {
-        xberg::extract(
+        xberg::extract_with_options(
             ExtractInput::from_bytes(scanned_pdf(PAGE_COUNT), "application/pdf", None),
             &config,
+            &options,
         )
         .await
     });

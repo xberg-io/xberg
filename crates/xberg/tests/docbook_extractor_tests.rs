@@ -68,9 +68,7 @@ fn test_docbook_extractor_plugin_interface() {
 #[test]
 fn test_docbook_extractor_supported_mime_types() {
     let extractor = xberg::extractors::DocbookExtractor;
-    let mime_types = extractor.supported_mime_types();
-    assert!(mime_types.contains(&"application/docbook+xml"));
-    assert!(mime_types.contains(&"text/docbook"));
+    assert_eq!(extractor.supported_mime_types(), &["application/docbook+xml"]);
 }
 
 #[test]

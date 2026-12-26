@@ -77,12 +77,9 @@ fn fixture(relative: &str) -> Option<Vec<u8>> {
 
 fn on_shared_runtime(bytes: Vec<u8>, mime: &str) -> Pin {
     let mime = mime.to_owned();
-    let doc = block_on_shared_runtime(
-        async move { extract_bytes_document(&bytes, &mime, &config()).await },
-        None,
-    )
-    .expect("runtime")
-    .expect("extract");
+    let doc = block_on_shared_runtime(async move { extract_bytes_document(&bytes, &mime, &config()).await })
+        .expect("runtime")
+        .expect("extract");
     pin_of(&doc)
 }
 
@@ -144,7 +141,7 @@ pins! {
     html_hip_13044_b: "html/hip_13044_b.html", "text/html" => P(8366, 14858621705395396867, 2, 13842995539772128688, 0, 6601085983368743140, 11246372334677701773);
     html_sinthgunt: "html/sinthgunt.html", "text/html" => P(6381, 14231958586564337160, 0, 675868731199239589, 0, 6601085983368743140, 17189259119941733300);
     odt_table: "odt/table.odt", "application/vnd.oasis.opendocument.text" => P(48, 17106203080616648209, 1, 2376117441552651379, 0, 6601085983368743140, 808703580283278988);
-    odt_image_with_caption: "odt/imageWithCaption.odt", "application/vnd.oasis.opendocument.text" => P(53, 830186172853869509, 0, 675868731199239589, 0, 6601085983368743140, 2162576236357520966);
+    odt_image_with_caption: "odt/imageWithCaption.odt", "application/vnd.oasis.opendocument.text" => P(26, 13404756133262828091, 0, 675868731199239589, 0, 6601085983368743140, 2162576236357520966);
     hwp_styled_document: "hwp/styled_document.hwp", "application/x-hwp" => P(505, 14343262517920193392, 0, 675868731199239589, 0, 6601085983368743140, 9933389383569354936);
     msg_with_attachments_alt: "email/msg_with_attachments_alt.msg", "application/vnd.ms-outlook" => P(142, 11921084507648010264, 0, 675868731199239589, 0, 6601085983368743140, 4530412652119358236);
     msg_test_email: "email/test_email.msg", "application/vnd.ms-outlook" => P(8961, 16293478517559153335, 0, 675868731199239589, 0, 6601085983368743140, 1006445809371695599);

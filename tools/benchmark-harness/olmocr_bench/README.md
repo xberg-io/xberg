@@ -15,14 +15,14 @@ The data root is `/external/cache/olmocr-issue2331`; set the specification's `re
 
 Dataset: [allenai/olmOCR-bench at 54a96a6](https://huggingface.co/datasets/allenai/olmOCR-bench/tree/54a96a6fb6a2bd3b297e59869491db4d3625b711), ODC-BY-1.0. Evaluator: [allenai/olmocr at f7cfe4c](https://github.com/allenai/olmocr/tree/f7cfe4c22098b154c76b6ec950d1c0a464eecf8d), Apache-2.0.
 
-| Original group | PDFs | Raw tests |
-| --- | ---: | ---: |
-| arxiv_math | 522 | 2,927 |
-| old_scans_math | 36 | 458 |
-| old_scans | 98 | 526 |
-| long_tiny_text | 62 | 442 |
-| headers_footers | 266 | 760 |
-| Total | 984 | 5,113 |
+| Original group  | PDFs | Raw tests |
+| --------------- | ---: | --------: |
+| arxiv_math      |  522 |     2,927 |
+| old_scans_math  |   36 |       458 |
+| old_scans       |   98 |       526 |
+| long_tiny_text  |   62 |       442 |
+| headers_footers |  266 |       760 |
+| Total           |  984 |     5,113 |
 
 The seven explicit baseline rows stay in `headers_footers`. The official CLI injects another 977 baselines in a separate `baseline` group, yielding 6,090 tests. There are 1,968 native generation cases, one repeat per PDF per producer, and 12,180 official test results. Extra repeats, missing files, duplicate IDs and incomplete counts cannot qualify. No sampling or subset filtering is exposed.
 
@@ -52,7 +52,7 @@ The private specification JSON requires:
 
 Build evidence must bind `commit`, `executable_sha256`, and the expanded `features` list containing `pdf`, `ocr`, `layout-detection`, and `formula-recognition`. Runtime evidence must bind `executable_sha256`, `config_sha256`, `ort_sha256`, `ort_version`, the exact `model_sha256` list, `execution_provider="cpu"`, `positive_model_pilot=true`, and nonempty `pilot_artifacts` entries with `file`/`sha256`. These must be genuine operator-produced build and positive activation evidence, not fabricated metadata. Verify native layout, formula and OCR activation in the real pilot before freezing.
 
-The same configuration is used for both producers. It must request Markdown, enable OCR, set `use_layout_for_markdown=true`, `layout.strategy="always"`, `layout.formula_model="latex_ocr"`, `layout.acceleration.provider="cpu"`, and positive `concurrency.max_threads`. Both extraction cache and `ocr.tesseract_config.use_cache` must be false, with an explicit nested OCR language. Root selects actual model assets and further settings. Merely setting `layout` does not activate native Markdown layout.
+The same configuration is used for both producers. It must request Markdown, enable OCR, set `use_layout_for_markdown=true`, `layout.strategy="always"`, `layout.formula_model="latex_ocr"`, `layout.acceleration.provider="cpu"`, and positive `concurrency.max_threads`. Both extraction cache and `ocr.backend_options.use_cache` must be false, with an explicit `ocr.language`. Root selects actual model assets and further settings. Merely setting `layout` does not activate native Markdown layout.
 
 Rerun `freeze` to migrate plans to schema 2. Executables, config, ORT and pilot evidence are copied into read-only content-addressed files beside the plan. Exact runtime model, corpus, evaluator, dependency and renderer identities are frozen. The installed dependency versions must match the audited lock.
 

@@ -36,9 +36,7 @@ impl V2Tokenizer {
         Ok(Self { inner })
     }
 
-    /// Load from in-memory `tokenizer.json` bytes (wasm/no-fs path); only
-    /// the `candle` backend loads tokenizers from memory.
-    #[cfg(feature = "candle")]
+    /// Load from in-memory `tokenizer.json` bytes (wasm/no-fs path).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let inner = tokenizers::Tokenizer::from_bytes(bytes)
             .map_err(|error| GlinerError::Tokenizer(format!("failed to load tokenizer from bytes: {error}")))?;
@@ -56,5 +54,17 @@ impl PretokenizingTokenizer for V2Tokenizer {
             ids: encoding.get_ids().iter().map(|&id| i64::from(id)).collect(),
             word_ids: encoding.get_word_ids().to_vec(),
         })
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_tokenizer_file_is_a_tokenizer_error() {
+        let result = V2Tokenizer::from_file("nonexistent.json");
+
+        assert!(matches!(result, Err(GlinerError::Tokenizer(_))));
     }
 }

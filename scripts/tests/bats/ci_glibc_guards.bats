@@ -49,6 +49,17 @@ setup() {
 	xberg_assert_output_contains 'has no libonnxruntime.so bundled in the artifact'
 }
 
+@test "artifact glibc guard should check the CLI executable and allow helpers its floor provides" {
+	printf '00000000 DF *UND* 0 (GLIBC_2.38) __isoc23_strtol\n' >"$SYMBOLS_FILE"
+	printf 'cli\n' >native/xberg
+	run bash "$REPOSITORY_ROOT/scripts/ci/verify-glibc-floor.sh" native 2.39
+	xberg_assert_status 0
+	xberg_assert_output_contains 'OK xberg '
+	run bash "$REPOSITORY_ROOT/scripts/ci/verify-glibc-floor.sh" native 2.37
+	xberg_assert_status 1
+	xberg_assert_output_contains 'references too-new symbols: __isoc23_strtol'
+}
+
 @test "artifact glibc guard should reject an empty tree and an unreadable native library" {
 	mkdir empty
 	run bash "$REPOSITORY_ROOT/scripts/ci/verify-glibc-floor.sh" empty

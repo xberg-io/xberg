@@ -5,10 +5,9 @@ use ndarray::{ArrayView1, ArrayView2, ArrayView3, Ix1, Ix2, Ix3};
 use crate::inference::InferenceTensor;
 use crate::layout::error::LayoutError;
 
-use super::DET_ROW_COLS;
+use super::{COL_RANK, DET_ROW_COLS};
 
 const MASK_SIDE: usize = 200;
-const COL_RANK: usize = 6;
 
 pub(super) struct ValidatedOutput<'a> {
     boxes: ArrayView2<'a, f32>,

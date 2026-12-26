@@ -3,6 +3,7 @@
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+use xberg::cancellation::ExtractOptions;
 use xberg::core::config::{ExtractInput, ExtractionConfig, RenderAdmissionDecision, RenderAdmissionHook};
 use xberg::{ExtractionResult, XbergError};
 
@@ -42,13 +43,13 @@ fn scan() -> Vec<u8> {
     bytes
 }
 
-fn timed_render_config(hook: RenderAdmissionHook) -> ExtractionConfig {
-    ExtractionConfig {
+fn timed_render(hook: RenderAdmissionHook) -> (ExtractionConfig, ExtractOptions) {
+    let config = ExtractionConfig {
         use_cache: false,
-        extraction_timeout_secs: Some(LIMIT_SECS),
-        render_admission_hook: Some(hook),
+        extraction_timeout_secs: LIMIT_SECS,
         ..Default::default()
-    }
+    };
+    (config, ExtractOptions::new().with_render_admission_hook(hook))
 }
 
 fn assert_returned_near_limit(started: Instant, result: &Result<ExtractionResult, XbergError>) {
@@ -69,12 +70,17 @@ fn assert_returned_near_limit(started: Instant, result: &Result<ExtractionResult
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_blocking_render_does_not_hold_the_extraction_past_its_limit() {
-    let config = timed_render_config(RenderAdmissionHook::new(|_| {
+    let (config, options) = timed_render(RenderAdmissionHook::new(|_| {
         std::thread::sleep(Duration::from_secs(45));
         RenderAdmissionDecision::Admit
     }));
     let started = Instant::now();
-    let result = xberg::extract(ExtractInput::from_bytes(scan(), "application/pdf", None), &config).await;
+    let result = xberg::extract_with_options(
+        ExtractInput::from_bytes(scan(), "application/pdf", None),
+        &config,
+        &options,
+    )
+    .await;
     assert_returned_near_limit(started, &result);
 }
 
@@ -82,7 +88,7 @@ async fn a_blocking_render_does_not_hold_the_extraction_past_its_limit() {
 async fn a_never_returning_render_hook_does_not_hold_the_extraction() {
     let gate = Arc::new((Mutex::new(false), Condvar::new()));
     let gate_hook = Arc::clone(&gate);
-    let config = timed_render_config(RenderAdmissionHook::new(move |_| {
+    let (config, options) = timed_render(RenderAdmissionHook::new(move |_| {
         let (released, wake) = &*gate_hook;
         let mut released = released.lock().expect("gate lock");
         while !*released {
@@ -91,7 +97,12 @@ async fn a_never_returning_render_hook_does_not_hold_the_extraction() {
         RenderAdmissionDecision::Admit
     }));
     let started = Instant::now();
-    let result = xberg::extract(ExtractInput::from_bytes(scan(), "application/pdf", None), &config).await;
+    let result = xberg::extract_with_options(
+        ExtractInput::from_bytes(scan(), "application/pdf", None),
+        &config,
+        &options,
+    )
+    .await;
     let (released, wake) = &*gate;
     *released.lock().expect("gate lock") = true;
     wake.notify_all();

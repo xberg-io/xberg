@@ -81,6 +81,7 @@ fn the_page_loop_counts_a_split_pair_as_one_band_under_the_region_cap() {
         &HashSet::new(),
         Default::default(),
         &mut TablePagePaths::default(),
+        None,
     )
     .expect("heuristic extraction");
 

@@ -651,6 +651,7 @@ fn page_heights_come_from_the_frames_of_a_box_with_a_nonzero_bottom() {
 static FOLIO_LAYOUT: [super::super::types::PageLayoutResult; 1] = [super::super::types::PageLayoutResult {
     page_width_pts: 612.0,
     page_height_pts: 792.0,
+    page_origin_pts: (0.0, 0.0),
 }];
 
 /// The media box is 100 points taller than the crop box, so the layout height (892) is not the
@@ -659,6 +660,7 @@ static FOLIO_LAYOUT: [super::super::types::PageLayoutResult; 1] = [super::super:
 static FOLIO_LAYOUT_TALL: [super::super::types::PageLayoutResult; 1] = [super::super::types::PageLayoutResult {
     page_width_pts: 612.0,
     page_height_pts: 892.0,
+    page_origin_pts: (0.0, 0.0),
 }];
 
 /// With layout detection on, the isolated-folio frame comes from the page box alone. A box
@@ -713,6 +715,7 @@ fn the_isolated_folio_frame_comes_from_one_page_box() {
 static FOLIO_LAYOUT_SHORT: [super::super::types::PageLayoutResult; 1] = [super::super::types::PageLayoutResult {
     page_width_pts: 612.0,
     page_height_pts: 595.0,
+    page_origin_pts: (0.0, 0.0),
 }];
 
 /// The isolated-folio frame falls back to the layout height, not the Letter floor, when the
@@ -843,5 +846,32 @@ fn a_margin_line_with_a_page_counter_is_still_running_margin() {
     assert_eq!(
         marked_footers(|page| format!("Manual 2024, section {}-{}", [3, 3, 4][page], [11, 12, 1][page])),
         [0, 1, 2]
+    );
+}
+
+#[test]
+fn unclassed_furniture_takes_its_layer_from_its_page_half() {
+    let furniture = |text: &str, bottom: f32| {
+        let mut paragraph = outline_para(text);
+        paragraph.block_bbox = Some((50.0, bottom, 400.0, bottom + 12.0));
+        paragraph.is_page_furniture = true;
+        paragraph
+    };
+    let mut unmarked = furniture("Body", 230.0);
+    unmarked.is_page_furniture = false;
+    let mut pages = vec![vec![furniture("Foot", 230.0), furniture("Head", 960.0), unmarked]];
+
+    label_furniture_by_page_half(&mut pages, &[PageBandFrame::new(992.0, 200.0)]);
+
+    assert_eq!(
+        pages[0]
+            .iter()
+            .map(|paragraph| paragraph.layout_class)
+            .collect::<Vec<_>>(),
+        [
+            Some(LayoutHintClass::PageFooter),
+            Some(LayoutHintClass::PageHeader),
+            None
+        ]
     );
 }

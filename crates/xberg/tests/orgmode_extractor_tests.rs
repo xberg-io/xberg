@@ -577,10 +577,7 @@ Content here.
         .await
         .expect("Should extract with correct MIME type");
 
-    assert_eq!(
-        result.mime_type, "text/x-org",
-        "MIME type should be preserved as text/x-org"
-    );
+    assert_eq!(result.mime_type, "text/org", "an alias returns the canonical type");
 
     println!("✅ Org Mode MIME type test passed!");
 }
@@ -650,7 +647,7 @@ async fn test_orgmode_empty_document() {
         .expect("Should handle empty Org Mode document");
 
     assert_eq!(
-        result.mime_type, "text/x-org",
+        result.mime_type, "text/org",
         "MIME type should be set even for empty documents"
     );
 
@@ -674,7 +671,7 @@ async fn test_orgmode_metadata_only() {
         .await
         .expect("Should handle metadata-only document");
 
-    assert_eq!(result.mime_type, "text/x-org");
+    assert_eq!(result.mime_type, "text/org");
 
     println!("✅ Org Mode metadata-only document test passed!");
 }

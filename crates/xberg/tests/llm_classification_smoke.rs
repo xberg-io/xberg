@@ -39,6 +39,7 @@ async fn classification_single_label_yields_an_allowed_label() {
     };
 
     let config = PageClassificationConfig {
+        max_pages: None,
         prompt_template: None,
         labels: vec!["invoice".to_string(), "memo".to_string(), "purchase_order".to_string()],
         multi_label: false,
@@ -53,11 +54,11 @@ async fn classification_single_label_yields_an_allowed_label() {
 
     let mut result = build_result("INVOICE #12345\nBill To: Acme Corp\nItems: Widget x 10\nTotal: $1,250.00");
 
-    xberg::text::classification::classify_pages(&mut result, &config)
+    xberg::classification::llm::classify_pages(&mut result, &config)
         .await
         .expect("classification should succeed");
 
-    let classifications = result.page_classifications.expect("page_classifications populated");
+    let classifications = result.page_classifications;
     assert_eq!(classifications.len(), 1, "exactly one page classification");
     assert_eq!(classifications[0].page_number, 1);
     let labels: Vec<&str> = classifications[0].labels.iter().map(|l| l.label.as_str()).collect();
@@ -65,5 +66,5 @@ async fn classification_single_label_yields_an_allowed_label() {
         labels.iter().any(|l| ["invoice", "memo", "purchase_order"].contains(l)),
         "returned label must be one of the configured options, got {labels:?}",
     );
-    assert!(result.llm_usage.is_some(), "llm_usage should be populated");
+    assert!(!result.llm_usage.is_empty(), "llm_usage should be populated");
 }

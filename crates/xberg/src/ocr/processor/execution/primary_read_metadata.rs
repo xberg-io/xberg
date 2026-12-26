@@ -2,6 +2,7 @@ use super::{insert_dictionary_line_counts, insert_retained_word_confidence_metad
 use crate::ocr::error::OcrError;
 use crate::ocr::hocr_parser::RetainedWordConfidenceStats;
 use crate::ocr::types::TesseractConfig;
+use crate::ocr_receipt::{set_processed_size, set_psm};
 use crate::types::ImagePreprocessingMetadata;
 use std::collections::HashMap;
 
@@ -22,7 +23,7 @@ pub(super) struct PrimaryRead<'a> {
 
 pub(super) fn build(read: PrimaryRead<'_>) -> Result<HashMap<String, serde_json::Value>, OcrError> {
     let (ocr_image_width, ocr_image_height) = read.dimensions;
-    let mut metadata = HashMap::new();
+    let mut metadata: HashMap<String, serde_json::Value> = HashMap::new();
     if let Some(image_preprocessing) = read.image_preprocessing {
         let value = serde_json::to_value(image_preprocessing).map_err(|error| {
             OcrError::ProcessingFailed(format!("Failed to serialize image preprocessing metadata: {error}"))
@@ -32,22 +33,12 @@ pub(super) fn build(read: PrimaryRead<'_>) -> Result<HashMap<String, serde_json:
             value,
         );
     }
-    metadata.insert(
-        crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.to_string(),
-        serde_json::Value::Number(ocr_image_width.into()),
-    );
-    metadata.insert(
-        crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.to_string(),
-        serde_json::Value::Number(ocr_image_height.into()),
-    );
+    set_processed_size(&mut metadata, ocr_image_width, ocr_image_height);
     metadata.insert(
         "language".to_string(),
         serde_json::Value::String(read.config.language.clone()),
     );
-    metadata.insert(
-        "psm".to_string(),
-        serde_json::Value::String(read.config.psm.to_string()),
-    );
+    set_psm(&mut metadata, read.config.psm);
     metadata.insert("table_count".to_string(), serde_json::Value::Number(0.into()));
     metadata.insert("tables_detected".to_string(), serde_json::Value::Number(0.into()));
     if read.config.output_format == "markdown" {

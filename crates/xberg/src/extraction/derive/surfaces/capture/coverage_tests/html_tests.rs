@@ -91,7 +91,7 @@ async fn html_rebuild_does_not_spend_tokens_on_abandoned_link_destinations_2361(
     document.metadata.title = Some("CedarLane".into());
     let mut result = crate::extraction::derive::derive_with_surfaces(document, false, OutputFormat::Html, true);
     assert!(result.formatted_content.as_ref().unwrap().contains("CypressVale"));
-    assert!(result.uris.is_none());
+    assert!(result.uris.is_empty());
     let mut rule = config("JaneDoe", RedactionStrategy::TokenReplace);
     rule.custom_terms
         .extend(["AlderReed", "CypressVale", "CedarLane"].map(|term| RedactionTerm::labeled("person", term)));
@@ -173,7 +173,12 @@ async fn built_in_html_with_unmodeled_raw_body_is_rejected_before_redaction_2361
     let mut builder = InternalDocumentBuilder::new("test");
     builder.push_paragraph("Jane Doe end", vec![], None, None);
     builder.push_raw_block("html", "<p>Jane <u>Doe</u></p>", None);
-    let mut result = crate::extraction::derive::derive_with_surfaces(builder.build(), false, OutputFormat::Html, true);
+    let mut document = builder.build();
+    document.elements[1]
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert(crate::types::internal::VERBATIM_HTML_ATTRIBUTE.into(), "true".into());
+    let mut result = crate::extraction::derive::derive_with_surfaces(document, false, OutputFormat::Html, true);
     assert!(result.formatted_content.as_deref().unwrap().contains("Jane <u>Doe</u>"));
     let before = serde_json::to_value(&*result).unwrap();
     let error = apply_html(&mut result, config("Jane Doe", RedactionStrategy::Mask))
@@ -230,11 +235,11 @@ fn serialized_parent_with_nested_text(html: bool, image: bool) -> ExtractedDocum
             ..Default::default()
         }]);
     } else {
-        parent.children = Some(vec![crate::types::ArchiveEntry {
+        parent.children = vec![crate::types::ArchiveEntry {
             path: "doc".into(),
             mime_type: "text/plain".into(),
             result: Box::new(child),
-        }]);
+        }];
     }
     serde_json::from_value(serde_json::to_value(parent).unwrap()).unwrap()
 }
@@ -271,7 +276,7 @@ async fn nested_plain_children_keep_existing_literal_redaction() {
         let child = if image {
             parent.images.as_ref().unwrap()[0].ocr_result.as_deref().unwrap()
         } else {
-            &*parent.children.as_ref().unwrap()[0].result
+            &*parent.children.as_slice()[0].result
         };
         assert_eq!(child.content, "[REDACTED] end");
         assert_eq!(parent.redaction_report.unwrap().total_redacted, 2);
@@ -282,7 +287,7 @@ async fn limited_html(result: &mut DerivedResult, max_iterations: usize) -> crat
     let mut redaction = config("x", RedactionStrategy::Mask);
     redaction
         .categories
-        .insert(crate::types::redaction::PiiCategory::Person);
+        .insert(crate::types::redaction::PiiCategory::Custom("none".into()));
     apply_limited_html(result, redaction, max_iterations).await
 }
 
@@ -360,7 +365,9 @@ async fn arbitrary_html_regex_rescan_spends_suffix_work_before_redaction() {
     let rule = |pattern| {
         let mut config = config("unmatched", RedactionStrategy::Mask);
         config.custom_terms.clear();
-        config.categories.insert(crate::types::redaction::PiiCategory::Person);
+        config
+            .categories
+            .insert(crate::types::redaction::PiiCategory::Custom("none".into()));
         config.custom_patterns = vec![crate::core::config::redaction::RedactionPattern::labeled(
             "private", pattern,
         )];

@@ -73,3 +73,69 @@ pub(crate) const OCR_TABLE_DETECTION_STOPPED_METADATA_KEY: &str = "ocr_table_det
 pub(crate) const OCR_SOURCE_STRIP_ORIGINAL_FRAMES_METADATA_KEY: &str = "ocr_source_strip_original_frames";
 /// Compatibility object for the first entry of `ocr_source_strip_original_frames`.
 pub(crate) const OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY: &str = "ocr_source_strip_original_frame";
+
+/// The metadata of one OCR page read by a backend that takes encoded image bytes: the table count,
+/// `ocr_used` and the image dimensions. Dimensions that cannot be read from the header are left out.
+#[cfg(any(
+    all(feature = "liter-llm", not(target_arch = "wasm32")),
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+    )
+))]
+pub(crate) fn ocr_page_metadata(image_bytes: &[u8], table_count: u32) -> crate::types::Metadata {
+    let mut metadata = crate::types::Metadata {
+        format: Some(crate::types::FormatMetadata::Ocr(crate::types::OcrMetadata {
+            table_count,
+            ..Default::default()
+        })),
+        ocr_used: true,
+        ..Default::default()
+    };
+
+    if let Ok((width, height, _)) =
+        crate::extraction::image_decode::probe_standard_image_with_default_security_limits(image_bytes)
+    {
+        crate::ocr_receipt::set_processed_size(&mut metadata.additional, width, height);
+    }
+
+    metadata
+}
+
+#[cfg(all(
+    test,
+    any(
+        all(feature = "liter-llm", not(target_arch = "wasm32")),
+        feature = "candle-trocr",
+        feature = "candle-paddleocr-vl",
+        all(
+            not(target_arch = "wasm32"),
+            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        )
+    )
+))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_metadata_reports_the_image_dimensions_of_an_ocr_read() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(3, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("encode a 3x2 PNG");
+
+        let metadata = ocr_page_metadata(png.get_ref(), 0);
+
+        assert!(metadata.ocr_used);
+        assert_eq!(
+            metadata.additional.get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY),
+            Some(&serde_json::json!(3))
+        );
+        assert_eq!(
+            metadata.additional.get(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY),
+            Some(&serde_json::json!(2))
+        );
+    }
+}

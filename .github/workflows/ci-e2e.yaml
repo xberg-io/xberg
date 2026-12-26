@@ -484,6 +484,23 @@ jobs:
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
 
+      # Both use the binding the e2e task has just built. ~keep
+      - name: Run Node binding tests
+        if: matrix.lang == 'node'
+        shell: bash
+        run: node --test crates/xberg-node/tests/*.test.mjs
+        env:
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH || '' }}
+          TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+
+      - name: Run Python binding tests
+        if: matrix.lang == 'python'
+        shell: bash
+        run: uv run --no-sync --project e2e/python python -m pytest -c e2e/python/pyproject.toml packages/python/tests -q
+        env:
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH || '' }}
+          TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+
       - name: Upload kotlin-android diagnostics
         if: ${{ always() && matrix.lang == 'kotlin-android' }}
         uses: actions/upload-artifact@v7

@@ -26,7 +26,7 @@ class Xberg < Formula
       "cargo",
       "install",
       "--features",
-      "api,mcp,mcp-http,ort-dynamic,heic",
+      "api,api-compat,mcp,mcp-http,ort-dynamic,heic",
       *std_cargo_args(path: "crates/xberg-cli")
     )
     libexec.install(bin / "xberg")

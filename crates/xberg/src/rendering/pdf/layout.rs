@@ -13,6 +13,8 @@ pub(super) const PAGE_HEIGHT: f32 = 792.0;
 const MARGIN: f32 = 72.0;
 const CONTENT_RIGHT: f32 = PAGE_WIDTH - MARGIN;
 const CONTENT_TOP: f32 = PAGE_HEIGHT - MARGIN;
+/// The tallest header a table repeats on the pages it continues onto.
+const MAX_REPEATED_HEADER_HEIGHT: f32 = (CONTENT_TOP - MARGIN) / 2.0;
 
 const BODY_SIZE: f32 = 11.0;
 const CODE_SIZE: f32 = 10.0;
@@ -455,10 +457,12 @@ impl Layouter {
         }
     }
 
-    /// Move the table to a new page, repeating its header rows above a body row.
+    /// Move the table to a new page, repeating its header rows above a body row when they
+    /// leave the body at least half of the page.
     fn continue_table(&mut self, geometry: &TableGeometry<'_>, row: &RowLines, header_rows: &[&RowLines]) {
         self.new_page();
-        if !row.header {
+        let header_height: f32 = header_rows.iter().map(|header| header.height()).sum();
+        if !row.header && header_height <= MAX_REPEATED_HEADER_HEIGHT {
             for header in header_rows {
                 self.draw_row(geometry, header, 0..header.line_count());
             }

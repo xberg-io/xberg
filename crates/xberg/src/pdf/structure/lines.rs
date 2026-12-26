@@ -379,22 +379,33 @@ pub(super) fn segments_need_space_at_line_break(
     next_seg: &SegmentData,
     next_word: &str,
 ) -> bool {
-    if crosses_visual_line_break(prev_seg, next_seg) && !is_script_or_accent_pair(prev_seg, next_seg) {
+    if crosses_visual_line_break(prev_seg, next_seg)
+        && !is_script_or_accent_pair(prev_seg, next_seg)
+        && !continues_skewed_word(prev_seg, prev_word, next_seg, next_word)
+    {
         segments_need_space_with(prev_seg, prev_word, next_seg, next_word, Some(false))
     } else {
         segments_need_space(prev_seg, prev_word, next_seg, next_word)
     }
 }
 
-/// A spacing accent, a sub/superscript run or the next run of a skewed row (a wrapped line steps
-/// about one em, not a quarter) sits slightly off the baseline. Treating that offset as a visual
-/// line break would force a space into the word it belongs to.
+/// Whether `next_seg` can be the rest of a word that a skewed row cut in two: it moves forward and steps
+/// a quarter em at most, where a wrapped line steps about one em. Two digits that meet there are two
+/// numbers printed close together: joined, they would read as one number the page does not hold. ~keep
+fn continues_skewed_word(prev_seg: &SegmentData, prev_word: &str, next_seg: &SegmentData, next_word: &str) -> bool {
+    let digits_meet = prev_word.ends_with(char::is_numeric) && next_word.starts_with(char::is_numeric);
+    !digits_meet
+        && next_seg.upright_advance_extent().0 > prev_seg.upright_advance_extent().0
+        && (prev_seg.upright_baseline() - next_seg.upright_baseline()).abs() <= next_seg.font_size * 0.25
+}
+
+/// A spacing accent or a sub/superscript run sits on its own baseline slightly off its base.
+/// Treating that offset as a visual line break would force a space between the accent or script
+/// and the letter it belongs to.
 fn is_script_or_accent_pair(prev_seg: &SegmentData, next_seg: &SegmentData) -> bool {
     is_spacing_accent_segment(prev_seg)
         || is_spacing_accent_segment(next_seg)
         || is_script_pair_geometry(prev_seg, next_seg)
-        || (next_seg.upright_advance_extent().0 > prev_seg.upright_advance_extent().0
-            && (prev_seg.upright_baseline() - next_seg.upright_baseline()).abs() <= next_seg.font_size * 0.25)
 }
 
 fn is_spacing_accent_segment(seg: &SegmentData) -> bool {
@@ -671,6 +682,15 @@ mod tests {
         let prev = segment("orc", 100.0, 14.0, 8.0, 700.0);
         let next = segment("hard", 114.0, 17.0, 8.0, 701.0);
         assert!(!segments_need_space_at_line_break(&prev, "orc", &next, "hard"));
+    }
+
+    #[test]
+    fn test_line_break_keeps_two_numbers_apart_across_a_skewed_row() {
+        let prev = segment("2.872", 72.0, 25.02, 10.0, 700.0);
+        for x in [98.22, 96.0] {
+            let next = segment("2.860", x, 25.02, 10.0, 701.0);
+            assert!(segments_need_space_at_line_break(&prev, "2.872", &next, "2.860"));
+        }
     }
 
     #[test]

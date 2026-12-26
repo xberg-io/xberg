@@ -47,7 +47,7 @@ Xberg uses the RT-DETR v2 model for layout detection by default. The `preset` fi
 :::
 
 :::note[Pure-Rust inference engine]
-RT-DETR also runs through xberg's pure-Rust `tract` engine (no native ONNX Runtime library, CPU-only), matching ONNX Runtime within 5e-3 on its outputs. This brings layout detection to targets that cannot link native ONNX Runtime: it is enabled on WASM and the Android x86_64 emulator via the `layout-tract` feature (on WASM, weights are streamed in through the `detectLayout` export). PP-DocLayout-V3, PP-DocLayout-V4, TATR, and SLANeXT table structure models remain ONNX Runtime-only; selecting either PP-DocLayout model on a build without ONNX Runtime fails with an error instead of falling back to RT-DETR.
+RT-DETR also runs through xberg's pure-Rust `tract` engine (no native ONNX Runtime library, CPU-only), matching ONNX Runtime within 5e-3 on its outputs. This brings layout detection to targets that cannot link native ONNX Runtime: it is enabled on WASM, Android and iOS via the `layout-tract` feature (on WASM, weights are streamed in through the `detectLayout` export). PP-DocLayout-V3, PP-DocLayout-V4, TATR, and SLANeXT table structure models remain ONNX Runtime-only; selecting either PP-DocLayout model on a build without ONNX Runtime fails with an error instead of falling back to RT-DETR.
 :::
 
 ## Choose pages explicitly
@@ -83,12 +83,12 @@ one-based page number, the detector label, the region bounds in PDF points,
 and a verbatim slice of the returned page text, in reading order.
 
 ```rust
-use xberg::{ExtractInput, ExtractionConfig, engine::Engine};
+use xberg::{ExtractInput, ExtractOptions, ExtractionConfig, engine::Engine};
 
 async fn print_regions(pdf_bytes: Vec<u8>) -> xberg::Result<()> {
     let input = ExtractInput::from_bytes(pdf_bytes, "application/pdf", None);
     let result = Engine::new_default()
-        .extract_with_layout_region_text(input, &ExtractionConfig::default(), vec![3, 7])
+        .extract_with_layout_region_text(input, &ExtractionConfig::default(), vec![3, 7], &ExtractOptions::default())
         .await?;
     for item in result.regions {
         println!("page {} [{}]: {}", item.page_number, item.region.class_name, item.text);
@@ -277,7 +277,7 @@ rectify_pages = true
 ```
 
 ```bash title="Terminal"
-xberg extract document.jpg --layout --layout-model pp_doc_layout_v4 --ocr true --content-format markdown
+xberg extract document.jpg --layout --layout-model pp_doc_layout_v4 --ocr --content-format markdown
 ```
 
 ## Table Structure Models

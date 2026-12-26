@@ -103,9 +103,20 @@ async fn run_retry_with(
     cancel_in_fallback: bool,
 ) -> crate::Result<ExtractedDocument> {
     let mut effective = original.clone();
-    apply_default_whole_image_tesseract_psm(&mut effective);
-    let rtl = should_retry_sparse_rtl_ocr(&original, &effective, &document("primary", 0.1));
-    assert!(rtl || should_retry_sparse_image_ocr(&original, &document("primary", 0.1)));
+    apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut effective);
+    let rtl = should_retry_sparse_rtl_ocr(
+        crate::plugins::set::default_plugin_set(),
+        &original,
+        &effective,
+        &document("primary", 0.1),
+    );
+    assert!(
+        rtl || should_retry_sparse_image_ocr(
+            crate::plugins::set::default_plugin_set(),
+            &original,
+            &document("primary", 0.1)
+        )
+    );
     let token = CancellationToken::new();
     let backend = Arc::new(SequenceBackend {
         token: token.clone(),
@@ -119,6 +130,7 @@ async fn run_retry_with(
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
     let outcome = process_whole_image_ocr_with_sparse_retry(
+        crate::plugins::set::default_plugin_set(),
         &erased,
         Arc::new(png.into_inner()),
         &original,
@@ -194,6 +206,18 @@ async fn should_keep_primary_when_uncancelled_fallback_fails() {
 }
 
 #[tokio::test]
+async fn optional_retry_failure_of_the_sparse_page_read_is_reported() {
+    let result = run_retry(Fallback::Failed, false).await.unwrap();
+
+    assert_eq!(result.processing_warnings.len(), 1);
+    assert_eq!(result.processing_warnings[0].source, "ocr");
+    assert_eq!(
+        result.processing_warnings[0].message,
+        "Optional OCR retry (sparse page) failed (other); kept the first read."
+    );
+}
+
+#[tokio::test]
 async fn should_propagate_backend_cancellation_even_when_caller_token_is_not_cancelled() {
     assert!(matches!(
         run_retry(Fallback::Cancelled, false).await,
@@ -218,8 +242,9 @@ async fn should_keep_an_rtl_retry_result_when_not_cancelled() {
 fn should_take_the_rtl_retry_branch_for_the_rtl_config() {
     let original = rtl_config();
     let mut effective = original.clone();
-    apply_default_whole_image_tesseract_psm(&mut effective);
+    apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut effective);
     assert!(should_retry_sparse_rtl_ocr(
+        crate::plugins::set::default_plugin_set(),
         &original,
         &effective,
         &document("primary", 0.1)

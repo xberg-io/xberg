@@ -9,7 +9,7 @@ mod helpers;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use xberg::core::config::PageConfig;
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 use xberg::types::{ExtractedDocument, ExtractionMethod};
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
 
@@ -155,7 +155,7 @@ fn read(backend_text: &'static str, disable_ocr: bool) -> ExtractedDocument {
 
 fn read_with(source: &[u8], backend: Arc<dyn OcrBackend>, disable_ocr: bool) -> ExtractedDocument {
     let _guard = Guard;
-    register_ocr_backend(backend).unwrap();
+    replace_ocr_backend(backend).unwrap();
     let pipeline = serde_json::json!({"stages": [
         {"backend": "tesseract", "priority": 100, "language": ["khm"]},
     ]});
@@ -195,11 +195,7 @@ fn a_khm_stage_that_reads_english_leaves_the_native_khmer_page() {
         .collect();
     assert_eq!(kept.len(), 1, "{:?}", automatic.processing_warnings);
     assert!(
-        automatic
-            .ocr_page_failures
-            .iter()
-            .flatten()
-            .all(|failure| !failure.recovered),
+        automatic.ocr_page_failures.iter().all(|failure| !failure.recovered),
         "{:?}",
         automatic.ocr_page_failures
     );
@@ -249,7 +245,7 @@ fn a_failed_page_read_whose_image_was_read_is_not_reported_as_recovered_when_the
     // The retry reads the page's embedded figure, and that text is appended after the native page as
     // image text. The failed page read itself must add nothing, so the native page is unchanged.
     assert_eq!(automatic.content, format!("{}\n\n{ENGLISH}", native.content));
-    let failures: Vec<_> = automatic.ocr_page_failures.iter().flatten().collect();
+    let failures: Vec<_> = automatic.ocr_page_failures.iter().collect();
     assert!(!failures.is_empty(), "{:?}", automatic.processing_warnings);
     assert!(failures.iter().all(|failure| !failure.recovered), "{failures:?}");
     assert!(
@@ -376,7 +372,7 @@ fn a_healthy_khmer_read_replaces_the_marked_page_beside_a_scan() {
 /// script rule alone would keep the page native. `backend` stands in for Tesseract.
 fn read_default_route(source: &[u8], backend: Arc<dyn OcrBackend>, disable_ocr: bool) -> ExtractedDocument {
     let _guard = Guard;
-    register_ocr_backend(backend).unwrap();
+    replace_ocr_backend(backend).unwrap();
     let config = ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Plain,

@@ -129,7 +129,7 @@ fn redact_with_ner(server_uri: String, pdf: &[u8]) -> ExtractedDocument {
 }
 
 fn assert_redacted(result: ExtractedDocument) {
-    let annotations = result.annotations.expect("annotations must still be returned");
+    let annotations = result.annotations;
     assert_eq!(annotations.len(), 1, "{annotations:?}");
     assert_eq!(annotations[0].author.as_deref(), Some("[REDACTED]"));
     assert_eq!(annotations[0].content.as_deref(), Some("Ask [REDACTED] first."));
@@ -157,7 +157,7 @@ fn ner_redaction_reads_an_annotation_whose_text_content_also_holds() {
 
     let result = redact_with_ner(server.uri(), &pdf);
 
-    let annotations = result.annotations.expect("annotations must still be returned");
+    let annotations = result.annotations;
     assert_eq!(annotations.len(), 1, "{annotations:?}");
     assert_eq!(annotations[0].author.as_deref(), Some("[REDACTED]"));
 }
@@ -178,7 +178,7 @@ fn ner_redaction_cuts_a_mention_spanning_two_annotation_fields_at_the_field_brea
 
     let result = redact_with_ner(server.uri(), &pdf);
 
-    let annotations = result.annotations.expect("annotations must still be returned");
+    let annotations = result.annotations;
     assert_eq!(annotations.len(), 1, "{annotations:?}");
     assert_eq!(annotations[0].author.as_deref(), Some("[REDACTED]"));
     assert_eq!(
@@ -198,7 +198,7 @@ fn ner_redaction_keeps_a_mention_with_a_line_break_inside_one_annotation_field_w
 
     let result = redact_with_ner(server.uri(), &pdf);
 
-    let annotations = result.annotations.expect("annotations must still be returned");
+    let annotations = result.annotations;
     assert_eq!(annotations.len(), 1, "{annotations:?}");
     assert_eq!(annotations[0].author.as_deref(), Some("[REDACTED]"));
     assert_eq!(annotations[0].content.as_deref(), Some("Loan file."));

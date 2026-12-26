@@ -218,11 +218,11 @@ fn test_ocr_quality_simple_text_high_accuracy() {
         .expect("Should extract ground truth text");
 
     assert!(
-        truth_result.chunks.is_none(),
+        truth_result.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        truth_result.detected_languages.is_none(),
+        truth_result.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 
@@ -239,11 +239,11 @@ fn test_ocr_quality_simple_text_high_accuracy() {
     let ocr_result = extract_uri_document_blocking(&file_path, None, &ocr_config).expect("Should extract with OCR");
 
     assert!(
-        ocr_result.chunks.is_none(),
+        ocr_result.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        ocr_result.detected_languages.is_none(),
+        ocr_result.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 
@@ -292,11 +292,11 @@ fn test_ocr_quality_numeric_accuracy() {
         .expect("Should extract ground truth text");
 
     assert!(
-        truth_result.chunks.is_none(),
+        truth_result.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        truth_result.detected_languages.is_none(),
+        truth_result.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 
@@ -313,11 +313,11 @@ fn test_ocr_quality_numeric_accuracy() {
     let ocr_result = extract_uri_document_blocking(&file_path, None, &ocr_config).expect("Should extract with OCR");
 
     assert!(
-        ocr_result.chunks.is_none(),
+        ocr_result.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        ocr_result.detected_languages.is_none(),
+        ocr_result.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 
@@ -381,11 +381,11 @@ fn test_ocr_quality_layout_preservation() {
         .expect("Should extract ground truth text");
 
     assert!(
-        truth_result.chunks.is_none(),
+        truth_result.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        truth_result.detected_languages.is_none(),
+        truth_result.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 
@@ -402,11 +402,11 @@ fn test_ocr_quality_layout_preservation() {
     let ocr_result = extract_uri_document_blocking(&file_path, None, &ocr_config).expect("Should extract with OCR");
 
     assert!(
-        ocr_result.chunks.is_none(),
+        ocr_result.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        ocr_result.detected_languages.is_none(),
+        ocr_result.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 
@@ -440,11 +440,11 @@ fn test_ocr_quality_technical_document() {
         .expect("Should extract ground truth text");
 
     assert!(
-        truth_result.chunks.is_none(),
+        truth_result.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        truth_result.detected_languages.is_none(),
+        truth_result.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 
@@ -461,11 +461,11 @@ fn test_ocr_quality_technical_document() {
     let ocr_result = extract_uri_document_blocking(&file_path, None, &ocr_config).expect("Should extract with OCR");
 
     assert!(
-        ocr_result.chunks.is_none(),
+        ocr_result.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        ocr_result.detected_languages.is_none(),
+        ocr_result.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 
@@ -508,20 +508,20 @@ fn test_ocr_consistency_across_runs() {
     let result3 = extract_uri_document_blocking(&file_path, None, &ocr_config).expect("Third OCR run should succeed");
 
     assert!(
-        result1.chunks.is_none(),
+        result1.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
-    assert!(result1.detected_languages.is_none(), "Language detection not enabled");
+    assert!(result1.detected_languages.is_empty(), "Language detection not enabled");
     assert!(
-        result2.chunks.is_none(),
+        result2.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
-    assert!(result2.detected_languages.is_none(), "Language detection not enabled");
+    assert!(result2.detected_languages.is_empty(), "Language detection not enabled");
     assert!(
-        result3.chunks.is_none(),
+        result3.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
-    assert!(result3.detected_languages.is_none(), "Language detection not enabled");
+    assert!(result3.detected_languages.is_empty(), "Language detection not enabled");
 
     let tokens1 = tokenize_text(&result1.content);
     let tokens2 = tokenize_text(&result2.content);
@@ -588,19 +588,19 @@ fn test_ocr_consistency_with_different_psm() {
         extract_uri_document_blocking(&file_path, None, &config_psm6).expect("PSM 6 extraction should succeed");
 
     assert!(
-        result_psm3.chunks.is_none(),
+        result_psm3.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        result_psm3.detected_languages.is_none(),
+        result_psm3.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(
-        result_psm6.chunks.is_none(),
+        result_psm6.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        result_psm6.detected_languages.is_none(),
+        result_psm6.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 
@@ -636,11 +636,11 @@ fn test_ocr_quality_multi_page_consistency() {
         .expect("Should extract ground truth text");
 
     assert!(
-        truth_result.chunks.is_none(),
+        truth_result.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        truth_result.detected_languages.is_none(),
+        truth_result.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 
@@ -657,11 +657,11 @@ fn test_ocr_quality_multi_page_consistency() {
     let ocr_result = extract_uri_document_blocking(&file_path, None, &ocr_config).expect("Should extract with OCR");
 
     assert!(
-        ocr_result.chunks.is_none(),
+        ocr_result.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        ocr_result.detected_languages.is_none(),
+        ocr_result.detected_languages.is_empty(),
         "Language detection not enabled"
     );
 
@@ -709,8 +709,11 @@ fn test_ocr_quality_with_tables() {
     let result =
         extract_uri_document_blocking(&file_path, None, &ocr_config).expect("Should extract with table detection");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 
     println!("Table extraction quality:");
     println!("  Tables found: {}", result.tables.len());

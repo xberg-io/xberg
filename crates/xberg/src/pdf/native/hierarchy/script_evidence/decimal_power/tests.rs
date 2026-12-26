@@ -120,7 +120,7 @@ fn stacked_subscript_leaves_the_raised_decimal_unassociated() {
     let authority = Authority::load(&doc.doc, 0).unwrap();
     let number = spans.iter().position(|span| span.text == "258").unwrap();
     let point = unsigned_point(&spans);
-    let base = prove_power(&spans, &authority, number, point)
+    let base = prove_power(&SpanIndex::new(&spans), &authority, number, point)
         .expect("the same decimal is claimable without the subscript")
         .base;
     let mut subscript = spans[number].clone();

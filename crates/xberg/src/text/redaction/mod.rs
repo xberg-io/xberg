@@ -7,8 +7,10 @@
 //! [`ExtractedDocument::content`](crate::ExtractedDocument::content) and
 //! rewrites every textual field in place. Detected mentions become literal
 //! matchers so they are redacted at *every* occurrence in *every* field, not
-//! only at the first byte span in `content`. The original text is dropped at
-//! the end of the pipeline; the audit trail lives in
+//! only at the first byte span in `content`. Only the returned document is
+//! covered: some stages that call a model run before this one and read the
+//! original text (see [`RedactionConfig`](crate::core::config::redaction::RedactionConfig)).
+//! The audit trail lives in
 //! [`ExtractedDocument::redaction_report`](crate::ExtractedDocument::redaction_report)
 //! and records only replacements that were actually applied.
 
@@ -21,6 +23,7 @@ mod ner_terms;
 pub mod patterns;
 #[cfg(feature = "redaction-rehydrate")]
 pub mod rehydration;
+mod rendered_json;
 pub mod strategy;
 
 #[cfg(feature = "redaction-rehydrate")]

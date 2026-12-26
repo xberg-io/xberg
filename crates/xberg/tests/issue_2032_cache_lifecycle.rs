@@ -1,11 +1,13 @@
+//! Hooks and extractors the caller registers run on every extraction of a path input, and nothing is
+//! written to the disk cache while one is registered.
 mod helpers;
 
 use async_trait::async_trait;
 use helpers::extract_uri_document_blocking;
 use serial_test::serial;
 use std::borrow::Cow;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 use xberg::Result;
 use xberg::core::config::{ExtractInput, ExtractionConfig};
 use xberg::core::pipeline::clear_processor_cache;
@@ -133,6 +135,38 @@ impl Validator for TrackingValidator {
 
 static FIXTURE_ID: AtomicUsize = AtomicUsize::new(0);
 
+/// The disk cache of this test binary. Every test is `#[serial]` and reads it through the harness
+/// before extracting, so the variable is set while no other thread reads the environment.
+static CACHE_DIR: LazyLock<tempfile::TempDir> = LazyLock::new(|| {
+    let directory = tempfile::tempdir().unwrap();
+    set_cache_dir(directory.path());
+    directory
+});
+
+#[allow(unsafe_code)]
+fn set_cache_dir(path: &std::path::Path) {
+    unsafe {
+        std::env::set_var("XBERG_CACHE_DIR", path);
+    }
+}
+
+/// Entries the disk cache holds for `namespace`.
+fn cache_entries(namespace: &str) -> usize {
+    let Ok(entries) = std::fs::read_dir(CACHE_DIR.path().join("extraction").join(namespace)) else {
+        return 0;
+    };
+    entries
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "msgpack")
+        })
+        .count()
+}
+
 struct LifecycleHarness {
     _directory: tempfile::TempDir,
     path: std::path::PathBuf,
@@ -181,11 +215,16 @@ impl LifecycleHarness {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("cached.txt");
         let id = FIXTURE_ID.fetch_add(1, Ordering::SeqCst);
+        LazyLock::force(&CACHE_DIR);
         std::fs::write(&path, format!("issue-2032-{}-{id}", std::process::id())).unwrap();
         Self {
             _directory: directory,
             path,
-            config: ExtractionConfig::default(),
+            config: ExtractionConfig {
+                use_cache: true,
+                cache_namespace: Some(format!("issue-2032-{id}")),
+                ..Default::default()
+            },
             extractor_calls: Arc::new(AtomicUsize::new(0)),
             initial_processor_calls: Arc::new(AtomicUsize::new(0)),
             initial_validator_calls: Arc::new(AtomicUsize::new(0)),
@@ -252,6 +291,10 @@ impl LifecycleHarness {
             .unwrap();
     }
 
+    fn cache_entries(&self) -> usize {
+        cache_entries(self.config.cache_namespace.as_deref().unwrap())
+    }
+
     fn extract(&self) -> ExtractedDocument {
         extract_uri_document_blocking(&self.path, Some("text/plain"), &self.config).unwrap()
     }
@@ -273,20 +316,31 @@ impl Drop for LifecycleHarness {
     }
 }
 
+/// The control for the zero-entry assertions below: without caller plugins the same route writes.
 #[test]
 #[serial]
-fn stable_lifecycle_registries_produce_a_cache_hit_without_rerunning_hooks() {
-    let harness = LifecycleHarness::new();
-    assert_eq!(harness.extract().content, format!("cached content{INITIAL_MARKER}"));
-    assert_eq!(harness.extract().content, format!("cached content{INITIAL_MARKER}"));
-    assert_eq!(harness.extractor_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(harness.initial_processor_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(harness.initial_validator_calls.load(Ordering::SeqCst), 1);
+fn a_path_input_without_caller_plugins_is_written_to_the_disk_cache() {
+    let harness = LifecycleHarness::with_fixture();
+    harness.extract();
+    harness.extract();
+    assert_eq!(harness.cache_entries(), 1);
 }
 
 #[test]
 #[serial]
-fn adding_and_removing_hooks_invalidates_and_refreshes_the_cache() {
+fn stable_custom_hooks_run_on_every_extraction_and_nothing_is_cached() {
+    let harness = LifecycleHarness::new();
+    assert_eq!(harness.extract().content, format!("cached content{INITIAL_MARKER}"));
+    assert_eq!(harness.extract().content, format!("cached content{INITIAL_MARKER}"));
+    assert_eq!(harness.extractor_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(harness.initial_processor_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(harness.initial_validator_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(harness.cache_entries(), 0);
+}
+
+#[test]
+#[serial]
+fn added_and_removed_hooks_apply_to_the_next_extraction() {
     let harness = LifecycleHarness::new();
     harness.extract();
     harness.register_late();
@@ -296,19 +350,20 @@ fn adding_and_removing_hooks_invalidates_and_refreshes_the_cache() {
         format!("cached content{INITIAL_MARKER}{MARKER}")
     );
     harness.extract();
-    assert_eq!(harness.extractor_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(harness.late_processor_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(harness.late_validator_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.extractor_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(harness.late_processor_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(harness.late_validator_calls.load(Ordering::SeqCst), 2);
 
     harness.remove_hooks(PROCESSOR_NAME, VALIDATOR_NAME);
     assert_eq!(harness.extract().content, format!("cached content{INITIAL_MARKER}"));
     harness.extract();
-    assert_eq!(harness.extractor_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(harness.extractor_calls.load(Ordering::SeqCst), 5);
+    assert_eq!(harness.cache_entries(), 0);
 }
 
 #[test]
 #[serial]
-fn same_name_hook_replacements_invalidate_and_refresh_the_cache() {
+fn same_name_hook_replacements_apply_to_the_next_extraction() {
     let harness = LifecycleHarness::new();
     harness.extract();
     harness.remove_hooks(INITIAL_PROCESSOR_NAME, INITIAL_VALIDATOR_NAME);
@@ -316,14 +371,15 @@ fn same_name_hook_replacements_invalidate_and_refresh_the_cache() {
 
     assert_eq!(harness.extract().content, format!("cached content{REPLACEMENT_MARKER}"));
     harness.extract();
-    assert_eq!(harness.extractor_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(harness.replacement_processor_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(harness.replacement_validator_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.extractor_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(harness.replacement_processor_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(harness.replacement_validator_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(harness.cache_entries(), 0);
 }
 
 #[test]
 #[serial]
-fn registration_during_processing_cannot_stamp_an_incomplete_cache_entry() {
+fn a_hook_registered_during_processing_applies_to_the_next_extraction() {
     let harness = LifecycleHarness::with_registration_during_processing();
 
     assert_eq!(harness.extract().content, format!("cached content{INITIAL_MARKER}"));
@@ -333,12 +389,9 @@ fn registration_during_processing_cannot_stamp_an_incomplete_cache_entry() {
         harness.extract().content,
         format!("cached content{INITIAL_MARKER}{MARKER}")
     );
-    assert_eq!(harness.extractor_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(harness.initial_processor_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(harness.late_processor_calls.load(Ordering::SeqCst), 1);
-
     harness.extract();
-    assert_eq!(harness.extractor_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(harness.initial_processor_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(harness.late_processor_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.extractor_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(harness.initial_processor_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(harness.late_processor_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(harness.cache_entries(), 0);
 }

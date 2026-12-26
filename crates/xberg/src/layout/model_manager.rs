@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::layout::error::LayoutError;
 use crate::model_download;
+use crate::models::{ModelFamily, ModelManifestEntry};
 
 /// Monotonic counter giving each `atomic_publish` call a unique temp filename so concurrent
 /// publishes of the same model never collide on the staging path.
@@ -175,19 +176,6 @@ fn atomic_publish_with_lock_timeout(
     fs::rename(tmp.path(), dst).map_err(|e| format!("Failed to publish model to {}: {e}", dst.display()))
 }
 
-#[cfg(paddle_ocr)]
-use crate::paddle_ocr::ModelManifestEntry;
-
-#[cfg(not(paddle_ocr))]
-#[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct ModelManifestEntry {
-    pub relative_path: String,
-    pub sha256: String,
-    pub size_bytes: u64,
-    pub source_url: String,
-}
-
 /// Model definition for a layout model.
 #[derive(Debug, Clone)]
 struct ModelDefinition {
@@ -228,14 +216,6 @@ fn probe_model_file(path: &Path, expected_size: u64, label: &str) -> ModelCacheP
         Ok(()) => ModelCacheProbe::Present,
         Err(error) => ModelCacheProbe::Invalid(format!("cached {label} model is not readable: {error}")),
     }
-}
-
-fn hf_cache_relative_path(definition: &ModelDefinition) -> String {
-    let repo = definition.hf_repo_id.replace('/', "--");
-    format!(
-        "models--{repo}/snapshots/{}/{}",
-        definition.hf_revision, definition.remote_filename
-    )
 }
 
 pub(crate) const RTDETR_MODEL_SIZE_BYTES: u64 = 169_089_059;
@@ -327,7 +307,7 @@ pub(crate) fn pinned_repo_revisions() -> Vec<(&'static str, &'static str)> {
     pairs
 }
 
-fn verify_model_file(path: &Path, expected_size: u64, expected_sha256: &str, label: &str) -> Result<(), String> {
+fn verify_model_size(path: &Path, expected_size: u64, label: &str) -> Result<(), String> {
     let actual_size = fs::metadata(path)
         .map_err(|error| format!("Failed to inspect cached {label} model: {error}"))?
         .len();
@@ -336,53 +316,25 @@ fn verify_model_file(path: &Path, expected_size: u64, expected_sha256: &str, lab
             "Size mismatch for {label}: expected {expected_size} bytes, got {actual_size}"
         ));
     }
-    model_download::verify_sha256(path, expected_sha256, label)
+    Ok(())
+}
+
+fn verify_model_file(path: &Path, expected_size: u64, expected_sha256: &str, label: &str) -> Result<(), String> {
+    verify_model_size(path, expected_size, label)?;
+    model_download::verify_sha256(path, expected_sha256, label).map_err(String::from)
 }
 
 fn resolve_verified_hf_model(definition: &ModelDefinition) -> Result<PathBuf, LayoutError> {
-    let resolve = || {
-        model_download::hf_download_revision(
-            definition.hf_repo_id,
-            definition.remote_filename,
-            definition.hf_revision,
-        )
-        .map_err(LayoutError::ModelDownload)
-    };
-
-    let cached_path = resolve()?;
-    if verify_model_file(
-        &cached_path,
-        definition.size_bytes,
-        definition.sha256_checksum,
-        definition.model_type,
-    )
-    .is_ok()
-    {
-        return Ok(cached_path);
-    }
-
-    tracing::warn!(
-        model_type = definition.model_type,
-        path = %cached_path.display(),
-        "Cached Hugging Face model failed integrity validation; forcing refresh"
-    );
-    let refreshed = model_download::hf_force_download_revision(
+    let path = model_download::hf_resolve_file(
         definition.hf_repo_id,
         definition.remote_filename,
-        definition.hf_revision,
-        definition.size_bytes,
-        definition.sha256_checksum,
-        definition.model_type,
+        Some(definition.hf_revision),
+        None,
+        Some(definition.sha256_checksum),
     )
-    .map_err(LayoutError::ModelDownload)?;
-    verify_model_file(
-        &refreshed,
-        definition.size_bytes,
-        definition.sha256_checksum,
-        definition.model_type,
-    )
-    .map_err(LayoutError::ModelDownload)?;
-    Ok(refreshed)
+    .map_err(|error| LayoutError::ModelDownload(error.to_string()))?;
+    verify_model_size(&path, definition.size_bytes, definition.model_type).map_err(LayoutError::ModelDownload)?;
+    Ok(path)
 }
 
 fn ensure_staged_model<F>(
@@ -641,22 +593,25 @@ impl LayoutModelManager {
         ) {
             Ok(Some(path)) => path,
             Ok(None) => return staged,
-            Err(error) => return ModelCacheProbe::Invalid(error),
+            Err(error) => return ModelCacheProbe::Invalid(error.to_string()),
         };
         probe_model_file(&path, definition.size_bytes, definition.model_type)
     }
 
     /// Returns the manifest of all layout model files with checksums and sizes.
     ///
-    /// Paths are relative to the standard Hugging Face cache root, the destination
-    /// for every download. A default manager additionally reads the Xberg layout
+    /// Paths are repository-relative. Downloads go to the standard Hugging Face
+    /// cache; a default manager additionally reads the Xberg layout
     /// cache first (see [`Self::cache_dir`]); an explicit-cache manager stages the
     /// same artifacts under its standalone `<cache_dir>/<model_type>/` layout.
     pub fn manifest() -> Vec<ModelManifestEntry> {
         MODELS
             .iter()
             .map(|model| ModelManifestEntry {
-                relative_path: hf_cache_relative_path(model),
+                family: ModelFamily::Layout,
+                repo: model.hf_repo_id.to_string(),
+                revision: model.hf_revision.to_string(),
+                relative_path: model.remote_filename.to_string(),
                 sha256: model.sha256_checksum.to_string(),
                 size_bytes: model.size_bytes,
                 source_url: format!(
@@ -731,14 +686,11 @@ mod tests {
         let manifest = LayoutModelManager::manifest();
         for (_, file) in TABLE_MODEL_FILES {
             let written = paddle.manifest_cache_path(file);
-            let relative = written
-                .strip_prefix(cache.path())
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
             assert!(
-                manifest.iter().any(|entry| entry.relative_path == relative),
-                "the layout manifest lists {relative}"
+                manifest.iter().any(|entry| entry.relative_path == file
+                    && entry.repo == model_download::PADDLE_MODELS_REPO_ID
+                    && entry.revision == model_download::PADDLE_MODELS_REVISION),
+                "the layout manifest lists {file}"
             );
             std::fs::create_dir_all(written.parent().unwrap()).unwrap();
             std::fs::write(&written, b"cached table model").unwrap();
@@ -786,7 +738,7 @@ mod tests {
         assert_eq!(readers.len(), TABLE_MODEL_FILES.len());
         for (name, result) in readers {
             let hit = result.unwrap_err().to_string();
-            assert!(hit.contains("cannot refresh"), "{name}: {hit}");
+            assert!(hit.contains("failed checksum verification"), "{name}: {hit}");
             assert!(hit.contains(&format!("@{revision}")), "{name}: {hit}");
         }
     }
@@ -1086,6 +1038,44 @@ mod tests {
         );
     }
 
+    const SIZE_CHECK_ROOT: &str = "XBERG_LAYOUT_SIZE_CHECK_ROOT";
+
+    #[test]
+    fn a_cached_model_of_the_wrong_size_is_refused() {
+        let cache = TempDir::new().unwrap();
+        let definition = offline_probe_definition();
+        let file = cache
+            .path()
+            .join("models--xberg-io--offline-probe-does-not-exist/snapshots")
+            .join(definition.hf_revision)
+            .join(definition.remote_filename);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, OFFLINE_PROBE_PAYLOAD).unwrap();
+
+        crate::utils::test_support::run_child_test(
+            "layout::model_manager::tests::wrong_size_child",
+            SIZE_CHECK_ROOT,
+            cache.path(),
+            |command| {
+                command.env("HF_HUB_CACHE", cache.path()).env("HF_HUB_OFFLINE", "1");
+            },
+        );
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by a_cached_model_of_the_wrong_size_is_refused"]
+    fn wrong_size_child() {
+        if crate::utils::test_support::child_test_root(SIZE_CHECK_ROOT).is_none() {
+            return;
+        }
+        let mut definition = offline_probe_definition();
+        assert!(resolve_verified_hf_model(&definition).is_ok());
+
+        definition.size_bytes += 1;
+        let error = resolve_verified_hf_model(&definition).unwrap_err().to_string();
+        assert!(error.contains("Size mismatch for offline_probe"), "{error}");
+    }
+
     #[test]
     fn test_is_rtdetr_cached_empty() {
         let temp_dir = TempDir::new().unwrap();
@@ -1130,35 +1120,25 @@ mod tests {
         assert_eq!(entries.len(), 8);
 
         let paths: Vec<&str> = entries.iter().map(|e| e.relative_path.as_str()).collect();
-        assert!(paths.iter().all(|path| path.starts_with("models--")));
-        assert!(paths.iter().all(|path| path.contains("/snapshots/")));
-        assert!(paths.iter().any(|path| path.ends_with("/rtdetr/model.onnx")));
-        assert!(paths.iter().any(|path| path.ends_with("/tatr/model.onnx")));
-        assert!(paths.iter().any(|path| path.ends_with("/v2/table/SLANeXt_wired.onnx")));
-        assert!(
-            paths
-                .iter()
-                .any(|path| path.ends_with("/v2/table/SLANeXt_wireless.onnx"))
+        assert_eq!(
+            paths,
+            vec![
+                "rtdetr/model.onnx",
+                "tatr/model.onnx",
+                "v2/table/SLANeXt_wired.onnx",
+                "v2/table/SLANeXt_wireless.onnx",
+                "v2/table/SLANet_plus.onnx",
+                "v2/classifiers/PP-LCNet_x1_0_table_cls.onnx",
+                "pp_doclayout_v3/model.onnx",
+                "inference.onnx",
+            ]
         );
-        assert!(paths.iter().any(|path| path.ends_with("/v2/table/SLANet_plus.onnx")));
-        assert!(
-            paths
-                .iter()
-                .any(|path| path.ends_with("/v2/classifiers/PP-LCNet_x1_0_table_cls.onnx"))
-        );
-        assert!(paths.iter().any(|path| path.ends_with("/pp_doclayout_v3/model.onnx")));
-        assert!(paths.iter().any(|path| {
-            path.starts_with("models--PaddlePaddle--PP-DocLayoutV4_onnx/")
-                && path.ends_with("/snapshots/beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c/inference.onnx")
-        }));
+        assert!(entries.iter().all(|entry| entry.family == ModelFamily::Layout));
         let v4 = entries
             .iter()
-            .find(|entry| {
-                entry
-                    .relative_path
-                    .starts_with("models--PaddlePaddle--PP-DocLayoutV4_onnx/")
-            })
+            .find(|entry| entry.repo == "PaddlePaddle/PP-DocLayoutV4_onnx")
             .expect("V4 entry");
+        assert_eq!(v4.revision, "beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c");
         assert_eq!(v4.size_bytes, 136_832_715);
         assert_eq!(
             v4.sha256,
@@ -1193,8 +1173,10 @@ mod tests {
                 !entry.source_url.contains("/resolve/main/"),
                 "Source URL must pin a revision"
             );
-            assert!(entry.relative_path.starts_with("models--"));
-            assert!(entry.relative_path.contains("/snapshots/"));
+            assert!(entry.source_url.ends_with(&format!(
+                "{}/resolve/{}/{}",
+                entry.repo, entry.revision, entry.relative_path
+            )));
         }
     }
 

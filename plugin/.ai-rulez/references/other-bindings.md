@@ -89,13 +89,13 @@ See the [Ruby binding documentation](https://github.com/xberg-io/xberg/tree/main
 
 ## Java
 
-**Installation:** add to your Maven `pom.xml` (the binding version tracks the core release, currently `1.1.0`):
+**Installation:** add to your Maven `pom.xml` (the binding version tracks the core release, currently `2.0.0`):
 
 ```xml
 <dependency>
     <groupId>io.xberg</groupId>
     <artifactId>xberg</artifactId>
-    <version>1.1.0</version>
+    <version>2.0.0</version>
 </dependency>
 ```
 
@@ -209,17 +209,7 @@ $result = $output->results[0];
 **With OCR:**
 
 ```php
-use Xberg\OcrConfig;
-
-$ocrConfig = new OcrConfig(
-    enabled: true,
-    backend: 'tesseract',
-    language: ['eng'],
-    autoRotate: true,
-    vlmFallback: false,
-);
-
-$config = new ExtractionConfig(forceOcr: true, ocr: $ocrConfig);
+$config = ExtractionConfig::from_json('{"ocr_mode":{"mode":"force"},"ocr":{"backend":"tesseract","language":["eng"]}}');
 
 $output = XbergApi::extract(ExtractInput::fromUri('scanned.pdf'), $config);
 $result = $output->results[0];
@@ -230,12 +220,12 @@ See the [PHP binding documentation](https://github.com/xberg-io/xberg/tree/main/
 
 ## Elixir
 
-**Installation:** add to your `mix.exs` dependencies (the binding version tracks the core release, currently `1.1.0`):
+**Installation:** add to your `mix.exs` dependencies (the binding version tracks the core release, currently `2.0.0`):
 
 ```elixir
 def deps do
   [
-    {:xberg, "~> 1.1.0"}
+    {:xberg, "~> 2.0.0"}
   ]
 end
 ```
@@ -275,31 +265,32 @@ See the [Elixir binding documentation](https://github.com/xberg-io/xberg/tree/ma
 npm install @xberg-io/xberg-wasm
 ```
 
-**Basic Extraction:** the WASM build is bytes-based and must be initialized once with `initWasm()`. Like the native bindings, it returns a `WasmExtractionResult` envelope with a `results` array.
+**Basic Extraction:** the WASM build is bytes-based and must be initialized once with `init()`. Like the native bindings, it returns a `WasmExtractionResult` envelope with a `results` array.
 
 ```typescript
-import { initWasm, extract } from "@xberg-io/xberg-wasm";
+import init, { WasmExtractInput, WasmExtractionConfig, extract } from "@xberg-io/xberg-wasm";
 
-await initWasm();
+await init();
 
 const response = await fetch("document.pdf");
 const data = new Uint8Array(await response.arrayBuffer());
 
-const result = await extract({ kind: "bytes", bytes: data, mimeType: "application/pdf" }, undefined);
+const result = await extract(WasmExtractInput.fromBytes(data, "application/pdf"));
 console.log(result.results[0].content);
 ```
 
 **With OCR:**
 
 ```typescript
-const config = { force_ocr: true, ocr: { backend: "tesseract", language: ["eng"] } };
-const result = await extract({ kind: "bytes", bytes: data, mimeType: "application/pdf" }, config);
-console.log(result.results[0].content);
+const config = WasmExtractionConfig.default();
+config.ocrMode = { mode: "force" };
+const ocrResult = await extract(WasmExtractInput.fromBytes(data, "application/pdf"), config);
+console.log(ocrResult.results[0].content);
 ```
 
 Supports browsers, Deno, and Cloudflare Workers.
 
-See the [WASM binding documentation](https://github.com/xberg-io/xberg/tree/main/packages/typescript) for the complete API reference.
+See the [WASM binding documentation](https://github.com/xberg-io/xberg/tree/main/crates/xberg-wasm) for the complete API reference.
 
 ## Docker
 
@@ -312,8 +303,11 @@ docker pull ghcr.io/xberg-io/xberg
 **API Server Mode:**
 
 ```bash
-docker run -p 8000:8000 ghcr.io/xberg-io/xberg serve --host 0.0.0.0
+docker run -p 8000:8000 -e XBERG_API_TOKEN ghcr.io/xberg-io/xberg serve --host 0.0.0.0
 ```
+
+The server refuses to bind a non-loopback host without `XBERG_API_TOKEN` (or `XBERG_ALLOW_UNAUTHENTICATED=true` on a
+trusted network). Requests send `Authorization: Bearer <token>`. The image runs as UID and GID 10001.
 
 **CLI Mode:**
 
@@ -324,8 +318,14 @@ docker run -v $(pwd):/data ghcr.io/xberg-io/xberg extract /data/document.pdf
 **MCP Server Mode:**
 
 ```bash
-docker run -i ghcr.io/xberg-io/xberg mcp
+docker run -i --no-healthcheck \
+  -v "$(pwd)/documents:/data:ro" \
+  -e XBERG_MCP_ROOTS=/data \
+  ghcr.io/xberg-io/xberg mcp
 ```
+
+The server reads a local file only if it resolves inside an MCP root. The roots the client declares come first, then
+`XBERG_MCP_ROOTS` or `[mcp] roots` of the config file, then the working directory.
 
 See the [Docker guide](https://docs.xberg.io/guides/docker/) for deployment details.
 

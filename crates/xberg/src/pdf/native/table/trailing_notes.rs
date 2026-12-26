@@ -40,7 +40,7 @@ fn note_start(cells: &[Vec<String>]) -> Option<usize> {
 // confirm hanging-indent paragraphs without evidence of a value track. ~keep
 pub(super) fn certified_prefix(region: &[HocrWord], cells: &[Vec<String>]) -> Option<(usize, Vec<HocrWord>)> {
     let start = note_start(cells)?;
-    let rows = super::numeric_rows(region, (super::median_region_word_height(region) / 2).max(3));
+    let rows = super::numeric_rows(region, (super::median_word_height(region) / 2).max(3));
     let cutoff = source_note_cutoff(rows)?;
     let mut prefix = Vec::new();
     for word in region {
@@ -64,7 +64,7 @@ pub(super) fn certified_legend_prefix(prefix: &[HocrWord], cells: &[Vec<String>]
     {
         return None;
     }
-    let mut source_rows = super::numeric_rows(prefix, (super::median_region_word_height(prefix) / 2).max(3));
+    let mut source_rows = super::numeric_rows(prefix, (super::median_word_height(prefix) / 2).max(3));
     let (last, preceding) = source_rows.split_last_mut()?;
     last.sort_by_key(|word| word.left);
     let label = legend.first()?;

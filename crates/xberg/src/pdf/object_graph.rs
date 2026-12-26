@@ -28,6 +28,9 @@ pub(crate) trait ObjectGraph {
     fn trailer_entry(&self, key: &[u8]) -> Option<Object>;
     /// The object stored under `id`, not dereferenced; `None` when there is none.
     fn stored_object(&self, id: ObjectId) -> Option<Object>;
+    /// The dictionary and still-encoded data of the stream stored under `id`.
+    #[cfg_attr(not(feature = "tokio-runtime"), allow(dead_code))]
+    fn stored_stream(&self, id: ObjectId) -> Option<(Dictionary, bytes::Bytes)>;
     /// How many objects the document holds, which bounds the page-tree walk as in lopdf.
     fn object_count(&self) -> usize;
     /// The offset lopdf records as `Document::xref_start`.
@@ -42,6 +45,13 @@ impl ObjectGraph for lopdf::Document {
 
     fn stored_object(&self, id: ObjectId) -> Option<Object> {
         self.objects.get(&id).cloned()
+    }
+
+    fn stored_stream(&self, id: ObjectId) -> Option<(Dictionary, bytes::Bytes)> {
+        match self.objects.get(&id)? {
+            Object::Stream(stream) => Some((stream.dict.clone(), bytes::Bytes::copy_from_slice(&stream.content))),
+            _ => None,
+        }
     }
 
     fn object_count(&self) -> usize {
@@ -79,17 +89,30 @@ impl ObjectGraph for NativeObjectGraph<'_> {
         self.document.load_object(reference).ok().map(to_lopdf)
     }
 
+    fn stored_stream(&self, (number, generation): ObjectId) -> Option<(Dictionary, bytes::Bytes)> {
+        use xberg_native_pdf::object::Object as Native;
+
+        let reference = xberg_native_pdf::object::ObjectRef::new(number, generation);
+        let Native::Stream { dict, data } = self.document.load_object(reference).ok()? else {
+            return None;
+        };
+        match to_lopdf(Native::Dictionary(dict)) {
+            Object::Dictionary(dict) => Some((dict, data)),
+            _ => None,
+        }
+    }
+
     fn object_count(&self) -> usize {
         self.document.all_object_ids().len()
     }
 
     fn xref_start(&self) -> usize {
-        lopdf_xref_start(&self.document.source_bytes)
+        lopdf_xref_start(self.document.source_bytes())
     }
 }
 
-/// `object` in lopdf's model. A stream becomes `Null`: no reader here looks at stream data, and
-/// a stream is no dictionary to lopdf's `as_dict` either, so this skips copying its payload.
+/// `object` in lopdf's model. A stream becomes `Null`: a reader that wants one asks for
+/// [`ObjectGraph::stored_stream`], and a stream is no dictionary to lopdf's `as_dict` either.
 /// Dictionary entries are ordered by key, as the native dictionary has no order of its own.
 fn to_lopdf(object: xberg_native_pdf::object::Object) -> Object {
     use xberg_native_pdf::object::Object as Native;
@@ -142,6 +165,14 @@ pub(crate) fn get_object<G: ObjectGraph + ?Sized>(graph: &G, id: ObjectId) -> Op
         return Some(stored);
     }
     dereference(graph, &stored).map(|(_, object)| object.into_owned())
+}
+
+/// The stream `id` names, references followed.
+#[cfg_attr(not(feature = "tokio-runtime"), allow(dead_code))]
+pub(crate) fn get_stream<G: ObjectGraph + ?Sized>(graph: &G, id: ObjectId) -> Option<(Dictionary, bytes::Bytes)> {
+    let reference = Object::Reference(id);
+    let (last, _) = dereference(graph, &reference)?;
+    graph.stored_stream(last?)
 }
 
 /// lopdf's `Document::get_dictionary`.
@@ -443,11 +474,12 @@ mod tests {
         let native = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(
             bytes::Bytes::copy_from_slice(bytes),
             &[],
+            Default::default(),
         )
         .ok()?;
         Some((
             read_outline_and_revisions(bytes, &lopdf_document),
-            read_outline_and_revisions(&native.doc.source_bytes, &NativeObjectGraph::new(&native.doc)),
+            read_outline_and_revisions(native.doc.source_bytes(), &NativeObjectGraph::new(&native.doc)),
         ))
     }
 

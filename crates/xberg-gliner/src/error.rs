@@ -5,10 +5,19 @@ pub type Result<T> = std::result::Result<T, GlinerError>;
 
 /// Errors returned by GLiNER preprocessing, inference, and decoding.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum GlinerError {
     /// Input text or label data is invalid.
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    /// A sequence holds more model input tokens than one inference call accepts.
+    #[error("input too long: at least {tokens} tokens, the limit is {limit}")]
+    InputTooLong {
+        /// Tokens counted when the limit was passed.
+        tokens: usize,
+        /// Largest accepted count.
+        limit: usize,
+    },
     /// Tokenizer loading or encoding failed.
     #[error("tokenizer error: {0}")]
     Tokenizer(String),
@@ -18,7 +27,7 @@ pub enum GlinerError {
     /// ONNX Runtime failed.
     #[cfg(feature = "ort-backend")]
     #[error("onnx runtime error: {0}")]
-    Ort(#[from] ort::Error),
+    Runtime(#[source] Box<dyn std::error::Error + Send + Sync>),
     /// An expected tensor was missing from model output.
     #[error("missing model output tensor '{0}'")]
     MissingOutput(&'static str),
@@ -56,4 +65,27 @@ pub enum GlinerError {
         /// End byte offset.
         end: usize,
     },
+}
+
+#[cfg(feature = "ort-backend")]
+#[doc(hidden)]
+impl From<ort::Error> for GlinerError {
+    fn from(error: ort::Error) -> Self {
+        Self::Runtime(Box::new(error))
+    }
+}
+
+#[cfg(all(test, feature = "ort-backend"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_runtime_error_keeps_its_source() {
+        let error = GlinerError::from(ort::Error::new("boom"));
+
+        let GlinerError::Runtime(source) = &error else {
+            panic!("expected a runtime error: {error:?}");
+        };
+        assert!(source.downcast_ref::<ort::Error>().is_some(), "{error:?}");
+    }
 }

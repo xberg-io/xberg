@@ -8,7 +8,7 @@
 //! extractor.
 
 use super::{LiveSlides, PPT_WARNING_SOURCE, read_u32_le};
-use crate::extraction::office_art::{ArtRecord, collect_art_records};
+use crate::extraction::office_art::{ArtRecord, child_records, collect_art_records};
 use crate::types::ProcessingWarning;
 use std::borrow::Cow;
 use std::io::Read;
@@ -54,7 +54,9 @@ pub struct PptEmbeddedObject {
 /// `max_object_bytes` bounds one object's decompressed size (the declared
 /// `decompressedSize` is untrusted); an object over it is skipped with a warning rather than
 /// allocated. `max_objects` bounds how many objects are decompressed at all: the rest are
-/// counted in one warning and never inflated. Objects are read through the persist chain, so a superseded save's storage is
+/// counted in one warning and never inflated. `max_total_bytes` bounds the bytes read from
+/// all storages together, and each storage is read once however many records name it.
+/// Objects are read through the persist chain, so a superseded save's storage is
 /// never returned; when the chain cannot be resolved the stream's `ExOleObjStg` records are
 /// returned in stream order with no slide attribution, which is better than losing the
 /// tables outright. ~keep
@@ -63,10 +65,13 @@ pub(super) fn embedded_objects_in_stream(
     live: Option<&LiveSlides>,
     max_object_bytes: usize,
     max_objects: usize,
+    max_total_bytes: usize,
 ) -> (Vec<PptEmbeddedObject>, Vec<ProcessingWarning>) {
     let mut warnings = Vec::new();
     let mut objects = Vec::new();
     let mut over_cap = 0usize;
+    let mut over_total = 0usize;
+    let mut remaining = max_total_bytes;
 
     let Some(live) = live else {
         for (offset, rec_instance) in all_object_storages(ppt_stream) {
@@ -74,7 +79,12 @@ pub(super) fn embedded_objects_in_stream(
                 over_cap += 1;
                 continue;
             }
-            let Some(data) = read_storage(ppt_stream, offset, rec_instance, max_object_bytes, &mut warnings) else {
+            if remaining == 0 {
+                over_total += 1;
+                continue;
+            }
+            let cap = max_object_bytes.min(remaining);
+            let Some(data) = read_storage(ppt_stream, offset, rec_instance, cap, &mut remaining, &mut warnings) else {
                 continue;
             };
             objects.push(PptEmbeddedObject {
@@ -84,10 +94,12 @@ pub(super) fn embedded_objects_in_stream(
             });
         }
         push_over_cap_warning(&mut warnings, over_cap, max_objects);
+        push_over_total_warning(&mut warnings, over_total, max_total_bytes);
         return (objects, warnings);
     };
 
     let slide_by_ex_obj_id = slide_numbers_by_ex_obj_id(ppt_stream, live);
+    let mut read_offsets = ahash::AHashSet::new();
     for (ex_obj_id, persist_id_ref) in embedded_object_refs(ppt_stream, live) {
         let Some(&offset) = live.persist.get(&persist_id_ref) else {
             warnings.push(warning(format!(
@@ -111,7 +123,15 @@ pub(super) fn embedded_objects_in_stream(
             over_cap += 1;
             continue;
         }
-        let Some(data) = read_storage(ppt_stream, offset, rec_instance, max_object_bytes, &mut warnings) else {
+        if !read_offsets.insert(offset) {
+            continue;
+        }
+        if remaining == 0 {
+            over_total += 1;
+            continue;
+        }
+        let cap = max_object_bytes.min(remaining);
+        let Some(data) = read_storage(ppt_stream, offset, rec_instance, cap, &mut remaining, &mut warnings) else {
             continue;
         };
         objects.push(PptEmbeddedObject {
@@ -121,6 +141,7 @@ pub(super) fn embedded_objects_in_stream(
         });
     }
     push_over_cap_warning(&mut warnings, over_cap, max_objects);
+    push_over_total_warning(&mut warnings, over_total, max_total_bytes);
     (objects, warnings)
 }
 
@@ -128,6 +149,14 @@ fn push_over_cap_warning(warnings: &mut Vec<ProcessingWarning>, skipped: usize, 
     if skipped > 0 {
         warnings.push(warning(format!(
             "Skipped {skipped} embedded object(s): max_files_in_archive ({max_objects}) reached"
+        )));
+    }
+}
+
+fn push_over_total_warning(warnings: &mut Vec<ProcessingWarning>, skipped: usize, max_total_bytes: usize) {
+    if skipped > 0 {
+        warnings.push(warning(format!(
+            "Skipped {skipped} embedded object(s): max_archive_size ({max_total_bytes} bytes) reached"
         )));
     }
 }
@@ -163,11 +192,11 @@ fn embedded_object_refs(ppt_stream: &[u8], live: &LiveSlides) -> Vec<(u32, u32)>
     embeds
         .iter()
         .filter_map(|embed| {
-            let atom = records.iter().find(|r| {
-                r.rec_type == RT_EXTERNAL_OLE_OBJECT_ATOM
-                    && r.content_start >= embed.content_start
-                    && r.content_end <= embed.content_end
-            })?;
+            // Direct children only: searching the whole record list once per embed makes
+            // the cost grow with embeds times records. ~keep
+            let atom = child_records(ppt_stream, embed.content_start, embed.content_end)
+                .into_iter()
+                .find(|r| r.rec_type == RT_EXTERNAL_OLE_OBJECT_ATOM)?;
             if atom.content_end - atom.content_start < EX_OLE_OBJECT_ATOM_LEN {
                 return None;
             }
@@ -186,7 +215,11 @@ fn embedded_object_refs(ppt_stream: &[u8], live: &LiveSlides) -> Vec<(u32, u32)>
 /// The first slide that references an object wins.
 fn slide_numbers_by_ex_obj_id(ppt_stream: &[u8], live: &LiveSlides) -> ahash::AHashMap<u32, u32> {
     let mut map = ahash::AHashMap::new();
+    let mut walked = ahash::AHashSet::new();
     for (index, &slide_offset) in live.offsets.iter().enumerate() {
+        if !walked.insert(slide_offset) {
+            continue;
+        }
         let Some(len) = read_u32_le(ppt_stream, slide_offset + 4) else {
             continue;
         };
@@ -219,11 +252,13 @@ fn all_object_storages(ppt_stream: &[u8]) -> Vec<(usize, u16)> {
 
 /// The storage's compound-file bytes, decompressed when the record says so. `None` (with a
 /// warning pushed) when the payload is malformed or would exceed `max_object_bytes`.
+/// Every byte read or inflated is taken from `remaining`, also when the object is refused.
 fn read_storage(
     ppt_stream: &[u8],
     offset: usize,
     rec_instance: u16,
     max_object_bytes: usize,
+    remaining: &mut usize,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Option<Vec<u8>> {
     let len = read_u32_le(ppt_stream, offset + 4)? as usize;
@@ -242,6 +277,7 @@ fn read_storage(
             )));
             return None;
         }
+        *remaining = remaining.saturating_sub(payload.len());
         return Some(payload.to_vec());
     }
     let declared = read_u32_le(payload, 0)? as usize;
@@ -257,7 +293,9 @@ fn read_storage(
     let mut data = Vec::with_capacity(declared);
     let read_cap = (max_object_bytes as u64).saturating_add(1);
     let mut decoder = flate2::read::ZlibDecoder::new(&payload[EX_OLE_OBJECT_STG_SIZE_PREFIX..]).take(read_cap);
-    if let Err(e) = decoder.read_to_end(&mut data) {
+    let inflated = decoder.read_to_end(&mut data);
+    *remaining = remaining.saturating_sub(data.len());
+    if let Err(e) = inflated {
         warnings.push(warning(format!(
             "Skipped embedded object storage at {offset}: zlib stream is invalid: {e}"
         )));
@@ -281,6 +319,7 @@ mod tests {
         content: &[u8],
         max_object_bytes: usize,
         max_objects: usize,
+        max_total_bytes: usize,
     ) -> crate::error::Result<(Vec<PptEmbeddedObject>, Vec<ProcessingWarning>)> {
         let mut comp = cfb::CompoundFile::open(Cursor::new(content)).expect("fixture is a compound file");
         let ppt_stream = super::super::read_stream(&mut comp, "/PowerPoint Document")?;
@@ -291,6 +330,7 @@ mod tests {
             live.as_ref(),
             max_object_bytes,
             max_objects,
+            max_total_bytes,
         ))
     }
 
@@ -303,7 +343,8 @@ mod tests {
 
     #[test]
     fn extracts_the_embedded_word_storage_and_attributes_it_to_slide_two() {
-        let (objects, warnings) = extract_ppt_embedded_objects(&fixture(), 50 * 1024 * 1024, 100).expect("parse");
+        let (objects, warnings) =
+            extract_ppt_embedded_objects(&fixture(), 50 * 1024 * 1024, 100, usize::MAX).expect("parse");
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(objects.len(), 1);
         let object = &objects[0];
@@ -323,7 +364,8 @@ mod tests {
 
     #[test]
     fn stops_before_decompressing_objects_past_the_count_cap() {
-        let (objects, warnings) = extract_ppt_embedded_objects(&fixture(), 50 * 1024 * 1024, 0).expect("parse");
+        let (objects, warnings) =
+            extract_ppt_embedded_objects(&fixture(), 50 * 1024 * 1024, 0, usize::MAX).expect("parse");
         assert!(objects.is_empty());
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert_eq!(
@@ -334,7 +376,7 @@ mod tests {
 
     #[test]
     fn skips_an_object_whose_declared_size_exceeds_the_cap() {
-        let (objects, warnings) = extract_ppt_embedded_objects(&fixture(), 1024, 100).expect("parse");
+        let (objects, warnings) = extract_ppt_embedded_objects(&fixture(), 1024, 100, usize::MAX).expect("parse");
         assert!(objects.is_empty());
         assert_eq!(warnings.len(), 1);
         assert!(
@@ -361,10 +403,89 @@ mod tests {
         stream.extend_from_slice(&payload);
 
         let mut warnings = Vec::new();
-        let result = read_storage(&stream, 0, EX_OLE_OBJECT_STG_COMPRESSED_INSTANCE, 4096, &mut warnings);
+        let mut remaining = 10_000;
+        let result = read_storage(
+            &stream,
+            0,
+            EX_OLE_OBJECT_STG_COMPRESSED_INSTANCE,
+            4096,
+            &mut remaining,
+            &mut warnings,
+        );
 
         assert!(result.is_none());
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].message.contains("decompressed size exceeds cap"));
+        assert_eq!(remaining, 10_000 - 4097);
+    }
+
+    fn record(version: u16, rec_type: u16, content: &[u8]) -> Vec<u8> {
+        let mut record = version.to_le_bytes().to_vec();
+        record.extend_from_slice(&rec_type.to_le_bytes());
+        record.extend_from_slice(&(content.len() as u32).to_le_bytes());
+        record.extend_from_slice(content);
+        record
+    }
+
+    fn embed(ex_obj_id: u32, persist_id_ref: u32) -> Vec<u8> {
+        let mut atom = [0u8; EX_OLE_OBJECT_ATOM_LEN];
+        atom[EX_OLE_OBJECT_ATOM_EX_OBJ_ID..][..4].copy_from_slice(&ex_obj_id.to_le_bytes());
+        atom[EX_OLE_OBJECT_ATOM_PERSIST_ID_REF..][..4].copy_from_slice(&persist_id_ref.to_le_bytes());
+        record(
+            0x000F,
+            RT_EXTERNAL_OLE_EMBED,
+            &record(0x0001, RT_EXTERNAL_OLE_OBJECT_ATOM, &atom),
+        )
+    }
+
+    #[test]
+    fn should_read_a_storage_named_by_two_objects_once() {
+        let storage = record(0, RT_EXTERNAL_OLE_OBJECT_STG, b"data");
+        let mut stream = storage.repeat(2);
+        let list_start = stream.len();
+        let embeds = [embed(1, 1), embed(2, 2), embed(3, 3)].concat();
+        stream.extend_from_slice(&record(0x000F, RT_EXTERNAL_OBJECT_LIST, &embeds));
+        let live = LiveSlides {
+            offsets: Vec::new(),
+            outline_record_offset: 0,
+            slide_ids: Vec::new(),
+            persist: [(1, 0), (2, 0), (3, storage.len())].into_iter().collect(),
+            document_payload: (list_start, stream.len()),
+        };
+
+        // Room for the two distinct storages only, so a second read of the first one would
+        // leave none for the third object.
+        let (objects, warnings) = embedded_objects_in_stream(&stream, Some(&live), 1024, 100, 8);
+
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let ids: Vec<u32> = objects.iter().map(|object| object.ex_obj_id).collect();
+        assert_eq!(ids, [1, 3]);
+    }
+
+    #[test]
+    fn should_take_each_atom_from_its_own_embed_among_many_empty_ones() {
+        let mut embeds = record(0x000F, RT_EXTERNAL_OLE_EMBED, &[]).repeat(100_000);
+        embeds.extend(embed(7, 9));
+        let stream = record(0x000F, RT_EXTERNAL_OBJECT_LIST, &embeds);
+        let live = LiveSlides {
+            offsets: Vec::new(),
+            outline_record_offset: 0,
+            slide_ids: Vec::new(),
+            persist: Default::default(),
+            document_payload: (0, stream.len()),
+        };
+
+        assert_eq!(embedded_object_refs(&stream, &live), [(7, 9)]);
+    }
+
+    #[test]
+    fn should_stop_reading_objects_once_the_total_size_limit_is_spent() {
+        let (objects, warnings) = extract_ppt_embedded_objects(&fixture(), 50 * 1024 * 1024, 100, 0).expect("parse");
+        assert!(objects.is_empty());
+        let messages: Vec<&str> = warnings.iter().map(|w| w.message.as_ref()).collect();
+        assert_eq!(
+            messages,
+            ["Skipped 1 embedded object(s): max_archive_size (0 bytes) reached"]
+        );
     }
 }

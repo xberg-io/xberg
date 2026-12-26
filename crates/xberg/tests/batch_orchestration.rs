@@ -10,7 +10,7 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 
 mod helpers;
-use helpers::{BytesInput, extract_bytes_documents};
+use helpers::{BytesInput, batch_error, extract_bytes_documents};
 #[cfg(any(feature = "xml", feature = "pdf"))]
 use helpers::{UriBatchInput, extract_uri_documents};
 
@@ -37,7 +37,7 @@ fn assert_text_content(actual: &str, expected: &str) {
 fn assert_all_extracted(results: &[ExtractedDocument]) {
     for (i, result) in results.iter().enumerate() {
         assert!(
-            result.metadata.error.is_none(),
+            batch_error(result).is_none(),
             "document {i} failed to extract: {}",
             result.content
         );
@@ -368,8 +368,8 @@ async fn test_batch_bytes_mixed_valid_invalid() {
     assert_text_content(&results[2].content, "valid content 2");
     assert_text_content(&results[4].content, "valid content 3");
 
-    assert!(results[1].metadata.error.is_some());
-    assert!(results[3].metadata.error.is_some());
+    assert!(batch_error(&results[1]).is_some());
+    assert!(batch_error(&results[3]).is_some());
 }
 
 /// A batch allowed one extraction per core returns every document, in order.
@@ -408,7 +408,7 @@ async fn test_batch_with_one_slot_per_core_extracts_every_document() {
     assert_eq!(results.len(), 20);
     for (i, result) in results.iter().enumerate() {
         assert!(
-            result.metadata.error.is_none() && result.content.contains(&"x".repeat(100)),
+            batch_error(result).is_none() && result.content.contains(&"x".repeat(100)),
             "document {i} must be extracted: {:?}",
             result.content
         );

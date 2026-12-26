@@ -38,6 +38,11 @@ fn german_model_dir() -> Option<tempfile::TempDir> {
 }
 
 fn config(models: &std::path::Path) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     serde_json::from_value(serde_json::json!({
         "use_cache": false,
         "ocr": {
@@ -46,7 +51,6 @@ fn config(models: &std::path::Path) -> ExtractionConfig {
             "tessdata_path": models.to_string_lossy(),
         },
         "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1},
     }))
     .unwrap()
 }

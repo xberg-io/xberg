@@ -32,7 +32,7 @@ jobs:
           - name: trocr
             feature: trocr
             test: trocr_integration
-            passed: 1
+            passed: 3
             hf_repo: ""
             hf_revision: ""
             model_env: ""

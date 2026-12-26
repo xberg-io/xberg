@@ -447,10 +447,8 @@ fn test_ocr_cache_disabled_then_enabled() {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
-            tesseract_config: Some(TesseractConfig {
-                use_cache: false,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         use_cache: false,
@@ -467,10 +465,7 @@ fn test_ocr_cache_disabled_then_enabled() {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
-            tesseract_config: Some(TesseractConfig {
-                use_cache: true,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
             ..Default::default()
         }),
         use_cache: true,
@@ -620,97 +615,67 @@ fn test_ocr_concurrent_different_files() {
     );
 }
 
-#[test]
-fn test_ocr_with_preprocessing_extreme_dpi() {
-    if skip_if_missing("images/test_hello_world.png") {
-        return;
-    }
+/// Black "Hello World" on white, tracked in the repository so the two tests below always run.
+const HELLO_WORLD: &[u8] = include_bytes!("../../../fixtures/images/test_hello_world.png");
 
-    use xberg::types::ImagePreprocessingConfig;
-
-    let file_path = get_test_file_path("images/test_hello_world.png");
-    let config = ExtractionConfig {
+fn preprocessing_config(target_dpi: i32, binarization_method: &str) -> ExtractionConfig {
+    ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
-            tesseract_config: Some(TesseractConfig {
-                preprocessing: Some(ImagePreprocessingConfig {
-                    target_dpi: 10000,
-                    auto_rotate: true,
-                    deskew: true,
-                    denoise: false,
-                    contrast_enhance: false,
-                    binarization_method: "otsu".to_string(),
-                    invert_colors: false,
-                    normalize_shaded_rows: false,
-                    skip_upscale: false,
-                }),
-                ..Default::default()
+            tesseract_config: Some(TesseractConfig::default()),
+            preprocessing: Some(xberg::types::ImagePreprocessingConfig {
+                target_dpi,
+                deskew: true,
+                denoise: false,
+                contrast_enhance: false,
+                binarization_method: binarization_method.to_string(),
+                invert_colors: false,
+                normalize_shaded_rows: false,
+                skip_upscale: false,
             }),
             ..Default::default()
         }),
+        use_cache: false,
         ..Default::default()
-    };
-
-    let result = extract_uri_document_blocking(&file_path, None, &config);
-
-    match result {
-        Ok(extraction_result) => {
-            tracing::debug!("Extreme DPI accepted (clamped): {}", extraction_result.content.len());
-        }
-        Err(XbergError::ImageProcessing { message, .. }) | Err(XbergError::Validation { message, .. }) => {
-            tracing::debug!("Extreme DPI rejected: {}", message);
-        }
-        Err(e) => {
-            tracing::debug!("Extreme DPI produced error: {}", e);
-        }
     }
+}
+
+/// A target DPI far above any useful one is accepted. The first read finds nothing at that size, and
+/// the metadata describes the second read, which gives the text at the default resolution.
+#[test]
+fn test_ocr_with_preprocessing_extreme_dpi() {
+    let config = preprocessing_config(10_000, "otsu");
+
+    let result =
+        extract_bytes_document_blocking(HELLO_WORLD, "image/png", &config).expect("an extreme target DPI is accepted");
+
+    let preprocessing = result
+        .metadata
+        .image_preprocessing
+        .expect("the configured preprocessing runs");
+    assert_eq!(preprocessing.target_dpi, 300);
+    let resized = preprocessing.new_dimensions.expect("the small image is upscaled");
+    assert!(resized.width <= 4096 && resized.height <= 4096, "{resized:?}");
+    assert!(
+        result.content.contains("Hello") && result.content.contains("World"),
+        "{:?}",
+        result.content
+    );
 }
 
 #[test]
 fn test_ocr_with_invalid_binarization_method() {
-    if skip_if_missing("images/test_hello_world.png") {
-        return;
-    }
+    let config = preprocessing_config(300, "invalid_method_xyz");
 
-    use xberg::types::ImagePreprocessingConfig;
-
-    let file_path = get_test_file_path("images/test_hello_world.png");
-    let config = ExtractionConfig {
-        ocr: Some(OcrConfig {
-            backend: "tesseract".to_string(),
-            language: vec!["eng".to_string()],
-            tesseract_config: Some(TesseractConfig {
-                preprocessing: Some(ImagePreprocessingConfig {
-                    target_dpi: 300,
-                    auto_rotate: true,
-                    deskew: true,
-                    denoise: false,
-                    contrast_enhance: false,
-                    binarization_method: "invalid_method_xyz".to_string(),
-                    invert_colors: false,
-                    normalize_shaded_rows: false,
-                    skip_upscale: false,
-                }),
-                ..Default::default()
-            }),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-
-    let result = extract_uri_document_blocking(&file_path, None, &config);
+    let result = extract_bytes_document_blocking(HELLO_WORLD, "image/png", &config);
 
     match result {
-        Ok(_) => {
-            tracing::debug!("Invalid binarization method accepted (fallback used)");
-        }
-        Err(XbergError::Validation { message, .. }) | Err(XbergError::ImageProcessing { message, .. }) => {
-            tracing::debug!("Invalid binarization method rejected: {}", message);
-        }
-        Err(e) => {
-            tracing::debug!("Invalid binarization method produced error: {}", e);
-        }
+        Err(XbergError::Validation { message, .. }) => assert_eq!(
+            message,
+            "Invalid binarization method 'invalid_method_xyz'. Valid options are: none, off, otsu, adaptive, sauvola"
+        ),
+        other => panic!("an unknown binarization method must be rejected, got {other:?}"),
     }
 }
 
@@ -727,10 +692,8 @@ fn test_preprocessing_default_does_not_crash() {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
-            tesseract_config: Some(TesseractConfig {
-                preprocessing: Some(ImagePreprocessingConfig::default()),
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
+            preprocessing: Some(ImagePreprocessingConfig::default()),
             ..Default::default()
         }),
         ..Default::default()
@@ -757,13 +720,9 @@ fn test_auto_rotate_true_does_not_abort() {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
-            tesseract_config: Some(TesseractConfig {
-                preprocessing: Some(ImagePreprocessingConfig {
-                    auto_rotate: true,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }),
+            auto_rotate: Some(true),
+            tesseract_config: Some(TesseractConfig::default()),
+            preprocessing: Some(ImagePreprocessingConfig::default()),
             ..Default::default()
         }),
         ..Default::default()

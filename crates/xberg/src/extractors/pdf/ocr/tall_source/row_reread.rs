@@ -1,6 +1,7 @@
 use super::{
     ExtractedDocument, MAX_SOURCE_PIXELS, MIN_LIGHT_SAMPLE, OcrBackend, OcrConfig, Range, Source, certified_strip_lines,
 };
+use crate::ocr_receipt::OcrReadReceipt;
 use crate::types::{OcrBoundingGeometry, OcrElementLevel};
 use std::sync::Arc;
 
@@ -23,12 +24,7 @@ fn split_row<'a>(
     ink: &'a [Range<u32>],
     result: &ExtractedDocument,
 ) -> Option<SplitRow<'a>> {
-    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
-
-    let dimensions = &result.metadata.additional;
-    if dimensions.get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)?.as_u64()? != u64::from(source.width)
-        || dimensions.get(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)?.as_u64()? != u64::from(strip.end - strip.start)
-    {
+    if OcrReadReceipt::from_metadata(&result.metadata).processed_size != Some((source.width, strip.end - strip.start)) {
         return None;
     }
     let mut text = lines(result);
@@ -162,6 +158,7 @@ pub(super) async fn reread(
     result: &ExtractedDocument,
     (backend, config): (&Arc<dyn OcrBackend>, &OcrConfig),
     cancelled: impl Fn() -> bool,
+    read_error: &std::sync::OnceLock<crate::XbergError>,
 ) -> crate::Result<Option<[ExtractedDocument; 3]>> {
     let Some(SplitRow {
         index,
@@ -214,12 +211,19 @@ pub(super) async fn reread(
             return Ok(None);
         };
         let read_config = if index == 1 { &verification } else { config };
+        if !read_config.admit_optional_read() {
+            return Ok(None);
+        }
         let read = backend.process_image_owned(bytes::Bytes::from(png), read_config).await;
         if cancelled() || matches!(read, Err(crate::XbergError::Cancelled)) {
             return Err(crate::XbergError::Cancelled);
         }
-        let Ok(read) = read else {
-            return Ok(None);
+        let read = match read {
+            Ok(read) => read,
+            Err(error) => {
+                let _ = read_error.set(error);
+                return Ok(None);
+            }
         };
         if !certified_strip_lines(&read, source.width, &rows, ink) {
             return Ok(None);
@@ -417,7 +421,8 @@ mod tests {
                 &[4..10, 32..38, 65..71],
                 &result,
                 (&backend, &config),
-                || false
+                || false,
+                &Default::default(),
             )
             .await
             .unwrap()

@@ -304,7 +304,7 @@ fn test_elements_and_document_nodes_agree_on_heading_level() {
         .collect();
     assert_eq!(document_node_levels, vec![1, 2, 6]);
 
-    let elements = crate::extraction::transform::convert_internal_elements_to_elements(&doc_for_elements, &None);
+    let elements = crate::extraction::transform::convert_internal_elements_to_elements(&doc_for_elements);
     let element_levels: Vec<u8> = elements
         .iter()
         .filter_map(|e| e.metadata.additional.get("heading_level"))
@@ -696,14 +696,25 @@ fn build_pages_adds_no_picture_text_when_the_content_is_not_the_plain_rendering(
 }
 
 #[test]
-fn page_content_of_json_output_has_the_text_of_the_elements_only() {
-    let mut doc = page_with_a_picture("", PICTURE_WORDS);
-    doc.ocr_text_only = true;
-    doc.append_ocr_text = true;
+fn json_content_and_json_page_content_have_the_ocr_text_of_a_picture_once() {
+    for (ocr_text_only, append_ocr_text) in [(true, true), (false, false)] {
+        for format in [
+            crate::core::config::OutputFormat::Json,
+            crate::core::config::OutputFormat::Custom("json".to_string()),
+        ] {
+            let mut doc = page_with_a_picture("", PICTURE_WORDS);
+            doc.ocr_text_only = ocr_text_only;
+            doc.append_ocr_text = append_ocr_text;
 
-    let (_, page_content) = words_in_content_and_page_content(doc, crate::core::config::OutputFormat::Json);
+            let result = derive_extraction_result(doc, false, format.clone());
 
-    assert_eq!(page_content, "Stock list");
+            let content = result.formatted_content.expect("JSON output is rendered");
+            assert_eq!(content.matches(PICTURE_WORDS).count(), 1, "{format}: {content}");
+            let pages = result.pages.expect("the elements have a page");
+            assert_eq!(pages.len(), 1);
+            assert_eq!(pages[0].content, format!("Stock list\n\n{PICTURE_WORDS}"), "{format}");
+        }
+    }
 }
 
 #[test]
@@ -773,4 +784,37 @@ fn retained_table_grid_requires_exclusive_span_ownership() {
     let mut duplicate = grid.clone();
     duplicate.cells[2] = duplicate.cells[1].clone();
     assert_eq!(table_to_grid(&table, Some(&duplicate)), table_to_grid(&table, None));
+}
+
+#[test]
+fn should_nest_the_body_blocks_of_an_alert_under_its_admonition() {
+    let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("markdown");
+    let outer = builder.push_admonition("note", None, None);
+    builder.push_paragraph("first", vec![], None, None);
+    let inner = builder.push_admonition("tip", None, None);
+    builder.push_paragraph("inner", vec![], None, None);
+    builder.close_admonition_blocks(inner);
+    builder.push_list(false);
+    builder.push_list_item("item", false, vec![], None, None);
+    builder.end_list();
+    builder.close_admonition_blocks(outer);
+    builder.push_paragraph("after", vec![], None, None);
+    let mut doc = builder.build();
+
+    let ds = derive_document_structure_inner(&mut doc);
+
+    let kind = |index: &crate::types::document_structure::NodeIndex| ds.nodes[index.0 as usize].content.node_type_str();
+    let roots: Vec<_> = ds.nodes.iter().filter(|node| node.parent.is_none()).collect();
+    assert_eq!(
+        roots
+            .iter()
+            .map(|node| node.content.node_type_str())
+            .collect::<Vec<_>>(),
+        ["admonition", "paragraph"]
+    );
+    let children: Vec<_> = roots[0].children.iter().map(kind).collect();
+    assert_eq!(children, ["paragraph", "admonition", "list"]);
+    let inner_node = &ds.nodes[roots[0].children[1].0 as usize];
+    assert_eq!(inner_node.children.iter().map(kind).collect::<Vec<_>>(), ["paragraph"]);
+    assert!(ds.validate().is_ok(), "{:?}", ds.validate());
 }

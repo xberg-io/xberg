@@ -20,9 +20,9 @@ use std::sync::Arc;
 use xberg::Result;
 use xberg::core::config::{CaptioningConfig, ExtractionConfig, LlmConfig};
 use xberg::core::pipeline::{clear_processor_cache, run_pipeline};
-use xberg::internal::{ElementKind, InternalDocument, InternalElement};
 use xberg::plugins::registry::get_post_processor_registry;
 use xberg::plugins::{Plugin, PostProcessor, ProcessingStage};
+use xberg::types::internal::{ElementKind, InternalDocument, InternalElement};
 use xberg::types::{Entity, EntityCategory, ExtractedDocument, ExtractedImage, ExtractedUri, UriKind};
 
 const ADDED_IMAGE_DESCRIPTION: &str = "added-by-captioner";
@@ -74,19 +74,19 @@ impl PostProcessor for StubCaptioner {
             .metadata
             .additional
             .insert(Cow::Borrowed("captioning_stub"), serde_json::json!("ran"));
-        result.uris = Some(vec![ExtractedUri {
+        result.uris = vec![ExtractedUri {
             url: CAPTION_URL.to_string(),
             label: None,
             page: None,
             kind: UriKind::Image,
-        }]);
-        result.entities = Some(vec![Entity {
+        }];
+        result.entities = vec![Entity {
             category: EntityCategory::Person,
             text: ENTITY_TEXT.to_string(),
             start: 0,
             end: 3,
             confidence: None,
-        }]);
+        }];
         result.content = CAPTIONED_CONTENT.to_string();
         Ok(())
     }
@@ -129,6 +129,7 @@ fn doc_with_images(count: u32) -> InternalDocument {
 fn captioning_config() -> ExtractionConfig {
     ExtractionConfig {
         captioning: Some(CaptioningConfig {
+            max_images: None,
             llm: LlmConfig {
                 model: "stub/model".to_string(),
                 ..Default::default()
@@ -188,12 +189,12 @@ async fn captioning_prepass_keeps_document_level_fields() {
         "metadata written by the captioning prepass must survive"
     );
 
-    let uris = result.uris.expect("uris must be present");
+    let uris = result.uris;
     assert_eq!(uris.len(), 1);
     assert_eq!(uris[0].url, CAPTION_URL);
     assert_eq!(uris[0].kind, UriKind::Image);
 
-    let entities = result.entities.expect("entities must be present");
+    let entities = result.entities;
     assert_eq!(entities.len(), 1);
     assert_eq!(entities[0].text, ENTITY_TEXT);
     assert_eq!(entities[0].category, EntityCategory::Person);

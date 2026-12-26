@@ -11,34 +11,43 @@
 //! [`build_internal_elements`] for each text box (it already handles
 //! `text:p` / `text:h` / `text:list` / nested tables and inline images) and the
 //! shared ODF helpers ([`build_style_map`], [`pre_extract_images`],
-//! [`pre_extract_formulas`], [`extract_table_cells`]). Only the outer
+//! [`pre_extract_formulas`], [`extract_table_rows`]). Only the outer
 //! slide → frame traversal and slide markers are ODP-specific.
 //!
 //! A slide's drawing content can also be a `draw:custom-shape` (and other
 //! shape kinds) or a `draw:g` group holding further frames/shapes nested to
 //! arbitrary depth — [`process_page_object`] recurses through all of that.
+//! Alternative text (`svg:title`, `svg:desc`) describes the image of its object,
+//! or is a paragraph of its own where the object holds none. Header, footer and
+//! fixed date declarations are written once each, after the slides. Header and
+//! footer declarations and placeholders are on the `Header` and `Footer` content
+//! layers. A comment on a slide follows the slide's content, and the target of a
+//! `draw:a` is a URI of the document.
 //!
 //! Speaker notes (`presentation:notes`, a sibling of the drawing frames inside
 //! each `draw:page`) are extracted separately from slide body text: the main
-//! traversal walks the page's *direct-child* `draw:frame`/`draw:g` elements
-//! only, never `descendants()`, so notes are never folded into slide content;
-//! [`extract_odp_notes_text`] handles the `presentation:notes` sibling on its
-//! own and the result lands as a distinct raw block.
+//! traversal walks the page's *direct children*, never `descendants()`, and
+//! skips the notes, so they are never folded into slide content;
+//! [`odp_text_paragraphs`] reads them on its own. Notes and master-page text
+//! are ordinary paragraphs carrying a [`ROLE_ATTRIBUTE`].
 
 use crate::Result;
-use crate::core::config::ExtractionConfig;
+use crate::core::config::{ContentFilterConfig, ExtractionConfig};
 use crate::extraction::office_metadata;
+use crate::extraction::package::{Package, optional};
+use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
 use crate::extractors::odt::{
-    MAX_ODT_MEMBER_SIZE, build_internal_elements, build_list_style_map, build_style_map, extract_table_cells,
-    pre_extract_formulas, pre_extract_images,
+    build_internal_elements, build_list_style_map, build_style_map, descendant_text, extract_table_rows, odf_link_uri,
+    pre_extract_formulas, pre_extract_images, push_odt_comment,
 };
-use crate::extractors::security::{SecurityBudget, ZipBombValidator};
+use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::Metadata;
+use crate::types::document_structure::ContentLayer;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
-use crate::utils::xml_utils::read_package_xml;
+use crate::types::metadata_keys;
 use ahash::AHashMap;
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -51,6 +60,10 @@ const ODP_MIME: &str = "application/vnd.oasis.opendocument.presentation";
 
 /// ODF drawing namespace, used to resolve `draw:*` attributes.
 const DRAWING_NS: &str = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+/// Attribute marking a paragraph that is not part of a slide's own text.
+const ROLE_ATTRIBUTE: &str = "role";
+/// ODF presentation namespace, used to resolve `presentation:class` on placeholders.
+const PRESENTATION_NS: &str = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
 /// XLink namespace, used to resolve `xlink:href` on images.
 const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 
@@ -87,14 +100,6 @@ impl Plugin for OdpExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Native Rust ODP (OpenDocument Presentation) extractor with slide, table, and image support"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 /// Count the `draw:page` slides an ODP's `content.xml` declares, without doing
@@ -126,29 +131,25 @@ fn enforce_slide_limit(slide_count: usize, max_pages: Option<usize>) -> Result<(
 /// Parse an ODP `content.xml` into an [`InternalDocument`], emitting one slide
 /// marker per `draw:page` followed by that slide's text, tables, and images.
 fn build_internal_document<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+    package: &mut Package<R>,
     budget: &mut SecurityBudget,
     max_pages: Option<usize>,
     load_image_data: bool,
+    include_comments: bool,
 ) -> crate::error::Result<InternalDocument> {
-    let image_data = pre_extract_images(archive, load_image_data)?;
-    let formula_data = pre_extract_formulas(archive, budget)?;
+    let image_data = pre_extract_images(package, load_image_data)?;
+    let formula_data = pre_extract_formulas(package, budget)?;
 
-    let xml_content = match archive.by_name("content.xml") {
-        Ok(file) => {
-            use std::io::Read;
-            read_package_xml(file.take(MAX_ODT_MEMBER_SIZE))
-                .map_err(|e| crate::error::XbergError::parsing(format!("Failed to read content.xml: {}", e)))?
-        }
-        Err(_) => {
-            // Same defect as ODT's (#112), in the sibling extractor: a ZIP without
-            // content.xml is not an ODF document at all, so returning `Ok` with an
-            // empty document tells the caller "this is the presentation" for
-            // something that isn't one. Fail loudly instead.
-            return Err(crate::error::XbergError::parsing(
-                "ODP archive is missing content.xml; this is not a valid OpenDocument Presentation file",
-            ));
-        }
+    crate::extractors::odt::ensure_content_is_not_encrypted(package, "odp", "OpenDocument Presentation")?;
+
+    let Some(xml_content) = package.read_member_to_string("content.xml")? else {
+        // Same defect as ODT's (#112), in the sibling extractor: a ZIP without
+        // content.xml is not an ODF document at all, so returning `Ok` with an
+        // empty document tells the caller "this is the presentation" for
+        // something that isn't one. Fail loudly instead.
+        return Err(crate::error::XbergError::parsing(
+            "ODP archive is missing content.xml; this is not a valid OpenDocument Presentation file",
+        ));
     };
 
     let doc = Document::parse(&xml_content)
@@ -167,6 +168,8 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
     let mut revisions = Vec::new();
 
     let mut slide_number: u32 = 0;
+    let mut nesting_truncated = false;
+    let mut comment_counter = 0u32;
     for body in root.children().filter(|n| n.tag_name().name() == "body") {
         for presentation in body.children().filter(|n| n.tag_name().name() == "presentation") {
             for page in presentation.children().filter(|n| n.tag_name().name() == "page") {
@@ -177,15 +180,21 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
                     .attribute((DRAWING_NS, "name"))
                     .or_else(|| page.attribute("draw:name"));
                 builder.push_slide(slide_number, slide_name, None);
+                push_alt_text(page, &mut builder, budget)?;
 
-                // Direct-child frames/groups only — never descendants — so the
-                // sibling `presentation:notes` element is not pulled into
-                // slide text; `process_page_object` recurses into `draw:g`
-                // (and nested frames within it) on its own (#116). ~keep
+                // Direct children only — never descendants — so the
+                // `presentation:notes` element is not pulled into slide text;
+                // `process_page_object` recurses into `draw:g` (and nested
+                // frames within it) on its own (#116). ~keep
                 for page_child in page.children() {
-                    if matches!(page_child.tag_name().name(), "frame" | "g") {
+                    if page_child.is_element()
+                        && !matches!(page_child.tag_name().name(), "notes" | "annotation")
+                        && !repeats_slide_name(page_child, slide_name)
+                    {
                         process_page_object(
                             page_child,
+                            0,
+                            &mut nesting_truncated,
                             &mut builder,
                             &style_map,
                             &list_style_map,
@@ -194,30 +203,81 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
                             budget,
                             &empty_changes,
                             &mut revisions,
+                            include_comments,
                         )?;
                     }
                 }
 
-                // Speaker notes (`presentation:notes`, #95): a sibling of the
-                // slide's drawing frames, deliberately not visited by the loop
-                // above. Flattened to a raw block (rather than folded into
-                // slide body text) so it stays distinguishable from what's
-                // actually shown on the slide.
-                if let Some(notes_text) = page
+                // After the slide's content, so the reference does not attach to the slide before. ~keep
+                for annotation in page
                     .children()
-                    .find(|n| n.tag_name().name() == "notes")
-                    .and_then(extract_odp_notes_text)
+                    .filter(|child| include_comments && child.tag_name().name() == "annotation")
                 {
-                    builder.push_raw_block("odp-speaker-notes", &notes_text, Some(slide_number));
+                    budget.step()?;
+                    // The ODT walker numbers the comments of each text box from 1 under "cmt". ~keep
+                    if let Some((marker, key)) =
+                        push_odt_comment(annotation, &mut builder, &mut comment_counter, "cmt-slide")
+                    {
+                        builder.push_footnote_ref(&marker, &key, None);
+                    }
+                }
+
+                // Speaker notes (`presentation:notes`, #95): not visited by the
+                // loop above, and marked so they stay distinguishable from
+                // what is shown on the slide.
+                if let Some(notes) = page.children().find(|n| n.tag_name().name() == "notes") {
+                    let paragraphs = odp_text_paragraphs(notes);
+                    for (_, paragraph) in &paragraphs {
+                        budget.account_text(paragraph.len())?;
+                    }
+                    push_marked_paragraphs(&mut builder, &paragraphs, "speaker-notes", Some(slide_number));
                 }
             }
+
+            push_declarations(presentation, &mut builder, budget)?;
         }
     }
 
-    extract_odp_master_page_text(archive, &mut builder);
+    if nesting_truncated {
+        builder.add_warning(crate::core::diagnostics::warning(
+            "odp",
+            format!(
+                "Drawing objects are nested deeper than {MAX_DRAWING_NESTING} levels; the text below that depth \
+                 was kept without its structure"
+            ),
+        ));
+    }
+
+    extract_odp_master_page_text(package, &mut builder)?;
 
     Ok(builder.build())
 }
+
+/// Whether `node` is a title frame that holds only the text of the slide's name, which is already the
+/// slide's heading. Converted presentations name each slide after its title. ~keep
+fn repeats_slide_name(node: roxmltree::Node, slide_name: Option<&str>) -> bool {
+    let is_title = node
+        .attribute((PRESENTATION_NS, "class"))
+        .is_some_and(|class| class == "title");
+    let holds_more_than_text = || {
+        node.descendants().any(|child| {
+            matches!(
+                child.tag_name().name(),
+                "image" | "title" | "desc" | "a" | "annotation" | "note"
+            )
+        })
+    };
+    is_title
+        && !holds_more_than_text()
+        && slide_name.is_some_and(|name| {
+            let paragraphs = odp_text_paragraphs(node);
+            let title = paragraphs.iter().flat_map(|(_, text)| text.split_whitespace());
+            name.split_whitespace().next().is_some() && title.eq(name.split_whitespace())
+        })
+}
+
+/// Deepest frame and group nesting read as drawing objects.
+const MAX_DRAWING_NESTING: usize = 128;
 
 /// Process one drawing object reached from a slide page: a `draw:frame`
 /// (unwrapped to its content), a `draw:g` group (recursed into, arbitrarily
@@ -229,6 +289,8 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
 #[allow(clippy::too_many_arguments)]
 fn process_page_object(
     node: roxmltree::Node,
+    depth: usize,
+    nesting_truncated: &mut bool,
     builder: &mut InternalDocumentBuilder,
     style_map: &AHashMap<String, crate::extractors::odt::OdtStyleProps>,
     list_style_map: &AHashMap<String, bool>,
@@ -237,12 +299,39 @@ fn process_page_object(
     budget: &mut SecurityBudget,
     empty_changes: &AHashMap<String, crate::extractors::odt::OdtChangeRegion>,
     revisions: &mut Vec<crate::types::revisions::DocumentRevision>,
+    include_comments: bool,
 ) -> crate::error::Result<()> {
+    // `draw:a` links the shapes and frames it wraps, which have no inline text to annotate. ~keep
+    if node.tag_name().name() == "a" {
+        let label: Vec<String> = odp_text_paragraphs(node).into_iter().map(|(_, text)| text).collect();
+        let label = (!label.is_empty()).then(|| label.join("\n"));
+        budget.account_text(label.as_ref().map_or(0, String::len))?;
+        if let Some(uri) = odf_link_uri(node, label) {
+            builder.push_uri(uri);
+        }
+    }
+
     match node.tag_name().name() {
-        "frame" | "g" => {
+        "frame" | "g" | "a" | "control" | "scene" if depth >= MAX_DRAWING_NESTING => {
+            let text = descendant_text(node).unwrap_or_default();
+            let text = text.trim();
+            if !text.is_empty() {
+                budget.account_text(text.len())?;
+                builder.push_paragraph(text, Vec::new(), None, None);
+            }
+            *nesting_truncated = true;
+        }
+        "frame" | "g" | "a" | "control" | "scene" => {
+            // A frame writes its title and description after its content, the other objects before it. ~keep
+            let is_frame = node.tag_name().name() == "frame";
+            if !is_frame {
+                push_alt_text(node, builder, budget)?;
+            }
             for child in node.children() {
                 process_page_object(
                     child,
+                    depth + 1,
+                    nesting_truncated,
                     builder,
                     style_map,
                     list_style_map,
@@ -251,11 +340,17 @@ fn process_page_object(
                     budget,
                     empty_changes,
                     revisions,
+                    include_comments,
                 )?;
+            }
+            // An image of the object carries its alternative text as its description. ~keep
+            if is_frame && first_embedded_image(node, image_data).is_none() {
+                push_alt_text(node, builder, budget)?;
             }
         }
         "text-box" | "custom-shape" | "rect" | "ellipse" | "circle" | "line" | "polygon" | "polyline" | "path"
-        | "connector" | "regular-polygon" | "measure" => {
+        | "connector" | "regular-polygon" | "measure" | "caption" => {
+            push_alt_text(node, builder, budget)?;
             build_internal_elements(
                 node,
                 builder,
@@ -266,18 +361,40 @@ fn process_page_object(
                 budget,
                 empty_changes,
                 revisions,
+                include_comments,
             )?;
         }
         "table" => {
-            let cells = extract_table_cells(node);
+            let (cells, first_row_is_header) = extract_table_rows(node, budget)?;
             if !cells.is_empty() {
-                let cell_count: usize = cells.iter().map(|row| row.len()).sum();
-                budget.add_cells(cell_count)?;
-                builder.push_table_from_cells(&cells, None, None);
+                let columns = first_row_is_header.then(|| cells[0].clone());
+                builder.push_table_from_cells_with_header(&cells, first_row_is_header, columns, None, None);
             }
         }
         "image" => {
-            push_frame_image(node, image_data, builder);
+            let description = node
+                .parent()
+                .filter(|parent| first_embedded_image(*parent, image_data) == Some(node))
+                .map(|parent| alt_texts(parent).join(" - "))
+                .filter(|description| !description.is_empty());
+            if let Some(description) = &description {
+                budget.account_text(description.len())?;
+            }
+            push_frame_image(node, image_data, description, builder);
+            if holds_the_object_text(node) {
+                build_internal_elements(
+                    node,
+                    builder,
+                    style_map,
+                    list_style_map,
+                    image_data,
+                    formula_data,
+                    budget,
+                    empty_changes,
+                    revisions,
+                    include_comments,
+                )?;
+            }
         }
         "object" | "object-ole" => {
             // An embedded object (#116): a MathML formula resolves through
@@ -304,27 +421,131 @@ fn process_page_object(
     Ok(())
 }
 
-/// Flatten a `presentation:notes` element's slide-like body into plain text
-/// for a raw block (#95). Notes share the same `draw:page`-style shape
-/// (`draw:frame > draw:text-box > text:p`) as the slide itself.
-fn extract_odp_notes_text(notes: roxmltree::Node) -> Option<String> {
+/// The distinct `svg:title` and `svg:desc` texts of a drawing object.
+fn alt_texts<'a>(node: roxmltree::Node<'a, '_>) -> Vec<&'a str> {
+    let mut texts: Vec<&str> = Vec::new();
+    for child in node.children() {
+        if matches!(child.tag_name().name(), "title" | "desc")
+            && let Some(text) = child.text().map(str::trim)
+            && !text.is_empty()
+            && !texts.contains(&text)
+        {
+            texts.push(text);
+        }
+    }
+    texts
+}
+
+/// Push the alternative text of a drawing object that no image carries.
+fn push_alt_text(
+    node: roxmltree::Node,
+    builder: &mut InternalDocumentBuilder,
+    budget: &mut SecurityBudget,
+) -> crate::error::Result<()> {
+    for text in alt_texts(node) {
+        budget.account_text(text.len())?;
+        let index = builder.push_paragraph(text, Vec::new(), None, None);
+        builder.merge_attribute(index, ROLE_ATTRIBUTE, "alt-text");
+    }
+    Ok(())
+}
+
+/// The href of a `draw:image`.
+fn image_href<'a>(node: roxmltree::Node<'a, '_>) -> Option<&'a str> {
+    node.attribute((XLINK_NS, "href"))
+        .or_else(|| node.attribute("xlink:href"))
+}
+
+/// The first `draw:image` child of `node` that the package holds the picture of.
+fn first_embedded_image<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+    image_data: &AHashMap<String, (Bytes, String)>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    node.children().find(|child| {
+        child.tag_name().name() == "image" && image_href(*child).is_some_and(|href| image_data.contains_key(href))
+    })
+}
+
+/// Whether the paragraphs inside a `draw:image` are to be read. The children of a frame are representations
+/// of one object, so a text box or table beside the image already holds its text, and of several images only
+/// the first with text is read.
+fn holds_the_object_text(image: roxmltree::Node) -> bool {
+    let Some(parent) = image.parent() else { return true };
+    if parent
+        .children()
+        .any(|child| matches!(child.tag_name().name(), "text-box" | "table"))
+    {
+        return false;
+    }
+    parent.children().find(|child| {
+        child.tag_name().name() == "image" && descendant_text(*child).is_some_and(|text| !text.trim().is_empty())
+    }) == Some(image)
+}
+
+/// Push the header, footer and fixed date texts the slides of a presentation refer to by name.
+fn push_declarations(
+    presentation: roxmltree::Node,
+    builder: &mut InternalDocumentBuilder,
+    budget: &mut SecurityBudget,
+) -> crate::error::Result<()> {
+    for declaration in presentation.children() {
+        let (role, layer) = match declaration.tag_name().name() {
+            "header-decl" => ("header", ContentLayer::Header),
+            "footer-decl" => ("footer", ContentLayer::Footer),
+            "date-time-decl" => ("date-time", ContentLayer::Body),
+            _ => continue,
+        };
+        let Some(text) = declaration.text().map(str::trim).filter(|text| !text.is_empty()) else {
+            continue;
+        };
+        budget.account_text(text.len())?;
+        push_marked_paragraphs(builder, &[(layer, text.to_string())], role, None);
+    }
+    Ok(())
+}
+
+/// The text of each outermost paragraph and heading under `node`, and the alternative text of its objects, in
+/// document order, whatever holds it: a text box, a list, a table or a shape. Each comes with the content layer
+/// of the header or footer placeholder that holds it. A comment's body is not document text.
+fn odp_text_paragraphs(node: roxmltree::Node) -> Vec<(ContentLayer, String)> {
     let mut paragraphs = Vec::new();
-    for frame in notes.descendants().filter(|n| n.tag_name().name() == "frame") {
-        for text_box in frame.children().filter(|n| n.tag_name().name() == "text-box") {
-            for p in text_box.children().filter(|n| matches!(n.tag_name().name(), "p" | "h")) {
-                if let Some(text) = crate::extractors::odt::extract_node_text(p) {
+    let mut pending = vec![(node, ContentLayer::Body)];
+    while let Some((node, layer)) = pending.pop() {
+        let layer = match node.attribute((PRESENTATION_NS, "class")) {
+            Some("header") => ContentLayer::Header,
+            Some("footer") => ContentLayer::Footer,
+            _ => layer,
+        };
+        match node.tag_name().name() {
+            "annotation" | "title" | "desc" => {}
+            "p" | "h" => {
+                if let Some(text) = crate::extractors::odt::extract_node_text(node) {
                     let trimmed = text.trim();
                     if !trimmed.is_empty() {
-                        paragraphs.push(trimmed.to_string());
+                        paragraphs.push((layer, trimmed.to_string()));
                     }
                 }
             }
+            _ => {
+                paragraphs.extend(alt_texts(node).into_iter().map(|text| (layer, text.to_string())));
+                pending.extend(node.children().rev().map(|child| (child, layer)));
+            }
         }
     }
-    if paragraphs.is_empty() {
-        None
-    } else {
-        Some(paragraphs.join("\n"))
+    paragraphs
+}
+
+/// Push text that is not part of a slide's own text as paragraphs marked with their `role`.
+fn push_marked_paragraphs(
+    builder: &mut InternalDocumentBuilder,
+    paragraphs: &[(ContentLayer, String)],
+    role: &str,
+    page: Option<u32>,
+) {
+    for (layer, paragraph) in paragraphs {
+        let index = builder.push_paragraph(paragraph, Vec::new(), page, None);
+        builder.merge_attribute(index, ROLE_ATTRIBUTE, role);
+        builder.set_layer(index, *layer);
     }
 }
 
@@ -333,19 +554,14 @@ fn extract_odp_notes_text(notes: roxmltree::Node) -> Option<String> {
 /// every slide that uses them, which was previously never visited by this
 /// extractor.
 fn extract_odp_master_page_text<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+    package: &mut Package<R>,
     builder: &mut InternalDocumentBuilder,
-) {
-    use std::io::Read;
-
-    let Ok(file) = archive.by_name("styles.xml") else {
-        return;
-    };
-    let Ok(styles_xml) = read_package_xml(file.take(MAX_ODT_MEMBER_SIZE)) else {
-        return;
+) -> crate::error::Result<()> {
+    let Some(styles_xml) = optional(package.read_member_to_string("styles.xml"))?.flatten() else {
+        return Ok(());
     };
     let Ok(doc) = Document::parse(&styles_xml) else {
-        return;
+        return Ok(());
     };
 
     for master_page in doc
@@ -353,22 +569,10 @@ fn extract_odp_master_page_text<R: std::io::Read + std::io::Seek>(
         .descendants()
         .filter(|n| n.tag_name().name() == "master-page")
     {
-        let mut paragraphs = Vec::new();
-        for p in master_page
-            .descendants()
-            .filter(|n| matches!(n.tag_name().name(), "p" | "h"))
-        {
-            if let Some(text) = crate::extractors::odt::extract_node_text(p) {
-                let trimmed = text.trim();
-                if !trimmed.is_empty() {
-                    paragraphs.push(trimmed.to_string());
-                }
-            }
-        }
-        if !paragraphs.is_empty() {
-            builder.push_raw_block("odp-master-page", &paragraphs.join("\n"), None);
-        }
+        let paragraphs = odp_text_paragraphs(master_page);
+        push_marked_paragraphs(builder, &paragraphs, "master-page", None);
     }
+    Ok(())
 }
 
 /// Resolve a `draw:image`'s referenced bytes from the pre-extracted image map
@@ -378,36 +582,26 @@ fn extract_odp_master_page_text<R: std::io::Read + std::io::Seek>(
 fn push_frame_image(
     image_node: roxmltree::Node,
     image_data: &AHashMap<String, (Bytes, String)>,
+    description: Option<String>,
     builder: &mut InternalDocumentBuilder,
 ) {
-    let href = image_node
-        .attribute((XLINK_NS, "href"))
-        .or_else(|| image_node.attribute("xlink:href"));
-    let Some(href) = href else { return };
+    let Some(href) = image_href(image_node) else {
+        return;
+    };
     let Some((data, format)) = image_data.get(href).cloned() else {
         return;
     };
-
-    let (image_kind, kind_confidence) =
-        crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-            bytes: &data,
-            format: &format,
-            width: None,
-            height: None,
-            colorspace: None,
-            bits_per_component: None,
-            is_mask: false,
-        });
 
     let image = ExtractedImage {
         data,
         format: Cow::Owned(format),
         source_path: Some(href.to_string()),
-        image_kind: Some(image_kind),
-        kind_confidence: Some(kind_confidence),
+        image_kind: None,
+        kind_confidence: None,
+        description: description.clone(),
         ..Default::default()
     };
-    let idx = builder.push_image(None, image, None, None);
+    let idx = builder.push_image(description.as_deref(), image, None, None);
     let mut attrs = AHashMap::with_capacity(1);
     attrs.insert("src".to_string(), href.to_string());
     builder.set_attributes(idx, attrs);
@@ -417,137 +611,184 @@ fn extract_odp_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
     tracing::debug!(format = "odp", size_bytes = content.len(), "extraction starting");
     let limits = config.security_limits.clone().unwrap_or_default();
 
-    let cursor = Cursor::new(content);
-    let mut archive = zip::ZipArchive::new(cursor)
-        .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive: {}", e)))?;
-    ZipBombValidator::new(limits).validate(&mut archive)?;
+    let mut package = Package::open(Cursor::new(content), &limits)?;
 
     let mut budget = SecurityBudget::from_config(config);
     let max_pages = config.security_limits.as_ref().and_then(|limits| limits.max_pages);
-    let mut doc = build_internal_document(&mut archive, &mut budget, max_pages, config.needs_image_data())?;
+    let include_comments = config
+        .content_filter
+        .as_ref()
+        .is_none_or(|filter| filter.include_comments);
+    let mut doc = build_internal_document(
+        &mut package,
+        &mut budget,
+        max_pages,
+        config.needs_image_data(),
+        include_comments,
+    )?;
+    for image in &mut doc.images {
+        let (kind, confidence) = crate::extraction::image_kind::classify_extracted(
+            &image.data,
+            &image.format,
+            image.width,
+            image.height,
+            &limits,
+        );
+        image.image_kind = Some(kind);
+        image.kind_confidence = Some(confidence);
+    }
     doc.mime_type = mime_type.to_string();
 
     let mut metadata_map = AHashMap::new();
 
     // ODP `meta.xml` uses the same ODF metadata schema as ODT. ~keep
-    if let Ok(props) = office_metadata::extract_odt_properties(&mut archive) {
+    let properties = office_metadata::read_properties(&mut package, "meta.xml", office_metadata::parse_odt_properties);
+    if let Some(props) = optional(properties)? {
         if let Some(title) = props.title {
-            metadata_map.insert(Cow::Borrowed("title"), serde_json::Value::String(title));
+            metadata_map.insert(Cow::Borrowed(metadata_keys::TITLE), serde_json::Value::String(title));
         }
         if let Some(creator) = props.creator {
             metadata_map.insert(
-                Cow::Borrowed("authors"),
+                Cow::Borrowed(metadata_keys::AUTHORS),
                 serde_json::Value::Array(vec![serde_json::Value::String(creator.clone())]),
             );
-            metadata_map.insert(Cow::Borrowed("created_by"), serde_json::Value::String(creator));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::CREATED_BY),
+                serde_json::Value::String(creator),
+            );
         }
         if let Some(initial_creator) = props.initial_creator {
             metadata_map.insert(
-                Cow::Borrowed("initial_creator"),
+                Cow::Borrowed(metadata_keys::INITIAL_CREATOR),
                 serde_json::Value::String(initial_creator),
             );
         }
         if let Some(subject) = props.subject {
-            metadata_map.insert(Cow::Borrowed("subject"), serde_json::Value::String(subject));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::SUBJECT),
+                serde_json::Value::String(subject),
+            );
         }
         if let Some(keywords) = props.keywords {
-            metadata_map.insert(Cow::Borrowed("keywords"), serde_json::Value::String(keywords));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::KEYWORDS),
+                serde_json::Value::String(keywords),
+            );
         }
         if let Some(description) = props.description {
-            metadata_map.insert(Cow::Borrowed("description"), serde_json::Value::String(description));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::DESCRIPTION),
+                serde_json::Value::String(description),
+            );
         }
         if let Some(creation_date) = props.creation_date {
-            metadata_map.insert(Cow::Borrowed("created_at"), serde_json::Value::String(creation_date));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::CREATED_AT),
+                serde_json::Value::String(creation_date),
+            );
         }
         if let Some(date) = props.date {
-            metadata_map.insert(Cow::Borrowed("modified_at"), serde_json::Value::String(date));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::MODIFIED_AT),
+                serde_json::Value::String(date),
+            );
         }
         if let Some(language) = props.language {
-            metadata_map.insert(Cow::Borrowed("language"), serde_json::Value::String(language));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::LANGUAGE),
+                serde_json::Value::String(language),
+            );
         }
         if let Some(generator) = props.generator {
-            metadata_map.insert(Cow::Borrowed("generator"), serde_json::Value::String(generator));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::GENERATOR),
+                serde_json::Value::String(generator),
+            );
         }
         if let Some(editing_duration) = props.editing_duration {
             metadata_map.insert(
-                Cow::Borrowed("editing_duration"),
+                Cow::Borrowed(metadata_keys::EDITING_DURATION),
                 serde_json::Value::String(editing_duration),
             );
         }
         if let Some(editing_cycles) = props.editing_cycles {
             metadata_map.insert(
-                Cow::Borrowed("editing_cycles"),
+                Cow::Borrowed(metadata_keys::EDITING_CYCLES),
                 serde_json::Value::String(editing_cycles),
             );
         }
         if let Some(page_count) = props.page_count {
             metadata_map.insert(
-                Cow::Borrowed("page_count"),
+                Cow::Borrowed(metadata_keys::PAGE_COUNT),
                 serde_json::Value::Number(page_count.into()),
             );
         }
         if let Some(word_count) = props.word_count {
             metadata_map.insert(
-                Cow::Borrowed("word_count"),
+                Cow::Borrowed(metadata_keys::WORD_COUNT),
                 serde_json::Value::Number(word_count.into()),
             );
         }
         if let Some(character_count) = props.character_count {
             metadata_map.insert(
-                Cow::Borrowed("character_count"),
+                Cow::Borrowed(metadata_keys::CHARACTER_COUNT),
                 serde_json::Value::Number(character_count.into()),
             );
         }
         if let Some(paragraph_count) = props.paragraph_count {
             metadata_map.insert(
-                Cow::Borrowed("paragraph_count"),
+                Cow::Borrowed(metadata_keys::PARAGRAPH_COUNT),
                 serde_json::Value::Number(paragraph_count.into()),
             );
         }
         if let Some(table_count) = props.table_count {
             metadata_map.insert(
-                Cow::Borrowed("table_count"),
+                Cow::Borrowed(metadata_keys::TABLE_COUNT),
                 serde_json::Value::Number(table_count.into()),
             );
         }
         if let Some(image_count) = props.image_count {
             metadata_map.insert(
-                Cow::Borrowed("image_count"),
+                Cow::Borrowed(metadata_keys::IMAGE_COUNT),
                 serde_json::Value::Number(image_count.into()),
             );
         }
     }
 
     let title = metadata_map
-        .remove(&Cow::Borrowed("title"))
+        .remove(&Cow::Borrowed(metadata_keys::TITLE))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let subject = metadata_map
-        .remove(&Cow::Borrowed("subject"))
+        .remove(&Cow::Borrowed(metadata_keys::SUBJECT))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
-    let authors = metadata_map.remove(&Cow::Borrowed("authors")).and_then(|v| {
-        v.as_array()
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-    });
+    let authors = metadata_map
+        .remove(&Cow::Borrowed(metadata_keys::AUTHORS))
+        .and_then(|v| {
+            v.as_array()
+                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+        });
     let created_by = metadata_map
-        .remove(&Cow::Borrowed("created_by"))
+        .remove(&Cow::Borrowed(metadata_keys::CREATED_BY))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let created_at = metadata_map
-        .remove(&Cow::Borrowed("created_at"))
+        .remove(&Cow::Borrowed(metadata_keys::CREATED_AT))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let modified_at = metadata_map
-        .remove(&Cow::Borrowed("modified_at"))
+        .remove(&Cow::Borrowed(metadata_keys::MODIFIED_AT))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let language = metadata_map
-        .remove(&Cow::Borrowed("language"))
+        .remove(&Cow::Borrowed(metadata_keys::LANGUAGE))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
-    let keywords = metadata_map.remove(&Cow::Borrowed("keywords")).and_then(|v| {
-        v.as_str().map(|s| {
-            s.split(',')
-                .map(|k| k.trim().to_string())
-                .filter(|k| !k.is_empty())
-                .collect()
-        })
-    });
+    let keywords = metadata_map
+        .remove(&Cow::Borrowed(metadata_keys::KEYWORDS))
+        .and_then(|v| {
+            v.as_str().map(|s| {
+                s.split(',')
+                    .map(|k| k.trim().to_string())
+                    .filter(|k| !k.is_empty())
+                    .collect()
+            })
+        });
 
     doc.metadata = Metadata {
         title,
@@ -555,16 +796,25 @@ fn extract_odp_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
         authors,
         keywords,
         language,
-        created_at,
-        modified_at,
         created_by,
         additional: metadata_map,
         ..Default::default()
     };
-
-    if let Some(ref filter) = config.content_filter {
-        doc.apply_furniture_filter(filter);
+    if let Some(raw) = &created_at {
+        set_created_date(&mut doc.metadata, raw);
     }
+    if let Some(raw) = &modified_at {
+        set_modified_date(&mut doc.metadata, raw);
+    }
+
+    // Without a filter everything is kept. The filter call also opts header and footer elements into
+    // rendering, which skips those layers otherwise. ~keep
+    let filter = config.content_filter.clone().unwrap_or_else(|| ContentFilterConfig {
+        include_headers: true,
+        include_footers: true,
+        ..Default::default()
+    });
+    doc.apply_furniture_filter(&filter);
 
     tracing::debug!(
         element_count = doc.elements.len(),
@@ -582,8 +832,8 @@ impl InternalDocumentExtractor for OdpExtractor {
         tracing::instrument(
             skip(self, content, config),
             fields(
-                extractor.name = self.name(),
-                content.size_bytes = content.len(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+                { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
             )
         )
     )]
@@ -604,6 +854,10 @@ impl InternalDocumentExtractor for OdpExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         crate::core::io::extract_path_blocking(path, mime_type, config, extract_odp_sync).await
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -655,6 +909,222 @@ mod tests {
         buf
     }
 
+    #[test]
+    fn a_content_part_over_the_configured_limit_is_a_security_error() {
+        let config = ExtractionConfig {
+            security_limits: Some(crate::extractors::security::SecurityLimits {
+                max_content_size: 64,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let error = extract_odp_sync(
+            &minimal_odp(),
+            "application/vnd.oasis.opendocument.presentation",
+            &config,
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, crate::XbergError::Security { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn an_oversized_optional_part_is_a_security_error() {
+        use crate::extraction::package::test_support::{pad_member, tight_limits};
+
+        let content_xml = r#"<office:document-content
+    xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+    xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+    xmlns:xlink="http://www.w3.org/1999/xlink">
+  <office:body><office:presentation>
+    <draw:page draw:name="One"><draw:frame><draw:image xlink:href="Pictures/photo.png"/></draw:frame></draw:page>
+  </office:presentation></office:body>
+</office:document-content>"#;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, contents) in [
+            ("content.xml", content_xml),
+            ("META-INF/manifest.xml", "<manifest/>"),
+            ("meta.xml", "<document-meta/>"),
+            ("styles.xml", "<document-styles/>"),
+            (
+                "Object 1/content.xml",
+                r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>"#,
+            ),
+            ("Pictures/photo.png", "picture"),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(contents.as_bytes()).unwrap();
+        }
+        let odp = zip.finish().unwrap().into_inner();
+        let config = ExtractionConfig {
+            images: Some(crate::core::config::ImageExtractionConfig::default()),
+            security_limits: Some(tight_limits()),
+            ..Default::default()
+        };
+        let extract = |data: &[u8]| extract_odp_sync(data, ODP_MIME, &config);
+        let intact = extract(&odp).expect("the presentation reads under the limit");
+        assert_eq!(intact.images.len(), 1);
+
+        for part in [
+            "META-INF/manifest.xml",
+            "meta.xml",
+            "styles.xml",
+            "Object 1/content.xml",
+            "Pictures/photo.png",
+        ] {
+            let result = extract(&pad_member(&odp, part));
+            assert!(
+                matches!(result, Err(crate::XbergError::Security { .. })),
+                "{part}: {:?}",
+                result.map(|document| document.elements.len())
+            );
+        }
+    }
+
+    #[test]
+    fn an_encrypted_presentation_is_reported_as_encrypted() {
+        let manifest = r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">
+            <manifest:file-entry manifest:full-path="content.xml"><manifest:encryption-data/></manifest:file-entry>
+        </manifest:manifest>"#;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in [
+            ("META-INF/manifest.xml", manifest.as_bytes()),
+            ("content.xml", &[0x00, 0x9c, 0x3e][..]),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut zip, bytes).unwrap();
+        }
+        let content = zip.finish().unwrap().into_inner();
+
+        let error = extract_odp_sync(
+            &content,
+            "application/vnd.oasis.opendocument.presentation",
+            &ExtractionConfig::default(),
+        )
+        .unwrap_err();
+
+        assert!(
+            matches!(&error, crate::XbergError::Encrypted { format, .. } if format == "odp"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn should_keep_the_text_of_groups_past_the_nesting_depth() {
+        let body = format!(
+            r#"<draw:page draw:name="Deep">{}<draw:frame><draw:text-box><text:p><text:span>sp</text:span><text:span>lit</text:span><text:s/>a<text:tab/>b<text:line-break/>c</text:p><text:p>two</text:p></draw:text-box></draw:frame>{}</draw:page>"#,
+            "<draw:g>".repeat(20_000),
+            "</draw:g>".repeat(20_000),
+        );
+        let bytes = odp_bytes(&body);
+
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let mut package = Package::open(Cursor::new(bytes.as_slice()), &Default::default()).expect("package");
+                let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
+                let document = build_internal_document(&mut package, &mut budget, None, false, true).expect("parses");
+
+                let paragraphs: Vec<&str> = document
+                    .elements
+                    .iter()
+                    .filter(|element| element.kind == ElementKind::Paragraph)
+                    .map(|element| element.text.as_str())
+                    .collect();
+                assert_eq!(paragraphs, ["split a\tb\nc\ntwo"]);
+                assert_eq!(document.processing_warnings.len(), 1);
+            })
+            .expect("spawn")
+            .join()
+            .expect("parsing returns");
+    }
+
+    #[test]
+    fn should_keep_the_text_of_speaker_notes_past_the_nesting_depth() {
+        let body = format!(
+            r#"<draw:page draw:name="Deep"><presentation:notes xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><draw:frame><draw:text-box><text:p>{}deep{}</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>"#,
+            "<text:span>".repeat(20_000),
+            "</text:span>".repeat(20_000),
+        );
+        let bytes = odp_bytes(&body);
+
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let mut package = Package::open(Cursor::new(bytes.as_slice()), &Default::default()).expect("package");
+                let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
+                let document = build_internal_document(&mut package, &mut budget, None, false, true).expect("parses");
+
+                let notes: Vec<&str> = document
+                    .elements
+                    .iter()
+                    .filter(|element| element.kind == ElementKind::Paragraph)
+                    .map(|element| element.text.as_str())
+                    .collect();
+                assert_eq!(notes, ["deep"]);
+            })
+            .expect("spawn")
+            .join()
+            .expect("parsing returns");
+    }
+
+    #[test]
+    fn should_read_shapes_placed_directly_on_a_slide() {
+        let bytes = odp_bytes(
+            r#"<draw:page draw:name="One"><draw:custom-shape><text:p>custom</text:p></draw:custom-shape><draw:rect><text:p>rect</text:p></draw:rect><draw:connector><text:p>connector</text:p></draw:connector><draw:a><draw:frame><draw:text-box><text:p>linked</text:p></draw:text-box></draw:frame></draw:a></draw:page>"#,
+        );
+
+        let document = extract_odp_sync(&bytes, ODP_MIME, &ExtractionConfig::default()).expect("extracts");
+
+        let paragraphs: Vec<&str> = document
+            .elements
+            .iter()
+            .filter(|element| element.kind == ElementKind::Paragraph)
+            .map(|element| element.text.as_str())
+            .collect();
+        assert_eq!(paragraphs, ["custom", "rect", "connector", "linked"]);
+    }
+
+    #[test]
+    fn should_keep_notes_text_as_marked_paragraphs() {
+        let body = r#"<draw:page draw:name="One"><presentation:notes xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><draw:frame><draw:text-box><text:p># of users</text:p><text:p>second</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>"#;
+
+        let document = extract_odp_sync(&odp_bytes(body), ODP_MIME, &ExtractionConfig::default()).expect("extracts");
+
+        let notes: Vec<(ElementKind, &str, Option<&str>)> = document
+            .elements
+            .iter()
+            .filter(|element| !element.text.is_empty() && !matches!(element.kind, ElementKind::Slide { .. }))
+            .map(|element| {
+                let role = element.attributes.as_ref().and_then(|a| a.get(ROLE_ATTRIBUTE));
+                (element.kind, element.text.as_str(), role.map(String::as_str))
+            })
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                (ElementKind::Paragraph, "# of users", Some("speaker-notes")),
+                (ElementKind::Paragraph, "second", Some("speaker-notes")),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_keep_notes_written_as_lists_or_shapes() {
+        let body = r#"<draw:page draw:name="One"><presentation:notes xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><draw:frame><draw:text-box><text:list><text:list-item><text:p>first</text:p><text:list><text:list-item><text:p>nested</text:p></text:list-item></text:list></text:list-item></text:list></draw:text-box></draw:frame><draw:custom-shape><text:p>shape</text:p></draw:custom-shape></presentation:notes></draw:page>"#;
+
+        let document = extract_odp_sync(&odp_bytes(body), ODP_MIME, &ExtractionConfig::default()).expect("extracts");
+
+        let notes: Vec<&str> = document
+            .elements
+            .iter()
+            .filter(|element| element.kind == ElementKind::Paragraph)
+            .map(|element| element.text.as_str())
+            .collect();
+        assert_eq!(notes, ["first", "nested", "shape"]);
+    }
+
     /// A minimal single-slide deck with one text box.
     fn minimal_odp() -> Vec<u8> {
         odp_bytes(
@@ -665,6 +1135,10 @@ mod tests {
     }
 
     fn odp_with_picture() -> Vec<u8> {
+        odp_with_picture_bytes(&[0x89, b'P', b'N', b'G', 1, 2, 3, 4].repeat(32))
+    }
+
+    fn odp_with_picture_bytes(picture: &[u8]) -> Vec<u8> {
         let content_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content
     xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
@@ -686,7 +1160,7 @@ mod tests {
             zip.start_file("content.xml", deflated).unwrap();
             zip.write_all(content_xml.as_bytes()).unwrap();
             zip.start_file("Pictures/photo.png", deflated).unwrap();
-            zip.write_all(&[0x89, b'P', b'N', b'G', 1, 2, 3, 4].repeat(32)).unwrap();
+            zip.write_all(picture).unwrap();
             zip.finish().unwrap();
         }
         buf
@@ -723,6 +1197,121 @@ mod tests {
             let doc = extractor.extract_content(&bytes, ODP_MIME, &config).await.unwrap();
             assert_eq!(doc.images.len(), 1);
             assert!(!doc.images[0].data.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn should_classify_the_pictures_it_extracts() {
+        let config = ExtractionConfig {
+            images: Some(crate::core::config::ImageExtractionConfig::default()),
+            ..Default::default()
+        };
+
+        let document = OdpExtractor::new()
+            .extract_content(&odp_with_picture(), ODP_MIME, &config)
+            .await
+            .expect("ODP extraction should succeed");
+
+        // The payload has no readable image header, so no size rule applies to it.
+        let kinds: Vec<_> = document
+            .images
+            .iter()
+            .map(|image| (image.image_kind, image.kind_confidence))
+            .collect();
+        assert_eq!(kinds, [(Some(crate::types::ImageKind::Unknown), Some(0.0))]);
+    }
+
+    #[tokio::test]
+    async fn should_follow_include_comments_for_text_box_annotations() {
+        let bytes = odp_bytes(
+            r#"<draw:page draw:name="One"><draw:frame><draw:text-box><text:p>Body<office:annotation><text:p>Reviewer note</text:p></office:annotation></text:p></draw:text-box></draw:frame></draw:page>"#,
+        );
+        for (include_comments, expected) in [(true, 1), (false, 0)] {
+            let config = ExtractionConfig {
+                content_filter: Some(crate::core::config::ContentFilterConfig {
+                    include_comments,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let document = OdpExtractor::new()
+                .extract_content(&bytes, ODP_MIME, &config)
+                .await
+                .expect("ODP extraction should succeed");
+
+            let comments = document
+                .elements
+                .iter()
+                .filter(|element| element.text == "Reviewer note")
+                .count();
+            assert_eq!(comments, expected, "include_comments={include_comments}");
+            assert!(document.elements.iter().any(|element| element.text == "Body"));
+        }
+    }
+
+    #[tokio::test]
+    async fn should_mark_a_header_row_only_when_the_table_declares_one() {
+        let row = |text: &str| {
+            format!("<table:table-row><table:table-cell><text:p>{text}</text:p></table:table-cell></table:table-row>")
+        };
+        let bytes = odp_bytes(&format!(
+            r#"<draw:page draw:name="One"><draw:frame><table:table><table:table-header-rows>{}</table:table-header-rows>{}</table:table></draw:frame><draw:frame><table:table>{}{}</table:table></draw:frame></draw:page>"#,
+            row("Name"),
+            row("Anna"),
+            row("Ben"),
+            row("Cleo"),
+        ));
+
+        let document = OdpExtractor::new()
+            .extract_content(&bytes, ODP_MIME, &ExtractionConfig::default())
+            .await
+            .expect("ODP extraction should succeed");
+
+        assert_eq!(
+            document
+                .tables
+                .iter()
+                .map(|table| (table.has_header, table.columns.clone()))
+                .collect::<Vec<_>>(),
+            [(true, Some(vec!["Name".to_string()])), (false, None)]
+        );
+    }
+
+    /// The dates a package states come out as RFC 3339, and text that is no date is kept apart.
+    #[tokio::test]
+    async fn should_publish_document_dates_as_rfc_3339_or_not_at_all() {
+        for (stated, published, kept) in [
+            ("2024-01-15T10:30:00", Some("2024-01-15T10:30:00Z"), None),
+            ("some Tuesday", None, Some("some Tuesday")),
+        ] {
+            let meta_xml = format!(
+                r#"<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><office:meta><meta:creation-date>{stated}</meta:creation-date><dc:date>{stated}</dc:date></office:meta></office:document-meta>"#
+            );
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            let options = zip::write::FileOptions::<()>::default();
+            for (name, xml) in [
+                (
+                    "content.xml",
+                    r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:body><office:presentation/></office:body></office:document-content>"#,
+                ),
+                ("meta.xml", meta_xml.as_str()),
+            ] {
+                zip.start_file(name, options).expect("part");
+                std::io::Write::write_all(&mut zip, xml.as_bytes()).expect("part bytes");
+            }
+            let bytes = zip.finish().expect("archive").into_inner();
+            let document = OdpExtractor::new()
+                .extract_content(&bytes, ODP_MIME, &ExtractionConfig::default())
+                .await
+                .expect("extraction should succeed");
+
+            let metadata = document.metadata;
+            assert_eq!(metadata.created_at.as_deref(), published, "{stated}");
+            assert_eq!(metadata.modified_at.as_deref(), published, "{stated}");
+            for key in ["source_date", "source_modified_date"] {
+                let value = metadata.additional.get(key).and_then(|value| value.as_str());
+                assert_eq!(value, kept, "{stated} {key}");
+            }
         }
     }
 
@@ -823,6 +1412,331 @@ mod tests {
             .find(|e| matches!(e.kind, ElementKind::Formula))
             .expect("expected a Formula element");
         assert_eq!(formula.text, "x^{2}");
+    }
+
+    fn paragraphs_with_roles(body: &str) -> Vec<(String, Option<String>)> {
+        let document = extract_odp_sync(&odp_bytes(body), ODP_MIME, &ExtractionConfig::default()).expect("extracts");
+        document
+            .elements
+            .iter()
+            .filter(|element| element.kind == ElementKind::Paragraph)
+            .map(|element| {
+                let role = element.attributes.as_ref().and_then(|a| a.get(ROLE_ATTRIBUTE));
+                (element.text.clone(), role.cloned())
+            })
+            .collect()
+    }
+
+    fn owned(expected: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+        expected
+            .iter()
+            .map(|(text, role)| (text.to_string(), role.map(str::to_string)))
+            .collect()
+    }
+
+    /// GH#5137: LibreOffice writes a plain PPTX shape as `draw:custom-shape` with `text:p` directly inside.
+    #[test]
+    fn should_read_the_custom_shapes_libreoffice_makes_from_pptx_shapes() {
+        let body = r#"<draw:page draw:name="page1"><draw:custom-shape><text:p text:style-name="P1"><text:span text:style-name="T1">Launch Plan</text:span></text:p><draw:enhanced-geometry draw:type="rect"/></draw:custom-shape><draw:custom-shape><text:p><text:span>The narwhal milestone ships in spring.</text:span></text:p><draw:enhanced-geometry draw:type="rect"/></draw:custom-shape></draw:page>"#;
+
+        assert_eq!(
+            paragraphs_with_roles(body),
+            owned(&[("Launch Plan", None), ("The narwhal milestone ships in spring.", None)])
+        );
+    }
+
+    #[test]
+    fn a_title_frame_that_repeats_the_slide_name_should_be_written_once() {
+        let title = |name: &str, content: &str| {
+            format!(
+                r#"<draw:page xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" draw:name="{name}"><draw:frame presentation:class="title">{content}</draw:frame><draw:rect><text:p>A Look</text:p></draw:rect></draw:page>"#
+            )
+        };
+        let list = "<draw:text-box><text:list><text:list-header><text:p>A  Look</text:p></text:list-header></text:list></draw:text-box>";
+
+        assert_eq!(
+            paragraphs_with_roles(&title("A Look", list)),
+            owned(&[("A Look", None)])
+        );
+        assert_eq!(
+            paragraphs_with_roles(&title("page1", list)).len(),
+            2,
+            "a slide name that is not the title replaces no text"
+        );
+        let described = format!("{list}<svg:desc>chart description</svg:desc>");
+        let kept = paragraphs_with_roles(&title("A Look", &described));
+        assert!(
+            kept.contains(&("chart description".to_string(), Some("alt-text".to_string()))),
+            "{kept:?}"
+        );
+    }
+
+    #[test]
+    fn should_read_every_shape_kind_in_document_order() {
+        let kinds = [
+            "custom-shape",
+            "rect",
+            "ellipse",
+            "circle",
+            "line",
+            "polyline",
+            "polygon",
+            "path",
+            "connector",
+            "caption",
+            "measure",
+            "regular-polygon",
+        ];
+        let shapes: String = kinds
+            .iter()
+            .map(|kind| format!("<draw:g><draw:a><draw:{kind}><text:p>{kind}</text:p></draw:{kind}></draw:a></draw:g>"))
+            .collect();
+
+        let paragraphs = paragraphs_with_roles(&format!(r#"<draw:page draw:name="One">{shapes}</draw:page>"#));
+
+        assert_eq!(paragraphs, owned(&kinds.map(|kind| (kind, None))));
+    }
+
+    #[test]
+    fn should_keep_the_alternative_text_of_objects_without_a_picture() {
+        let body = r#"<draw:page xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" draw:name="One"><draw:g><svg:title>group title</svg:title><draw:custom-shape><svg:title>shape title</svg:title><svg:desc>shape description</svg:desc><text:p>shape text</text:p></draw:custom-shape></draw:g><draw:frame><draw:text-box><text:p>box text</text:p></draw:text-box><svg:title>same</svg:title><svg:desc>same</svg:desc></draw:frame><draw:control><svg:desc>control description</svg:desc></draw:control></draw:page>"#;
+
+        assert_eq!(
+            paragraphs_with_roles(body),
+            owned(&[
+                ("group title", Some("alt-text")),
+                ("shape title", Some("alt-text")),
+                ("shape description", Some("alt-text")),
+                ("shape text", None),
+                ("box text", None),
+                ("same", Some("alt-text")),
+                ("control description", Some("alt-text")),
+            ])
+        );
+    }
+
+    #[test]
+    fn should_describe_a_picture_with_its_alternative_text_once() {
+        let content_xml = r#"<office:document-content
+    xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+    xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+    xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+    xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+    xmlns:xlink="http://www.w3.org/1999/xlink">
+  <office:body><office:presentation><draw:page draw:name="One"><draw:frame><draw:image xlink:href="Pictures/photo.svg"><text:p>on the picture</text:p></draw:image><draw:image xlink:href="Pictures/photo.png"><text:p>on the picture</text:p></draw:image><svg:title>A title</svg:title><svg:desc>A description</svg:desc></draw:frame></draw:page></office:presentation></office:body>
+</office:document-content>"#;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, contents) in [
+            ("content.xml", content_xml),
+            ("Pictures/photo.svg", "<svg/>"),
+            ("Pictures/photo.png", "picture"),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .expect("part");
+            zip.write_all(contents.as_bytes()).expect("part bytes");
+        }
+        let bytes = zip.finish().expect("archive").into_inner();
+
+        let document = extract_odp_sync(&bytes, ODP_MIME, &ExtractionConfig::default()).expect("extracts");
+
+        let descriptions: Vec<Option<&str>> = document
+            .images
+            .iter()
+            .map(|image| image.description.as_deref())
+            .collect();
+        assert_eq!(descriptions, [Some("A title - A description"), None]);
+        let paragraphs: Vec<&str> = document
+            .elements
+            .iter()
+            .filter(|element| element.kind == ElementKind::Paragraph)
+            .map(|element| element.text.as_str())
+            .collect();
+        assert_eq!(paragraphs, ["on the picture"]);
+    }
+
+    #[test]
+    fn should_not_repeat_a_table_from_its_preview_picture() {
+        let body = r#"<draw:page draw:name="One"><draw:frame><table:table><table:table-row><table:table-cell><text:p>cell</text:p></table:table-cell></table:table-row></table:table><draw:image><text:p>cell</text:p></draw:image></draw:frame></draw:page>"#;
+
+        let document = extract_odp_sync(&odp_bytes(body), ODP_MIME, &ExtractionConfig::default()).expect("extracts");
+
+        let tables: Vec<&Vec<Vec<String>>> = document.tables.iter().map(|table| &table.cells).collect();
+        assert_eq!(tables, [&vec![vec!["cell".to_string()]]]);
+        assert_eq!(paragraphs_with_roles(body), owned(&[]));
+    }
+
+    #[test]
+    fn should_write_each_header_and_footer_declaration_once_after_the_slides() {
+        let namespace = r#"xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0""#;
+        let body = format!(
+            r#"<presentation:header-decl {namespace} presentation:name="hdr1">Header words</presentation:header-decl><presentation:footer-decl {namespace} presentation:name="ftr1">Footer words</presentation:footer-decl><presentation:date-time-decl {namespace} presentation:name="dtd1" presentation:source="current-date"/><draw:page draw:name="One"><draw:rect><text:p>one</text:p></draw:rect></draw:page><draw:page draw:name="Two"><draw:rect><text:p>two</text:p></draw:rect></draw:page>"#
+        );
+
+        assert_eq!(
+            paragraphs_with_roles(&body),
+            owned(&[
+                ("one", None),
+                ("two", None),
+                ("Header words", Some("header")),
+                ("Footer words", Some("footer")),
+            ])
+        );
+    }
+
+    #[test]
+    fn should_write_a_comment_on_a_slide_after_its_content_unless_comments_are_excluded() {
+        let body = r#"<draw:page xmlns:officeooo="http://openoffice.org/2009/office" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" draw:name="One"><officeooo:annotation><dc:creator>Ann</dc:creator><dc:date>2024-01-15T10:30:00</dc:date><text:p>first note</text:p></officeooo:annotation><office:annotation><text:p>second note</text:p></office:annotation><draw:rect><text:p>shape</text:p></draw:rect></draw:page>"#;
+
+        for (include_comments, expected) in [
+            (
+                None,
+                &[
+                    (ElementKind::Paragraph, "shape"),
+                    (ElementKind::FootnoteDefinition, "first note"),
+                    (ElementKind::FootnoteRef, "Ann"),
+                    (ElementKind::FootnoteDefinition, "second note"),
+                    (ElementKind::FootnoteRef, "comment 2"),
+                ][..],
+            ),
+            (Some(false), &[(ElementKind::Paragraph, "shape")][..]),
+        ] {
+            let config = ExtractionConfig {
+                content_filter: include_comments.map(|include_comments| ContentFilterConfig {
+                    include_comments,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let document = extract_odp_sync(&odp_bytes(body), ODP_MIME, &config).expect("extracts");
+
+            let elements: Vec<(ElementKind, &str)> = document
+                .elements
+                .iter()
+                .filter(|element| !matches!(element.kind, ElementKind::Slide { .. }))
+                .map(|element| (element.kind, element.text.as_str()))
+                .collect();
+            assert_eq!(elements, expected, "include_comments={include_comments:?}");
+        }
+    }
+
+    #[test]
+    fn should_record_the_targets_of_linked_shapes_and_frames() {
+        let body = r##"<draw:page xmlns:xlink="http://www.w3.org/1999/xlink" draw:name="One"><draw:a xlink:href="https://example.com/shape"><draw:rect><text:p>linked shape</text:p></draw:rect></draw:a><draw:g><draw:a xlink:href="#Two"><draw:frame/></draw:a></draw:g></draw:page>"##;
+
+        let document = extract_odp_sync(&odp_bytes(body), ODP_MIME, &ExtractionConfig::default()).expect("extracts");
+
+        let uris: Vec<(&str, Option<&str>, crate::types::uri::UriKind)> = document
+            .uris
+            .iter()
+            .map(|uri| (uri.url.as_str(), uri.label.as_deref(), uri.kind))
+            .collect();
+        assert_eq!(
+            uris,
+            [
+                (
+                    "https://example.com/shape",
+                    Some("linked shape"),
+                    crate::types::uri::UriKind::Hyperlink
+                ),
+                ("#Two", None, crate::types::uri::UriKind::Anchor),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_keep_the_alternative_text_of_objects_in_notes() {
+        let body = r#"<draw:page xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" draw:name="One"><presentation:notes><draw:frame><draw:image/><svg:title>chart title</svg:title><svg:desc>chart description</svg:desc></draw:frame><draw:custom-shape><svg:title>same</svg:title><svg:desc>same</svg:desc><text:p>shape text</text:p></draw:custom-shape></presentation:notes></draw:page>"#;
+
+        assert_eq!(
+            paragraphs_with_roles(body),
+            owned(&[
+                ("chart title", Some("speaker-notes")),
+                ("chart description", Some("speaker-notes")),
+                ("same", Some("speaker-notes")),
+                ("shape text", Some("speaker-notes")),
+            ])
+        );
+    }
+
+    /// A deck with header, footer and date declarations, and a master page with its placeholders.
+    fn odp_with_headers_and_footers() -> Vec<u8> {
+        let namespaces = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0""#;
+        let content = format!(
+            r#"<office:document-content {namespaces}><office:body><office:presentation><presentation:header-decl presentation:name="h">declared header</presentation:header-decl><presentation:footer-decl presentation:name="f">declared footer</presentation:footer-decl><presentation:date-time-decl presentation:name="d">declared date</presentation:date-time-decl><draw:page draw:name="One"><draw:rect><text:p>slide text</text:p></draw:rect></draw:page></office:presentation></office:body></office:document-content>"#
+        );
+        let frame = |class: &str, text: &str| {
+            format!(
+                r#"<draw:frame presentation:class="{class}"><draw:text-box><text:p>{text}</text:p></draw:text-box></draw:frame>"#
+            )
+        };
+        let styles = format!(
+            r#"<office:document-styles {namespaces}><office:master-styles><style:master-page style:name="M">{}{}{}<draw:frame presentation:class="footer"><draw:image/><svg:title>footer logo</svg:title></draw:frame></style:master-page></office:master-styles></office:document-styles>"#,
+            frame("title", "master title"),
+            frame("header", "master header"),
+            frame("footer", "master footer"),
+        );
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, contents) in [("content.xml", content), ("styles.xml", styles)] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .expect("part");
+            zip.write_all(contents.as_bytes()).expect("part bytes");
+        }
+        zip.finish().expect("archive").into_inner()
+    }
+
+    #[test]
+    fn should_remove_headers_and_footers_only_when_the_filter_excludes_them() {
+        let bytes = odp_with_headers_and_footers();
+        let filter = |include_headers, include_footers| {
+            Some(ContentFilterConfig {
+                include_headers,
+                include_footers,
+                ..Default::default()
+            })
+        };
+        let all = "One\n\nslide text\n\ndeclared header\n\ndeclared footer\n\ndeclared date\n\nmaster title\n\n\
+                   master header\n\nmaster footer\n\nfooter logo";
+
+        for (content_filter, expected) in [
+            (None, all),
+            (filter(true, true), all),
+            (
+                filter(false, true),
+                "One\n\nslide text\n\ndeclared footer\n\ndeclared date\n\nmaster title\n\nmaster footer\n\nfooter logo",
+            ),
+            (
+                filter(true, false),
+                "One\n\nslide text\n\ndeclared header\n\ndeclared date\n\nmaster title\n\nmaster header",
+            ),
+        ] {
+            let config = ExtractionConfig {
+                content_filter,
+                ..Default::default()
+            };
+            let document = extract_odp_sync(&bytes, ODP_MIME, &config).expect("extracts");
+
+            assert_eq!(
+                crate::rendering::render_plain(&document).trim(),
+                expected,
+                "{:?}",
+                config.content_filter
+            );
+        }
+    }
+
+    #[test]
+    fn should_read_numbered_paragraphs_headings_and_spacing_in_a_shape() {
+        let body = r#"<draw:page draw:name="One"><draw:custom-shape><text:h>heading</text:h><text:numbered-paragraph><text:p>numbered</text:p></text:numbered-paragraph><text:p>a<text:s text:c="2"/>b<text:tab/>c<text:line-break/>d</text:p></draw:custom-shape></draw:page>"#;
+
+        let document = extract_odp_sync(&odp_bytes(body), ODP_MIME, &ExtractionConfig::default()).expect("extracts");
+
+        let texts: Vec<&str> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph | ElementKind::Heading { .. }))
+            .map(|element| element.text.as_str())
+            .collect();
+        assert_eq!(texts, ["heading", "numbered", "a  b\tc\nd"]);
     }
 
     #[tokio::test]
@@ -969,5 +1883,40 @@ mod tests {
             "default security limits must not reject a normal multi-slide presentation: {:?}",
             result.err()
         );
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[tokio::test]
+    async fn should_classify_images_under_the_configured_limits() {
+        use crate::extractors::markdown_utils::classification_fixture;
+        use crate::plugins::InternalDocumentExtractor;
+        use crate::types::ImageKind;
+
+        let odp = odp_with_picture_bytes(&classification_fixture::png());
+
+        for (limits, expected) in [
+            (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+            (
+                classification_fixture::limits_refusing_the_image(),
+                (ImageKind::Unknown, 0.0),
+            ),
+        ] {
+            let config = ExtractionConfig {
+                images: Some(crate::core::config::ImageExtractionConfig::default()),
+                use_cache: false,
+                ..limits
+            };
+            let document = OdpExtractor::new()
+                .extract_content(&odp, ODP_MIME, &config)
+                .await
+                .expect("extraction should succeed");
+
+            let kinds: Vec<_> = document
+                .images
+                .iter()
+                .map(|image| (image.image_kind, image.kind_confidence))
+                .collect();
+            assert_eq!(kinds, [(Some(expected.0), Some(expected.1))]);
+        }
     }
 }

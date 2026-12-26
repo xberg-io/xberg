@@ -227,7 +227,6 @@ fn assert_joint(pipeline: bool) {
         || doc
             .ocr_page_failures
             .iter()
-            .flatten()
             .any(|failure| failure.error.contains(NOISE_CAUSE));
     assert!(
         !mentions_cause,

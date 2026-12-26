@@ -911,15 +911,29 @@ def test_release_cannot_finalize_with_a_selected_channel_unpublished() -> None:
     jobs = release_jobs(WORKFLOW)
     assert "continue-on-error" not in jobs["wasm-bindings"]
     condition = job_if_expression(job_block(WORKFLOW.read_text(), "release-finalize"))
-    channels = ("publish-wasm", "tag-go-module", "publish-cli-proxy", "cli-proxy", "publish-mcp-registry")
+    channels = (
+        "publish-crates",
+        "publish-node",
+        "publish-kotlin-android",
+        "publish-wasm",
+        "tag-go-module",
+        "publish-cli-proxy",
+        "cli-proxy",
+        "publish-mcp-registry",
+    )
     assert set(channels) <= set(needs_of(jobs["release-finalize"]))
 
     def finalizes(overrides: dict[str, str], **outputs: str) -> bool:
-        exists = {key: outputs.pop(key, "false") for key in ("wasm_exists", "npm_exists", "pypi_exists")}
+        keys = ("all_exist", "node_exists", "kotlin_exists", "wasm_exists", "npm_exists", "pypi_exists")
+        exists = {key: outputs.pop(key, "false") for key in keys}
         prepare = {
             "is_tag": "true",
             "dry_run": "false",
             "force_republish": "false",
+            "release_crates": "true",
+            "release_node": "true",
+            "release_kotlin_android": "true",
+            "release_kotlin": "false",
             "release_wasm": "true",
             "release_go": "true",
             "release_cli": "true",
@@ -938,6 +952,16 @@ def test_release_cannot_finalize_with_a_selected_channel_unpublished() -> None:
         for result in ("skipped", "failure", "cancelled"):
             assert not finalizes({channel: result}), (channel, result)
 
+    for channel, selection, key in (
+        ("publish-crates", "release_crates", "all_exist"),
+        ("publish-node", "release_node", "node_exists"),
+        ("publish-kotlin-android", "release_kotlin_android", "kotlin_exists"),
+    ):
+        assert finalizes({channel: "skipped"}, **{selection: "false"}), channel
+        assert finalizes({channel: "skipped"}, **{key: "true"}), channel
+        assert not finalizes({channel: "skipped"}, **{key: "true", "force_republish": "true"}), channel
+    assert not finalizes({"publish-kotlin-android": "skipped"}, release_kotlin_android="false", release_kotlin="true")
+
     skipped = {"publish-wasm": "skipped"}
     assert finalizes(skipped, release_wasm="false")
     assert finalizes(skipped, wasm_exists="true")
@@ -948,6 +972,83 @@ def test_release_cannot_finalize_with_a_selected_channel_unpublished() -> None:
         assert not finalizes({channel: "skipped"}, **{key: "true", "force_republish": "true"}), channel
     cli = ("publish-cli-proxy", "cli-proxy", "publish-mcp-registry")
     assert finalizes(dict.fromkeys(cli, "skipped"), release_cli="false")
+
+
+def test_a_release_is_announced_only_after_it_is_finalized() -> None:
+    jobs = release_jobs(WORKFLOW)
+    condition = job_if_expression(job_block(WORKFLOW.read_text(), "announce-discord"))
+    no_failures = " && !contains(needs.*.result, 'failure')"
+    assert no_failures in condition
+    condition = condition.replace(no_failures, "")
+    prepare = {"is_tag": "true", "dry_run": "false", "is_prerelease": "false", "release_targets": "all"}
+    needs: dict[str, object] = {
+        name.replace("-", "_"): {"result": "success"} for name in needs_of(jobs["announce-discord"])
+    }
+    needs["prepare"] = {"result": "success", "outputs": prepare}
+    context = {"inputs": {"plugins_only": False}, "cancelled": False, "needs": needs}
+    assert evaluate_condition(condition, context)
+    for result in ("skipped", "failure", "cancelled"):
+        needs["release_finalize"] = {"result": result}
+        assert not evaluate_condition(condition, context), result
+
+
+def test_only_the_highest_stable_release_moves_the_stable_package_manifests() -> None:
+    jobs = release_jobs(WORKFLOW)
+    for job, selection, writer in (
+        ("publish-homebrew-formula", "release_homebrew", "Commit and push to tap"),
+        ("publish-scoop-manifest", "release_scoop", "xberg-io/actions/publish-scoop-manifests@v1"),
+    ):
+        condition = job_if_expression(job_block(WORKFLOW.read_text(), job))
+        prepare = {
+            selection: "true",
+            "is_tag": "true",
+            "dry_run": "false",
+            "is_prerelease": "false",
+            "force_republish": "false",
+        }
+        needs: dict[str, object] = {
+            name.replace("-", "_"): {"result": "success", "outputs": {"exists": "false"}}
+            for name in needs_of(jobs[job])
+        }
+        needs["prepare"] = {"result": "success", "outputs": prepare}
+        context = {"inputs": {"plugins_only": False}, "cancelled": False, "needs": needs}
+        assert evaluate_condition(condition, context), job
+        prepare["is_prerelease"] = "true"
+        assert not evaluate_condition(condition, context), job
+
+        # Decided in the writing job itself: a re-run of failed jobs reuses the outputs of `prepare`.
+        steps = jobs[job]["steps"]
+        [check] = [i for i, step in enumerate(steps) if step.get("id") == "channel"]
+        assert steps[check]["run"] == ".channel-tools/scripts/publish/check-highest-stable.sh", job
+        [write] = [i for i, step in enumerate(steps) if writer in (step.get("name"), step.get("uses"))]
+        assert check < write, job
+        assert "steps.channel.outputs.highest == 'true'" in steps[write]["if"], job
+
+    condition = job_if_expression(job_block(WORKFLOW.read_text(), "homebrew-bottles"))
+    needs = {
+        "publish_homebrew_formula": {"result": "success", "outputs": {"highest": "true"}},
+        "finalize_github_release_after_uploads": {"result": "success"},
+        "prepare": {"result": "success", "outputs": {"release_homebrew": "true", "is_tag": "true"}},
+    }
+    context = {"inputs": {"plugins_only": False}, "cancelled": False, "needs": needs}
+    assert evaluate_condition(condition, context)
+    needs["publish_homebrew_formula"] = {"result": "success", "outputs": {"highest": "false"}}
+    assert not evaluate_condition(condition, context)
+
+
+def test_go_module_tags_wait_for_the_published_release() -> None:
+    jobs = release_jobs(WORKFLOW)
+    condition = job_if_expression(job_block(WORKFLOW.read_text(), "tag-go-module"))
+    needs: dict[str, object] = {
+        name.replace("-", "_"): {"result": "success", "outputs": {"exists": "false"}}
+        for name in needs_of(jobs["tag-go-module"])
+    }
+    needs["prepare"] = {"result": "success", "outputs": {"is_tag": "true", "dry_run": "false"}}
+    context = {"inputs": {"plugins_only": False}, "cancelled": False, "needs": needs}
+    assert evaluate_condition(condition, context)
+    for result in ("failure", "skipped", "cancelled"):
+        needs["finalize_github_release_after_uploads"] = {"result": result}
+        assert not evaluate_condition(condition, context), result
 
 
 def test_a_failed_wasm_build_fails_the_publish_job_by_name() -> None:
@@ -970,6 +1071,19 @@ def test_channels_that_download_release_assets_wait_for_the_published_release() 
         for result in ("failure", "skipped", "cancelled"):
             needs["finalize_github_release_after_uploads"] = {"result": result}
             assert not gate_passes(job, context), (job, result)
+
+
+def test_every_npm_publish_names_its_dist_tag() -> None:
+    steps = [
+        (name, step)
+        for name, job in release_jobs(WORKFLOW).items()
+        for step in job.get("steps", [])
+        if str(step.get("uses", "")).startswith("xberg-io/actions/publish-npm@")
+    ]
+    assert "cli-proxy" in {name for name, _ in steps}
+    for name, step in steps:
+        expected = "steps.package.outputs.tag" if name == "dispatch-plugin-npm" else "needs.prepare.outputs.npm_tag"
+        assert step["with"].get("npm-tag") == f"${{{{ {expected} }}}}", name
 
 
 def test_cli_proxy_npm_package_ships_the_archive_digests() -> None:
@@ -1738,6 +1852,25 @@ def test_glibc_native_closures_are_strictly_verified() -> None:
         assert vendor < verify, f"{job} verifies before vendoring its closure"
 
 
+def test_gnu_cli_glibc_floor_matches_the_wheel_tags_and_is_gated() -> None:
+    workflow = WORKFLOW.read_text()
+    root = WORKFLOW.parents[2]
+    floor = re.search(r'(?m)^  CLI_GNU_GLIBC_FLOOR: "(\d+)\.(\d+)"$', workflow)
+    assert floor is not None
+    tags = re.findall(r'"manylinux_(\d+)_(\d+)_\w+"', (root / "cli-proxy/pypi/hatch_build.py").read_text())
+    assert tags == [floor.groups()] * 2
+    downloader = (root / "cli-proxy/pypi/xberg_cli/downloader.py").read_text()
+    assert f"_MIN_GNU_GLIBC = ({floor[1]}, {floor[2]})" in downloader
+
+    block = job_block(workflow, "cli-binaries")
+    gate = (
+        'run: bash .release-tools/scripts/ci/verify-glibc-floor.sh "xberg-cli-${TARGET}.tar.gz" "$CLI_GNU_GLIBC_FLOOR"'
+    )
+    assert block.count(gate) == 1
+    assert block.index("      - name: Package CLI artifact\n") < block.index(gate)
+    assert "            scripts/ci/verify-glibc-floor.sh\n" in block
+
+
 def test_cli_release_enables_metal_only_for_macos_arm64() -> None:
     block = job_block(WORKFLOW.read_text(), "cli-binaries")
     macos_arm64 = re.search(
@@ -2028,7 +2161,8 @@ def test_rust_ci_enables_bundled_oem_regressions_on_every_platform() -> None:
             assert result.returncode == 0, result.stderr
             features = set(result.stdout.splitlines()[-1].split(","))
             base = {"full-no-candle"} if (system, machine) == ("Linux", "aarch64") else {"full"}
-            assert features == base | {"formula-recognition", "classification-onnx", "bundle-tessdata-eng"}, (
+            required = {"api-compat", "formula-recognition", "classification-onnx", "bundle-tessdata-eng"}
+            assert features == base | required, (
                 system,
                 machine,
                 variable,
@@ -2272,7 +2406,9 @@ def test_a_real_release_requires_a_green_dry_run_of_the_same_commit() -> None:
     passed = run_dry_run_gate(found, {7: green})
     assert passed.returncode == 0, passed.stdout + passed.stderr
 
-    command = "gh workflow run publish.yaml -f tag=v2.0.0 -f ref=abc123 -f dry_run=true"
+    command = (
+        "gh workflow run publish.yaml --ref <a branch or tag at abc123> -f tag=v2.0.0 -f ref=abc123 -f dry_run=true"
+    )
     rejected = {
         "no dry run": ([], {}),
         "expired": ([{"expired": True, "workflow_run": {"id": 7}}], {7: green}),
@@ -2295,7 +2431,7 @@ def test_the_dry_run_gate_precedes_every_tag_and_release_mutation() -> None:
     assert names.index("Checkout") < gate < names.index("Retag for republish")
     assert gate < names.index("Ensure GitHub Release exists for tag")
     [upload] = [s for s in prepare["steps"] if "/upload-artifact@" in str(s.get("uses"))]
-    assert upload["with"]["name"] == "publish-dry-run-${{ steps.release-source.outputs.commit }}"
+    assert upload["with"]["name"] == "publish-dry-run-${{ steps.meta.outputs.target_sha }}"
 
     condition = job_if_expression_of(prepare["steps"][gate])
     for dry_input, dry_payload, expected in (
@@ -2324,6 +2460,25 @@ def test_the_dry_run_gate_precedes_every_tag_and_release_mutation() -> None:
         assert evaluate_condition(recorded, context) is expected, (dry_run, targets)
 
 
+def test_a_dry_run_fails_unless_it_builds_the_commit_it_names() -> None:
+    steps = release_jobs(WORKFLOW)["prepare"]["steps"]
+    names = [step.get("name") for step in steps]
+    guard = steps[names.index("Require a dry run to build the requested commit")]
+    record = names.index("Record the commit this dry run builds")
+    assert names.index("Resolve release metadata") < steps.index(guard) < record
+    assert guard["if"] == "steps.meta.outputs.dry_run == 'true'"
+    assert guard["env"] == {
+        "COMMIT": "${{ steps.release-source.outputs.commit }}",
+        "BUILT": "${{ steps.meta.outputs.target_sha }}",
+    }
+    assert steps[record]["env"] == {"COMMIT": "${{ steps.meta.outputs.target_sha }}"}
+
+    for commit, built, expected in (("abc123", "abc123", 0), ("abc123", "def456", 1), ("abc123", "", 1)):
+        env = {**os.environ, "COMMIT": commit, "BUILT": built}
+        result = run(["bash", "-c", guard["run"]], WORKFLOW.parents[2], env)
+        assert result.returncode == expected, (commit, built, result.stdout, result.stderr)
+
+
 def job_if_expression_of(step: dict) -> str:
     return " ".join(str(step["if"]).split()).removeprefix("${{").removesuffix("}}").strip()
 
@@ -2334,6 +2489,38 @@ def test_every_release_zigbuild_consumer_uses_the_verified_tool() -> None:
 
 def test_zigbuild_wiring_gate_rejects_missing_wrong_and_early_installers() -> None:
     assert_zigbuild_negative_controls(WORKFLOW.read_text() + PREPARE_SWIFT_WORKFLOW.read_text())
+
+
+def test_helm_publish_reads_dry_run_from_every_trigger() -> None:
+    workflow = (WORKFLOW.parent / "publish-helm.yaml").read_text()
+    [expression] = re.findall(r'(?m)^ +DRY_RUN="\$\{\{ (.+) \}\}"$', workflow)
+    for dry_input, dry_payload, expected in (
+        (True, None, "true"),
+        ("true", None, "true"),
+        (None, True, "true"),
+        (None, "true", "true"),
+        (False, None, "false"),
+        (None, None, "false"),
+    ):
+        context = {"inputs": {"dry_run": dry_input}, "github": {"event": {"client_payload": {"dry_run": dry_payload}}}}
+        rendered = str(evaluate_expression(expression, context)).lower()
+        assert rendered == expected, (dry_input, dry_payload)
+
+
+def test_the_chart_validator_is_installed_only_from_a_pinned_archive() -> None:
+    workflow = yaml.safe_load((WORKFLOW.parent / "publish-helm.yaml").read_text())
+    [step] = [s for s in workflow["jobs"]["publish-helm"]["steps"] if s.get("name") == "Install kubeconform"]
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "curl").write_text('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\necho other-bytes > "$2"\n')
+        (root / "sudo").write_text(f"#!/bin/sh\ntouch '{root}/installed'\n")
+        for name in ("curl", "sudo"):
+            (root / name).chmod(0o755)
+        env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "RUNNER_TEMP": directory}
+        result = run(["bash", "-e", "-c", step["run"]], root, env)
+        assert result.returncode != 0, result.stdout + result.stderr
+        assert "FAILED" in result.stdout, result.stdout + result.stderr
+        assert not (root / "installed").exists()
 
 
 def test_helm_publish_does_not_depend_on_the_cli_image_manifest() -> None:
@@ -3676,7 +3863,11 @@ def release_publisher_results(overrides: dict[str, str]) -> dict[str, str]:
     """Run every publishing job and what it needs through a real tag release; `overrides` fixes results."""
     jobs = release_jobs(WORKFLOW)
     prepare = DefaultOutputs(
-        release_targets="all", is_tag="true", dry_run="false", force_republish="false", tag="v2.0.0"
+        release_targets="all",
+        is_tag="true",
+        dry_run="false",
+        force_republish="false",
+        tag="v2.0.0",
     )
     results: dict[str, str] = {}
 
@@ -3694,7 +3885,11 @@ def release_publisher_results(overrides: dict[str, str]) -> dict[str, str]:
             "needs": {
                 need.replace("-", "_"): {
                     "result": result,
-                    "outputs": prepare if need == "prepare" else DefaultOutputs(),
+                    "outputs": prepare
+                    if need == "prepare"
+                    else DefaultOutputs(highest="true")
+                    if need == "publish-homebrew-formula"
+                    else DefaultOutputs(),
                 }
                 for need, result in needs.items()
             },

@@ -54,6 +54,8 @@ pub struct ChunkClassificationConfig {
     /// description list) and `{{ chunks }}` (a numbered list of chunk texts in
     /// the current batch) variables. `None` lets the backend pick a sensible
     /// default.
+    ///
+    /// A custom template must use `{{ chunks }}`; a template without it is a validation error.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_template: Option<String>,
     /// The set of label definitions the classifier may emit. Must contain at

@@ -42,6 +42,8 @@ on:
 
 env:
   GLIBC_FLOOR: "2.28"
+  # The GNU CLI is a plain build on ubuntu-24.04; its wheel tags and launchers assume this glibc. ~keep
+  CLI_GNU_GLIBC_FLOOR: "2.39"
   # In publish order. `check-cratesio` and `publish-crates` both read it. ~keep
   PUBLISH_CRATES: >-
     xberg-tesseract xberg-model2vec xberg-paddle-ocr xberg-candle-ocr xberg-gliner xberg-libwpd xberg-native-pdf
@@ -200,7 +202,11 @@ jobs:
               exit 0
             fi
           done
-          echo "::error::no successful dry run of $COMMIT. Run: gh workflow run publish.yaml -f tag=$TAG -f ref=$COMMIT -f dry_run=true, wait for it to succeed, then publish again"
+          at_commit="a branch or tag at $COMMIT"
+          if [[ "$(git rev-parse --quiet --verify "refs/tags/$TAG^{commit}")" == "$COMMIT" ]]; then
+            at_commit="$TAG"
+          fi
+          echo "::error::no successful dry run of $COMMIT. Run: gh workflow run publish.yaml --ref <$at_commit> -f tag=$TAG -f ref=$COMMIT -f dry_run=true, wait for it to succeed, then publish again"
           exit 1
 
       # A republish deletes and recreates the tag, so the manifests are checked against it first. ~keep
@@ -240,6 +246,20 @@ jobs:
       - name: Resolve release metadata
         id: meta
         uses: xberg-io/actions/prepare-release-metadata@v1
+
+      # The action points a dry run's build refs at the dispatch commit, whatever `ref` names. ~keep
+      - name: Require a dry run to build the requested commit
+        if: steps.meta.outputs.dry_run == 'true'
+        shell: bash
+        env:
+          COMMIT: ${{ steps.release-source.outputs.commit }}
+          BUILT: ${{ steps.meta.outputs.target_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$BUILT" || "$COMMIT" != "$BUILT" ]]; then
+            echo "::error::this dry run would build ${BUILT:-nothing}, not $COMMIT. Dispatch it with --ref set to a branch or tag at $COMMIT"
+            exit 1
+          fi
 
       # PyPI and RubyGems spell a prerelease their own way in artifact names, and their publish
       # actions compare `expected-version` against those names. ~keep
@@ -401,7 +421,7 @@ jobs:
               (inputs.targets || github.event.client_payload.targets || 'all') == 'all' }}
         shell: bash
         env:
-          COMMIT: ${{ steps.release-source.outputs.commit }}
+          COMMIT: ${{ steps.meta.outputs.target_sha }}
         run: |
           echo "$COMMIT" > dry-run-commit.txt
 
@@ -410,7 +430,7 @@ jobs:
           ${{ steps.meta.outputs.dry_run == 'true' &&
               (inputs.targets || github.event.client_payload.targets || 'all') == 'all' }}
         with:
-          name: publish-dry-run-${{ steps.release-source.outputs.commit }}
+          name: publish-dry-run-${{ steps.meta.outputs.target_sha }}
           path: dry-run-commit.txt
           retention-days: 90
           overwrite: true
@@ -1914,7 +1934,7 @@ jobs:
             # `windows-gnu-target` dependency. Adding a
             # new xberg-rb feature later means adding it here too whenever `windows-gnu-target`
             # (or its core feature) also carries it. ~keep
-            ruby_cargo_args: --no-default-features --features api,api-types,auto-rotate-types,captioning,chunking,chunking-tokenizers,classification,diff,embedding-presets,heuristics,html,keywords-rake,keywords-yake,late-interaction-presets,layout-types,liter-llm,markdown-footnotes,mcp,ocr,office,paddle-ocr-types,pdf,presets,quality,redaction,redaction-rehydrate,reranker-presets,sparse-embedding-presets,svg,tokio-runtime,transcription-types,tree-sitter,url-config-types,url-ingestion,xml
+            ruby_cargo_args: --no-default-features --features api,api-types,auto-rotate-types,captioning,chunking,chunking-tokenizers,classification,diff,embedding-presets,heuristics,html,keywords-rake,keywords-yake,late-interaction-presets,layout-types,liter-llm,markdown-footnotes,mcp,ocr,office,pdf,presets,quality,redaction,redaction-rehydrate,reranker-presets,sparse-embedding-presets,static-embeddings,svg,tokio-runtime,transcription-types,tree-sitter,url-config-types,url-ingestion,xml
     steps:
       - uses: actions/checkout@v7
         with:
@@ -2428,18 +2448,18 @@ jobs:
           - {
               os: ubuntu-24.04,
               target: x86_64-unknown-linux-gnu,
-              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic",
+              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,api-compat,heic",
               order_file: false,
             }
           - {
               os: ubuntu-24.04-arm,
               target: aarch64-unknown-linux-gnu,
-              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic",
+              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,api-compat,heic",
             }
           - {
               os: macos-26,
               target: aarch64-apple-darwin,
-              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic,candle-metal",
+              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,api-compat,heic,candle-metal",
               order_file: false,
             }
           - { os: windows-2022, target: x86_64-pc-windows-msvc }
@@ -2526,7 +2546,7 @@ jobs:
           target: ${{ matrix.target }}
           # `xberg-cli`'s `default` already enables `formats` (`heic`, pure-Rust heifer);
           # naming `heic` here keeps the release feature list explicit across every target. ~keep
-          extra-cargo-args: ${{ matrix.extra_cargo_args || '--features mcp,mcp-http,api,heic' }}
+          extra-cargo-args: ${{ matrix.extra_cargo_args || '--features mcp,mcp-http,api,api-compat,heic' }}
 
       # A name mismatch or an ignored order file still links; the link map is the only proof. ~keep
       - name: Verify the linker applied the order file
@@ -2577,6 +2597,7 @@ jobs:
             scripts/ci/verify-windows-dll-closure.ps1
             scripts/ci/vendor-windows-native-closure.ps1
             scripts/ci/verify_no_gpl_codecs.py
+            scripts/ci/verify-glibc-floor.sh
             scripts/ci/verify-release-archive.sh
             scripts/ci/windows_wheel_closure.py
             scripts/ci/windows_raw_staging.py
@@ -2712,6 +2733,13 @@ jobs:
           gate=.release-tools/scripts/ci/verify-release-archive.sh
           test -f "$gate" || { echo "::error::missing $gate; the gate must come from github.workflow_sha"; exit 1; }
           bash "$gate" "xberg-cli-${TARGET}.*"
+
+      - name: Verify the GNU CLI archive glibc floor
+        if: endsWith(matrix.target, '-unknown-linux-gnu')
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash .release-tools/scripts/ci/verify-glibc-floor.sh "xberg-cli-${TARGET}.tar.gz" "$CLI_GNU_GLIBC_FLOOR"
 
       - name: Checkout Linux CLI installer verification tools
         if: endsWith(matrix.target, '-unknown-linux-gnu')
@@ -5175,13 +5203,14 @@ jobs:
     name: Tag Go module for pkg.go.dev resolution
     # A skipped Go upload is accepted when check-go found the archives already released, so a
     # re-run can still tag; the tag script is a no-op when the tags already name the release
-    # commit and fails when they name another. ~keep
-    needs: [prepare, check-go, upload-go-release, validate-versions]
+    # commit and fails when they name another. The Go proxy keeps a fetched version for good and
+    # cmd/setup downloads from the public release, so the tags wait for the un-draft. ~keep
+    needs: [prepare, check-go, upload-go-release, validate-versions, finalize-github-release-after-uploads]
     # dry-run releases must NEVER mint real remote tags; the tag script has no
     # dry-run awareness of its own, so this job is skipped entirely when dry_run
     # is true instead of trying to thread a flag through the script. ~keep
     if: >-
-      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && (needs.upload-go-release.result == 'success' || (needs.upload-go-release.result == 'skipped' && needs.check-go.outputs.exists == 'true')) && needs.validate-versions.result == 'success') }}
+      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && (needs.upload-go-release.result == 'success' || (needs.upload-go-release.result == 'skipped' && needs.check-go.outputs.exists == 'true')) && needs.validate-versions.result == 'success' && needs.finalize-github-release-after-uploads.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v3
@@ -7203,6 +7232,8 @@ jobs:
   publish-homebrew-formula:
     name: Update Homebrew formula
     needs: [prepare, check-homebrew, finalize-github-release-after-uploads]
+    outputs:
+      highest: ${{ steps.channel.outputs.highest }}
     # The formula builds from the source tarball, so it needs neither crates.io nor a
     # successful crate publish; it follows finalize because the tap commit pins a release-asset
     # URL and the asset-presence step below refuses a release with no CLI assets at all. Before
@@ -7211,7 +7242,7 @@ jobs:
     # `always()` also runs on a cancelled workflow: run 38443926351 was cancelled yet this job
     # pushed the 1.3.10 formula while the release had 0 assets (#2119), hence `!cancelled()`. ~keep
     if: >-
-      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.release_homebrew == 'true' && needs.prepare.outputs.is_tag == 'true' && (needs.prepare.outputs.dry_run == 'true' || needs.finalize-github-release-after-uploads.result == 'success') && (needs.check-homebrew.outputs.exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
+      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.release_homebrew == 'true' && needs.prepare.outputs.is_prerelease != 'true' && needs.prepare.outputs.is_tag == 'true' && (needs.prepare.outputs.dry_run == 'true' || needs.finalize-github-release-after-uploads.result == 'success') && (needs.check-homebrew.outputs.exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v3
@@ -7272,8 +7303,28 @@ jobs:
         run: scripts/publish/update-homebrew-formula.sh
         shell: bash
 
+      # Retries of older source tags take the channel check from this workflow revision. ~keep
+      - name: Checkout the stable channel check
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .channel-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/publish/check-highest-stable.sh
+
+      # Checked here, not in prepare: re-running failed jobs reuses prepare's outputs, and a newer
+      # release may have landed since. ~keep
+      - name: Check whether this version moves the formula
+        id: channel
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: .channel-tools/scripts/publish/check-highest-stable.sh
+
       - name: Commit and push to tap
-        if: ${{ needs.prepare.outputs.dry_run != 'true' }}
+        if: ${{ needs.prepare.outputs.dry_run != 'true' && steps.channel.outputs.highest == 'true' }}
         working-directory: homebrew-tap
         env:
           GH_TOKEN: ${{ steps.tap-token.outputs.token }}
@@ -7321,7 +7372,7 @@ jobs:
     name: Update Scoop manifest
     needs: [prepare, check-cli, upload-cli-release, finalize-github-release-after-uploads]
     if: >-
-      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.release_scoop == 'true' && (needs.prepare.outputs.is_tag == 'true' || needs.prepare.outputs.dry_run == 'true') && (needs.prepare.outputs.dry_run == 'true' || needs.finalize-github-release-after-uploads.result == 'success')) }}
+      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.release_scoop == 'true' && needs.prepare.outputs.is_prerelease != 'true' && (needs.prepare.outputs.is_tag == 'true' || needs.prepare.outputs.dry_run == 'true') && (needs.prepare.outputs.dry_run == 'true' || needs.finalize-github-release-after-uploads.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v3
@@ -7353,7 +7404,28 @@ jobs:
           path: scoop-bucket
           persist-credentials: true
 
+      # Retries of older source tags take the channel check from this workflow revision. ~keep
+      - name: Checkout the stable channel check
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .channel-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/publish/check-highest-stable.sh
+
+      # Checked here, not in prepare: re-running failed jobs reuses prepare's outputs, and a newer
+      # release may have landed since. ~keep
+      - name: Check whether this version moves the manifest
+        id: channel
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: .channel-tools/scripts/publish/check-highest-stable.sh
+
       - uses: xberg-io/actions/publish-scoop-manifests@v1
+        if: steps.channel.outputs.highest == 'true'
         with:
           bucket-dir: ${{ github.workspace }}/scoop-bucket
           config-file: scripts/publish/scoop.json
@@ -7376,7 +7448,7 @@ jobs:
     # `brew install` can fetch the pinned release asset), independent of any sibling
     # channel's result. Builds from source — consumes no cross-job run-artifacts. ~keep
     if: >-
-      ${{ !inputs.plugins-only && (always() && needs.publish-homebrew-formula.result == 'success' && needs.finalize-github-release-after-uploads.result == 'success' && needs.prepare.outputs.release_homebrew == 'true' && needs.prepare.outputs.is_tag == 'true') }}
+      ${{ !inputs.plugins-only && (always() && needs.publish-homebrew-formula.result == 'success' && needs.publish-homebrew-formula.outputs.highest == 'true' && needs.finalize-github-release-after-uploads.result == 'success' && needs.prepare.outputs.release_homebrew == 'true' && needs.prepare.outputs.is_tag == 'true') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -7575,7 +7647,9 @@ jobs:
       - publish-cli-proxy
       - cli-proxy
       - publish-mcp-registry
+      - check-cratesio
       - check-npm
+      - check-maven
       - check-cli
     # A selected channel that skipped counts as published only when its registry already held the
     # version and no republish was forced; any other skip means a needed job failed. ~keep
@@ -7584,7 +7658,7 @@ jobs:
     # after-uploads -- outward-facing and irreversible, and again there is no such release to
     # finalize on a dry run. ~keep
     if: >-
-      ${{ !inputs.plugins-only && (always() && !cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.finalize-github-release-after-uploads.result == 'success' && needs.publish-crates.result != 'failure' && needs.publish-pypi.result != 'failure' && needs.publish-rubygems.result != 'failure' && needs.publish-node.result != 'failure' && needs.publish-packagist.result != 'failure' && needs.publish-maven.result != 'failure' && needs.publish-kotlin-android.result != 'failure' && needs.publish-nuget.result != 'failure' && needs.publish-hex.result != 'failure' && needs.publish-zig.result != 'failure' && (needs.publish-wasm.result == 'success' || needs.prepare.outputs.release_wasm != 'true' || (needs.check-npm.outputs.wasm_exists == 'true' && needs.prepare.outputs.force_republish != 'true')) && (needs.tag-go-module.result == 'success' || needs.prepare.outputs.release_go != 'true') && (needs.publish-cli-proxy.result == 'success' || needs.prepare.outputs.release_cli != 'true' || (needs.check-cli.outputs.pypi_exists == 'true' && needs.prepare.outputs.force_republish != 'true')) && (needs.cli-proxy.result == 'success' || needs.prepare.outputs.release_cli != 'true' || (needs.check-cli.outputs.npm_exists == 'true' && needs.prepare.outputs.force_republish != 'true')) && (needs.publish-mcp-registry.result == 'success' || needs.prepare.outputs.release_cli != 'true')) }}
+      ${{ !inputs.plugins-only && (always() && !cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.finalize-github-release-after-uploads.result == 'success' && (needs.publish-crates.result == 'success' || needs.prepare.outputs.release_crates != 'true' || (needs.check-cratesio.outputs.all_exist == 'true' && needs.prepare.outputs.force_republish != 'true')) && needs.publish-pypi.result != 'failure' && needs.publish-rubygems.result != 'failure' && (needs.publish-node.result == 'success' || needs.prepare.outputs.release_node != 'true' || (needs.check-npm.outputs.node_exists == 'true' && needs.prepare.outputs.force_republish != 'true')) && needs.publish-packagist.result != 'failure' && needs.publish-maven.result != 'failure' && (needs.publish-kotlin-android.result == 'success' || (needs.prepare.outputs.release_kotlin_android != 'true' && needs.prepare.outputs.release_kotlin != 'true') || (needs.check-maven.outputs.kotlin_exists == 'true' && needs.prepare.outputs.force_republish != 'true')) && needs.publish-nuget.result != 'failure' && needs.publish-hex.result != 'failure' && needs.publish-zig.result != 'failure' && (needs.publish-wasm.result == 'success' || needs.prepare.outputs.release_wasm != 'true' || (needs.check-npm.outputs.wasm_exists == 'true' && needs.prepare.outputs.force_republish != 'true')) && (needs.tag-go-module.result == 'success' || needs.prepare.outputs.release_go != 'true') && (needs.publish-cli-proxy.result == 'success' || needs.prepare.outputs.release_cli != 'true' || (needs.check-cli.outputs.pypi_exists == 'true' && needs.prepare.outputs.force_republish != 'true')) && (needs.cli-proxy.result == 'success' || needs.prepare.outputs.release_cli != 'true' || (needs.check-cli.outputs.npm_exists == 'true' && needs.prepare.outputs.force_republish != 'true')) && (needs.publish-mcp-registry.result == 'success' || needs.prepare.outputs.release_cli != 'true')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v3
@@ -7650,7 +7724,7 @@ jobs:
     # Discord channel with no dry-run mode of its own -- irreversible once sent, and would be
     # actively misleading during a dry run (announcing a release that was never published). ~keep
     if: >-
-      ${{ !inputs.plugins-only && (always() && !cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.is_prerelease != 'true' && needs.prepare.outputs.release_targets == 'all' && !contains(needs.*.result, 'failure')) }}
+      ${{ !inputs.plugins-only && (always() && !cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.is_prerelease != 'true' && needs.prepare.outputs.release_targets == 'all' && needs.release-finalize.result == 'success' && !contains(needs.*.result, 'failure')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v3
@@ -7803,6 +7877,7 @@ jobs:
         with:
           package-dir: cli-proxy/npm
           access: public
+          npm-tag: ${{ needs.prepare.outputs.npm_tag }}
           expected-version: ${{ needs.prepare.outputs.version }}
           provenance: "true"
           dry-run: ${{ needs.prepare.outputs.dry_run }}

@@ -2,6 +2,7 @@ use super::{
     PreparedOcrImage, RAW_IMAGE_SOURCE_DPI, SecurityLimits, dpi_workspace, native_image_budget, ocr_dpi_config,
 };
 use crate::core::config::ImageExtractionConfig;
+use crate::image::dpi::bounded_dpi;
 use crate::image::preprocessing::inferred_raster_dpi;
 use crate::image::text_height::glyph_workspace_bound;
 use crate::types::{ImagePreprocessingConfig, ImagePreprocessingMetadata};
@@ -60,7 +61,7 @@ pub(super) fn recover_retained(
 
     let target_dpi = match source_dpi {
         SourceDpi::Known(source) if policy.is_none() => source.round() as i32,
-        _ => dpi.target_dpi,
+        _ => bounded_dpi(dpi.target_dpi, dpi.min_dpi, dpi.max_dpi),
     };
 
     let source = image.dimensions();
@@ -380,6 +381,32 @@ mod tests {
         );
         assert!(metadata.final_dpi < 72);
         assert_eq!(prepared.source_dpi, metadata.final_dpi);
+    }
+
+    #[test]
+    fn a_reduced_frame_takes_the_target_dpi_held_within_the_configured_bounds() {
+        let png = b"\x89PNG\r\n\x1a\n";
+        let limits = SecurityLimits {
+            max_content_size: 80_000,
+            ..Default::default()
+        };
+        for (target_dpi, min_dpi, max_dpi, held) in [(300, None, Some(150), 150), (90, Some(100), None, 100)] {
+            let policy = ImagePreprocessingConfig {
+                target_dpi,
+                ..Default::default()
+            };
+            let images = ImageExtractionConfig {
+                min_dpi,
+                max_dpi,
+                ..Default::default()
+            };
+            let image = image::RgbImage::from_pixel(100, 100, image::Rgb([245, 245, 245]));
+            let prepared = recover(image, png, &limits, Some(&policy), Some(&images), SourceDpi::Unknown)
+                .unwrap()
+                .expect("a smaller raster fits");
+            let metadata = prepared.image_preprocessing.expect("a record of the shrink");
+            assert_eq!(metadata.target_dpi, held);
+        }
     }
 
     /// The memory budget alone shrinks the frame here, far below `max_image_dimension`. The record

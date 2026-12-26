@@ -21,9 +21,9 @@ if TYPE_CHECKING:
 
 WORKFLOWS = Path(__file__).parents[2] / ".github" / "workflows"
 MAIN_GUARD = ast.dump(ast.parse("github.ref == 'refs/heads/main'", mode="eval").body)
-EXPECTED_WORKFLOWS = 22
-EXPECTED_JOBS = 99
-EXPECTED_CHECKOUTS = 97
+EXPECTED_WORKFLOWS = 23
+EXPECTED_JOBS = 100
+EXPECTED_CHECKOUTS = 98
 # Focused regression tests on main pushes and main dispatches; tested separately for its dispatch modes.
 FOCUSED_PR_WORKFLOW = "ci-focused-pr.yaml"
 ACTIONS_BUMP_WORKFLOW = "maintenance-actions-bump.yaml"

@@ -7,10 +7,26 @@
 //! HuggingFace Hub, so chunks can be sized with the exact tokenizer the
 //! consumer's embedder uses.
 
+use super::named::{self, NamedRegistry};
 use crate::plugins::TokenizerBackend;
 use crate::{Result, XbergError};
-use ahash::AHashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
+
+/// Reject a backend that cannot count the tokens of non-empty text.
+fn probe_token_count(backend: &dyn TokenizerBackend, name: &str) -> Result<()> {
+    let count = backend.try_count_tokens("a").map_err(|error| XbergError::Plugin {
+        message: format!("Tokenizer backend '{name}' count_tokens registration probe failed: {error}"),
+        plugin_name: name.to_string(),
+    })?;
+    if count == 0 {
+        return Err(XbergError::Validation {
+            message: format!("Tokenizer backend '{name}' must report a non-zero token count for non-empty text"),
+            source: None,
+        });
+    }
+    Ok(())
+}
 
 /// Registry for tokenizer backend plugins.
 ///
@@ -22,15 +38,21 @@ use std::sync::Arc;
 /// with a probe (see [`Self::register`]).
 #[cfg_attr(alef, alef(skip))]
 pub struct TokenizerBackendRegistry {
-    backends: AHashMap<String, Arc<dyn TokenizerBackend>>,
+    backends: BTreeMap<String, Arc<dyn TokenizerBackend>>,
+    generation: u64,
 }
 
 impl TokenizerBackendRegistry {
     /// Create a new empty tokenizer backend registry.
     pub fn new() -> Self {
         Self {
-            backends: AHashMap::new(),
+            backends: BTreeMap::new(),
+            generation: 0,
         }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Register a tokenizer backend.
@@ -49,44 +71,25 @@ impl TokenizerBackendRegistry {
     /// - Any error from the backend's `initialize()` method.
     #[tracing::instrument(skip(self, backend), fields(backend_name))]
     pub fn register(&mut self, backend: Arc<dyn TokenizerBackend>) -> Result<()> {
-        let name = backend.name().to_string();
-        tracing::Span::current().record("backend_name", name.as_str());
+        tracing::Span::current().record("backend_name", backend.name());
+        named::register(self, backend)
+    }
 
-        super::validate_plugin_name(&name)?;
-
-        if self.backends.contains_key(&name) {
-            return Err(XbergError::Plugin {
-                message: format!("Tokenizer backend '{name}' is already registered"),
-                plugin_name: name,
-            });
-        }
-
-        backend.initialize()?;
-
-        let probe_count = backend.try_count_tokens("a").map_err(|error| {
-            if let Err(shutdown_error) = backend.shutdown() {
-                tracing::warn!(
-                    backend = %name,
-                    error = %shutdown_error,
-                    "Tokenizer backend shutdown failed after a count probe failure (retaining the probe error)",
-                );
-            }
-            XbergError::Plugin {
-                message: format!("Tokenizer backend '{name}' count_tokens registration probe failed: {error}"),
-                plugin_name: name.clone(),
-            }
-        })?;
-        if probe_count == 0 {
-            let _ = backend.shutdown();
-            return Err(XbergError::Validation {
-                message: format!("Tokenizer backend '{name}' must report a non-zero token count for non-empty text"),
-                source: None,
-            });
-        }
-
-        tracing::info!(backend = %name, "Tokenizer backend registered");
-        self.backends.insert(name, backend);
-        Ok(())
+    /// Register `backend`, shutting down any backend already registered under its name.
+    ///
+    /// The new backend is initialized and probed before the registry changes, so a failure
+    /// leaves the previous backend registered and running. The displaced backend's `shutdown()`
+    /// runs after the swap; its error is returned with the new backend already in place.
+    ///
+    /// Returns `true` when a backend was replaced and `false` when the name was free.
+    ///
+    /// # Errors
+    ///
+    /// As [`register`](Self::register), except that a name in use is not an error.
+    #[tracing::instrument(skip(self, backend), fields(backend_name))]
+    pub fn replace(&mut self, backend: Arc<dyn TokenizerBackend>) -> Result<bool> {
+        tracing::Span::current().record("backend_name", backend.name());
+        named::replace(self, backend)
     }
 
     /// Get a tokenizer backend by name, or `None` if not registered.
@@ -103,10 +106,10 @@ impl TokenizerBackendRegistry {
     /// # Errors
     ///
     /// [`XbergError::Plugin`] if no backend with that name is registered.
-    #[tracing::instrument(skip(self), fields(registered_backends = ?self.backends.keys().collect::<Vec<_>>()))]
+    #[tracing::instrument(skip(self), fields(registered_backends = ?self.list()))]
     pub fn get(&self, name: &str) -> Result<Arc<dyn TokenizerBackend>> {
         self.lookup(name).ok_or_else(|| {
-            let available: Vec<String> = self.backends.keys().cloned().collect();
+            let available = self.list();
             XbergError::Plugin {
                 message: format!(
                     "Tokenizer backend '{}' not registered. Available backends: {}",
@@ -129,25 +132,65 @@ impl TokenizerBackendRegistry {
 
     /// Remove a backend from the registry, calling its `shutdown()` method.
     pub fn remove(&mut self, name: &str) -> Result<()> {
-        if let Some(backend) = self.backends.remove(name) {
-            backend.shutdown()?;
-        }
-        Ok(())
+        named::remove(self, name)
     }
 
-    /// Shutdown all backends and clear the registry.
+    /// Remove every backend and shut each one down, returning the first error.
     pub fn shutdown_all(&mut self) -> Result<()> {
-        let names: Vec<_> = self.backends.keys().cloned().collect();
-        for name in names {
-            self.remove(&name)?;
-        }
-        Ok(())
+        named::shutdown_all(self)
     }
 
     /// Drain the registry. Alias for `shutdown_all` for parity with the other
     /// plugin registries.
     pub fn clear(&mut self) -> Result<()> {
         self.shutdown_all()
+    }
+}
+
+impl NamedRegistry for TokenizerBackendRegistry {
+    type Entry = Arc<dyn TokenizerBackend>;
+
+    const KIND: &'static str = "Tokenizer backend";
+
+    fn entry_name(entry: &Self::Entry) -> String {
+        entry.name().to_string()
+    }
+
+    fn initialize_entry(entry: &Self::Entry) -> Result<()> {
+        entry.initialize()
+    }
+
+    fn shutdown_entry(entry: &Self::Entry) -> Result<()> {
+        entry.shutdown()
+    }
+
+    fn same_instance(left: &Self::Entry, right: &Self::Entry) -> bool {
+        Arc::ptr_eq(left, right)
+    }
+
+    fn probe_entry(name: &str, entry: &mut Self::Entry) -> Result<()> {
+        probe_token_count(entry.as_ref(), name)
+    }
+
+    fn entry(&self, name: &str) -> Option<&Self::Entry> {
+        self.backends.get(name)
+    }
+
+    fn insert_entry(&mut self, entry: Self::Entry) {
+        let name = Self::entry_name(&entry);
+        tracing::info!(backend = %name, "Tokenizer backend registered");
+        self.backends.insert(name, entry);
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn take_entry(&mut self, name: &str) -> Option<Self::Entry> {
+        let taken = self.backends.remove(name)?;
+        self.generation = self.generation.wrapping_add(1);
+        Some(taken)
+    }
+
+    fn entry_names(&self) -> Vec<String> {
+        self.list()
     }
 }
 

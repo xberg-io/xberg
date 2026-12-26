@@ -1167,9 +1167,8 @@ fn the_table_rule_applies_only_under_a_tenth_of_the_read() {
 }
 
 #[test]
-#[serial_test::serial]
 fn a_rotation_request_keeps_the_hidden_layer_probe() {
-    crate::plugins::ensure_ocr_backends_initialized();
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
     for auto_rotate in [None, Some(false), Some(true)] {
         let config = crate::ExtractionConfig {
             ocr: Some(crate::OcrConfig {

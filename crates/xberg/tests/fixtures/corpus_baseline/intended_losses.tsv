@@ -2,8 +2,38 @@
 # A line accepts that one loss and no other. A document that left the corpus uses the word `*`, the word total of the reference and 0.
 latex/latex-reader.latex	and	23	22	author markup is read like a heading: \and separates authors with a comma
 latex/latex_document.tex	and	5	4	author markup is read like a heading: \and separates authors with a comma
+latex/math/apssamp_456d02.tex	Five	3	2	a commented-out table row is no longer read as a row
+latex/math/apssamp_456d02.tex	Four	2	1	a commented-out table row is no longer read as a row
+latex/math/apssamp_456d02.tex	Three	3	2	a commented-out table row is no longer read as a row
+latex/math/apssamp_456d02.tex	colrule	1	0	a table rule is read like \hline: \colrule is no longer a row of its own
 latex/math/apssamp_456d02.tex	date	1	0	metadata markup is read like a heading: \date's \today carries no literal today text into the date
+latex/math/apssamp_456d02.tex	mbox	6	3	a commented-out table row is no longer read as a row
 latex/math/apssamp_456d02.tex	today	1	0	metadata markup is read like a heading: \date's \today carries no literal today text into the date
+latex/math/physics_7344b9.tex	acosecant	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	acosine	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	acotangent	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	arccosecant	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	arccosine	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	arccotangent	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	arcsecant	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	arcsine	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	arctangent	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	asecant	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	asine	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	atangent	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	cosecant	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	cosine	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	cotangent	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	hypcosecant	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	hypcosine	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	hypcotangent	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	hypsecant	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	hypsine	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	hyptangent	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	secant	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	sine	1	0	a commented-out tabular is no longer read as a table
+latex/math/physics_7344b9.tex	tangent	1	0	a commented-out tabular is no longer read as a table
 latex/math/physics_7344b9.tex	texttt	1	0	title markup is read like a heading: \texttt keeps only its text
+latex/math/physics_7344b9.tex	verb	24	0	a commented-out tabular is no longer read as a table
 latex/math/testmath_232f5d.tex	fn	1	0	title markup is read like a heading: the \fn macro name is no longer literal text
 latex/math/testmath_232f5d.tex	pkg	1	0	title markup is read like a heading: the \pkg macro name is no longer literal text

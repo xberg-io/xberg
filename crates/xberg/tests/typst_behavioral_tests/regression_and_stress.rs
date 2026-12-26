@@ -426,7 +426,10 @@ async fn test_typst_config_parameter_handling() {
 
     assert!(!result.content.is_empty(), "Extraction with default config should work");
 
-    assert_eq!(result.mime_type, "application/x-typst", "MIME type should be preserved");
+    assert_eq!(
+        result.mime_type, "text/vnd.typst",
+        "an alias hint reports the canonical type"
+    );
 }
 
 /// TEST 45: Comparative heading analysis

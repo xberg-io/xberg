@@ -23,7 +23,7 @@ use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
-use crate::types::metadata::Metadata;
+use crate::types::metadata::{FormatMetadata, IfcMetadata, Metadata};
 use async_trait::async_trait;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -1028,27 +1028,32 @@ fn build_document(model: &Model, limits: &IfcLimits, mime_type: &str) -> Interna
     push_table(&mut builder, "Assemblies", &assemblies);
     push_table(&mut builder, "Entity types", &type_rows(&model.entity_types));
 
-    let summary = serde_json::json!({
-        "schemas": model.header.schemas,
-        "entity_count": model.entity_total,
-        "entity_types": model.entity_types,
-        "units": model.units,
-        "spatial_element_count": model.spatial_total,
-        "element_count": model.element_total,
-        "property_count": property_total,
-        "product_count": model.product_total,
-        "assembly_count": model.assembly_total,
-    });
+    let summary = IfcMetadata {
+        schemas: model.header.schemas.clone(),
+        entity_count: model.entity_total as u64,
+        entity_types: model
+            .entity_types
+            .iter()
+            .map(|(kind, count)| (kind.clone(), *count as u64))
+            .collect(),
+        units: model.units.clone(),
+        spatial_element_count: model.spatial_total as u64,
+        element_count: model.element_total as u64,
+        property_count: property_total as u64,
+        product_count: model.product_total as u64,
+        assembly_count: model.assembly_total as u64,
+    };
     let mut metadata = Metadata {
         title,
         authors: (!model.header.authors.is_empty()).then(|| model.header.authors.clone()),
-        created_at: model.header.time_stamp.clone(),
+        format: Some(if is_ifc {
+            FormatMetadata::Ifc(summary)
+        } else {
+            FormatMetadata::Step(summary)
+        }),
         ..Default::default()
     };
-    metadata.additional.insert(
-        Cow::Borrowed(if is_ifc { "ifc_summary" } else { "step_summary" }),
-        summary,
-    );
+    metadata.record_created_at(model.header.time_stamp.as_deref());
     builder.set_metadata(metadata);
     for message in warnings_for(model, limits) {
         builder.add_warning(warn(message));
@@ -1088,14 +1093,6 @@ impl Plugin for IfcExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts header, names, units and property sets from IFC files and product names from STEP files"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -1114,6 +1111,10 @@ impl InternalDocumentExtractor for IfcExtractor {
         let mut doc = build_document(&model, &limits, mime_type);
         doc.mime_type = mime_type.to_string();
         Ok(doc)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {

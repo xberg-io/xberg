@@ -23,7 +23,7 @@ async fn xberg_batch_passes_distinct_concurrency_and_thread_limits() {
             done
             [ "$concurrent" = "3" ] && [ "$threads" = "7" ] || exit 64
             sleep 0.02
-            printf '{"results":[{"content":"ok","metadata":{"additional":{"source_index":0}}}],"total_ms":0,"per_file_ms":[1]}'
+            printf '{"results":[{"content":"ok","metadata":{"source":{"index":0}}}],"total_ms":0,"per_file_ms":[1]}'
         "#;
     let adapter = SubprocessAdapter::with_batch_capability(
         "xberg-test",
@@ -67,7 +67,7 @@ async fn xberg_batch_defaults_thread_limit_to_worker_limit() {
             done
             [ "$concurrent" = "7" ] && [ "$threads" = "7" ] || exit 64
             sleep 0.02
-            printf '{"results":[{"content":"ok","metadata":{"additional":{"source_index":0}}}],"total_ms":0,"per_file_ms":[1]}'
+            printf '{"results":[{"content":"ok","metadata":{"source":{"index":0}}}],"total_ms":0,"per_file_ms":[1]}'
         "#;
     let adapter = SubprocessAdapter::with_batch_capability(
         "xberg-test",

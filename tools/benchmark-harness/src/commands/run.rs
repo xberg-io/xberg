@@ -565,7 +565,7 @@ fn build_registry(
         format: parsed_format,
         should_init: &should_init,
     };
-    let xberg_count = register_xberg_pipelines(&mut registry, &context, effective_pdf_backends);
+    let xberg_count = register_xberg_pipelines(&mut registry, &context, effective_pdf_backends)?;
 
     let total_requested = if frameworks.is_empty() {
         if args.ocr { 4 } else { 2 }

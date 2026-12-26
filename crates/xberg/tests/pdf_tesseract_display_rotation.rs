@@ -10,6 +10,11 @@ const CONCORD: &[u8] =
     include_bytes!("../../../fixtures/repros/forced-ocr-orientation/fixtures/concord-airport-page29.pdf");
 
 fn config(auto_rotate: Option<bool>) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     let mut ocr = serde_json::json!({
         "backend": "tesseract", "language": "eng",
         "pipeline": {"stages": [{"backend": "tesseract", "backend_options": {"use_cache": false}}]}
@@ -19,7 +24,7 @@ fn config(auto_rotate: Option<bool>) -> ExtractionConfig {
     }
     serde_json::from_value(serde_json::json!({
         "use_cache": false, "force_ocr": true, "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1}, "ocr": ocr
+        "ocr": ocr
     }))
     .unwrap()
 }

@@ -3,16 +3,25 @@ use std::sync::Arc;
 use super::super::script_retry::{ModelSet, RetryModelFiles};
 use super::{ResourceLease, ResourcePool, lease_failure_message, new_engine};
 use crate::ocr::error::OcrError;
+use crate::ocr::processor::config::set_tesseract_variables;
 use xberg_tesseract::TesseractAPI;
 
+#[derive(Clone, Copy)]
 pub(in crate::ocr::processor) enum RetryStage {
     Osd,
     Han,
     Khmer,
     Quantity,
+    /// The segmentation retry, whose engine variables differ from those of the quantity re-read, so
+    /// one shared pool of capacity one would rebuild the engine on every switch.
+    Segmentation,
 }
 
-type RetryResources = Arc<ResourcePool<(ModelSet, u8), RetryEngine>>;
+/// The engine variables are part of the key because a reset does not restore them: an engine only
+/// serves reads that ask for the variables it was built with. ~keep
+type RetryKey = (ModelSet, u8, Vec<(&'static str, String)>);
+
+type RetryResources = Arc<ResourcePool<RetryKey, RetryEngine>>;
 
 struct RetryEngine {
     api: TesseractAPI,
@@ -27,6 +36,7 @@ pub(in crate::ocr::processor) struct RetryApiPools {
     han: RetryResources,
     khmer: RetryResources,
     quantity: RetryResources,
+    segmentation: RetryResources,
 }
 
 impl RetryApiPools {
@@ -36,6 +46,7 @@ impl RetryApiPools {
             han: ResourcePool::new(capacity),
             khmer: ResourcePool::new(capacity),
             quantity: ResourcePool::new(capacity),
+            segmentation: ResourcePool::new(capacity),
         }
     }
 
@@ -44,9 +55,10 @@ impl RetryApiPools {
         stage: RetryStage,
         models: &ModelSet,
         oem: u8,
+        variables: Vec<(&'static str, String)>,
         run: impl FnOnce(&TesseractAPI) -> Result<T, OcrError>,
     ) -> Result<T, OcrError> {
-        self.with_initializer(stage, models, oem, new_engine, run)
+        self.with_initializer(stage, models, oem, variables, new_engine, run)
     }
 
     fn with_initializer<T>(
@@ -54,6 +66,7 @@ impl RetryApiPools {
         stage: RetryStage,
         models: &ModelSet,
         oem: u8,
+        variables: Vec<(&'static str, String)>,
         initialize: impl FnOnce(&str, &str, u8) -> Result<TesseractAPI, OcrError>,
         run: impl FnOnce(&TesseractAPI) -> Result<T, OcrError>,
     ) -> Result<T, OcrError> {
@@ -62,14 +75,15 @@ impl RetryApiPools {
             RetryStage::Han => &self.han,
             RetryStage::Khmer => &self.khmer,
             RetryStage::Quantity => &self.quantity,
+            RetryStage::Segmentation => &self.segmentation,
         };
-        let mut lease = RetryLease(
-            resources.checkout_until((models.clone(), oem), super::wait_stopped, || {
-                let files = RetryModelFiles::capture(models)?;
-                let api = initialize(files.directory()?, &models.languages, oem)?;
-                Ok::<_, OcrError>(RetryEngine { api, _files: files })
-            })?,
-        );
+        let key = (models.clone(), oem, variables.clone());
+        let mut lease = RetryLease(resources.checkout_until(key, super::wait_stopped, || {
+            let files = RetryModelFiles::capture(models)?;
+            let api = initialize(files.directory()?, &models.languages, oem)?;
+            set_tesseract_variables(&api, &variables)?;
+            Ok::<_, OcrError>(RetryEngine { api, _files: files })
+        })?);
         lease
             .0
             .api
@@ -89,7 +103,7 @@ impl RetryApiPools {
     }
 }
 
-struct RetryLease(ResourceLease<(ModelSet, u8), RetryEngine>);
+struct RetryLease(ResourceLease<RetryKey, RetryEngine>);
 
 impl Drop for RetryLease {
     fn drop(&mut self) {
@@ -130,21 +144,35 @@ mod tests {
             let retry_models = ModelSet::snapshot(path, &["eng".into()], false).unwrap();
             let pool = TesseractApiPool::with_capacity(1);
             let primary = pool.checkout(&models, "eng", 3).unwrap();
-            for expected in ["", "A"] {
-                for stage in [
-                    RetryStage::Osd,
-                    RetryStage::Han,
-                    RetryStage::Khmer,
-                    RetryStage::Quantity,
-                ] {
+            let whitelisted = || vec![(WHITELIST, "A".to_owned())];
+            for stage in [
+                RetryStage::Osd,
+                RetryStage::Han,
+                RetryStage::Khmer,
+                RetryStage::Quantity,
+                RetryStage::Segmentation,
+            ] {
+                for (variables, expected) in [(whitelisted(), "A"), (Vec::new(), ""), (whitelisted(), "A")] {
                     pool.retry()
-                        .with_engine(stage, &retry_models, 3, |api| {
+                        .with_engine(stage, &retry_models, 3, variables, |api| {
                             assert_eq!(api.get_string_variable(WHITELIST).unwrap(), expected);
-                            api.set_variable(WHITELIST, "A").unwrap();
                             Ok(())
                         })
                         .unwrap();
                 }
+                pool.retry()
+                    .with_initializer(
+                        stage,
+                        &retry_models,
+                        3,
+                        whitelisted(),
+                        |_, _, _| panic!("an engine with the same variables should be reused"),
+                        |api| {
+                            assert_eq!(api.get_string_variable(WHITELIST).unwrap(), "A");
+                            Ok(())
+                        },
+                    )
+                    .unwrap();
             }
             assert_eq!(primary.get_string_variable(WHITELIST).unwrap(), "");
             finished.send(()).unwrap();
@@ -170,6 +198,7 @@ mod tests {
                 RetryStage::Han,
                 &models,
                 3,
+                Vec::new(),
                 |directory, language, oem| {
                     std::fs::write(&model_file, b"revision B").unwrap();
                     std::fs::write(&osd_file, b"OSD revision B").unwrap();
@@ -199,6 +228,7 @@ mod tests {
                 RetryStage::Han,
                 &models,
                 3,
+                Vec::new(),
                 |_, _, _| panic!("verified A should be reused"),
                 |api| {
                     assert_eq!(api.get_string_variable(WHITELIST).unwrap(), "A");
@@ -219,6 +249,7 @@ mod tests {
             RetryStage::Han,
             &models,
             3,
+            Vec::new(),
             |_, _, _| panic!("mismatched bytes reached the initializer"),
             |_| panic!("mismatched bytes reached recognition"),
         );
@@ -283,7 +314,7 @@ mod tests {
         std::fs::write(source.path().join("eng.traineddata"), english).unwrap();
         let recognize = |api: &TesseractAPI, mode| {
             api.set_page_seg_mode(mode).unwrap();
-            api.set_image_2(pixels.as_ptr()).unwrap();
+            api.set_image_2(&pixels).unwrap();
             api.set_source_resolution(300).unwrap();
             // Force the native OSD branch to emit its diagnostic regardless of fixture confidence. ~keep
             api.set_min_orientation_margin(f64::from(i32::MAX)).unwrap();
@@ -298,7 +329,7 @@ mod tests {
         let models = ModelSet::snapshot(path, &["eng".into()], true).unwrap();
         let pools = RetryApiPools::new(1);
         pools
-            .with_engine(RetryStage::Han, &models, 3, |api| {
+            .with_engine(RetryStage::Han, &models, 3, Vec::new(), |api| {
                 recognize(api, TessPageSegMode::PSM_AUTO);
                 Ok(())
             })
@@ -309,6 +340,7 @@ mod tests {
                 RetryStage::Han,
                 &models,
                 3,
+                Vec::new(),
                 |_, _, _| panic!("the deferred OSD read must use the warm engine"),
                 |api| {
                     std::fs::rename(&osd_file, &parked_model).unwrap();
@@ -329,7 +361,7 @@ mod tests {
         let modified = model_file.metadata().unwrap().modified().unwrap();
         let models = ModelSet::snapshot(path, &["eng".into()], false).unwrap();
         let pools = RetryApiPools::new(1);
-        let result = pools.with_engine(RetryStage::Han, &models, 3, |_| {
+        let result = pools.with_engine(RetryStage::Han, &models, 3, Vec::new(), |_| {
             use std::io::Write;
             let mut file = std::fs::OpenOptions::new().write(true).open(&model_file).unwrap();
             file.write_all(b"XXXX").unwrap();
@@ -347,7 +379,7 @@ mod tests {
         let model_file = directory.path().join("eng.traineddata");
         let models = ModelSet::snapshot(path, &["eng".into()], false).unwrap();
         let pools = RetryApiPools::new(1);
-        let result = pools.with_engine(RetryStage::Han, &models, 3, |api| {
+        let result = pools.with_engine(RetryStage::Han, &models, 3, Vec::new(), |api| {
             api.set_variable(WHITELIST, "A").unwrap();
             std::fs::write(&model_file, b"replacement").unwrap();
             Ok(())
@@ -356,7 +388,7 @@ mod tests {
         assert_eq!(pools.han.counts(), (0, 0));
         std::fs::write(&model_file, xberg_tesseract::bundled_eng_traineddata().unwrap()).unwrap();
         let whitelist = pools
-            .with_engine(RetryStage::Han, &models, 3, |api| {
+            .with_engine(RetryStage::Han, &models, 3, Vec::new(), |api| {
                 Ok(api.get_string_variable(WHITELIST).unwrap())
             })
             .unwrap();
@@ -380,6 +412,7 @@ mod tests {
             RetryStage::Han,
             &models,
             3,
+            Vec::new(),
             |_, _, _| Err(OcrError::TesseractInitializationFailed("injected failure".into())),
             |_| Ok(()),
         );
@@ -422,7 +455,7 @@ mod tests {
         let lease = pool.checkout(&models, "eng", 1).unwrap();
         let retry_models = ModelSet::snapshot(path, &["eng".into()], false).unwrap();
         pool.retry()
-            .with_engine(RetryStage::Han, &retry_models, 1, |_| Ok(()))
+            .with_engine(RetryStage::Han, &retry_models, 1, Vec::new(), |_| Ok(()))
             .unwrap();
         drop(lease);
 

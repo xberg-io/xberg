@@ -19,7 +19,9 @@ $$
 | Φ( ξ ) \> | = |  | + | + · · · + |  | . |
 | 1 | x | 1 x | 2 | x | 2 n − 1 | x |
 
-But by putting $x=2^{r}u$ we obtain Z r+1 Z 2
+But by putting $x=2^{r}u$ we obtain
+
+Z r+1 Z 2
 
 2
 

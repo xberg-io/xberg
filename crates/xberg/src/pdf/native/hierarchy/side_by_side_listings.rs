@@ -9,11 +9,9 @@
 
 use xberg_native_pdf::layout::TextSpan;
 
-use super::super::span_geometry::is_unrotated;
 use super::super::text::span_has_ink;
+use super::rows::{Row, is_upright, median, sequence_rows};
 
-/// Baseline difference, as a fraction of the glyph height, within which consecutive spans share a row.
-const SAME_ROW_FRACTION: f32 = 0.2;
 /// Narrowest corridor between the two listings, in median glyph heights of the page: the spaces
 /// between the words of one line are narrower. The median, not the tallest, so a slide title
 /// above the listings does not set the measure.
@@ -40,7 +38,7 @@ pub(super) fn read_side_by_side_listings(spans: &mut [TextSpan]) {
         .filter(|span| span_has_ink(span))
         .map(|span| span.bbox.height)
         .collect();
-    let min_corridor = median(&heights) * MIN_CORRIDOR_HEIGHTS;
+    let min_corridor = median(&heights).unwrap_or(0.0) * MIN_CORRIDOR_HEIGHTS;
     let mut first = 0;
     while first < rows.len() {
         let window = &rows[first..rows.len().min(first + MAX_BAND_ROWS)];
@@ -77,50 +75,6 @@ fn read_band_side_by_side(band: &mut [TextSpan], corridor: (f32, f32)) {
     for (slot, (_, span)) in band.iter_mut().zip(keyed) {
         *slot = span;
     }
-}
-
-/// A run of consecutive spans on one baseline.
-struct Row {
-    start: usize,
-    end: usize,
-}
-
-/// Split `spans` into runs of consecutive ink spans on one baseline; a whitespace span joins
-/// the row it follows.
-fn sequence_rows(spans: &[TextSpan]) -> Vec<Row> {
-    let mut rows: Vec<Row> = Vec::new();
-    let mut row_anchor: Option<usize> = None;
-    for (index, span) in spans.iter().enumerate() {
-        if !span_has_ink(span)
-            && let Some(row) = rows.last_mut()
-        {
-            row.end = index + 1;
-            continue;
-        }
-        let joins = row_anchor.is_some_and(|anchor| {
-            let anchor = &spans[anchor];
-            (span.bbox.y - anchor.bbox.y).abs() <= SAME_ROW_FRACTION * anchor.bbox.height.min(span.bbox.height)
-        });
-        if joins && let Some(row) = rows.last_mut() {
-            row.end = index + 1;
-            continue;
-        }
-        rows.push(Row {
-            start: index,
-            end: index + 1,
-        });
-        row_anchor = span_has_ink(span).then_some(index);
-    }
-    rows
-}
-
-fn is_upright(span: &TextSpan) -> bool {
-    is_unrotated(span)
-        && span.bbox.x.is_finite()
-        && span.bbox.y.is_finite()
-        && span.bbox.width.is_finite()
-        && span.bbox.height.is_finite()
-        && span.bbox.height > 0.0
 }
 
 fn is_left_of(span: &TextSpan, corridor: (f32, f32)) -> bool {
@@ -213,12 +167,6 @@ fn is_comment(line: &str) -> bool {
 /// Whether a line reads as a listing's label: a few words that are neither code nor a comment.
 fn is_label(line: &str) -> bool {
     line.split_whitespace().count() <= MAX_LABEL_WORDS && !is_statement(line) && !is_comment(line)
-}
-
-fn median(values: &[f32]) -> f32 {
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f32::total_cmp);
-    sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
 }
 
 /// Sort `extents` and merge the ones that overlap.

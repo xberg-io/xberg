@@ -3,8 +3,8 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extractors::iwork::{
-    IwaExpansionBudget, dedup_text, extract_metadata_from_zip, extract_text_from_proto, push_member_parse_warning,
-    read_iwa_file, validate_iwork_zip,
+    IwaExpansionBudget, IworkArchive, dedup_text, extract_metadata_from_zip, extract_text_from_proto, open_iwork_zip,
+    push_member_parse_warning, read_iwa_file, validate_iwork_zip,
 };
 use crate::extractors::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
@@ -12,6 +12,7 @@ use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use async_trait::async_trait;
+use std::cmp::Ordering;
 
 /// Apple Keynote presentation extractor.
 ///
@@ -50,19 +51,11 @@ impl Plugin for KeynoteExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Apple Keynote (.key) text extraction via IWA container parser"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 /// Parsed Keynote data: per-slide text and metadata.
 struct KeynoteData {
-    /// Text extracted from individual slide IWA files, in path-sorted order.
+    /// Text extracted from individual slide IWA files, ordered by the numbers in their names.
     slide_texts: Vec<Vec<String>>,
     /// Additional text from non-slide IWA files (notes, master slides, etc.).
     other_texts: Vec<String>,
@@ -80,7 +73,9 @@ struct KeynoteData {
 /// - `Index/MasterSlide-*.iwa` / `Index/MasterSlide_*.iwa` — master slide text
 ///
 /// We separate slide-specific IWA files from other files to produce
-/// per-slide structured output.
+/// per-slide structured output. Slides are ordered by the numbers in their file
+/// names; the order shown by Keynote is recorded in `Index/Presentation.iwa`,
+/// which is not decoded.
 /// Reject a Keynote deck whose slide count exceeds `max_pages` before any
 /// per-slide work (IWA read, Snappy decompression, protobuf text extraction in
 /// the loop below) begins (#1451).
@@ -92,13 +87,43 @@ fn enforce_slide_limit(slide_count: usize, max_pages: Option<usize>) -> Result<(
     Ok(crate::extractors::security::enforce_page_count(slide_count, max_pages)?)
 }
 
+/// Order two member paths so that digit runs compare as numbers (`Slide-2` before
+/// `Slide-10`). Paths that differ only in leading zeros fall back to byte order.
+fn natural_path_order(a: &str, b: &str) -> Ordering {
+    fn split_digits(s: &str) -> (&str, &str) {
+        s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()))
+    }
+
+    let (mut left, mut right) = (a, b);
+    while let (Some(x), Some(y)) = (left.chars().next(), right.chars().next()) {
+        if x.is_ascii_digit() && y.is_ascii_digit() {
+            let (left_run, left_rest) = split_digits(left);
+            let (right_run, right_rest) = split_digits(right);
+            let left_value = left_run.trim_start_matches('0');
+            let right_value = right_run.trim_start_matches('0');
+            // Comparing length, then digits, orders numbers of any size without parsing them.
+            let order = (left_value.len(), left_value).cmp(&(right_value.len(), right_value));
+            if order != Ordering::Equal {
+                return order;
+            }
+            (left, right) = (left_rest, right_rest);
+        } else if x != y {
+            return x.cmp(&y);
+        } else {
+            (left, right) = (&left[x.len_utf8()..], &right[y.len_utf8()..]);
+        }
+    }
+    left.len().cmp(&right.len()).then_with(|| a.cmp(b))
+}
+
 /// Read and dedupe the text of every slide IWA, in `slide_paths` order.
 ///
 /// Each slide keeps its own text, deduped only within itself (#101): a
 /// footer or title legitimately repeated across slides must survive on
-/// every slide it appears on, not just the first.
+/// every slide it appears on, not just the first. A slide with no text, or one
+/// that could not be read, keeps an empty entry so later slides keep their number.
 fn collect_slide_texts(
-    content: &[u8],
+    archive: &mut IworkArchive<'_>,
     slide_paths: &[&String],
     budget: &mut SecurityBudget,
     expansion: &mut IwaExpansionBudget,
@@ -107,18 +132,16 @@ fn collect_slide_texts(
     let mut slide_texts: Vec<Vec<String>> = Vec::new();
 
     for path in slide_paths {
-        match read_iwa_file(content, path, expansion) {
+        match read_iwa_file(archive, path, expansion) {
             Ok(decompressed) => {
                 let texts = extract_text_from_proto(&decompressed, budget)?;
-                let deduped = dedup_text(texts);
-                if !deduped.is_empty() {
-                    slide_texts.push(deduped);
-                }
+                slide_texts.push(dedup_text(texts));
             }
             Err(error) if matches!(&error, crate::error::XbergError::Security { .. }) => return Err(error),
             Err(error) => {
                 tracing::debug!(%error, "Skipping IWA file (decompression failed): {path}");
                 push_member_parse_warning(warnings, path, &error);
+                slide_texts.push(Vec::new());
             }
         }
     }
@@ -126,12 +149,16 @@ fn collect_slide_texts(
     Ok(slide_texts)
 }
 
-fn parse_keynote(content: &[u8], limits: &SecurityLimits) -> Result<KeynoteData> {
+fn parse_keynote(
+    content: &[u8],
+    limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<KeynoteData> {
     validate_iwork_zip(content, limits)?;
-    let mut budget = SecurityBudget::for_iwork(limits);
+    let mut budget = SecurityBudget::for_iwork(limits).with_cancel(cancel);
     let mut expansion = IwaExpansionBudget::from_limits(limits);
     let iwa_paths = super::collect_iwa_paths(content)?;
-    let metadata = extract_metadata_from_zip(content);
+    let metadata = extract_metadata_from_zip(content, limits)?;
 
     let mut slide_paths: Vec<&String> = iwa_paths
         .iter()
@@ -141,7 +168,7 @@ fn parse_keynote(content: &[u8], limits: &SecurityLimits) -> Result<KeynoteData>
         })
         .collect();
 
-    slide_paths.sort();
+    slide_paths.sort_by(|a, b| natural_path_order(a, b));
     enforce_slide_limit(slide_paths.len(), limits.max_pages)?;
 
     let other_paths: Vec<&String> = iwa_paths
@@ -153,7 +180,8 @@ fn parse_keynote(content: &[u8], limits: &SecurityLimits) -> Result<KeynoteData>
         .collect();
 
     let mut warnings: Vec<ProcessingWarning> = Vec::new();
-    let slide_texts = collect_slide_texts(content, &slide_paths, &mut budget, &mut expansion, &mut warnings)?;
+    let mut archive = open_iwork_zip(content, limits)?;
+    let slide_texts = collect_slide_texts(&mut archive, &slide_paths, &mut budget, &mut expansion, &mut warnings)?;
 
     // Text already shown on a slide is only worth repeating in "Additional
     // Content" if it says something new; text unique to a slide's own repeats
@@ -162,7 +190,7 @@ fn parse_keynote(content: &[u8], limits: &SecurityLimits) -> Result<KeynoteData>
 
     let mut other_raw: Vec<String> = Vec::new();
     for path in &other_paths {
-        match read_iwa_file(content, path, &mut expansion) {
+        match read_iwa_file(&mut archive, path, &mut expansion) {
             Ok(decompressed) => {
                 let texts = extract_text_from_proto(&decompressed, &mut budget)?;
                 other_raw.extend(texts);
@@ -200,30 +228,43 @@ impl InternalDocumentExtractor for KeynoteExtractor {
         let data = {
             #[cfg(feature = "tokio-runtime")]
             if crate::core::batch_mode::is_batch_mode() {
-                if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+                if config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .map(|t| t.is_cancelled())
+                    .unwrap_or(false)
+                {
                     return Err(crate::error::XbergError::Cancelled);
                 }
                 let content_owned = content.to_vec();
+                let cancel = config.runtime.cancel_token.clone();
                 let limits = config.security_limits.clone().unwrap_or_default();
                 let span = tracing::Span::current();
                 tokio::task::spawn_blocking(move || {
                     let _guard = span.entered();
-                    parse_keynote(&content_owned, &limits)
+                    parse_keynote(&content_owned, &limits, cancel.as_ref())
                 })
                 .await
-                .map_err(|e| crate::error::XbergError::parsing(format!("Keynote extraction task failed: {e}")))??
+                .map_err(crate::core::runtime::join_error)??
             } else {
                 let limits = config.security_limits.clone().unwrap_or_default();
-                parse_keynote(content, &limits)?
+                parse_keynote(content, &limits, config.runtime.cancel_token.as_ref())?
             }
 
             #[cfg(not(feature = "tokio-runtime"))]
             {
-                if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+                if config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .map(|t| t.is_cancelled())
+                    .unwrap_or(false)
+                {
                     return Err(crate::error::XbergError::Cancelled);
                 }
                 let limits = config.security_limits.clone().unwrap_or_default();
-                parse_keynote(content, &limits)?
+                parse_keynote(content, &limits, config.runtime.cancel_token.as_ref())?
             }
         };
 
@@ -233,6 +274,10 @@ impl InternalDocumentExtractor for KeynoteExtractor {
             crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
         }
         Ok(doc)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -257,14 +302,10 @@ fn build_keynote_internal_document(data: &KeynoteData) -> InternalDocument {
     }
 
     for (index, slide_lines) in data.slide_texts.iter().enumerate() {
-        if slide_lines.is_empty() {
-            continue;
-        }
+        let title = slide_lines.first().map(|line| line.trim());
+        builder.push_slide((index + 1) as u32, title, None);
 
-        let title = slide_lines[0].trim();
-        builder.push_slide((index + 1) as u32, Some(title), None);
-
-        for line in &slide_lines[1..] {
+        for line in slide_lines.iter().skip(1) {
             let trimmed = line.trim();
             if !trimmed.is_empty() {
                 builder.push_paragraph(trimmed, vec![], None, None);
@@ -273,7 +314,7 @@ fn build_keynote_internal_document(data: &KeynoteData) -> InternalDocument {
     }
 
     if !data.other_texts.is_empty() {
-        let has_slides = !data.slide_texts.is_empty();
+        let has_slides = data.slide_texts.iter().any(|lines| !lines.is_empty());
         if has_slides {
             builder.push_heading(2, "Additional Content", None, None);
         }
@@ -347,7 +388,7 @@ mod tests {
         let slide2 = iwa_text_frame("Confidential");
         let archive = keynote_zip(&[("Index/Slide-1.iwa", &slide1), ("Index/Slide-2.iwa", &slide2)]);
 
-        let data = parse_keynote(&archive, &SecurityLimits::default()).unwrap();
+        let data = parse_keynote(&archive, &SecurityLimits::default(), None).unwrap();
 
         assert_eq!(
             data.slide_texts.len(),
@@ -372,9 +413,9 @@ mod tests {
         let broken_slide: Vec<u8> = vec![1, 0, 0];
         let archive = keynote_zip(&[("Index/Slide-1.iwa", &good_slide), ("Index/Slide-2.iwa", &broken_slide)]);
 
-        let data = parse_keynote(&archive, &SecurityLimits::default()).unwrap();
+        let data = parse_keynote(&archive, &SecurityLimits::default(), None).unwrap();
 
-        assert_eq!(data.slide_texts, vec![vec!["Body".to_string()]]);
+        assert_eq!(data.slide_texts, vec![vec!["Body".to_string()], Vec::new()]);
         assert_eq!(data.warnings.len(), 1, "the broken member must be named in a warning");
         assert_eq!(data.warnings[0].source, "iwork");
         assert!(
@@ -399,6 +440,34 @@ mod tests {
         assert_eq!(document.elements[0].text, "Title");
         assert_eq!(document.elements[1].kind, ElementKind::Paragraph);
         assert_eq!(document.elements[1].text, "Body");
+    }
+
+    #[test]
+    fn should_keep_slide_numbers_after_a_slide_without_text() {
+        let first = iwa_text_frame("First");
+        let third = iwa_text_frame("Third");
+        let archive = keynote_zip(&[
+            ("Index/Slide-1.iwa", &first),
+            ("Index/Slide-2.iwa", &[]),
+            ("Index/Slide-3.iwa", &third),
+        ]);
+
+        let data = parse_keynote(&archive, &SecurityLimits::default(), None).unwrap();
+        let document = build_keynote_internal_document(&data);
+
+        let slides: Vec<(ElementKind, &str)> = document
+            .elements
+            .iter()
+            .map(|element| (element.kind, element.text.as_str()))
+            .collect();
+        assert_eq!(
+            slides,
+            [
+                (ElementKind::Slide { number: 1 }, "First"),
+                (ElementKind::Slide { number: 2 }, ""),
+                (ElementKind::Slide { number: 3 }, "Third"),
+            ]
+        );
     }
 
     fn three_slide_keynote_zip() -> Vec<u8> {
@@ -428,7 +497,7 @@ mod tests {
 
         // `expect_err` would need `KeynoteData: Debug`, which it does not implement, so
         // destructure instead of unwrapping.
-        let Err(error) = parse_keynote(&archive, &limits) else {
+        let Err(error) = parse_keynote(&archive, &limits, None) else {
             panic!("a deck with more slides than max_pages must be rejected");
         };
         let message = error.to_string();
@@ -448,7 +517,7 @@ mod tests {
             ..Default::default()
         };
 
-        let data = parse_keynote(&archive, &limits).expect("a deck exactly at max_pages must not be rejected");
+        let data = parse_keynote(&archive, &limits, None).expect("a deck exactly at max_pages must not be rejected");
         assert_eq!(data.slide_texts.len(), 3, "all three slides must be parsed");
     }
 
@@ -457,11 +526,52 @@ mod tests {
     #[test]
     fn should_accept_keynote_deck_under_default_max_pages() {
         let archive = three_slide_keynote_zip();
-        let result = parse_keynote(&archive, &SecurityLimits::default());
+        let result = parse_keynote(&archive, &SecurityLimits::default(), None);
         assert!(
             result.is_ok(),
             "default security limits must not reject a normal multi-slide deck: {:?}",
             result.err()
+        );
+    }
+
+    #[test]
+    fn should_order_slide_paths_by_their_numbers() {
+        let mut paths = vec![
+            "Index/Slide-10.iwa",
+            "Index/Slide-2-10.iwa",
+            "Index/Slide-2.iwa",
+            "Index/Slide.iwa",
+            "Index/Slide-2-9.iwa",
+            "Index/Slide-99999999999999999999999.iwa",
+            "Index/Slide-02.iwa",
+        ];
+        paths.sort_by(|a, b| natural_path_order(a, b));
+
+        assert_eq!(
+            paths,
+            vec![
+                "Index/Slide-2-9.iwa",
+                "Index/Slide-2-10.iwa",
+                "Index/Slide-02.iwa",
+                "Index/Slide-2.iwa",
+                "Index/Slide-10.iwa",
+                "Index/Slide-99999999999999999999999.iwa",
+                "Index/Slide.iwa",
+            ]
+        );
+    }
+
+    #[test]
+    fn should_extract_the_second_slide_before_the_tenth() {
+        let second = iwa_text_frame("Second");
+        let tenth = iwa_text_frame("Tenth");
+        let archive = keynote_zip(&[("Index/Slide-10.iwa", &tenth), ("Index/Slide-2.iwa", &second)]);
+
+        let data = parse_keynote(&archive, &SecurityLimits::default(), None).unwrap();
+
+        assert_eq!(
+            data.slide_texts,
+            vec![vec!["Second".to_string()], vec!["Tenth".to_string()]]
         );
     }
 }

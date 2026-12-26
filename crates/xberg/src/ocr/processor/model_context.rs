@@ -131,6 +131,7 @@ struct RetryContext {
     directories: Vec<SearchDir>,
     models: Option<RetryModels>,
     noisy_below: f64,
+    khmer_retry: bool,
 }
 
 impl ModelContext {
@@ -141,7 +142,7 @@ impl ModelContext {
 
     #[cfg(test)]
     pub(super) fn resolve_with_retry(config: &TesseractConfig, retry_threshold: Option<f64>) -> Result<Self, OcrError> {
-        Self::resolve_for(config, retry_threshold, ReadSelection::of(config))
+        Self::resolve_for(config, retry_threshold, false, ReadSelection::of(config))
     }
 
     /// Resolve the directory that serves `config`'s languages and open its model context,
@@ -150,6 +151,7 @@ impl ModelContext {
     pub(super) fn resolve_for(
         config: &TesseractConfig,
         retry_threshold: Option<f64>,
+        khmer_retry: bool,
         selection: ReadSelection<'_>,
     ) -> Result<Self, OcrError> {
         let languages = config
@@ -165,15 +167,21 @@ impl ModelContext {
             }
         })?;
         let mut context = Self::for_config(directory, config.psm, languages, selection)?;
-        if let Some(noisy_below) = retry_threshold.filter(|_| script_retry::supports_retry(config))
+        if let Some(noisy_below) = retry_threshold.filter(|_| script_retry::supports_retry(config, khmer_retry))
             && !crate::core::extractor::cacheability::ocr_stop_requested()
         {
-            context.select_retry(config, retry_search_dirs(override_path, &env), noisy_below);
+            context.select_retry(config, retry_search_dirs(override_path, &env), noisy_below, khmer_retry);
         }
         Ok(context)
     }
 
-    fn select_retry(&mut self, config: &TesseractConfig, directories: Vec<SearchDir>, noisy_below: f64) {
+    fn select_retry(
+        &mut self,
+        config: &TesseractConfig,
+        directories: Vec<SearchDir>,
+        noisy_below: f64,
+        khmer_retry: bool,
+    ) {
         RetryModels::observe_horizontal(&directories, &config.language);
         let horizontal =
             RetryModels::resolve_horizontal(&directories, &config.language, config.psm).unwrap_or_else(|error| {
@@ -186,7 +194,8 @@ impl ModelContext {
                 None
             });
         let han = HanModels::from_snapshots(horizontal, vertical);
-        let khmer = match RetryModels::resolve_requested_khmer(&directories, &config.language, config.psm) {
+        let khmer = match RetryModels::resolve_requested_khmer(&directories, &config.language, config.psm, khmer_retry)
+        {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 self.invalidate_khmer_cache(&error);
@@ -206,6 +215,7 @@ impl ModelContext {
             directories,
             models,
             noisy_below,
+            khmer_retry,
         });
     }
 
@@ -390,7 +400,12 @@ impl ModelContext {
             return true;
         };
         let expected = retry.models.as_ref().and_then(|models| models.khmer.as_ref());
-        let error = match RetryModels::resolve_requested_khmer(&retry.directories, &config.language, config.psm) {
+        let error = match RetryModels::resolve_requested_khmer(
+            &retry.directories,
+            &config.language,
+            config.psm,
+            retry.khmer_retry,
+        ) {
             Ok(current) if current.as_ref() == expected => return true,
             Ok(_) => OcrError::ProcessingFailed("Selected Khmer retry models changed during OCR".into()),
             Err(error) => error,
@@ -531,7 +546,7 @@ impl ModelContext {
             hash.update(b"tesseract-script-retry-v7");
             hash.update(base.as_bytes());
             hash.update(&retry.noisy_below.to_bits().to_le_bytes());
-            if script_retry::mixed_pdf_khmer_retry_requested() {
+            if retry.khmer_retry {
                 hash.update(b"mixed-pdf-khmer-supplement-v6");
             }
             if let Some(models) = &retry.models {
@@ -766,20 +781,18 @@ mod tests {
                 std::fs::write(root.path().join(format!("{name}.traineddata")), name).unwrap();
             }
             make_unreadable(&root.path().join("khm.traineddata"));
-            script_retry::MIXED_PDF_KHMER_RETRY.sync_scope(true, || {
-                let config = TesseractConfig {
-                    psm: 3,
-                    ..Default::default()
-                };
-                let mut context = ModelContext::for_path(directory.clone(), config.psm).unwrap();
-                context.select_retry(&config, vec![SearchDir::as_given(directory)], 75.0);
-                assert!(
-                    context.retry_models(&config, 30.0, || true).is_some(),
-                    "Han must remain selectable"
-                );
-                assert!(context.if_result_current(&config, || ()).is_none());
-                assert!(!cacheability::can_publish_outer_result());
-            });
+            let config = TesseractConfig {
+                psm: 3,
+                ..Default::default()
+            };
+            let mut context = ModelContext::for_path(directory.clone(), config.psm).unwrap();
+            context.select_retry(&config, vec![SearchDir::as_given(directory)], 75.0, true);
+            assert!(
+                context.retry_models(&config, 30.0, || true).is_some(),
+                "Han must remain selectable"
+            );
+            assert!(context.if_result_current(&config, || ()).is_none());
+            assert!(!cacheability::can_publish_outer_result());
         })
         .await;
     }
@@ -798,7 +811,7 @@ mod tests {
             ..Default::default()
         };
         let mut context = ModelContext::for_path(directory.clone(), config.psm).unwrap();
-        context.select_retry(&config, vec![SearchDir::as_given(directory)], 75.0);
+        context.select_retry(&config, vec![SearchDir::as_given(directory)], 75.0, false);
         let header = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext";
         for (token, confidence, expected) in [("|", 20, true), ("|", 65, false), ("1", 20, false)] {
             let tsv = format!("{header}\n5\t1\t1\t1\t1\t1\t0\t100\t3\t40\t{confidence}\t{token}");
@@ -824,13 +837,11 @@ mod tests {
             psm: 3,
             ..Default::default()
         };
-        script_retry::MIXED_PDF_KHMER_RETRY.sync_scope(true, || {
-            let mut context = ModelContext::for_path(directory.clone(), config.psm).unwrap();
-            context.select_retry(&config, vec![SearchDir::as_given(directory)], 75.0);
-            let models = context.retry_models(&config, 30.0, || false).unwrap();
-            assert!(models.han.is_none());
-            assert!(models.khmer.is_some());
-        });
+        let mut context = ModelContext::for_path(directory.clone(), config.psm).unwrap();
+        context.select_retry(&config, vec![SearchDir::as_given(directory)], 75.0, true);
+        let models = context.retry_models(&config, 30.0, || false).unwrap();
+        assert!(models.han.is_none());
+        assert!(models.khmer.is_some());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -860,7 +871,7 @@ mod tests {
 
     fn select_han_retry(directory: &str, config: &TesseractConfig) -> ModelContext {
         let mut context = ModelContext::for_path(directory.to_owned(), config.psm).unwrap();
-        context.select_retry(config, vec![SearchDir::as_given(directory)], 75.0);
+        context.select_retry(config, vec![SearchDir::as_given(directory)], 75.0, false);
         context
     }
 
@@ -1324,26 +1335,24 @@ mod tests {
             if fail_at_selection {
                 make_unreadable(&han);
             }
-            script_retry::MIXED_PDF_KHMER_RETRY.sync_scope(true, || {
-                let config = TesseractConfig {
-                    psm: 3,
-                    ..Default::default()
-                };
-                let mut context = ModelContext::for_path(directory.clone(), config.psm).unwrap();
-                context.select_retry(&config, vec![SearchDir::as_given(directory)], 75.0);
-                if !fail_at_selection {
-                    assert!(context.if_result_current(&config, || ()).is_some());
-                    std::fs::write(&han, b"Han revision two").unwrap();
-                }
-                let models = context
-                    .retry_models(&config, 30.0, || true)
-                    .expect("Khmer must remain selectable");
-                assert!(models.han.is_none());
-                assert!(models.khmer.is_some());
-                assert!(context.khmer_retry_is_current(&config));
-                assert!(context.if_result_current(&config, || ()).is_none());
-                assert!(!cacheability::can_publish_outer_result());
-            });
+            let config = TesseractConfig {
+                psm: 3,
+                ..Default::default()
+            };
+            let mut context = ModelContext::for_path(directory.clone(), config.psm).unwrap();
+            context.select_retry(&config, vec![SearchDir::as_given(directory)], 75.0, true);
+            if !fail_at_selection {
+                assert!(context.if_result_current(&config, || ()).is_some());
+                std::fs::write(&han, b"Han revision two").unwrap();
+            }
+            let models = context
+                .retry_models(&config, 30.0, || true)
+                .expect("Khmer must remain selectable");
+            assert!(models.han.is_none());
+            assert!(models.khmer.is_some());
+            assert!(context.khmer_retry_is_current(&config));
+            assert!(context.if_result_current(&config, || ()).is_none());
+            assert!(!cacheability::can_publish_outer_result());
         })
         .await;
     }
@@ -1371,7 +1380,7 @@ mod tests {
         };
         let snapshot = |threshold| {
             let mut context = ModelContext::for_path(directories[0].path.clone(), config.psm).unwrap();
-            context.select_retry(&config, directories.clone(), threshold);
+            context.select_retry(&config, directories.clone(), threshold, false);
             context
         };
         let cache = crate::ocr::cache::OcrCache::new(Some(root.path().join("results"))).unwrap();

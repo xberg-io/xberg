@@ -287,7 +287,7 @@ mod tests {
 
         fn load_real_models() -> Result<FormulaModelPaths, String> {
             MODEL_LOADS.fetch_add(1, Ordering::SeqCst);
-            ensure_models()
+            ensure_models().map_err(|error| error.to_string())
         }
 
         struct FreshPool;

@@ -270,11 +270,37 @@ fn test_extract_json_includes_stage_timings_when_requested() {
         first_parse_ms > 0.0,
         "first_parse_ms must be positive, got {first_parse_ms}"
     );
+}
+
+#[cfg(feature = "ocr-surface")]
+#[test]
+fn test_extract_json_stage_timing_fields_with_ocr_configured() {
+    let dir = tempfile::tempdir().expect("failed to create a temp dir");
+    let txt = dir.path().join("input.txt");
+    std::fs::write(&txt, "plain text, so the configured OCR never runs\n").expect("failed to write the input");
+
+    let output = Command::new(xberg_bin())
+        .args(["extract", &txt.to_string_lossy(), "--ocr", "--format", "json"])
+        .env("XBERG_EMIT_STAGE_TIMING", "1")
+        .output()
+        .expect("failed to run xberg extract");
 
     assert!(
-        stage_timings.get("ort_session_and_inference_ms").is_none(),
-        "ort_session_and_inference_ms must be absent when layout/OCR are not active"
+        output.status.success(),
+        "extract exited non-zero: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
+
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("stdout is not valid JSON");
+    let mut fields: Vec<&str> = json
+        .get("stage_timings")
+        .and_then(|v| v.as_object())
+        .expect("'stage_timings' must be an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(fields, ["first_parse_ms", "process_init_ms"]);
 }
 
 #[test]

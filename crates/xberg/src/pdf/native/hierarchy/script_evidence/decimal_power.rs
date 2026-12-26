@@ -1,6 +1,6 @@
 //! Decimal powers whose separate point fills a source-proved glyph advance gap.
 
-use super::{ScriptOwner, SegmentKey, baseline, same_context, valid_geometry};
+use super::{ScriptOwner, SegmentKey, SpanIndex, baseline, same_context, valid_geometry};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use xberg_native_pdf::{
@@ -223,8 +223,9 @@ pub(super) fn prepare_with_authority(
         .collect();
     let mut claimed = HashSet::new();
     let mut proposals = Vec::new();
+    let index = SpanIndex::new(spans);
     for (number, point) in pairs {
-        let Some(proposal) = prove_power(spans, &authority, number, point) else {
+        let Some(proposal) = prove_power(&index, &authority, number, point) else {
             continue;
         };
         let mut endpoints = vec![proposal.base, number, point];
@@ -449,7 +450,8 @@ fn unclaimed_source_glyph(
     }))
 }
 
-fn prove_power(spans: &[TextSpan], authority: &Authority, number: usize, point: usize) -> Option<Proposal> {
+fn prove_power(index: &SpanIndex<'_>, authority: &Authority, number: usize, point: usize) -> Option<Proposal> {
+    let spans = index.spans;
     let digits = number_glyphs(authority, &spans[number])?;
     let dot = unique_point(authority, &spans[point])?;
     let (left, right) = split_at_point(&spans[number], dot, &digits)?;
@@ -470,8 +472,8 @@ fn prove_power(spans: &[TextSpan], authority: &Authority, number: usize, point: 
         .iter()
         .max_by(|&&a, &&b| spans[a].bbox.right().total_cmp(&spans[b].bbox.right()))?;
     members.push(rightmost);
-    if super::has_stacked_counterpart(spans, *base, &members)
-        || super::has_unclaimed_cohort_record(spans, *base, &members)
+    if super::has_stacked_counterpart(index, *base, &members)
+        || super::has_unclaimed_cohort_record(index, *base, &members)
     {
         return None;
     }

@@ -295,14 +295,6 @@ impl Plugin for XmlExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts text content from XML files with element metadata"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 impl SyncExtractor for XmlExtractor {
@@ -315,9 +307,9 @@ impl SyncExtractor for XmlExtractor {
             &default_limits
         };
         let xml_result = if mime_type == "image/svg+xml" {
-            parse_xml_svg(content, false, limits)?
+            parse_xml_svg(content, false, limits, config.runtime.cancel_token.as_ref())?
         } else {
-            parse_xml(content, false, limits)?
+            parse_xml(content, false, limits, config.runtime.cancel_token.as_ref())?
         };
 
         let mut budget = SecurityBudget::from_config(config);
@@ -373,10 +365,13 @@ impl InternalDocumentExtractor for XmlExtractor {
         self.extract_sync(content, mime_type, config)
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
         &[
             "application/xml",
-            "text/xml",
             KML_MIME_TYPE,
             "image/svg+xml",
             "application/x-endnote+xml",
@@ -532,7 +527,6 @@ mod tests {
             extractor.supported_mime_types(),
             &[
                 "application/xml",
-                "text/xml",
                 KML_MIME_TYPE,
                 "image/svg+xml",
                 "application/x-endnote+xml",

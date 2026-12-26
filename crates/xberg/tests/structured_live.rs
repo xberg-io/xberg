@@ -123,10 +123,7 @@ async fn run_structured_memo(model: &str, api_key: String, strict: bool) {
         "summary must be a non-empty string, got: {structured_output}"
     );
 
-    let usage = result
-        .llm_usage
-        .as_ref()
-        .expect("structured extraction should record LLM usage");
+    let usage = result.llm_usage.as_slice();
     assert!(!usage.is_empty(), "llm_usage must be non-empty");
     assert!(
         usage.iter().any(|entry| entry.source == "structured_extraction"),

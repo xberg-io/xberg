@@ -340,6 +340,7 @@ fn isolated_folio_header_rendering_obeys_include_headers() {
     let layout = [super::super::super::types::PageLayoutResult {
         page_width_pts: 564.0,
         page_height_pts: 738.0,
+        page_origin_pts: (0.0, 0.0),
     }];
     for include_headers in [false, true] {
         let document = extract_document_structure_from_segments(
@@ -915,6 +916,9 @@ fn a_run_in_list_body_page_counts_toward_running_margin_evidence() {
         .map(|index| {
             let mut paragraph = outline_para(if index == 5 { list } else { body });
             paragraph.block_bbox = Some((50.0, 400.0, 500.0, 420.0));
+            // A split fragment takes its box from its own segments, so they sit inside the block.
+            let segment = &mut paragraph.lines[0].segments[0];
+            (segment.x, segment.y, segment.width) = (50.0, 400.0, 450.0);
             if index == 5 {
                 // The only substantive body on this page carries no margin line.
                 return vec![paragraph];

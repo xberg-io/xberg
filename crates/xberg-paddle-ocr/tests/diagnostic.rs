@@ -120,16 +120,12 @@ fn diagnostic_detection_pipeline() {
             padding, max_side, box_score, box_thresh, unclip
         );
 
-        let result = ocr_engine.detect(
-            &img,
-            *padding,
-            *max_side,
-            *box_score,
-            *box_thresh,
-            *unclip,
-            *do_angle,
-            *most_angle,
-        );
+        let mut options = xberg_paddle_ocr::DetectOptions::new(*padding, *max_side, *box_score, *box_thresh, *unclip);
+        options.do_angle = *do_angle;
+        options.most_angle = *most_angle;
+        let result = ocr_engine
+            .detect_detailed(&img, &options, &|| false)
+            .map(xberg_paddle_ocr::OcrResult::from);
 
         match &result {
             Ok(ocr_result) => {

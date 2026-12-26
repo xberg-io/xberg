@@ -83,7 +83,10 @@ async fn test_simple_typst_document_extraction() {
     let result = extract_bytes_document(&content, "text/x-typst", &config).await;
     let extraction = result.expect("Operation failed");
 
-    assert_eq!(extraction.mime_type, "text/x-typst", "MIME type should be preserved");
+    assert_eq!(
+        extraction.mime_type, "text/vnd.typst",
+        "an alias returns the canonical type"
+    );
 
     assert!(!extraction.content.is_empty(), "Extracted content should not be empty");
 
@@ -552,17 +555,12 @@ async fn test_typst_extractor_priority() {
 /// Validates that extractor claims to support Typst MIME types
 #[tokio::test]
 async fn test_supported_mime_types() {
-    use xberg::extractors::TypstExtractor;
-    use xberg::plugins::DocumentExtractor;
+    xberg::extractors::ensure_initialized().expect("extractor registration should succeed");
+    let registry = xberg::plugins::registry::get_document_extractor_registry();
+    let registry = registry.read();
 
-    let extractor = TypstExtractor;
-    let mime_types = extractor.supported_mime_types();
-
-    assert!(
-        mime_types.contains(&"application/x-typst"),
-        "Should support application/x-typst"
-    );
-    assert!(mime_types.contains(&"text/x-typst"), "Should support text/x-typst");
-
-    println!("✓ Supported MIME types: {:?}", mime_types);
+    for mime_type in ["text/vnd.typst", "application/x-typst", "text/x-typst"] {
+        let extractor = registry.get(mime_type).expect("every Typst spelling must be routable");
+        assert_eq!(extractor.name(), "typst-extractor", "{mime_type}");
+    }
 }

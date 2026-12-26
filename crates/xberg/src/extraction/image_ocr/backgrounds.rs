@@ -15,6 +15,7 @@ use super::read_union::join_background_read;
 use crate::core::config::OcrConfig;
 use crate::core::extractor::cacheability;
 use crate::extraction::image_decode::{MixedInkPicture, picture_for_ocr};
+use crate::extractors::image::optional_read_failed;
 use crate::extractors::security::SecurityLimits;
 use crate::types::{ExtractedDocument, OcrElement};
 
@@ -71,7 +72,8 @@ impl PictureReads {
     ///
     /// An engine that reports no confidence is not asked again, unless it found nothing: nothing would
     /// keep its misreads out. A read that fails or meets the time limit adds nothing and keeps the
-    /// extraction out of the cache: its text is not the complete one.
+    /// extraction out of the cache: its text is not the complete one. A failed read is also named
+    /// in the warnings of `result`.
     ///
     /// Call this after the other reads of the picture, because the time limit can drop only these.
     pub(crate) async fn add_others<F, Fut>(self, result: &mut crate::Result<ExtractedDocument>, read: F)
@@ -95,9 +97,10 @@ impl PictureReads {
             };
             match before_a_stop(read_on_background).await {
                 AddedRead::Ended(Some(Ok(other))) => join_background_read(kept, &other),
+                AddedRead::Ended(Some(Err(crate::XbergError::Cancelled))) => cacheability::invalidate_current(),
                 AddedRead::Ended(Some(Err(error))) => {
-                    cacheability::invalidate_current();
                     tracing::debug!(%error, "OCR of a transparent picture on another background failed");
+                    optional_read_failed(&mut kept.processing_warnings, "background", &error);
                 }
                 AddedRead::Ended(None) => cacheability::invalidate_current(),
                 AddedRead::TimeLimit => {

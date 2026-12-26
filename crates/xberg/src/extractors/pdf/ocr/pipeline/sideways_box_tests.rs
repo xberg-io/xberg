@@ -4,7 +4,8 @@ use crate::ocr_metadata_keys::{
     OCR_AUTO_ROTATED_METADATA_KEY, OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY,
     OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
 };
-use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use crate::plugins::set::PluginSet;
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use std::sync::Arc;
 
@@ -141,13 +142,6 @@ impl OcrBackend for SidewaysBackend {
     }
 }
 
-struct BackendGuard;
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(BACKEND);
-    }
-}
-
 /// `count` pages of 600 by 800 points, each with a filled bar, so that none is blank.
 fn marked_pages(count: usize) -> bytes::Bytes {
     use lopdf::{Document, Object, dictionary};
@@ -189,6 +183,7 @@ fn config(output_format: OutputFormat) -> ExtractionConfig {
                     backend: BACKEND.to_owned(),
                     priority: 100,
                     language: None,
+                    preprocessing: None,
                     tesseract_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
@@ -208,7 +203,6 @@ fn config(output_format: OutputFormat) -> ExtractionConfig {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn the_boxes_of_a_page_read_sideways_are_in_page_points() {
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
@@ -230,25 +224,23 @@ async fn the_boxes_of_a_page_read_sideways_are_in_page_points() {
         ),
     ] {
         for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
-            register_ocr_backend(Arc::new(SidewaysBackend {
+            let plugins = PluginSet::with_ocr_backends([Arc::new(SidewaysBackend {
                 degrees,
                 repeating: None,
                 columns: false,
-            }))
-            .unwrap();
-            let _guard = BackendGuard;
+            })]);
             let run = extract_mixed_ocr_native_with_single_block_pages(
                 "",
                 &boundaries,
                 &[1],
                 &[],
                 &marked_pages(1),
-                &config(output_format.clone()),
+                &config(output_format.clone()).with_plugin_set(plugins),
                 None,
             )
             .await
             .unwrap_or_else(|error| panic!("the page reads: {error:?}"));
-            let boxes: Vec<_> = run.output.2[&1]
+            let boxes: Vec<_> = run.pages.structured_pages[&1]
                 .elements
                 .iter()
                 .filter_map(|element| element.bbox.map(|b| (element.text.as_str(), b.x0, b.y0, b.x1, b.y1)))
@@ -261,7 +253,6 @@ async fn the_boxes_of_a_page_read_sideways_are_in_page_points() {
 /// A running header of pages read sideways is stripped as on upright pages, and a line repeated in
 /// the middle of each page stays.
 #[tokio::test]
-#[serial_test::serial]
 async fn repeated_furniture_of_pages_read_sideways_is_judged_in_page_points() {
     let boundaries: Vec<_> = (1..=3)
         .map(|page_number| crate::types::PageBoundary {
@@ -272,27 +263,25 @@ async fn repeated_furniture_of_pages_read_sideways_is_judged_in_page_points() {
         .collect();
     let mut texts_by_turn = Vec::new();
     for degrees in [0, 90, 270] {
-        register_ocr_backend(Arc::new(SidewaysBackend {
+        let plugins = PluginSet::with_ocr_backends([Arc::new(SidewaysBackend {
             degrees,
             repeating: Some(std::sync::atomic::AtomicUsize::new(0)),
             columns: false,
-        }))
-        .unwrap();
-        let _guard = BackendGuard;
+        })]);
         let run = extract_mixed_ocr_native_with_single_block_pages(
             "",
             &boundaries,
             &[1, 2, 3],
             &[],
             &marked_pages(3),
-            &config(OutputFormat::Markdown),
+            &config(OutputFormat::Markdown).with_plugin_set(plugins),
             None,
         )
         .await
         .unwrap_or_else(|error| panic!("the pages read: {error:?}"));
         let mut texts: Vec<String> = run
-            .output
-            .2
+            .pages
+            .structured_pages
             .values()
             .flat_map(|page| page.elements.iter().map(|element| element.text.clone()))
             .filter(|text| !text.is_empty())
@@ -316,7 +305,6 @@ async fn repeated_furniture_of_pages_read_sideways_is_judged_in_page_points() {
 /// Two columns of a page read sideways stand above one another in the raster; the document-wide pass
 /// reads them where the text is upright, so they keep their column order.
 #[tokio::test]
-#[serial_test::serial]
 async fn two_columns_of_a_page_read_sideways_stay_in_column_order() {
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
@@ -325,27 +313,25 @@ async fn two_columns_of_a_page_read_sideways_stay_in_column_order() {
     }];
     let sentences: Vec<&str> = LEFT_COLUMN.into_iter().chain(RIGHT_COLUMN).collect();
     for degrees in [0, 90, 270] {
-        register_ocr_backend(Arc::new(SidewaysBackend {
+        let plugins = PluginSet::with_ocr_backends([Arc::new(SidewaysBackend {
             degrees,
             repeating: None,
             columns: true,
-        }))
-        .unwrap();
-        let _guard = BackendGuard;
+        })]);
         let run = extract_mixed_ocr_native_with_single_block_pages(
             "",
             &boundaries,
             &[1],
             &[],
             &marked_pages(1),
-            &config(OutputFormat::Markdown),
+            &config(OutputFormat::Markdown).with_plugin_set(plugins),
             None,
         )
         .await
         .unwrap_or_else(|error| panic!("the page reads: {error:?}"));
         let text = run
-            .output
-            .2
+            .pages
+            .structured_pages
             .values()
             .flat_map(|page| page.elements.iter().map(|element| element.text.as_str()))
             .collect::<Vec<_>>()

@@ -32,6 +32,7 @@ async fn translation_writes_translated_content_and_records_usage() {
     };
 
     let config = TranslationConfig {
+        max_segment_chars: 16_000,
         target_lang: "de".to_string(),
         source_lang: Some("en".to_string()),
         preserve_markup: false,
@@ -59,5 +60,5 @@ async fn translation_writes_translated_content_and_records_usage() {
         translation.content != "Hello world. This is a test sentence.",
         "translation should differ from source",
     );
-    assert!(result.llm_usage.is_some(), "llm_usage should be populated");
+    assert!(!result.llm_usage.is_empty(), "llm_usage should be populated");
 }

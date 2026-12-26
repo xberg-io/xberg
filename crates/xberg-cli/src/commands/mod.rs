@@ -39,7 +39,11 @@ pub mod tree_sitter;
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 mod warm_report;
 
@@ -51,7 +55,11 @@ mod warm_report;
         feature = "paddle-ocr",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     )
 ))]
 pub use cache::seal_model_store_command;
@@ -64,24 +72,31 @@ pub use cache::seed_classic_ocr_command;
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 pub use cache::warm_command;
 pub use cache::{clear_command, manifest_command, stats_command};
 #[cfg(feature = "core-cli")]
 pub use chunk::chunk_command;
+pub use config::configure_process_runtime;
+#[cfg(any(feature = "core-cli", all(test, feature = "ocr-surface")))]
 pub use config::load_config;
+pub(crate) use config::load_config_with_runtime;
 pub use doctor::doctor_command;
 #[cfg(feature = "embeddings")]
 pub use embed::embed_command;
 pub use extract::{
     BatchInputFormat, ExtractInputSource, batch_command, extract_command, load_batch_input_manifest, uri_to_local_path,
 };
-pub use formats::compiled_in_formats;
+pub use formats::{compiled_in_formats, extension_label};
 #[cfg(feature = "api")]
 pub use server::serve_command;
 #[cfg(feature = "mcp")]
-pub use server::{mcp_command, resolve_mcp_allowed_hosts};
+pub use server::{McpTransport, mcp_command, resolve_mcp_settings};
 #[cfg(feature = "tree-sitter")]
 pub use tree_sitter::{cache_dir_command, clean_command, download_command, list_command};
 
