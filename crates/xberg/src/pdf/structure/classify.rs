@@ -2135,7 +2135,7 @@ const MIN_SHORT_TITLE_WORD_LETTERS: usize = 3;
 /// Bold body-size gap between two segments of one line that reads as a column gutter,
 /// in multiples of the body font size: a bold table header row (`Name    Value`) is
 /// two short words on one line as well. ~keep
-const SHORT_TITLE_MAX_SEGMENT_GAP_EM: f32 = 2.0;
+pub(super) const SHORT_TITLE_MAX_SEGMENT_GAP_EM: f32 = 2.0;
 
 /// Whether a one- or two-word body-size bold signal paragraph, with plain text `trimmed`,
 /// reads as a section title (`Introduction`, `Background`, `Small Numbers`) rather than a
@@ -2473,7 +2473,7 @@ pub(super) fn reads_vertically(para: &PdfParagraph) -> bool {
 
 /// Which margin band a paragraph reaches, as a candidate for cross-page repeated-text removal:
 /// `Some(true)` top, `Some(false)` bottom, `None` when it is not a margin candidate.
-fn margin_candidate_band(para: &PdfParagraph, frame: super::pipeline::PageBandFrame) -> Option<bool> {
+pub(super) fn margin_candidate_band(para: &PdfParagraph, frame: super::pipeline::PageBandFrame) -> Option<bool> {
     if para.is_page_furniture
         || reads_vertically(para)
         || matches!(
