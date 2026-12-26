@@ -930,24 +930,28 @@ fn paragraph_is_covered_and_carried_by_table(
         && table_carries_every_token(text, &coverage.table)
         && paragraph_line_texts(paragraph, text, hyphen_witnesses)
             .iter()
-            .all(|line| line_is_carried_by_rows(line, &coverage.rows))
+            .all(|line| line_is_carried_by_rows(line, &coverage.rows, &coverage.row_cells))
 }
 
 type TokenCounts = std::collections::HashMap<String, usize>;
 
-/// The token multisets a table carries, as a whole and per row.
+/// The token multisets a table carries, as a whole, per row and per cell.
 struct TableTokenCoverage {
     table: TokenCounts,
     rows: Vec<TokenCounts>,
+    /// Each row's cells, empty for a table that only holds rendered Markdown. ~keep
+    row_cells: Vec<Vec<TokenCounts>>,
     /// A closed box formed a cell of the table. ~keep
     closed_box: bool,
 }
 
 impl TableTokenCoverage {
     fn new(table: &crate::types::Table, closed_box: bool) -> Self {
+        let (rows, row_cells) = table_row_tokens(table);
         Self {
             table: table_coverage_token_counts(table),
-            rows: table_row_tokens(table),
+            rows,
+            row_cells,
             closed_box,
         }
     }
@@ -961,23 +965,33 @@ fn token_counts<'a>(texts: impl IntoIterator<Item = &'a str>) -> TokenCounts {
     counts
 }
 
-/// Token multiset of each row of `table` that holds a token, in row order: the cells when
-/// populated, otherwise the lines of the rendered markdown.
-fn table_row_tokens(table: &crate::types::Table) -> Vec<TokenCounts> {
+/// Token multisets of each non-empty row of `table`, and of its cells when cells are populated.
+fn table_row_tokens(table: &crate::types::Table) -> (Vec<TokenCounts>, Vec<Vec<TokenCounts>>) {
     if table.cells.iter().any(|row| !row.is_empty()) {
-        table
-            .cells
-            .iter()
-            .map(|row| token_counts(row.iter().map(String::as_str)))
-            .filter(|counts| !counts.is_empty())
-            .collect()
+        let mut rows = Vec::new();
+        let mut row_cells = Vec::new();
+        for row in &table.cells {
+            let counts = token_counts(row.iter().map(String::as_str));
+            if counts.is_empty() {
+                continue;
+            }
+            rows.push(counts);
+            row_cells.push(
+                row.iter()
+                    .map(|cell| token_counts([cell.as_str()]))
+                    .filter(|counts| !counts.is_empty())
+                    .collect(),
+            );
+        }
+        (rows, row_cells)
     } else {
         let markdown = crate::table_to_markdown(table);
-        markdown
+        let rows = markdown
             .lines()
             .map(|line| token_counts([line]))
             .filter(|counts| !counts.is_empty())
-            .collect()
+            .collect::<Vec<_>>();
+        (rows, Vec::new())
     }
 }
 
@@ -1009,27 +1023,33 @@ fn token_counts_within(inner: &TokenCounts, outer: &TokenCounts) -> bool {
 /// flattened onto one line). A line with no token is carried. A cell spanning rows printed
 /// level with another row is not carried and its line is kept: a duplicated line is harmless
 /// where a line suppressed on another row's cell can be lost. ~keep
-fn line_is_carried_by_rows(line: &str, rows: &[TokenCounts]) -> bool {
+fn line_is_carried_by_rows(line: &str, rows: &[TokenCounts], row_cells: &[Vec<TokenCounts>]) -> bool {
     let line_counts = token_counts([line]);
     if line_counts.is_empty() {
         return true;
     }
-    rows.iter().any(|row| token_counts_within(&line_counts, row))
-        || (0..rows.len()).any(|start| {
-            let mut joined = TokenCounts::new();
-            for row in &rows[start..] {
-                for (token, count) in row {
-                    *joined.entry(token.clone()).or_insert(0) += count;
-                }
-                if !token_counts_within(&joined, &line_counts) {
-                    return false;
-                }
-                if joined == line_counts {
-                    return true;
-                }
+    rows.iter().enumerate().any(|(index, row)| {
+        token_counts_within(&line_counts, row)
+            && row_cells.get(index).is_none_or(|cells| {
+                cells.iter().all(|cell| {
+                    !cell.keys().any(|token| line_counts.contains_key(token)) || token_counts_within(cell, &line_counts)
+                })
+            })
+    }) || (0..rows.len()).any(|start| {
+        let mut joined = TokenCounts::new();
+        for row in &rows[start..] {
+            for (token, count) in row {
+                *joined.entry(token.clone()).or_insert(0) += count;
             }
-            false
-        })
+            if !token_counts_within(&joined, &line_counts) {
+                return false;
+            }
+            if joined == line_counts {
+                return true;
+            }
+        }
+        false
+    })
 }
 
 fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {

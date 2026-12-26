@@ -78,9 +78,11 @@ fn words_outside_table<'a>(page: &'a PageContent, table: &str) -> Vec<&'a str> {
     words
 }
 
-/// The words outside the table after dropping the copy of the cells that whole-document OCR emits as
-/// individual paragraphs beside the table. The mixed page prints those cells inside the table only. ~keep
-fn words_outside_table_without_emitted_cells<'a>(page: &'a PageContent, table: &str) -> Vec<&'a str> {
+/// The words outside the table after dropping one copy of each word of the table block.
+/// Whole-document OCR also emits the cell text as paragraphs beside the table, which the mixed
+/// page prints inside the table only. Comparing the remaining words still finds a missing line
+/// such as `TOTAL GooDS`, whose `GooDS` is not a table word. ~keep
+fn words_outside_table_without_table_words<'a>(page: &'a PageContent, table: &str) -> Vec<&'a str> {
     let mut emitted: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     for word in table
         .split_whitespace()
@@ -107,7 +109,8 @@ pub(super) fn scanned_table_body_is_complete(actual: &PageContent, recognized: &
         .content
         .strip_prefix(table)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with("\n\n"))
-        && words_outside_table(actual, table) == words_outside_table_without_emitted_cells(recognized, table)
+        && words_outside_table_without_table_words(actual, table)
+            == words_outside_table_without_table_words(recognized, table)
 }
 
 pub(super) fn assert_scanned_table_body(actual: &PageContent, recognized: &PageContent) {
