@@ -1142,6 +1142,7 @@ pub(crate) fn is_internal_only_attribute(key: &str) -> bool {
         || key == THEMATIC_BREAK_ATTRIBUTE
         || key == TASK_STATE_ATTRIBUTE
         || key == IMAGE_TITLE_ATTRIBUTE
+        || key == PICTURE_PLACEHOLDER_ATTRIBUTE
 }
 
 /// [`InternalElement::task_state`], for renderers that hold an element's attributes alone.

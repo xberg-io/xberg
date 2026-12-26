@@ -86,7 +86,7 @@ impl VisibleMarkdown {
     /// Text that the Markdown writer did not produce. Its dollar math stays as written, since a
     /// backslash there is the author's own.
     pub fn parse(markdown: &str, limits: &SecurityLimits) -> Option<Self> {
-        Self::parse_with(markdown, limits, false, false).ok()
+        Self::parse_with(markdown, limits, false, false, false).ok()
     }
 
     /// Markdown that the Markdown writer produced, whose dollar math is escaped as Markdown text.
