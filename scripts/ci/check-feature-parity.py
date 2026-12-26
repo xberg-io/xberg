@@ -11,14 +11,14 @@ Windows wheel, gem and native artifact resolving through `windows-target` shippe
 again: the only Windows CI job, `clippy-windows`, compiles `--features windows-target` and so
 proves that the list builds, never that it is complete. `full` is exercised on Linux, and
 nothing correlates the two. Adding a feature to `full` therefore silently re-opens GH#1443.
-The same "keep in sync" pairs exist for `full`/`full-no-candle`, `formats`/`formats-no-heic`,
-and `windows-gnu-target`, all enforced by comment alone.
+`windows-gnu-target` is hand-maintained too. `formats` and `full` are built from `formats-no-heic`
+and `full-no-candle`, and comparing each pair fails a feature added to the larger list alone.
 
 ## Why "code-bearing"
 
 A naive closure diff is useless here: it reports the aggregate NAMES (`formats`, `analysis`,
 `services`) as missing from `windows-target`, because that list names their members
-individually instead of the aggregate. Those names gate nothing -- grep confirms zero
+individually instead of the aggregate. Those names gate nothing: there is no
 `#[cfg(feature = "formats")]` (and likewise `analysis`, `services`, `full`, `full-no-candle`,
 `formats-no-heic`) anywhere in `crates/xberg/src`. Excluding them by name would be an ad-hoc
 patch that goes stale the moment another alias appears.
