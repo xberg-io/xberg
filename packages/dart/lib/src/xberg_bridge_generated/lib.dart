@@ -13,6 +13,42 @@ part 'lib.freezed.dart';
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AlefAsyncRuntime`, `DocumentExtractorDartCallbacksDefaultCanHandle`, `DocumentExtractorDartCallbacksDefaultPriority`, `DocumentExtractorDartCallbacks`, `EmbeddingBackendDartCallbacks`, `FLUTTER_RUST_BRIDGE_HANDLER`, `OcrBackendDartCallbacksDefaultConfidenceSemantics`, `OcrBackendDartCallbacksDefaultEmitsStructuredMarkdown`, `OcrBackendDartCallbacksDefaultPageOrientationHandling`, `OcrBackendDartCallbacksDefaultProcessDocument`, `OcrBackendDartCallbacksDefaultProcessImageFile`, `OcrBackendDartCallbacksDefaultSupportedLanguagesFor`, `OcrBackendDartCallbacksDefaultSupportedLanguages`, `OcrBackendDartCallbacksDefaultSupportsDocumentProcessing`, `OcrBackendDartCallbacksDefaultSupportsLanguageFor`, `OcrBackendDartCallbacksDefaultSupportsTableDetection`, `OcrBackendDartCallbacks`, `ParsedDimension`, `PostProcessorDartCallbacksDefaultPriority`, `PostProcessorDartCallbacksDefaultShouldProcess`, `PostProcessorDartCallbacks`, `RendererDartCallbacksDefaultCapabilities`, `RendererDartCallbacksDefaultRenderResult`, `RendererDartCallbacks`, `RerankerBackendDartCallbacks`, `TokenizerBackendDartCallbacks`, `ValidatorDartCallbacksDefaultPriority`, `ValidatorDartCallbacksDefaultShouldValidate`, `ValidatorDartCallbacks`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `backend_type`, `can_handle`, `can_handle`, `capabilities`, `capabilities`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `confidence_semantics`, `count_tokens`, `deref`, `dimensions`, `embed`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `emits_structured_markdown`, `extract`, `extract`, `extract`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `page_orientation_handling`, `priority`, `priority`, `priority`, `priority`, `priority`, `priority`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_document`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image_file`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process_image`, `process`, `process`, `process`, `processing_stage`, `processing_stage`, `processing_stage`, `render_result`, `render_result`, `rerank`, `should_process`, `should_process`, `should_validate`, `should_validate`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `spawn`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages_for`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_languages`, `supported_mime_types`, `supported_mime_types`, `supported_mime_types`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_document_processing`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language_for`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_language`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `supports_table_detection`, `try_from`, `try_from`, `validate`, `validate`, `validate`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`
 
+ExtractionConfig alefDefaultExtractionConfig() =>
+    RustLib.instance.api.crateAlefDefaultExtractionConfig();
+
+ImageExtractionConfig alefDefaultImageExtractionConfig() =>
+    RustLib.instance.api.crateAlefDefaultImageExtractionConfig();
+
+KeywordConfig alefDefaultKeywordConfig() =>
+    RustLib.instance.api.crateAlefDefaultKeywordConfig();
+
+LateInteractionConfig alefDefaultLateInteractionConfig() =>
+    RustLib.instance.api.crateAlefDefaultLateInteractionConfig();
+
+StructuredExtractionConfig alefDefaultStructuredExtractionConfig() =>
+    RustLib.instance.api.crateAlefDefaultStructuredExtractionConfig();
+
+OcrConfig alefDefaultOcrConfig() =>
+    RustLib.instance.api.crateAlefDefaultOcrConfig();
+
+ChunkingConfig alefDefaultChunkingConfig() =>
+    RustLib.instance.api.crateAlefDefaultChunkingConfig();
+
+EmbeddingConfig alefDefaultEmbeddingConfig() =>
+    RustLib.instance.api.crateAlefDefaultEmbeddingConfig();
+
+RerankerConfig alefDefaultRerankerConfig() =>
+    RustLib.instance.api.crateAlefDefaultRerankerConfig();
+
+SparseEmbeddingConfig alefDefaultSparseEmbeddingConfig() =>
+    RustLib.instance.api.crateAlefDefaultSparseEmbeddingConfig();
+
+OcrElement alefDefaultOcrElement() =>
+    RustLib.instance.api.crateAlefDefaultOcrElement();
+
+CrawlConfig alefDefaultCrawlConfig() =>
+    RustLib.instance.api.crateAlefDefaultCrawlConfig();
+
 /// Extract content from a single bytes or URI input.
 Future<ExtractionResult> extract({
   required ExtractInput input,
@@ -2294,7 +2330,10 @@ class AccelerationConfig {
   /// GPU device ID (for CUDA/TensorRT). Ignored for CPU/CoreML/Auto.
   final PlatformInt64 deviceId;
 
-  const AccelerationConfig({required this.provider, required this.deviceId});
+  AccelerationConfig({
+    this.provider = ExecutionProviderType.auto,
+    PlatformInt64? deviceId,
+  }) : deviceId = deviceId ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode => provider.hashCode ^ deviceId.hashCode;
@@ -2388,7 +2427,7 @@ class AnnotationPoint {
   /// Vertical coordinate in PDF points, increasing upwards.
   final double y;
 
-  const AnnotationPoint({required this.x, required this.y});
+  const AnnotationPoint({this.x = 0.0, this.y = 0.0});
 
   @override
   int get hashCode => x.hashCode ^ y.hashCode;
@@ -2454,13 +2493,14 @@ class ArchiveMetadata {
   /// Compressed size in bytes (if available)
   final BigInt? compressedSize;
 
-  const ArchiveMetadata({
-    required this.format,
-    required this.fileCount,
-    required this.fileList,
-    required this.totalSize,
-    this.compressedSize,
-  });
+  ArchiveMetadata({
+    this.format = "",
+    PlatformInt64? fileCount,
+    this.fileList = const [],
+    BigInt? totalSize,
+    this.compressedSize = null,
+  }) : fileCount = fileCount ?? PlatformInt64Util.from(0),
+       totalSize = totalSize ?? BigInt.zero;
 
   @override
   int get hashCode =>
@@ -2539,12 +2579,12 @@ class AudioMetadata {
   final PlatformInt64? bitrate;
 
   const AudioMetadata({
-    this.durationMs,
-    this.codec,
-    this.container,
-    this.sampleRateHz,
-    this.channels,
-    this.bitrate,
+    this.durationMs = null,
+    this.codec = null,
+    this.container = null,
+    this.sampleRateHz = null,
+    this.channels = null,
+    this.bitrate = null,
   });
 
   @override
@@ -2671,11 +2711,11 @@ class BedrockConfig {
   final String? sessionToken;
 
   const BedrockConfig({
-    this.region,
-    this.crossRegionPrefix,
-    this.accessKeyId,
-    this.secretAccessKey,
-    this.sessionToken,
+    this.region = null,
+    this.crossRegionPrefix = null,
+    this.accessKeyId = null,
+    this.secretAccessKey = null,
+    this.sessionToken = null,
   });
 
   @override
@@ -2715,13 +2755,13 @@ class BibtexMetadata {
   /// Count of entries grouped by BibTeX entry type (e.g. `"article"` → 5).
   final Map<String, PlatformInt64>? entryTypes;
 
-  const BibtexMetadata({
-    required this.entryCount,
-    required this.citationKeys,
-    required this.authors,
-    this.yearRange,
-    this.entryTypes,
-  });
+  BibtexMetadata({
+    PlatformInt64? entryCount,
+    this.citationKeys = const [],
+    this.authors = const [],
+    this.yearRange = null,
+    this.entryTypes = null,
+  }) : entryCount = entryCount ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -2776,10 +2816,10 @@ class BoundingBox {
   final double y1;
 
   const BoundingBox({
-    required this.x0,
-    required this.y0,
-    required this.x1,
-    required this.y1,
+    this.x0 = 0.0,
+    this.y0 = 0.0,
+    this.x1 = 0.0,
+    this.y1 = 0.0,
   });
 
   @override
@@ -2940,29 +2980,33 @@ class BrowserConfig {
   final PlatformInt64 domQuietCap;
   final bool? alefCarriedPrivatePipe;
 
-  const BrowserConfig({
-    required this.mode,
-    required this.backend,
-    this.endpoint,
-    required this.timeout,
-    required this.overallTimeout,
-    required this.shutdownTimeout,
-    required this.wait,
-    this.waitSelector,
-    this.extraWait,
-    this.proxy,
-    required this.blockUrlPatterns,
-    this.evalScript,
-    this.robotsUserAgent,
-    required this.captureNetworkEvents,
-    required this.sessionAffinity,
-    this.chromePath,
-    required this.chromeArgs,
+  BrowserConfig({
+    this.mode = BrowserMode.auto,
+    this.backend = BrowserBackend.chromiumoxide,
+    this.endpoint = null,
+    PlatformInt64? timeout,
+    PlatformInt64? overallTimeout,
+    PlatformInt64? shutdownTimeout,
+    this.wait = BrowserWait.networkIdle,
+    this.waitSelector = null,
+    this.extraWait = null,
+    this.proxy = null,
+    this.blockUrlPatterns = const [],
+    this.evalScript = null,
+    this.robotsUserAgent = null,
+    this.captureNetworkEvents = false,
+    this.sessionAffinity = true,
+    this.chromePath = null,
+    this.chromeArgs = const [],
     this.scrollContainers = false,
-    this.domQuietWindow = 150,
-    this.domQuietCap = 4000,
-    this.alefCarriedPrivatePipe,
-  });
+    PlatformInt64? domQuietWindow,
+    PlatformInt64? domQuietCap,
+    this.alefCarriedPrivatePipe = null,
+  }) : timeout = timeout ?? PlatformInt64Util.from(30000),
+       overallTimeout = overallTimeout ?? PlatformInt64Util.from(60000),
+       shutdownTimeout = shutdownTimeout ?? PlatformInt64Util.from(5000),
+       domQuietWindow = domQuietWindow ?? PlatformInt64Util.from(150),
+       domQuietCap = domQuietCap ?? PlatformInt64Util.from(4000);
 
   @override
   int get hashCode =>
@@ -3170,13 +3214,13 @@ class CaptioningConfig {
   /// rejected.
   final PlatformInt64? maxImages;
 
-  const CaptioningConfig({
-    required this.llm,
-    this.prompt,
-    required this.minImageArea,
-    required this.altText,
-    this.maxImages,
-  });
+  CaptioningConfig({
+    this.llm = const LlmConfig(),
+    this.prompt = null,
+    PlatformInt64? minImageArea,
+    this.altText = CaptionAltTextMode.preserve,
+    this.maxImages = null,
+  }) : minImageArea = minImageArea ?? PlatformInt64Util.from(1000);
 
   @override
   int get hashCode =>
@@ -3341,13 +3385,14 @@ class ChunkClassificationConfig {
   /// [`DEFAULT_MAX_CONCURRENCY`].
   final PlatformInt64 maxConcurrency;
 
-  const ChunkClassificationConfig({
-    this.promptTemplate,
-    required this.definitions,
-    required this.llm,
-    required this.batchSize,
-    required this.maxConcurrency,
-  });
+  ChunkClassificationConfig({
+    this.promptTemplate = null,
+    this.definitions = const [],
+    this.llm = const LlmConfig(),
+    PlatformInt64? batchSize,
+    PlatformInt64? maxConcurrency,
+  }) : batchSize = batchSize ?? PlatformInt64Util.from(10),
+       maxConcurrency = maxConcurrency ?? PlatformInt64Util.from(4);
 
   @override
   int get hashCode =>
@@ -3726,19 +3771,21 @@ class ChunkingConfig {
   /// Default: `Split`
   final TableChunkingMode tableChunking;
 
-  const ChunkingConfig({
-    required this.maxSize,
-    required this.overlap,
-    required this.trim,
-    required this.chunkerType,
-    this.embedding,
-    this.sparseEmbedding,
-    this.lateInteraction,
-    this.preset,
-    required this.sizing,
-    this.topicThreshold,
-    required this.tableChunking,
-  });
+  ChunkingConfig({
+    PlatformInt64? maxSize,
+    PlatformInt64? overlap,
+    this.trim = true,
+    this.chunkerType = ChunkerType.text,
+    this.embedding = null,
+    this.sparseEmbedding = null,
+    this.lateInteraction = null,
+    this.preset = null,
+    ChunkSizing? sizing,
+    this.topicThreshold = null,
+    this.tableChunking = TableChunkingMode.split,
+  }) : maxSize = maxSize ?? PlatformInt64Util.from(1000),
+       overlap = overlap ?? PlatformInt64Util.from(200),
+       sizing = sizing ?? alefDefaultChunkingConfig().sizing;
 
   @override
   int get hashCode =>
@@ -3831,14 +3878,14 @@ class CitationMetadata {
   /// Keywords collected from all citation records.
   final List<String> keywords;
 
-  const CitationMetadata({
-    required this.citationCount,
-    this.format,
-    required this.authors,
-    this.yearRange,
-    required this.dois,
-    required this.keywords,
-  });
+  CitationMetadata({
+    PlatformInt64? citationCount,
+    this.format = null,
+    this.authors = const [],
+    this.yearRange = null,
+    this.dois = const [],
+    this.keywords = const [],
+  }) : citationCount = citationCount ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -4099,7 +4146,7 @@ class CodeMetadata {
   /// (JSON, YAML, TOML, XML, CSV, etc.), when data extraction was enabled.
   final CodeDataNode? data;
 
-  const CodeMetadata({required this.chunks, this.data});
+  const CodeMetadata({this.chunks = const [], this.data = null});
 
   @override
   int get hashCode => chunks.hashCode ^ data.hashCode;
@@ -4198,7 +4245,10 @@ class ConcurrencyConfig {
   /// another value, run another process.
   final PlatformInt64? maxConcurrentOcr;
 
-  const ConcurrencyConfig({this.maxThreads, this.maxConcurrentOcr});
+  const ConcurrencyConfig({
+    this.maxThreads = null,
+    this.maxConcurrentOcr = null,
+  });
 
   @override
   int get hashCode => maxThreads.hashCode ^ maxConcurrentOcr.hashCode;
@@ -4335,23 +4385,23 @@ class ContentConfig {
   /// Include names and anchor tooltips of decorative linked SVG icons. Default: `true`.
   final bool includeIconLabels;
 
-  const ContentConfig({
-    required this.outputFormat,
-    required this.preprocessingPreset,
-    required this.removeNavigation,
-    required this.removeForms,
-    required this.stripTags,
-    required this.preserveTags,
-    required this.excludeSelectors,
-    required this.skipImages,
-    this.maxDepth,
-    required this.wrap,
-    required this.wrapWidth,
-    required this.includeDocumentStructure,
-    required this.extractMetadata,
+  ContentConfig({
+    this.outputFormat = "markdown",
+    this.preprocessingPreset = "standard",
+    this.removeNavigation = true,
+    this.removeForms = true,
+    this.stripTags = const [],
+    this.preserveTags = const [],
+    this.excludeSelectors = const ["noscript"],
+    this.skipImages = false,
+    this.maxDepth = null,
+    this.wrap = false,
+    PlatformInt64? wrapWidth,
+    this.includeDocumentStructure = true,
+    this.extractMetadata = true,
     this.stripNewlines = false,
     this.bullets = "-*+",
-    this.listIndentWidth = 2,
+    PlatformInt64? listIndentWidth,
     this.strongEmSymbol = "*",
     this.compactTables = false,
     this.keepInlineImagesIn = const [],
@@ -4360,7 +4410,8 @@ class ContentConfig {
     this.escapeMisc = false,
     this.escapeAsterisks = false,
     this.includeIconLabels = true,
-  });
+  }) : wrapWidth = wrapWidth ?? PlatformInt64Util.from(80),
+       listIndentWidth = listIndentWidth ?? PlatformInt64Util.from(2);
 
   @override
   int get hashCode =>
@@ -4545,13 +4596,13 @@ class ContentFilterConfig {
   final bool includeComments;
 
   const ContentFilterConfig({
-    required this.includeHeaders,
-    required this.includeFooters,
-    required this.includeFootnotes,
-    required this.stripRepeatingText,
-    required this.includeWatermarks,
-    required this.includeHiddenText,
-    required this.includeComments,
+    this.includeHeaders = false,
+    this.includeFooters = false,
+    this.includeFootnotes = false,
+    this.stripRepeatingText = true,
+    this.includeWatermarks = false,
+    this.includeHiddenText = true,
+    this.includeComments = true,
   });
 
   @override
@@ -4900,59 +4951,61 @@ class ConversionOptions {
   /// generated bindings keep every earlier positional constructor argument in place.
   final String underlineSymbol;
 
-  const ConversionOptions({
-    required this.headingStyle,
-    required this.listIndentType,
-    required this.listIndentWidth,
-    required this.bullets,
-    required this.strongEmSymbol,
-    required this.escapeAsterisks,
-    required this.escapeUnderscores,
-    required this.escapeMisc,
-    required this.escapeAscii,
-    required this.codeLanguage,
-    required this.autolinks,
-    required this.expandAbbreviations,
-    required this.includeBlockquoteCitations,
-    required this.defaultTitle,
-    required this.brInTables,
-    required this.compactTables,
-    required this.highlightStyle,
-    required this.extractMetadata,
-    required this.whitespaceMode,
-    required this.stripNewlines,
-    required this.wrap,
-    required this.wrapWidth,
-    required this.convertAsInline,
-    required this.subSymbol,
-    required this.supSymbol,
-    required this.newlineStyle,
-    required this.codeBlockStyle,
-    required this.keepInlineImagesIn,
-    required this.preprocessing,
-    required this.encoding,
-    required this.debug,
-    required this.stripTags,
-    required this.preserveTags,
-    required this.skipImages,
-    required this.inlineDataMedia,
-    required this.hiddenContent,
-    required this.urlEscapeStyle,
-    required this.linkStyle,
-    required this.outputFormat,
-    required this.includeDocumentStructure,
-    required this.extractImages,
-    required this.maxImageSize,
-    this.maxInputSize,
-    required this.captureSvg,
-    required this.inferDimensions,
-    this.maxDepth,
-    required this.excludeSelectors,
-    this.dataAsElements,
-    required this.tierStrategy,
-    this.baseUrl,
-    required this.underlineSymbol,
-  });
+  ConversionOptions({
+    this.headingStyle = HeadingStyle.atx,
+    this.listIndentType = ListIndentType.spaces,
+    PlatformInt64? listIndentWidth,
+    this.bullets = "-*+",
+    this.strongEmSymbol = "*",
+    this.escapeAsterisks = false,
+    this.escapeUnderscores = false,
+    this.escapeMisc = false,
+    this.escapeAscii = false,
+    this.codeLanguage = "",
+    this.autolinks = true,
+    this.expandAbbreviations = true,
+    this.includeBlockquoteCitations = true,
+    this.defaultTitle = false,
+    this.brInTables = false,
+    this.compactTables = false,
+    this.highlightStyle = HighlightStyle.doubleEqual,
+    this.extractMetadata = true,
+    this.whitespaceMode = WhitespaceMode.normalized,
+    this.stripNewlines = false,
+    this.wrap = false,
+    PlatformInt64? wrapWidth,
+    this.convertAsInline = false,
+    this.subSymbol = "",
+    this.supSymbol = "",
+    this.newlineStyle = NewlineStyle.spaces,
+    this.codeBlockStyle = CodeBlockStyle.backticks,
+    this.keepInlineImagesIn = const [],
+    this.preprocessing = const PreprocessingOptions(),
+    this.encoding = "utf-8",
+    this.debug = false,
+    this.stripTags = const [],
+    this.preserveTags = const [],
+    this.skipImages = false,
+    this.inlineDataMedia = InlineDataMedia.keep,
+    this.hiddenContent = HiddenContent.drop,
+    this.urlEscapeStyle = UrlEscapeStyle.angle,
+    this.linkStyle = LinkStyle.inline,
+    this.outputFormat = HtmlToMarkdownRsOutputFormat.markdown,
+    this.includeDocumentStructure = false,
+    this.extractImages = false,
+    BigInt? maxImageSize,
+    this.maxInputSize = null,
+    this.captureSvg = false,
+    this.inferDimensions = true,
+    this.maxDepth = null,
+    this.excludeSelectors = const [],
+    this.dataAsElements = null,
+    this.tierStrategy = TierStrategy.auto,
+    this.baseUrl = null,
+    this.underlineSymbol = "",
+  }) : listIndentWidth = listIndentWidth ?? PlatformInt64Util.from(2),
+       wrapWidth = wrapWidth ?? PlatformInt64Util.from(80),
+       maxImageSize = maxImageSize ?? BigInt.from(5242880);
 
   @override
   int get hashCode =>
@@ -5135,21 +5188,21 @@ class CoreProperties {
   final String? lastPrinted;
 
   const CoreProperties({
-    this.title,
-    this.subject,
-    this.creator,
-    this.keywords,
-    this.description,
-    this.lastModifiedBy,
-    this.revision,
-    this.created,
-    this.modified,
-    this.category,
-    this.contentStatus,
-    this.language,
-    this.identifier,
-    this.version,
-    this.lastPrinted,
+    this.title = null,
+    this.subject = null,
+    this.creator = null,
+    this.keywords = null,
+    this.description = null,
+    this.lastModifiedBy = null,
+    this.revision = null,
+    this.created = null,
+    this.modified = null,
+    this.category = null,
+    this.contentStatus = null,
+    this.language = null,
+    this.identifier = null,
+    this.version = null,
+    this.lastPrinted = null,
   });
 
   @override
@@ -5489,65 +5542,136 @@ class CrawlConfig {
   /// native browser backend apply this policy to each request and redirect hop.
   final List<String> subdomainHeaderAllowlist;
 
-  const CrawlConfig({
-    this.maxDepth,
-    this.maxPages,
-    this.maxLinksPerPage,
-    this.maxConcurrent,
-    required this.crawlStrategy,
-    this.contentFilter,
-    this.bm25Query,
-    this.bm25Threshold,
-    required this.respectRobotsTxt,
-    required this.softHttpErrors,
-    this.userAgent,
-    required this.stayOnDomain,
-    required this.allowSubdomains,
-    required this.includePaths,
-    required this.excludePaths,
-    required this.pathPatternsMatchQuery,
-    required this.pathPatternsMatchUrl,
-    required this.dedupIncludeQuery,
-    required this.stripTrackingParams,
-    required this.trackingParams,
-    required this.customHeaders,
-    required this.requestTimeout,
-    this.rateLimitMs,
-    required this.maxRedirects,
-    required this.retryCount,
-    required this.retryCodes,
-    required this.retryInitialDelayMs,
-    required this.retryMaxDelayMs,
-    required this.rateLimitJitterRatio,
-    required this.cookiesEnabled,
-    this.auth,
-    this.maxBodySize,
-    required this.removeTags,
-    required this.content,
-    this.mapLimit,
-    this.mapSearch,
-    required this.downloadAssets,
-    required this.assetTypes,
-    this.maxAssetSize,
-    required this.browser,
-    this.proxy,
-    required this.userAgents,
-    required this.captureScreenshot,
-    required this.followDocumentUrls,
-    this.documentUrlDepth,
-    required this.downloadDocuments,
-    this.documentMaxSize,
-    required this.documentMimeTypes,
-    this.documentOutputDir,
-    this.documentContentEncoding,
-    this.warcOutput,
-    this.browserProfile,
-    required this.saveBrowserProfile,
-    required this.ssrf,
-    this.ssrfDenyPrivateExplicit,
+  factory CrawlConfig({
+    PlatformInt64? maxDepth,
+    PlatformInt64? maxPages,
+    PlatformInt64? maxLinksPerPage,
+    PlatformInt64? maxConcurrent,
+    CrawlStrategyKind crawlStrategy,
+    ContentFilterKind? contentFilter,
+    String? bm25Query,
+    double? bm25Threshold,
+    bool respectRobotsTxt,
+    bool softHttpErrors,
+    String? userAgent,
+    bool stayOnDomain,
+    bool allowSubdomains,
+    List<String> includePaths,
+    List<String> excludePaths,
+    bool pathPatternsMatchQuery,
+    bool pathPatternsMatchUrl,
+    bool dedupIncludeQuery,
+    bool stripTrackingParams,
+    List<String> trackingParams,
+    Map<String, String> customHeaders,
+    PlatformInt64? requestTimeout,
+    BigInt? rateLimitMs,
+    PlatformInt64? maxRedirects,
+    PlatformInt64? retryCount,
+    Int64List? retryCodes,
+    BigInt? retryInitialDelayMs,
+    BigInt? retryMaxDelayMs,
+    double rateLimitJitterRatio,
+    bool cookiesEnabled,
+    AuthConfig? auth,
+    PlatformInt64? maxBodySize,
+    List<String> removeTags,
+    ContentConfig? content,
+    PlatformInt64? mapLimit,
+    String? mapSearch,
+    bool downloadAssets,
+    List<AssetCategory> assetTypes,
+    PlatformInt64? maxAssetSize,
+    BrowserConfig? browser,
+    ProxyConfig? proxy,
+    List<String> userAgents,
+    bool captureScreenshot,
+    bool followDocumentUrls,
+    PlatformInt64? documentUrlDepth,
+    bool downloadDocuments,
+    PlatformInt64? documentMaxSize,
+    List<String> documentMimeTypes,
+    String? documentOutputDir,
+    DocumentContentEncoding? documentContentEncoding,
+    String? warcOutput,
+    String? browserProfile,
+    bool saveBrowserProfile,
+    SsrfPolicy? ssrf,
+    bool? ssrfDenyPrivateExplicit,
+    bool dangerAcceptInvalidCerts,
+    List<String> subdomainHeaderAllowlist,
+  }) = CrawlConfig._alefDefaults;
+
+  CrawlConfig._alefDefaults({
+    this.maxDepth = null,
+    this.maxPages = null,
+    this.maxLinksPerPage = null,
+    this.maxConcurrent = null,
+    this.crawlStrategy = CrawlStrategyKind.bfs,
+    this.contentFilter = null,
+    this.bm25Query = null,
+    this.bm25Threshold = null,
+    this.respectRobotsTxt = false,
+    this.softHttpErrors = false,
+    this.userAgent = null,
+    this.stayOnDomain = false,
+    this.allowSubdomains = false,
+    this.includePaths = const [],
+    this.excludePaths = const [],
+    this.pathPatternsMatchQuery = false,
+    this.pathPatternsMatchUrl = false,
+    this.dedupIncludeQuery = true,
+    this.stripTrackingParams = false,
+    this.trackingParams = const ["utm_*", "fbclid", "gclid", "ref"],
+    this.customHeaders = const {},
+    PlatformInt64? requestTimeout,
+    this.rateLimitMs = null,
+    PlatformInt64? maxRedirects,
+    PlatformInt64? retryCount,
+    Int64List? retryCodes,
+    BigInt? retryInitialDelayMs,
+    BigInt? retryMaxDelayMs,
+    this.rateLimitJitterRatio = 0.0,
+    this.cookiesEnabled = false,
+    this.auth = null,
+    this.maxBodySize = null,
+    this.removeTags = const [],
+    ContentConfig? content,
+    this.mapLimit = null,
+    this.mapSearch = null,
+    this.downloadAssets = false,
+    this.assetTypes = const [],
+    this.maxAssetSize = null,
+    BrowserConfig? browser,
+    this.proxy = null,
+    this.userAgents = const [],
+    this.captureScreenshot = false,
+    this.followDocumentUrls = false,
+    this.documentUrlDepth = null,
+    this.downloadDocuments = true,
+    Object? documentMaxSize = const _AlefUnset(),
+    this.documentMimeTypes = const [],
+    this.documentOutputDir = null,
+    this.documentContentEncoding = null,
+    this.warcOutput = null,
+    this.browserProfile = null,
+    this.saveBrowserProfile = false,
+    SsrfPolicy? ssrf,
+    this.ssrfDenyPrivateExplicit = null,
     this.dangerAcceptInvalidCerts = false,
     this.subdomainHeaderAllowlist = const [],
-  });
+  }) : requestTimeout = requestTimeout ?? PlatformInt64Util.from(30000),
+       maxRedirects = maxRedirects ?? PlatformInt64Util.from(10),
+       retryCount = retryCount ?? PlatformInt64Util.from(0),
+       retryCodes = retryCodes ?? Int64List(0),
+       retryInitialDelayMs = retryInitialDelayMs ?? BigInt.from(100),
+       retryMaxDelayMs = retryMaxDelayMs ?? BigInt.from(60000),
+       content = content ?? ContentConfig(),
+       browser = browser ?? BrowserConfig(),
+       documentMaxSize = identical(documentMaxSize, const _AlefUnset())
+           ? PlatformInt64Util.from(52428800)
+           : documentMaxSize as PlatformInt64?,
+       ssrf = ssrf ?? alefDefaultCrawlConfig().ssrf;
 
   @override
   int get hashCode =>
@@ -5787,7 +5911,7 @@ class CsvConfig {
   /// pre-existing extractor behavior).
   final List<String> commentPrefixes;
 
-  const CsvConfig({this.delimiter, required this.commentPrefixes});
+  const CsvConfig({this.delimiter = null, this.commentPrefixes = const []});
 
   @override
   int get hashCode => delimiter.hashCode ^ commentPrefixes.hashCode;
@@ -5818,13 +5942,14 @@ class CsvMetadata {
   /// Inferred data type for each column (e.g. `"string"`, `"integer"`, `"float"`).
   final List<String>? columnTypes;
 
-  const CsvMetadata({
-    required this.rowCount,
-    required this.columnCount,
-    this.delimiter,
-    required this.hasHeader,
-    this.columnTypes,
-  });
+  CsvMetadata({
+    PlatformInt64? rowCount,
+    PlatformInt64? columnCount,
+    this.delimiter = null,
+    this.hasHeader = false,
+    this.columnTypes = null,
+  }) : rowCount = rowCount ?? PlatformInt64Util.from(0),
+       columnCount = columnCount ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -5879,11 +6004,12 @@ class DbfMetadata {
   /// Descriptor for each field in the table schema.
   final List<DbfFieldInfo> fields;
 
-  const DbfMetadata({
-    required this.recordCount,
-    required this.fieldCount,
-    required this.fields,
-  });
+  DbfMetadata({
+    PlatformInt64? recordCount,
+    PlatformInt64? fieldCount,
+    this.fields = const [],
+  }) : recordCount = recordCount ?? PlatformInt64Util.from(0),
+       fieldCount = fieldCount ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -5925,13 +6051,13 @@ class DeepseekOcrBackendOptions {
   final CandleDeepseekOcrDtype? dtype;
 
   const DeepseekOcrBackendOptions({
-    this.modelPath,
-    this.modelId,
-    this.hfRevision,
-    this.cacheDir,
-    this.device,
-    this.version,
-    this.dtype,
+    this.modelPath = null,
+    this.modelId = null,
+    this.hfRevision = null,
+    this.cacheDir = null,
+    this.device = null,
+    this.version = null,
+    this.dtype = null,
   });
 
   @override
@@ -6093,9 +6219,9 @@ class DiffOptions {
   final PlatformInt64? maxContentChars;
 
   const DiffOptions({
-    required this.includeMetadata,
-    required this.includeEmbedded,
-    this.maxContentChars,
+    this.includeMetadata = true,
+    this.includeEmbedded = true,
+    this.maxContentChars = null,
   });
 
   @override
@@ -6149,7 +6275,7 @@ class DoctorReport {
   /// Individual check verdicts, in execution order.
   final List<DoctorCheck> checks;
 
-  const DoctorReport({required this.checks});
+  const DoctorReport({this.checks = const []});
 
   @override
   int get hashCode => checks.hashCode;
@@ -6234,11 +6360,13 @@ class DocumentCounts {
   /// Images detected in the document.
   final PlatformInt64 images;
 
-  const DocumentCounts({
-    required this.pages,
-    required this.tables,
-    required this.images,
-  });
+  DocumentCounts({
+    PlatformInt64? pages,
+    PlatformInt64? tables,
+    PlatformInt64? images,
+  }) : pages = pages ?? PlatformInt64Util.from(0),
+       tables = tables ?? PlatformInt64Util.from(0),
+       images = images ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode => pages.hashCode ^ tables.hashCode ^ images.hashCode;
@@ -6486,10 +6614,10 @@ class DocumentStructure {
   final List<String> nodeTypes;
 
   const DocumentStructure({
-    required this.nodes,
-    this.sourceFormat,
-    required this.relationships,
-    required this.nodeTypes,
+    this.nodes = const [],
+    this.sourceFormat = null,
+    this.relationships = const [],
+    this.nodeTypes = const [],
   });
 
   @override
@@ -6593,22 +6721,22 @@ class DocxAppProperties {
   final bool? hyperlinksChanged;
 
   const DocxAppProperties({
-    this.application,
-    this.appVersion,
-    this.template,
-    this.totalTime,
-    this.pages,
-    this.words,
-    this.characters,
-    this.charactersWithSpaces,
-    this.lines,
-    this.paragraphs,
-    this.company,
-    this.docSecurity,
-    this.scaleCrop,
-    this.linksUpToDate,
-    this.sharedDoc,
-    this.hyperlinksChanged,
+    this.application = null,
+    this.appVersion = null,
+    this.template = null,
+    this.totalTime = null,
+    this.pages = null,
+    this.words = null,
+    this.characters = null,
+    this.charactersWithSpaces = null,
+    this.lines = null,
+    this.paragraphs = null,
+    this.company = null,
+    this.docSecurity = null,
+    this.scaleCrop = null,
+    this.linksUpToDate = null,
+    this.sharedDoc = null,
+    this.hyperlinksChanged = null,
   });
 
   @override
@@ -6677,9 +6805,9 @@ class DocxMetadata {
   final Map<String, String>? customProperties;
 
   const DocxMetadata({
-    this.coreProperties,
-    this.appProperties,
-    this.customProperties,
+    this.coreProperties = null,
+    this.appProperties = null,
+    this.customProperties = null,
   });
 
   @override
@@ -6727,17 +6855,18 @@ class DxfMetadata {
   /// Number of text entities.
   final BigInt textEntityCount;
 
-  const DxfMetadata({
-    this.version,
-    this.codePage,
-    this.units,
-    this.bounds,
-    required this.entityCount,
-    required this.entityTypes,
-    required this.layers,
-    required this.blockReferences,
-    required this.textEntityCount,
-  });
+  DxfMetadata({
+    this.version = null,
+    this.codePage = null,
+    this.units = null,
+    this.bounds = null,
+    BigInt? entityCount,
+    this.entityTypes = const {},
+    this.layers = const {},
+    this.blockReferences = const {},
+    BigInt? textEntityCount,
+  }) : entityCount = entityCount ?? BigInt.zero,
+       textEntityCount = textEntityCount ?? BigInt.zero;
 
   @override
   int get hashCode =>
@@ -6973,7 +7102,7 @@ class EmailConfig {
   /// - 936:  Simplified Chinese (GBK)
   final PlatformInt64? msgFallbackCodepage;
 
-  const EmailConfig({this.msgFallbackCodepage});
+  const EmailConfig({this.msgFallbackCodepage = null});
 
   @override
   int get hashCode => msgFallbackCodepage.hashCode;
@@ -7102,13 +7231,13 @@ class EmailMetadata {
   final List<String> attachments;
 
   const EmailMetadata({
-    this.fromEmail,
-    this.fromName,
-    required this.toEmails,
-    required this.ccEmails,
-    required this.bccEmails,
-    this.messageId,
-    required this.attachments,
+    this.fromEmail = null,
+    this.fromName = null,
+    this.toEmails = const [],
+    this.ccEmails = const [],
+    this.bccEmails = const [],
+    this.messageId = null,
+    this.attachments = const [],
   });
 
   @override
@@ -7165,9 +7294,9 @@ class EmbeddedChanges {
   final List<EmbeddedDiff> changed;
 
   const EmbeddedChanges({
-    required this.added,
-    required this.removed,
-    required this.changed,
+    this.added = const [],
+    this.removed = const [],
+    this.changed = const [],
   });
 
   @override
@@ -7322,17 +7451,19 @@ class EmbeddingConfig {
   /// model itself returns.
   final PlatformInt64? dimensions;
 
-  const EmbeddingConfig({
-    required this.model,
-    required this.normalize,
-    required this.batchSize,
-    required this.showDownloadProgress,
-    this.cacheDir,
-    this.acceleration,
-    required this.embedTimeoutSecs,
-    this.maxSequenceLength,
-    this.dimensions,
-  });
+  EmbeddingConfig({
+    EmbeddingModelType? model,
+    this.normalize = true,
+    PlatformInt64? batchSize,
+    this.showDownloadProgress = false,
+    this.cacheDir = null,
+    this.acceleration = null,
+    BigInt? embedTimeoutSecs,
+    this.maxSequenceLength = null,
+    this.dimensions = null,
+  }) : model = model ?? alefDefaultEmbeddingConfig().model,
+       batchSize = batchSize ?? PlatformInt64Util.from(32),
+       embedTimeoutSecs = embedTimeoutSecs ?? BigInt.from(60);
 
   @override
   int get hashCode =>
@@ -7558,12 +7689,12 @@ class EpubMetadata {
   final String? coverImage;
 
   const EpubMetadata({
-    this.coverage,
-    this.dcFormat,
-    this.relation,
-    this.source,
-    this.dcType,
-    this.coverImage,
+    this.coverage = null,
+    this.dcFormat = null,
+    this.relation = null,
+    this.source = null,
+    this.dcType = null,
+    this.coverImage = null,
   });
 
   @override
@@ -7599,7 +7730,7 @@ class ExcelMetadata {
   /// Names of all sheets in the workbook.
   final List<String>? sheetNames;
 
-  const ExcelMetadata({this.sheetCount, this.sheetNames});
+  const ExcelMetadata({this.sheetCount = null, this.sheetNames = null});
 
   @override
   int get hashCode => sheetCount.hashCode ^ sheetNames.hashCode;
@@ -7755,11 +7886,11 @@ class ExternalRedactionFinding {
   final double? score;
 
   const ExternalRedactionFinding({
-    required this.label,
-    this.text,
-    this.start,
-    this.end,
-    this.score,
+    this.label = "",
+    this.text = null,
+    this.start = null,
+    this.end = null,
+    this.score = null,
   });
 
   @override
@@ -7789,8 +7920,8 @@ class ExtractInput {
 
   /// Raw bytes for `kind = "bytes"`.
   ///
-  /// JSON serialization keeps the 1.x integer-array shape; deserialization also
-  /// accepts a base64-encoded string.
+  /// In JSON this is a standard padded Base64 string. Deserialization also accepts
+  /// the 1.x integer-array shape.
   final Uint8List? bytes;
 
   /// Local path, `file://` URI, or HTTP(S) URL for `kind = "uri"`.
@@ -7816,14 +7947,14 @@ class ExtractInput {
   final PlatformInt64? pdfPageLimit;
 
   const ExtractInput({
-    required this.kind,
-    this.bytes,
-    this.uri,
-    this.mimeType,
-    this.filename,
-    this.config,
-    this.useLayoutForMarkdown,
-    this.pdfPageLimit,
+    this.kind = ExtractInputKind.uri,
+    this.bytes = null,
+    this.uri = null,
+    this.mimeType = null,
+    this.filename = null,
+    this.config = null,
+    this.useLayoutForMarkdown = null,
+    this.pdfPageLimit = null,
   });
 
   @override
@@ -8136,45 +8267,45 @@ class ExtractedDocument {
   final bool outputFormatDowngraded;
   final List<String>? alefCarriedFormattedContent;
 
-  const ExtractedDocument({
-    required this.content,
-    required this.mimeType,
-    required this.metadata,
-    this.extractionMethod,
-    required this.tables,
-    required this.counts,
-    required this.detectedLanguages,
-    required this.detectedLanguageConfidences,
-    required this.chunks,
-    this.images,
-    this.pages,
-    required this.pdfPageCoordinateFrames,
-    required this.ocrPageCoordinateFrames,
-    required this.elements,
-    this.ocrElements,
-    this.document,
-    required this.extractedKeywords,
-    this.qualityScore,
-    required this.processingWarnings,
-    required this.annotations,
-    required this.children,
-    required this.uris,
-    required this.revisions,
-    this.structuredOutput,
-    this.codeIntelligence,
-    required this.llmUsage,
-    required this.entities,
-    this.summary,
-    this.extractionConfidence,
-    this.translation,
-    required this.pageClassifications,
-    this.redactionReport,
-    required this.formulas,
-    required this.formFields,
-    required this.ocrPageFailures,
-    required this.outputFormatDowngraded,
-    this.alefCarriedFormattedContent,
-  });
+  ExtractedDocument({
+    this.content = "",
+    this.mimeType = "",
+    this.metadata = const Metadata(),
+    this.extractionMethod = null,
+    this.tables = const [],
+    DocumentCounts? counts,
+    this.detectedLanguages = const [],
+    this.detectedLanguageConfidences = const [],
+    this.chunks = const [],
+    this.images = null,
+    this.pages = null,
+    this.pdfPageCoordinateFrames = const [],
+    this.ocrPageCoordinateFrames = const [],
+    this.elements = const [],
+    this.ocrElements = null,
+    this.document = null,
+    this.extractedKeywords = const [],
+    this.qualityScore = null,
+    this.processingWarnings = const [],
+    this.annotations = const [],
+    this.children = const [],
+    this.uris = const [],
+    this.revisions = const [],
+    this.structuredOutput = null,
+    this.codeIntelligence = null,
+    this.llmUsage = const [],
+    this.entities = const [],
+    this.summary = null,
+    this.extractionConfidence = null,
+    this.translation = null,
+    this.pageClassifications = const [],
+    this.redactionReport = null,
+    this.formulas = const [],
+    this.formFields = const [],
+    this.ocrPageFailures = const [],
+    this.outputFormatDowngraded = false,
+    this.alefCarriedFormattedContent = null,
+  }) : counts = counts ?? DocumentCounts();
 
   @override
   int get hashCode =>
@@ -8340,26 +8471,27 @@ class ExtractedImage {
   /// the pure-Rust `rqrr` decoder. Empty when QR detection is disabled or found nothing.
   final List<QrCode> qrCodes;
 
-  const ExtractedImage({
-    required this.data,
-    required this.format,
-    required this.imageIndex,
-    this.pageNumber,
-    this.width,
-    this.height,
-    this.colorspace,
-    this.bitsPerComponent,
-    required this.isMask,
-    this.description,
-    this.ocrResult,
-    this.boundingBox,
-    this.sourcePath,
-    this.imageKind,
-    this.kindConfidence,
-    this.clusterId,
-    this.caption,
-    required this.qrCodes,
-  });
+  ExtractedImage({
+    Uint8List? data,
+    this.format = "",
+    PlatformInt64? imageIndex,
+    this.pageNumber = null,
+    this.width = null,
+    this.height = null,
+    this.colorspace = null,
+    this.bitsPerComponent = null,
+    this.isMask = false,
+    this.description = null,
+    this.ocrResult = null,
+    this.boundingBox = null,
+    this.sourcePath = null,
+    this.imageKind = null,
+    this.kindConfidence = null,
+    this.clusterId = null,
+    this.caption = null,
+    this.qrCodes = const [],
+  }) : data = data ?? Uint8List(0),
+       imageIndex = imageIndex ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -8930,64 +9062,132 @@ class ExtractionConfig {
   /// documents. A server operator sets it; request configs may not.
   final bool allowRawHtml;
 
-  const ExtractionConfig({
-    required this.mimeDetectionPolicy,
-    required this.useCache,
-    required this.enableQualityProcessing,
-    this.ocr,
-    this.tessdataModel,
-    required this.ocrMode,
-    this.ocrNearEmptyFallback,
-    this.ocrScannedPageQualityGate,
-    this.ocrEmbeddedImages,
-    this.chunking,
-    this.contentFilter,
-    this.images,
-    this.pdfOptions,
-    this.tokenReduction,
-    this.languageDetection,
-    this.pages,
-    this.keywords,
-    this.postprocessor,
+  factory ExtractionConfig({
+    MimeDetectionPolicy mimeDetectionPolicy,
+    bool useCache,
+    bool enableQualityProcessing,
+    OcrConfig? ocr,
+    TessdataModel? tessdataModel,
+    OcrMode? ocrMode,
+    bool? ocrNearEmptyFallback,
+    bool? ocrScannedPageQualityGate,
+    bool? ocrEmbeddedImages,
+    ChunkingConfig? chunking,
+    ContentFilterConfig? contentFilter,
+    ImageExtractionConfig? images,
+    PdfConfig? pdfOptions,
+    TokenReductionOptions? tokenReduction,
+    LanguageDetectionConfig? languageDetection,
+    PageConfig? pages,
+    KeywordConfig? keywords,
+    PostProcessorConfig? postprocessor,
+    ConversionOptions? htmlOptions,
+    HtmlOutputConfig? htmlOutput,
+    BigInt? extractionTimeoutSecs,
+    PlatformInt64? maxConcurrentExtractions,
+    ResultFormat resultFormat,
+    SecurityLimits? securityLimits,
+    BigInt? maxEmbeddedFileBytes,
+    OutputFormat? outputFormat,
+    bool escapeMarkdown,
+    bool tableAnchors,
+    JupyterCellRendering jupyterCellRendering,
+    bool applyNotebookCellTags,
+    LayoutDetectionConfig? layout,
+    TranscriptionConfig? transcription,
+    bool useLayoutForMarkdown,
+    bool includeDocumentStructure,
+    bool strictParse,
+    AccelerationConfig? acceleration,
+    String? cacheNamespace,
+    BigInt? cacheTtlSecs,
+    EmailConfig? email,
+    CsvConfig? csv,
+    GeoJsonExtractionConfig? geojson,
+    UrlExtractionConfig? url,
+    PlatformInt64? maxArchiveDepth,
+    TreeSitterConfig? treeSitter,
+    StructuredExtractionConfig? structuredExtraction,
+    NerConfig? ner,
+    RedactionConfig? redaction,
+    SummarizationConfig? summarization,
+    TranslationConfig? translation,
+    PageClassificationConfig? pageClassification,
+    ChunkClassificationConfig? chunkClassification,
+    CaptioningConfig? captioning,
+    ImageClassificationConfig? imageClassification,
+    bool? qrCodes,
+    SpreadsheetConfig? spreadsheetOptions,
+    bool allowRawHtml,
+  }) = ExtractionConfig._alefDefaults;
+
+  ExtractionConfig._alefDefaults({
+    this.mimeDetectionPolicy = MimeDetectionPolicy.preferContent,
+    this.useCache = false,
+    this.enableQualityProcessing = true,
+    this.ocr = null,
+    this.tessdataModel = null,
+    OcrMode? ocrMode,
+    this.ocrNearEmptyFallback = null,
+    this.ocrScannedPageQualityGate = null,
+    this.ocrEmbeddedImages = null,
+    this.chunking = null,
+    this.contentFilter = null,
+    this.images = null,
+    this.pdfOptions = null,
+    this.tokenReduction = null,
+    this.languageDetection = null,
+    this.pages = null,
+    this.keywords = null,
+    this.postprocessor = null,
     this.htmlOptions,
-    this.htmlOutput,
-    required this.extractionTimeoutSecs,
-    this.maxConcurrentExtractions,
-    required this.resultFormat,
-    this.securityLimits,
-    this.maxEmbeddedFileBytes,
-    required this.outputFormat,
-    required this.escapeMarkdown,
-    required this.tableAnchors,
-    required this.jupyterCellRendering,
-    required this.applyNotebookCellTags,
-    this.layout,
-    this.transcription,
-    required this.useLayoutForMarkdown,
-    required this.includeDocumentStructure,
-    required this.strictParse,
-    this.acceleration,
-    this.cacheNamespace,
-    this.cacheTtlSecs,
-    this.email,
-    this.csv,
-    this.geojson,
-    required this.url,
-    required this.maxArchiveDepth,
-    this.treeSitter,
-    this.structuredExtraction,
-    this.ner,
-    this.redaction,
-    this.summarization,
-    this.translation,
-    this.pageClassification,
-    this.chunkClassification,
-    this.captioning,
-    this.imageClassification,
-    this.qrCodes,
-    this.spreadsheetOptions,
-    required this.allowRawHtml,
-  });
+    this.htmlOutput = null,
+    BigInt? extractionTimeoutSecs,
+    this.maxConcurrentExtractions = null,
+    this.resultFormat = ResultFormat.unified,
+    this.securityLimits = null,
+    Object? maxEmbeddedFileBytes = const _AlefUnset(),
+    OutputFormat? outputFormat,
+    this.escapeMarkdown = true,
+    this.tableAnchors = false,
+    this.jupyterCellRendering = JupyterCellRendering.both,
+    this.applyNotebookCellTags = true,
+    this.layout = null,
+    this.transcription = null,
+    this.useLayoutForMarkdown = false,
+    this.includeDocumentStructure = false,
+    this.strictParse = false,
+    this.acceleration = null,
+    this.cacheNamespace = null,
+    this.cacheTtlSecs = null,
+    this.email = null,
+    this.csv = null,
+    this.geojson = null,
+    UrlExtractionConfig? url,
+    PlatformInt64? maxArchiveDepth,
+    this.treeSitter = null,
+    this.structuredExtraction = null,
+    this.ner = null,
+    this.redaction = null,
+    this.summarization = null,
+    this.translation = null,
+    this.pageClassification = null,
+    this.chunkClassification = null,
+    this.captioning = null,
+    this.imageClassification = null,
+    this.qrCodes = null,
+    this.spreadsheetOptions = null,
+    this.allowRawHtml = false,
+  }) : ocrMode = ocrMode ?? alefDefaultExtractionConfig().ocrMode,
+       extractionTimeoutSecs = extractionTimeoutSecs ?? BigInt.from(600),
+       maxEmbeddedFileBytes =
+           identical(maxEmbeddedFileBytes, const _AlefUnset())
+           ? BigInt.from(52428800)
+           : maxEmbeddedFileBytes as BigInt?,
+       outputFormat =
+           outputFormat ?? alefDefaultExtractionConfig().outputFormat,
+       url = url ?? alefDefaultExtractionConfig().url,
+       maxArchiveDepth = maxArchiveDepth ?? PlatformInt64Util.from(3);
 
   @override
   int get hashCode =>
@@ -9136,12 +9336,12 @@ class ExtractionDiff {
   final EmbeddedChanges embeddedChanges;
 
   const ExtractionDiff({
-    required this.contentDiff,
-    required this.tablesAdded,
-    required this.tablesRemoved,
-    required this.tablesChanged,
-    required this.metadataChanged,
-    required this.embeddedChanges,
+    this.contentDiff = const [],
+    this.tablesAdded = const [],
+    this.tablesRemoved = const [],
+    this.tablesChanged = const [],
+    this.metadataChanged = const [],
+    this.embeddedChanges = const EmbeddedChanges(),
   });
 
   @override
@@ -9327,14 +9527,15 @@ class ExtractionResult {
   /// Unique normalized URLs discovered by crawls.
   final List<String> crawlUniqueNormalizedUrls;
 
-  const ExtractionResult({
-    required this.results,
-    required this.errors,
-    required this.summary,
-    required this.crawlFinalUrls,
-    required this.crawlRedirectCount,
-    required this.crawlUniqueNormalizedUrls,
-  });
+  ExtractionResult({
+    this.results = const [],
+    this.errors = const [],
+    ExtractionSummary? summary,
+    this.crawlFinalUrls = const [],
+    PlatformInt64? crawlRedirectCount,
+    this.crawlUniqueNormalizedUrls = const [],
+  }) : summary = summary ?? ExtractionSummary(),
+       crawlRedirectCount = crawlRedirectCount ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -9378,14 +9579,19 @@ class ExtractionSummary {
   /// Number of downloaded non-HTML documents extracted from URLs.
   final PlatformInt64 documentsDownloaded;
 
-  const ExtractionSummary({
-    required this.inputs,
-    required this.results,
-    required this.errors,
-    required this.remoteUrls,
-    required this.pagesCrawled,
-    required this.documentsDownloaded,
-  });
+  ExtractionSummary({
+    PlatformInt64? inputs,
+    PlatformInt64? results,
+    PlatformInt64? errors,
+    PlatformInt64? remoteUrls,
+    PlatformInt64? pagesCrawled,
+    PlatformInt64? documentsDownloaded,
+  }) : inputs = inputs ?? PlatformInt64Util.from(0),
+       results = results ?? PlatformInt64Util.from(0),
+       errors = errors ?? PlatformInt64Util.from(0),
+       remoteUrls = remoteUrls ?? PlatformInt64Util.from(0),
+       pagesCrawled = pagesCrawled ?? PlatformInt64Util.from(0),
+       documentsDownloaded = documentsDownloaded ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -9421,9 +9627,9 @@ class FictionBookMetadata {
   final String? annotation;
 
   const FictionBookMetadata({
-    required this.genres,
-    required this.sequences,
-    this.annotation,
+    this.genres = const [],
+    this.sequences = const [],
+    this.annotation = null,
   });
 
   @override
@@ -9621,51 +9827,51 @@ class FileExtractionConfig {
   final GeoJsonExtractionConfig? geojson;
 
   const FileExtractionConfig({
-    this.mimeDetectionPolicy,
-    this.enableQualityProcessing,
-    this.ocr,
-    this.ocrMode,
-    this.chunking,
-    this.contentFilter,
-    this.images,
-    this.pdfOptions,
-    this.tokenReduction,
-    this.languageDetection,
-    this.pages,
-    this.keywords,
-    this.postprocessor,
+    this.mimeDetectionPolicy = null,
+    this.enableQualityProcessing = null,
+    this.ocr = null,
+    this.ocrMode = null,
+    this.chunking = null,
+    this.contentFilter = null,
+    this.images = null,
+    this.pdfOptions = null,
+    this.tokenReduction = null,
+    this.languageDetection = null,
+    this.pages = null,
+    this.keywords = null,
+    this.postprocessor = null,
     this.htmlOptions,
-    this.htmlOutput,
-    this.resultFormat,
-    this.outputFormat,
-    this.includeDocumentStructure,
-    this.strictParse,
-    this.layout,
-    this.transcription,
-    this.extractionTimeoutSecs,
-    this.treeSitter,
-    this.structuredExtraction,
-    this.url,
-    this.ner,
-    this.redaction,
-    this.summarization,
-    this.translation,
-    this.pageClassification,
-    this.chunkClassification,
-    this.captioning,
-    this.qrCodes,
-    this.spreadsheetOptions,
-    this.imageClassification,
-    this.ocrNearEmptyFallback,
-    this.ocrScannedPageQualityGate,
-    this.ocrEmbeddedImages,
-    this.escapeMarkdown,
-    this.tableAnchors,
-    this.jupyterCellRendering,
-    this.applyNotebookCellTags,
-    this.email,
-    this.csv,
-    this.geojson,
+    this.htmlOutput = null,
+    this.resultFormat = null,
+    this.outputFormat = null,
+    this.includeDocumentStructure = null,
+    this.strictParse = null,
+    this.layout = null,
+    this.transcription = null,
+    this.extractionTimeoutSecs = null,
+    this.treeSitter = null,
+    this.structuredExtraction = null,
+    this.url = null,
+    this.ner = null,
+    this.redaction = null,
+    this.summarization = null,
+    this.translation = null,
+    this.pageClassification = null,
+    this.chunkClassification = null,
+    this.captioning = null,
+    this.qrCodes = null,
+    this.spreadsheetOptions = null,
+    this.imageClassification = null,
+    this.ocrNearEmptyFallback = null,
+    this.ocrScannedPageQualityGate = null,
+    this.ocrEmbeddedImages = null,
+    this.escapeMarkdown = null,
+    this.tableAnchors = null,
+    this.jupyterCellRendering = null,
+    this.applyNotebookCellTags = null,
+    this.email = null,
+    this.csv = null,
+    this.geojson = null,
   });
 
   @override
@@ -9800,7 +10006,7 @@ class FootnoteConfig {
   /// the block after `---` + `<!-- citations ... -->`.
   final bool parseCitations;
 
-  const FootnoteConfig({required this.parseCitations});
+  const FootnoteConfig({this.parseCitations = true});
 
   @override
   int get hashCode => parseCitations.hashCode;
@@ -10077,7 +10283,7 @@ class GeoJsonExtractionConfig {
   /// `ProcessingWarning` for every GeoJSON input.
   final bool includeFullCoordinates;
 
-  const GeoJsonExtractionConfig({required this.includeFullCoordinates});
+  const GeoJsonExtractionConfig({this.includeFullCoordinates = false});
 
   @override
   int get hashCode => includeFullCoordinates.hashCode;
@@ -10116,16 +10322,23 @@ class GeoJsonGeometryTypes {
   /// `Unknown` geometries.
   final BigInt unknown;
 
-  const GeoJsonGeometryTypes({
-    required this.point,
-    required this.multiPoint,
-    required this.lineString,
-    required this.multiLineString,
-    required this.polygon,
-    required this.multiPolygon,
-    required this.geometryCollection,
-    required this.unknown,
-  });
+  GeoJsonGeometryTypes({
+    BigInt? point,
+    BigInt? multiPoint,
+    BigInt? lineString,
+    BigInt? multiLineString,
+    BigInt? polygon,
+    BigInt? multiPolygon,
+    BigInt? geometryCollection,
+    BigInt? unknown,
+  }) : point = point ?? BigInt.zero,
+       multiPoint = multiPoint ?? BigInt.zero,
+       lineString = lineString ?? BigInt.zero,
+       multiLineString = multiLineString ?? BigInt.zero,
+       polygon = polygon ?? BigInt.zero,
+       multiPolygon = multiPolygon ?? BigInt.zero,
+       geometryCollection = geometryCollection ?? BigInt.zero,
+       unknown = unknown ?? BigInt.zero;
 
   @override
   int get hashCode =>
@@ -10206,25 +10419,34 @@ class GeoJsonMetadata {
   /// Kinds of content the summary omits.
   final List<String> discardedCategories;
 
-  const GeoJsonMetadata({
-    required this.documentType,
-    this.name,
-    required this.nameTruncated,
-    required this.featureCount,
-    required this.geometryCount,
-    required this.nullGeometryCount,
-    required this.invalidGeometryCount,
-    required this.invalidFeatureCount,
-    required this.geometryTypes,
-    required this.propertyCount,
-    required this.propertyKeys,
-    required this.propertyKeysTruncated,
-    required this.positionCount,
-    required this.malformedPositionArrayCount,
-    required this.emptyCoordinateArrayCount,
-    this.bounds,
-    required this.discardedCategories,
-  });
+  GeoJsonMetadata({
+    this.documentType = "",
+    this.name = null,
+    this.nameTruncated = false,
+    BigInt? featureCount,
+    BigInt? geometryCount,
+    BigInt? nullGeometryCount,
+    BigInt? invalidGeometryCount,
+    BigInt? invalidFeatureCount,
+    GeoJsonGeometryTypes? geometryTypes,
+    BigInt? propertyCount,
+    this.propertyKeys = const [],
+    this.propertyKeysTruncated = false,
+    BigInt? positionCount,
+    BigInt? malformedPositionArrayCount,
+    BigInt? emptyCoordinateArrayCount,
+    this.bounds = null,
+    this.discardedCategories = const [],
+  }) : featureCount = featureCount ?? BigInt.zero,
+       geometryCount = geometryCount ?? BigInt.zero,
+       nullGeometryCount = nullGeometryCount ?? BigInt.zero,
+       invalidGeometryCount = invalidGeometryCount ?? BigInt.zero,
+       invalidFeatureCount = invalidFeatureCount ?? BigInt.zero,
+       geometryTypes = geometryTypes ?? GeoJsonGeometryTypes(),
+       propertyCount = propertyCount ?? BigInt.zero,
+       positionCount = positionCount ?? BigInt.zero,
+       malformedPositionArrayCount = malformedPositionArrayCount ?? BigInt.zero,
+       emptyCoordinateArrayCount = emptyCoordinateArrayCount ?? BigInt.zero;
 
   @override
   int get hashCode =>
@@ -10285,10 +10507,10 @@ class GeoTiffBounds {
   final double maxY;
 
   const GeoTiffBounds({
-    required this.minX,
-    required this.minY,
-    required this.maxX,
-    required this.maxY,
+    this.minX = 0.0,
+    this.minY = 0.0,
+    this.maxX = 0.0,
+    this.maxY = 0.0,
   });
 
   @override
@@ -10345,18 +10567,18 @@ class GeoTiffMetadata {
   final GeoTiffBounds? bounds;
 
   const GeoTiffMetadata({
-    this.modelType,
-    this.rasterType,
-    this.crsEpsg,
-    this.projectedCrsEpsg,
-    this.geographicCrsEpsg,
-    this.verticalCrsEpsg,
-    this.citation,
-    this.pixelScale,
-    this.tiepointCount,
-    this.tiepoints,
-    this.transformation,
-    this.bounds,
+    this.modelType = null,
+    this.rasterType = null,
+    this.crsEpsg = null,
+    this.projectedCrsEpsg = null,
+    this.geographicCrsEpsg = null,
+    this.verticalCrsEpsg = null,
+    this.citation = null,
+    this.pixelScale = null,
+    this.tiepointCount = null,
+    this.tiepoints = null,
+    this.transformation = null,
+    this.bounds = null,
   });
 
   @override
@@ -10411,11 +10633,11 @@ class GlmOcrBackendOptions {
   final String? cacheDir;
 
   const GlmOcrBackendOptions({
-    this.task,
-    this.device,
-    this.layoutMode,
-    this.enableChartUnderstanding,
-    this.cacheDir,
+    this.task = null,
+    this.device = null,
+    this.layoutMode = null,
+    this.enableChartUnderstanding = null,
+    this.cacheDir = null,
   });
 
   @override
@@ -10467,15 +10689,15 @@ class GmlMetadata {
   /// Number of geometries of each type.
   final Map<String, BigInt> geometryTypes;
 
-  const GmlMetadata({
-    required this.rootElement,
-    required this.referenceSystems,
-    this.envelopeReferenceSystem,
-    this.bounds,
-    required this.featureCount,
-    required this.featureTypes,
-    required this.geometryTypes,
-  });
+  GmlMetadata({
+    this.rootElement = "",
+    this.referenceSystems = const [],
+    this.envelopeReferenceSystem = null,
+    this.bounds = null,
+    BigInt? featureCount,
+    this.featureTypes = const {},
+    this.geometryTypes = const {},
+  }) : featureCount = featureCount ?? BigInt.zero;
 
   @override
   int get hashCode =>
@@ -10530,17 +10752,22 @@ class GpxMetadata {
   /// `[min_longitude, min_latitude, max_longitude, max_latitude]`.
   final Float64List? bounds;
 
-  const GpxMetadata({
-    this.version,
-    this.creator,
-    required this.waypointCount,
-    required this.routeCount,
-    required this.trackCount,
-    required this.trackSegmentCount,
-    required this.positionCount,
-    required this.invalidPointCount,
-    this.bounds,
-  });
+  GpxMetadata({
+    this.version = null,
+    this.creator = null,
+    BigInt? waypointCount,
+    BigInt? routeCount,
+    BigInt? trackCount,
+    BigInt? trackSegmentCount,
+    BigInt? positionCount,
+    BigInt? invalidPointCount,
+    this.bounds = null,
+  }) : waypointCount = waypointCount ?? BigInt.zero,
+       routeCount = routeCount ?? BigInt.zero,
+       trackCount = trackCount ?? BigInt.zero,
+       trackSegmentCount = trackSegmentCount ?? BigInt.zero,
+       positionCount = positionCount ?? BigInt.zero,
+       invalidPointCount = invalidPointCount ?? BigInt.zero;
 
   @override
   int get hashCode =>
@@ -10865,10 +11092,10 @@ class HierarchicalBoundingBox {
   final double bottom;
 
   const HierarchicalBoundingBox({
-    required this.left,
-    required this.top,
-    required this.right,
-    required this.bottom,
+    this.left = 0.0,
+    this.top = 0.0,
+    this.right = 0.0,
+    this.bottom = 0.0,
   });
 
   @override
@@ -10904,11 +11131,11 @@ class HierarchyConfig {
   /// Include bounding box information in hierarchy blocks
   final bool includeBbox;
 
-  const HierarchyConfig({
-    required this.enabled,
-    required this.kClusters,
-    required this.includeBbox,
-  });
+  HierarchyConfig({
+    this.enabled = true,
+    PlatformInt64? kClusters,
+    this.includeBbox = true,
+  }) : kClusters = kClusters ?? PlatformInt64Util.from(3);
 
   @override
   int get hashCode =>
@@ -11019,21 +11246,21 @@ class HtmlMetadata {
   final List<StructuredData> structuredData;
 
   const HtmlMetadata({
-    this.title,
-    this.description,
-    required this.keywords,
-    this.author,
-    this.canonicalUrl,
-    this.baseHref,
-    this.language,
-    this.textDirection,
-    required this.openGraph,
-    required this.twitterCard,
-    required this.metaTags,
-    required this.headers,
-    required this.links,
-    required this.images,
-    required this.structuredData,
+    this.title = null,
+    this.description = null,
+    this.keywords = const [],
+    this.author = null,
+    this.canonicalUrl = null,
+    this.baseHref = null,
+    this.language = null,
+    this.textDirection = null,
+    this.openGraph = const {},
+    this.twitterCard = const {},
+    this.metaTags = const {},
+    this.headers = const [],
+    this.links = const [],
+    this.images = const [],
+    this.structuredData = const [],
   });
 
   @override
@@ -11119,11 +11346,11 @@ class HtmlOutputConfig {
   final bool embedCss;
 
   const HtmlOutputConfig({
-    this.css,
-    this.cssFile,
-    required this.theme,
-    required this.classPrefix,
-    required this.embedCss,
+    this.css = null,
+    this.cssFile = null,
+    this.theme = HtmlTheme.unstyled,
+    this.classPrefix = "kb-",
+    this.embedCss = true,
   });
 
   @override
@@ -11210,17 +11437,22 @@ class IfcMetadata {
   /// Number of assembly relations.
   final BigInt assemblyCount;
 
-  const IfcMetadata({
-    required this.schemas,
-    required this.entityCount,
-    required this.entityTypes,
-    required this.units,
-    required this.spatialElementCount,
-    required this.elementCount,
-    required this.propertyCount,
-    required this.productCount,
-    required this.assemblyCount,
-  });
+  IfcMetadata({
+    this.schemas = const [],
+    BigInt? entityCount,
+    this.entityTypes = const {},
+    this.units = const [],
+    BigInt? spatialElementCount,
+    BigInt? elementCount,
+    BigInt? propertyCount,
+    BigInt? productCount,
+    BigInt? assemblyCount,
+  }) : entityCount = entityCount ?? BigInt.zero,
+       spatialElementCount = spatialElementCount ?? BigInt.zero,
+       elementCount = elementCount ?? BigInt.zero,
+       propertyCount = propertyCount ?? BigInt.zero,
+       productCount = productCount ?? BigInt.zero,
+       assemblyCount = assemblyCount ?? BigInt.zero;
 
   @override
   int get hashCode =>
@@ -11282,18 +11514,19 @@ class IgesMetadata {
   /// Number of text entities.
   final BigInt textEntityCount;
 
-  const IgesMetadata({
-    this.product,
-    this.fileName,
-    this.system,
-    this.units,
-    this.unitsName,
-    this.author,
-    this.organization,
-    required this.entityCount,
-    required this.entityTypes,
-    required this.textEntityCount,
-  });
+  IgesMetadata({
+    this.product = null,
+    this.fileName = null,
+    this.system = null,
+    this.units = null,
+    this.unitsName = null,
+    this.author = null,
+    this.organization = null,
+    BigInt? entityCount,
+    this.entityTypes = const {},
+    BigInt? textEntityCount,
+  }) : entityCount = entityCount ?? BigInt.zero,
+       textEntityCount = textEntityCount ?? BigInt.zero;
 
   @override
   int get hashCode =>
@@ -11362,13 +11595,22 @@ class ImageClassificationConfig {
   /// [`ImageKind::Unknown`](crate::types::ImageKind::Unknown), and those without a confidence.
   final double classifyBelowConfidence;
 
-  const ImageClassificationConfig({
-    required this.llm,
-    required this.labels,
-    this.prompt,
-    required this.minImageArea,
-    required this.classifyBelowConfidence,
-  });
+  ImageClassificationConfig({
+    this.llm = const LlmConfig(),
+    this.labels = const [
+      "logo",
+      "diagram",
+      "chart",
+      "drawing",
+      "photograph",
+      "text_block",
+      "decoration",
+      "icon",
+    ],
+    this.prompt = null,
+    PlatformInt64? minImageArea,
+    this.classifyBelowConfidence = 0.7,
+  }) : minImageArea = minImageArea ?? PlatformInt64Util.from(1000);
 
   @override
   int get hashCode =>
@@ -11398,7 +11640,9 @@ class ImageDimensions {
   /// Height in pixels.
   final PlatformInt64 height;
 
-  const ImageDimensions({required this.width, required this.height});
+  ImageDimensions({PlatformInt64? width, PlatformInt64? height})
+    : width = width ?? PlatformInt64Util.from(0),
+      height = height ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode => width.hashCode ^ height.hashCode;
@@ -11420,7 +11664,7 @@ class ImageDpi {
   /// Vertical resolution.
   final double vertical;
 
-  const ImageDpi({required this.horizontal, required this.vertical});
+  const ImageDpi({this.horizontal = 0.0, this.vertical = 0.0});
 
   @override
   int get hashCode => horizontal.hashCode ^ vertical.hashCode;
@@ -11547,25 +11791,26 @@ class ImageExtractionConfig {
   /// Must be greater than zero.
   final PlatformInt64? textLayerMaxImageDimension;
 
-  const ImageExtractionConfig({
-    required this.extractImages,
-    this.targetDpi,
-    this.maxImageDimension,
-    required this.injectPlaceholders,
-    this.autoAdjustDpi,
-    this.minDpi,
-    this.maxDpi,
-    this.maxImagesPerPage,
-    required this.classify,
-    required this.includePageRasters,
-    required this.runOcrOnImages,
-    required this.ocrTextOnly,
-    required this.appendOcrText,
-    required this.outputFormat,
+  ImageExtractionConfig({
+    this.extractImages = true,
+    this.targetDpi = null,
+    this.maxImageDimension = null,
+    this.injectPlaceholders = true,
+    this.autoAdjustDpi = null,
+    this.minDpi = null,
+    this.maxDpi = null,
+    this.maxImagesPerPage = null,
+    this.classify = false,
+    this.includePageRasters = false,
+    this.runOcrOnImages = true,
+    this.ocrTextOnly = false,
+    this.appendOcrText = true,
+    ImageOutputFormat? outputFormat,
     required this.svg,
-    required this.textLayerImagePolicy,
-    this.textLayerMaxImageDimension,
-  });
+    this.textLayerImagePolicy = TextLayerImagePolicy.extract,
+    this.textLayerMaxImageDimension = null,
+  }) : outputFormat =
+           outputFormat ?? alefDefaultImageExtractionConfig().outputFormat;
 
   @override
   int get hashCode =>
@@ -11669,13 +11914,14 @@ class ImageMetadata {
   /// GeoTIFF georeferencing of a TIFF image
   final GeoTiffMetadata? georeferencing;
 
-  const ImageMetadata({
-    required this.width,
-    required this.height,
-    required this.format,
-    required this.exif,
-    this.georeferencing,
-  });
+  ImageMetadata({
+    PlatformInt64? width,
+    PlatformInt64? height,
+    this.format = "",
+    this.exif = const {},
+    this.georeferencing = null,
+  }) : width = width ?? PlatformInt64Util.from(0),
+       height = height ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -11877,16 +12123,16 @@ class ImagePreprocessingConfig {
   /// (issue #3791). Defaults to `false`.
   final bool skipUpscale;
 
-  const ImagePreprocessingConfig({
-    required this.targetDpi,
-    required this.deskew,
-    required this.denoise,
-    required this.contrastEnhance,
-    required this.binarizationMethod,
-    required this.invertColors,
-    required this.normalizeShadedRows,
-    required this.skipUpscale,
-  });
+  ImagePreprocessingConfig({
+    PlatformInt64? targetDpi,
+    this.deskew = true,
+    this.denoise = false,
+    this.contrastEnhance = false,
+    this.binarizationMethod = "otsu",
+    this.invertColors = false,
+    this.normalizeShadedRows = false,
+    this.skipUpscale = false,
+  }) : targetDpi = targetDpi ?? PlatformInt64Util.from(300);
 
   @override
   int get hashCode =>
@@ -12058,10 +12304,10 @@ class JatsMetadata {
   final List<ContributorRole> contributorRoles;
 
   const JatsMetadata({
-    this.copyright,
-    this.license,
-    required this.historyDates,
-    required this.contributorRoles,
+    this.copyright = null,
+    this.license = null,
+    this.historyDates = const {},
+    this.contributorRoles = const [],
   });
 
   @override
@@ -12113,7 +12359,7 @@ class KeyValueAttribute {
   /// Attribute value.
   final String value;
 
-  const KeyValueAttribute({required this.key, required this.value});
+  const KeyValueAttribute({this.key = "", this.value = ""});
 
   @override
   int get hashCode => key.hashCode ^ value.hashCode;
@@ -12212,16 +12458,19 @@ class KeywordConfig {
   /// RAKE-specific tuning parameters.
   final RakeParams? rakeParams;
 
-  const KeywordConfig({
-    required this.algorithm,
-    required this.maxKeywords,
-    required this.maxInputBytes,
-    required this.minScore,
-    required this.ngramRange,
-    this.language,
-    this.yakeParams,
-    this.rakeParams,
-  });
+  KeywordConfig({
+    KeywordAlgorithm? algorithm,
+    PlatformInt64? maxKeywords,
+    PlatformInt64? maxInputBytes,
+    this.minScore = 0.0,
+    NgramRange? ngramRange,
+    this.language = "en",
+    this.yakeParams = null,
+    this.rakeParams = null,
+  }) : algorithm = algorithm ?? alefDefaultKeywordConfig().algorithm,
+       maxKeywords = maxKeywords ?? PlatformInt64Util.from(10),
+       maxInputBytes = maxInputBytes ?? PlatformInt64Util.from(4194304),
+       ngramRange = ngramRange ?? NgramRange();
 
   @override
   int get hashCode =>
@@ -12324,9 +12573,9 @@ class LanguageDetectionConfig {
   final bool detectMultiple;
 
   const LanguageDetectionConfig({
-    required this.enabled,
-    required this.minConfidence,
-    required this.detectMultiple,
+    this.enabled = true,
+    this.minConfidence = 0.8,
+    this.detectMultiple = false,
   });
 
   @override
@@ -12398,16 +12647,20 @@ class LateInteractionConfig {
   /// CPU. Not enforced on wasm32.
   final BigInt embedTimeoutSecs;
 
-  const LateInteractionConfig({
-    required this.model,
-    required this.batchSize,
-    required this.maxLength,
-    required this.queryMaxLength,
-    required this.showDownloadProgress,
-    this.cacheDir,
-    this.acceleration,
-    required this.embedTimeoutSecs,
-  });
+  LateInteractionConfig({
+    LateInteractionModelType? model,
+    PlatformInt64? batchSize,
+    PlatformInt64? maxLength,
+    PlatformInt64? queryMaxLength,
+    this.showDownloadProgress = false,
+    this.cacheDir = null,
+    this.acceleration = null,
+    BigInt? embedTimeoutSecs,
+  }) : model = model ?? alefDefaultLateInteractionConfig().model,
+       batchSize = batchSize ?? PlatformInt64Util.from(16),
+       maxLength = maxLength ?? PlatformInt64Util.from(512),
+       queryMaxLength = queryMaxLength ?? PlatformInt64Util.from(32),
+       embedTimeoutSecs = embedTimeoutSecs ?? BigInt.from(60);
 
   @override
   int get hashCode =>
@@ -12749,14 +13002,14 @@ class LayoutDetectionConfig {
   final VlmRegionConfig? vlmRegions;
 
   const LayoutDetectionConfig({
-    required this.strategy,
-    this.confidenceThreshold,
-    required this.applyHeuristics,
-    required this.tableModel,
-    this.formulaModel,
-    required this.tableOverlapPreference,
-    this.acceleration,
-    required this.enableChartUnderstanding,
+    this.strategy = LayoutStrategy.always,
+    this.confidenceThreshold = null,
+    this.applyHeuristics = true,
+    this.tableModel = TableModel.tatr,
+    this.formulaModel = null,
+    this.tableOverlapPreference = TableOverlapPreference.content,
+    this.acceleration = null,
+    this.enableChartUnderstanding = false,
     this.rectifyPages = false,
     this.model = LayoutDetectionModel.rtDetr,
     this.autoGraphicsPages = true,
@@ -12842,10 +13095,10 @@ class LayoutRegion {
   final double areaFraction;
 
   const LayoutRegion({
-    required this.className,
-    required this.confidence,
-    required this.boundingBox,
-    required this.areaFraction,
+    this.className = "",
+    this.confidence = 0.0,
+    this.boundingBox = const BoundingBox(),
+    this.areaFraction = 0.0,
   });
 
   @override
@@ -13016,7 +13269,11 @@ class LlmBudgetConfig {
   /// Enforcement mode: `"hard"` (reject over-budget requests) or `"soft"` (log only).
   final String? enforcement;
 
-  const LlmBudgetConfig({this.globalLimit, this.modelLimits, this.enforcement});
+  const LlmBudgetConfig({
+    this.globalLimit = null,
+    this.modelLimits = null,
+    this.enforcement = null,
+  });
 
   @override
   int get hashCode =>
@@ -13051,10 +13308,10 @@ class LlmCacheConfig {
   final Map<String, String>? backendConfig;
 
   const LlmCacheConfig({
-    this.maxEntries,
-    this.ttlSeconds,
-    this.backend,
-    this.backendConfig,
+    this.maxEntries = null,
+    this.ttlSeconds = null,
+    this.backend = null,
+    this.backendConfig = null,
   });
 
   @override
@@ -13346,34 +13603,34 @@ class LlmConfig {
   final PlatformInt64? maxResponseBytes;
 
   const LlmConfig({
-    required this.model,
-    this.apiKey,
-    this.baseUrl,
-    this.timeoutSecs,
-    this.maxRetries,
-    this.temperature,
-    this.maxTokens,
-    this.topP,
-    this.stop,
-    this.seed,
-    this.presencePenalty,
-    this.frequencyPenalty,
-    this.reasoningEffort,
-    this.extraBody,
-    this.loadEnv,
-    this.headers,
-    this.providers,
-    this.cache,
-    this.budget,
-    this.rateLimit,
-    this.costTracking,
-    this.tracing,
-    this.cooldownSecs,
-    this.healthCheckSecs,
-    this.bedrock,
-    this.credentialProvider,
-    this.maxConcurrency,
-    this.maxResponseBytes,
+    this.model = "",
+    this.apiKey = null,
+    this.baseUrl = null,
+    this.timeoutSecs = null,
+    this.maxRetries = null,
+    this.temperature = null,
+    this.maxTokens = null,
+    this.topP = null,
+    this.stop = null,
+    this.seed = null,
+    this.presencePenalty = null,
+    this.frequencyPenalty = null,
+    this.reasoningEffort = null,
+    this.extraBody = null,
+    this.loadEnv = null,
+    this.headers = null,
+    this.providers = null,
+    this.cache = null,
+    this.budget = null,
+    this.rateLimit = null,
+    this.costTracking = null,
+    this.tracing = null,
+    this.cooldownSecs = null,
+    this.healthCheckSecs = null,
+    this.bedrock = null,
+    this.credentialProvider = null,
+    this.maxConcurrency = null,
+    this.maxResponseBytes = null,
   });
 
   @override
@@ -13459,10 +13716,10 @@ class LlmProviderConfig {
   final List<String> modelPrefixes;
 
   const LlmProviderConfig({
-    required this.name,
-    required this.baseUrl,
-    this.authHeader,
-    required this.modelPrefixes,
+    this.name = "",
+    this.baseUrl = "",
+    this.authHeader = null,
+    this.modelPrefixes = const [],
   });
 
   @override
@@ -13498,7 +13755,11 @@ class LlmRateLimitConfig {
   /// Rate limit window, in seconds.
   final BigInt? windowSeconds;
 
-  const LlmRateLimitConfig({this.rpm, this.tpm, this.windowSeconds});
+  const LlmRateLimitConfig({
+    this.rpm = null,
+    this.tpm = null,
+    this.windowSeconds = null,
+  });
 
   @override
   int get hashCode => rpm.hashCode ^ tpm.hashCode ^ windowSeconds.hashCode;
@@ -13542,13 +13803,13 @@ class LlmUsage {
   final String? finishReason;
 
   const LlmUsage({
-    required this.model,
-    required this.source,
-    this.inputTokens,
-    this.outputTokens,
-    this.totalTokens,
-    this.estimatedCost,
-    this.finishReason,
+    this.model = "",
+    this.source = "",
+    this.inputTokens = null,
+    this.outputTokens = null,
+    this.totalTokens = null,
+    this.estimatedCost = null,
+    this.finishReason = null,
   });
 
   @override
@@ -13580,7 +13841,7 @@ class MapResult {
   /// The list of discovered URLs.
   final List<SitemapUrl> urls;
 
-  const MapResult({required this.urls});
+  const MapResult({this.urls = const []});
 
   @override
   int get hashCode => urls.hashCode;
@@ -13601,7 +13862,7 @@ class MarkdownCodeBlock {
   /// Code block content.
   final String code;
 
-  const MarkdownCodeBlock({required this.language, required this.code});
+  const MarkdownCodeBlock({this.language = "", this.code = ""});
 
   @override
   int get hashCode => language.hashCode ^ code.hashCode;
@@ -13623,7 +13884,7 @@ class MarkdownLink {
   /// Link destination.
   final String url;
 
-  const MarkdownLink({required this.text, required this.url});
+  const MarkdownLink({this.text = "", this.url = ""});
 
   @override
   int get hashCode => text.hashCode ^ url.hashCode;
@@ -13674,15 +13935,15 @@ class MeasureData {
   final String? origin;
 
   const MeasureData({
-    this.subtype,
-    this.scaleRatio,
-    this.x,
-    this.y,
-    this.distance,
-    this.area,
-    this.angle,
-    this.slope,
-    this.origin,
+    this.subtype = null,
+    this.scaleRatio = null,
+    this.x = null,
+    this.y = null,
+    this.distance = null,
+    this.area = null,
+    this.angle = null,
+    this.slope = null,
+    this.origin = null,
   });
 
   @override
@@ -13820,27 +14081,27 @@ class Metadata {
   final Map<String, String> additional;
 
   const Metadata({
-    this.title,
-    this.subject,
-    this.authors,
-    this.keywords,
-    this.language,
-    this.createdAt,
-    this.modifiedAt,
-    this.createdBy,
-    this.modifiedBy,
-    this.pages,
-    this.format,
-    this.imagePreprocessing,
-    this.extractionDurationMs,
-    this.category,
-    this.tags,
-    this.documentVersion,
-    this.abstractText,
-    this.outputFormat,
-    required this.ocrUsed,
-    this.source,
-    required this.additional,
+    this.title = null,
+    this.subject = null,
+    this.authors = null,
+    this.keywords = null,
+    this.language = null,
+    this.createdAt = null,
+    this.modifiedAt = null,
+    this.createdBy = null,
+    this.modifiedBy = null,
+    this.pages = null,
+    this.format = null,
+    this.imagePreprocessing = null,
+    this.extractionDurationMs = null,
+    this.category = null,
+    this.tags = null,
+    this.documentVersion = null,
+    this.abstractText = null,
+    this.outputFormat = null,
+    this.ocrUsed = false,
+    this.source = null,
+    this.additional = const {},
   });
 
   @override
@@ -14048,8 +14309,8 @@ class MultidocThresholds {
   final double bigramOverlapMin;
 
   const MultidocThresholds({
-    required this.densityShiftThreshold,
-    required this.bigramOverlapMin,
+    this.densityShiftThreshold = 0.3,
+    this.bigramOverlapMin = 0.1,
   });
 
   @override
@@ -14114,13 +14375,13 @@ class NerConfig {
   final String? cacheDir;
 
   const NerConfig({
-    required this.backend,
-    required this.categories,
-    this.model,
-    this.llm,
-    required this.customLabels,
-    this.acceleration,
-    this.cacheDir,
+    this.backend = NerBackendKind.onnx,
+    this.categories = const [],
+    this.model = null,
+    this.llm = null,
+    this.customLabels = const [],
+    this.acceleration = null,
+    this.cacheDir = null,
   });
 
   @override
@@ -14166,7 +14427,9 @@ class NgramRange {
   /// Maximum number of words in a candidate.
   final PlatformInt64 max;
 
-  const NgramRange({required this.min, required this.max});
+  NgramRange({PlatformInt64? min, PlatformInt64? max})
+    : min = min ?? PlatformInt64Util.from(1),
+      max = max ?? PlatformInt64Util.from(3);
 
   @override
   int get hashCode => min.hashCode ^ max.hashCode;
@@ -14458,7 +14721,7 @@ class OcrConfidence {
   /// this 0.0 is a placeholder, not a low score.
   final double recognition;
 
-  const OcrConfidence({this.detection, required this.recognition});
+  const OcrConfidence({this.detection = null, this.recognition = 0.0});
 
   @override
   int get hashCode => detection.hashCode ^ recognition.hashCode;
@@ -14727,30 +14990,30 @@ class OcrConfig {
   /// keep Tesseract's read on every image. A backend other than `tesseract` is never replaced.
   final bool imagePaddleFallback;
 
-  const OcrConfig({
-    required this.enabled,
-    required this.backend,
-    required this.language,
-    this.tesseractConfig,
-    this.preprocessing,
-    this.outputFormat,
-    this.paddleOcrSettings,
-    this.backendOptions,
-    this.elementConfig,
-    this.qualityThresholds,
-    this.pipeline,
-    this.autoRotate,
-    required this.vlmFallback,
-    this.vlmEscalationMaxPages,
-    this.vlmConfig,
-    this.vlmPrompt,
-    this.acceleration,
-    this.securityLimits,
-    this.tessdataPath,
-    this.tessdataModel,
-    required this.numericRepair,
-    required this.imagePaddleFallback,
-  });
+  OcrConfig({
+    this.enabled = true,
+    this.backend = "tesseract",
+    this.language = const ["eng"],
+    this.tesseractConfig = null,
+    this.preprocessing = null,
+    this.outputFormat = null,
+    this.paddleOcrSettings = null,
+    this.backendOptions = null,
+    this.elementConfig = null,
+    this.qualityThresholds = null,
+    this.pipeline = null,
+    this.autoRotate = null,
+    VlmFallbackPolicy? vlmFallback,
+    this.vlmEscalationMaxPages = null,
+    this.vlmConfig = null,
+    this.vlmPrompt = null,
+    this.acceleration = null,
+    this.securityLimits = null,
+    this.tessdataPath = null,
+    this.tessdataModel = null,
+    this.numericRepair = false,
+    this.imagePaddleFallback = true,
+  }) : vlmFallback = vlmFallback ?? alefDefaultOcrConfig().vlmFallback;
 
   @override
   int get hashCode =>
@@ -14844,16 +15107,17 @@ class OcrElement {
   /// `ocr_elements` directly sets it to mark a confidence it did not measure.
   final Map<String, String> backendMetadata;
 
-  const OcrElement({
-    required this.text,
-    required this.geometry,
-    required this.confidence,
-    required this.level,
-    this.rotation,
-    required this.pageNumber,
-    this.parentId,
-    required this.backendMetadata,
-  });
+  OcrElement({
+    this.text = "",
+    OcrBoundingGeometry? geometry,
+    this.confidence = const OcrConfidence(),
+    this.level = OcrElementLevel.line,
+    this.rotation = null,
+    PlatformInt64? pageNumber,
+    this.parentId = null,
+    this.backendMetadata = const {},
+  }) : geometry = geometry ?? alefDefaultOcrElement().geometry,
+       pageNumber = pageNumber ?? PlatformInt64Util.from(1);
 
   @override
   int get hashCode =>
@@ -14909,10 +15173,10 @@ class OcrElementConfig {
   final bool buildHierarchy;
 
   const OcrElementConfig({
-    required this.includeElements,
-    required this.minLevel,
-    required this.minConfidence,
-    required this.buildHierarchy,
+    this.includeElements = false,
+    this.minLevel = OcrElementLevel.line,
+    this.minConfidence = 0.0,
+    this.buildHierarchy = false,
   });
 
   @override
@@ -14973,11 +15237,11 @@ class OcrExtractionResult {
   final List<OcrElement>? ocrElements;
 
   const OcrExtractionResult({
-    required this.content,
-    required this.mimeType,
-    required this.metadata,
-    required this.tables,
-    this.ocrElements,
+    this.content = "",
+    this.mimeType = "",
+    this.metadata = const {},
+    this.tables = const [],
+    this.ocrElements = null,
   });
 
   @override
@@ -15022,14 +15286,15 @@ class OcrMetadata {
   /// Number of columns in the detected table (if a single table was found).
   final PlatformInt64? tableCols;
 
-  const OcrMetadata({
-    required this.language,
-    required this.psm,
-    required this.outputFormat,
-    required this.tableCount,
-    this.tableRows,
-    this.tableCols,
-  });
+  OcrMetadata({
+    this.language = "",
+    PlatformInt64? psm,
+    this.outputFormat = "",
+    PlatformInt64? tableCount,
+    this.tableRows = null,
+    this.tableCols = null,
+  }) : psm = psm ?? PlatformInt64Util.from(0),
+       tableCount = tableCount ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -15165,11 +15430,8 @@ class OcrPageFailure {
   /// Whether content for this page was retained or recovered through another route.
   final bool recovered;
 
-  const OcrPageFailure({
-    required this.page,
-    required this.error,
-    required this.recovered,
-  });
+  OcrPageFailure({PlatformInt64? page, this.error = "", this.recovered = false})
+    : page = page ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode => page.hashCode ^ error.hashCode ^ recovered.hashCode;
@@ -15199,10 +15461,10 @@ class OcrPipelineConfig {
   /// Quality thresholds for deciding whether to accept a result or try the next backend.
   final OcrQualityThresholds qualityThresholds;
 
-  const OcrPipelineConfig({
+  OcrPipelineConfig({
     required this.stages,
-    required this.qualityThresholds,
-  });
+    OcrQualityThresholds? qualityThresholds,
+  }) : qualityThresholds = qualityThresholds ?? OcrQualityThresholds();
 
   @override
   int get hashCode => stages.hashCode ^ qualityThresholds.hashCode;
@@ -15271,16 +15533,16 @@ class OcrPipelineStage {
   /// ```
   final String? backendOptions;
 
-  const OcrPipelineStage({
-    required this.backend,
-    required this.priority,
-    this.language,
-    this.tesseractConfig,
-    this.preprocessing,
-    this.paddleOcrSettings,
-    this.vlmConfig,
-    this.backendOptions,
-  });
+  OcrPipelineStage({
+    this.backend = "tesseract",
+    PlatformInt64? priority,
+    this.language = null,
+    this.tesseractConfig = null,
+    this.preprocessing = null,
+    this.paddleOcrSettings = null,
+    this.vlmConfig = null,
+    this.backendOptions = null,
+  }) : priority = priority ?? PlatformInt64Util.from(100);
 
   @override
   int get hashCode =>
@@ -15316,7 +15578,9 @@ class OcrPoint {
   /// Vertical coordinate.
   final PlatformInt64 y;
 
-  const OcrPoint({required this.x, required this.y});
+  OcrPoint({PlatformInt64? x, PlatformInt64? y})
+    : x = x ?? PlatformInt64Util.from(0),
+      y = y ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode => x.hashCode ^ y.hashCode;
@@ -15536,35 +15800,47 @@ class OcrQualityThresholds {
   /// `enable_plausibility_ocr_routing` is `true`.
   final double minReliableLanguageChunkRatio;
 
-  const OcrQualityThresholds({
-    required this.minTotalNonWhitespace,
-    required this.minNonWhitespacePerPage,
-    required this.minMeaningfulWordLen,
-    required this.minMeaningfulWords,
-    required this.minAlnumRatio,
-    required this.minGarbageChars,
-    required this.maxFragmentedWordRatio,
-    required this.criticalFragmentedWordRatio,
-    required this.maxOcrOutputFragmentedWordRatio,
-    required this.minOcrMeanConfidence,
-    required this.minWordsForOcrOutputCheck,
-    required this.maxOcrOutputDictInvalidWordRatio,
-    required this.discardSuspectedOcrNoise,
-    required this.pruneSymbolNoiseLines,
-    required this.minAvgWordLength,
-    required this.minWordsForAvgLengthCheck,
-    required this.minConsecutiveRepeatRatio,
-    required this.minWordsForRepeatCheck,
-    required this.substantiveMinChars,
-    required this.nonTextMinChars,
-    required this.alnumWsRatioThreshold,
-    required this.pipelineMinQuality,
-    required this.minUndecodableRatio,
-    required this.enableProvenanceOcrRouting,
-    required this.minProvenanceFallbackRatio,
-    required this.enablePlausibilityOcrRouting,
-    required this.minReliableLanguageChunkRatio,
-  });
+  OcrQualityThresholds({
+    PlatformInt64? minTotalNonWhitespace,
+    this.minNonWhitespacePerPage = 32.0,
+    PlatformInt64? minMeaningfulWordLen,
+    PlatformInt64? minMeaningfulWords,
+    this.minAlnumRatio = 0.3,
+    PlatformInt64? minGarbageChars,
+    this.maxFragmentedWordRatio = 0.6,
+    this.criticalFragmentedWordRatio = 0.8,
+    this.maxOcrOutputFragmentedWordRatio = 0.35,
+    this.minOcrMeanConfidence = 75.0,
+    PlatformInt64? minWordsForOcrOutputCheck,
+    this.maxOcrOutputDictInvalidWordRatio = 1.01,
+    this.discardSuspectedOcrNoise = false,
+    this.pruneSymbolNoiseLines = true,
+    this.minAvgWordLength = 2.0,
+    PlatformInt64? minWordsForAvgLengthCheck,
+    this.minConsecutiveRepeatRatio = 0.08,
+    PlatformInt64? minWordsForRepeatCheck,
+    PlatformInt64? substantiveMinChars,
+    PlatformInt64? nonTextMinChars,
+    this.alnumWsRatioThreshold = 0.4,
+    this.pipelineMinQuality = 0.5,
+    this.minUndecodableRatio = 0.5,
+    this.enableProvenanceOcrRouting = true,
+    this.minProvenanceFallbackRatio = 0.5,
+    this.enablePlausibilityOcrRouting = true,
+    this.minReliableLanguageChunkRatio = 0.1,
+  }) : minTotalNonWhitespace =
+           minTotalNonWhitespace ?? PlatformInt64Util.from(64),
+       minMeaningfulWordLen = minMeaningfulWordLen ?? PlatformInt64Util.from(4),
+       minMeaningfulWords = minMeaningfulWords ?? PlatformInt64Util.from(3),
+       minGarbageChars = minGarbageChars ?? PlatformInt64Util.from(5),
+       minWordsForOcrOutputCheck =
+           minWordsForOcrOutputCheck ?? PlatformInt64Util.from(20),
+       minWordsForAvgLengthCheck =
+           minWordsForAvgLengthCheck ?? PlatformInt64Util.from(50),
+       minWordsForRepeatCheck =
+           minWordsForRepeatCheck ?? PlatformInt64Util.from(50),
+       substantiveMinChars = substantiveMinChars ?? PlatformInt64Util.from(100),
+       nonTextMinChars = nonTextMinChars ?? PlatformInt64Util.from(20);
 
   @override
   int get hashCode =>
@@ -15820,9 +16096,9 @@ class OrtSessionOptions {
   final PlatformInt64? maxThreads;
 
   const OrtSessionOptions({
-    required this.memoryPattern,
-    required this.cpuArena,
-    this.maxThreads,
+    this.memoryPattern = true,
+    this.cpuArena = true,
+    this.maxThreads = null,
   });
 
   @override
@@ -16062,22 +16338,24 @@ class PaddleOcrConfig {
   /// silent fallback.
   final PaddleInferenceBackend? inferenceBackend;
 
-  const PaddleOcrConfig({
-    required this.language,
-    this.cacheDir,
-    required this.useAngleCls,
-    required this.enableTableDetection,
-    required this.detDbThresh,
-    required this.detDbBoxThresh,
-    required this.detDbUnclipRatio,
-    required this.detLimitSideLen,
-    required this.recBatchNum,
-    required this.padding,
-    required this.dropScore,
-    required this.modelTier,
-    required this.modelVersion,
-    this.inferenceBackend,
-  });
+  PaddleOcrConfig({
+    this.language = "en",
+    this.cacheDir = null,
+    this.useAngleCls = false,
+    this.enableTableDetection = false,
+    this.detDbThresh = 0.3,
+    this.detDbBoxThresh = 0.5,
+    this.detDbUnclipRatio = 1.6,
+    PlatformInt64? detLimitSideLen,
+    PlatformInt64? recBatchNum,
+    PlatformInt64? padding,
+    this.dropScore = 0.5,
+    this.modelTier = "mobile",
+    this.modelVersion = "pp-ocrv6",
+    this.inferenceBackend = null,
+  }) : detLimitSideLen = detLimitSideLen ?? PlatformInt64Util.from(4096),
+       recBatchNum = recBatchNum ?? PlatformInt64Util.from(6),
+       padding = padding ?? PlatformInt64Util.from(10);
 
   @override
   int get hashCode =>
@@ -16138,12 +16416,12 @@ class PaddleOcrVlBackendOptions {
   final CandleDevicePreference? device;
 
   const PaddleOcrVlBackendOptions({
-    this.task,
-    this.modelPath,
-    this.modelId,
-    this.hfRevision,
-    this.cacheDir,
-    this.device,
+    this.task = null,
+    this.modelPath = null,
+    this.modelId = null,
+    this.hfRevision = null,
+    this.cacheDir = null,
+    this.device = null,
   });
 
   @override
@@ -16303,10 +16581,10 @@ class PageConfig {
   final bool keepNativeContent;
 
   const PageConfig({
-    required this.extractPages,
-    required this.insertPageMarkers,
-    required this.markerFormat,
-    required this.keepNativeContent,
+    this.extractPages = false,
+    this.insertPageMarkers = false,
+    this.markerFormat = "\n\n<!-- PAGE {page_num} -->\n\n",
+    this.keepNativeContent = false,
   });
 
   @override
@@ -16549,7 +16827,7 @@ class PageDimensions {
   /// Page height in points or pixels.
   final double height;
 
-  const PageDimensions({required this.width, required this.height});
+  const PageDimensions({this.width = 0.0, this.height = 0.0});
 
   @override
   int get hashCode => width.hashCode ^ height.hashCode;
@@ -16583,7 +16861,7 @@ class PageGeometry {
   /// deterministic: largest area first, then by the face's upper-left corner.
   final List<PlanRegion> regions;
 
-  const PageGeometry({required this.paths, required this.regions});
+  const PageGeometry({this.paths = const [], this.regions = const []});
 
   @override
   int get hashCode => paths.hashCode ^ regions.hashCode;
@@ -16722,11 +17000,11 @@ class PageOcrConfidence {
   /// Name of the OCR backend that produced the page text.
   final String backend;
 
-  const PageOcrConfidence({
-    this.score,
-    required this.wordCount,
-    required this.backend,
-  });
+  PageOcrConfidence({
+    this.score = null,
+    PlatformInt64? wordCount,
+    this.backend = "",
+  }) : wordCount = wordCount ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode => score.hashCode ^ wordCount.hashCode ^ backend.hashCode;
@@ -16948,7 +17226,11 @@ class PageViewport {
   /// Measurement dictionary for this viewport, when present.
   final MeasureData? measure;
 
-  const PageViewport({required this.boundingBox, this.name, this.measure});
+  const PageViewport({
+    this.boundingBox = const BoundingBox(),
+    this.name = null,
+    this.measure = null,
+  });
 
   @override
   int get hashCode => boundingBox.hashCode ^ name.hashCode ^ measure.hashCode;
@@ -17388,23 +17670,23 @@ class PdfConfig {
   final bool annotationsInContent;
 
   const PdfConfig({
-    required this.extractImages,
-    required this.extractTables,
-    this.passwords,
-    required this.extractMetadata,
-    this.hierarchy,
-    required this.extractAnnotations,
-    this.topMarginFraction,
-    this.bottomMarginFraction,
-    required this.allowSingleColumnTables,
-    required this.ocrInlineImages,
-    required this.extractFormFields,
-    required this.readingOrder,
-    required this.backend,
-    required this.extractVectorGeometry,
-    this.planRegions,
-    required this.keepWhiteText,
-    required this.annotationsInContent,
+    this.extractImages = false,
+    this.extractTables = true,
+    this.passwords = null,
+    this.extractMetadata = true,
+    this.hierarchy = null,
+    this.extractAnnotations = false,
+    this.topMarginFraction = null,
+    this.bottomMarginFraction = null,
+    this.allowSingleColumnTables = false,
+    this.ocrInlineImages = false,
+    this.extractFormFields = true,
+    this.readingOrder = false,
+    this.backend = PdfBackend.native,
+    this.extractVectorGeometry = false,
+    this.planRegions = null,
+    this.keepWhiteText = false,
+    this.annotationsInContent = true,
   });
 
   @override
@@ -17608,18 +17890,18 @@ class PdfMetadata {
   final List<String>? layoutGateReasons;
 
   const PdfMetadata({
-    this.pdfVersion,
-    this.producer,
-    this.isEncrypted,
-    this.width,
-    this.height,
-    this.pageCount,
-    this.scannedConfidence,
-    this.scannedPages,
-    this.fabricatedTextPages,
-    this.implausibleTextPages,
-    this.layoutGatedPages,
-    this.layoutGateReasons,
+    this.pdfVersion = null,
+    this.producer = null,
+    this.isEncrypted = null,
+    this.width = null,
+    this.height = null,
+    this.pageCount = null,
+    this.scannedConfidence = null,
+    this.scannedPages = null,
+    this.fabricatedTextPages = null,
+    this.implausibleTextPages = null,
+    this.layoutGatedPages = null,
+    this.layoutGateReasons = null,
   });
 
   @override
@@ -17821,7 +18103,9 @@ class PixelDimensions {
   /// Height in pixels.
   final PlatformInt64 height;
 
-  const PixelDimensions({required this.width, required this.height});
+  PixelDimensions({PlatformInt64? width, PlatformInt64? height})
+    : width = width ?? PlatformInt64Util.from(0),
+      height = height ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode => width.hashCode ^ height.hashCode;
@@ -17855,10 +18139,10 @@ class PlanRegion {
   final String text;
 
   const PlanRegion({
-    required this.polygon,
-    required this.area,
-    required this.boundingBox,
-    required this.text,
+    this.polygon = const [],
+    this.area = 0.0,
+    this.boundingBox = const BoundingBox(),
+    this.text = "",
   });
 
   @override
@@ -17894,12 +18178,12 @@ class PlanRegionConfig {
   /// rather than allowed to dominate the extraction. Default `20_000`.
   final PlatformInt64 maxSegments;
 
-  const PlanRegionConfig({
-    required this.enabled,
-    required this.snapTolerance,
-    required this.gapTolerance,
-    required this.maxSegments,
-  });
+  PlanRegionConfig({
+    this.enabled = false,
+    this.snapTolerance = 0.5,
+    this.gapTolerance = 24.0,
+    PlatformInt64? maxSegments,
+  }) : maxSegments = maxSegments ?? PlatformInt64Util.from(20000);
 
   @override
   int get hashCode =>
@@ -17963,12 +18247,12 @@ class PolygonAnnotationInput {
   final Float64List? color;
 
   const PolygonAnnotationInput({
-    required this.vertices,
-    this.rect,
-    this.contents,
-    this.subject,
-    this.measure,
-    this.color,
+    this.vertices = const [],
+    this.rect = null,
+    this.contents = null,
+    this.subject = null,
+    this.measure = null,
+    this.color = null,
   });
 
   @override
@@ -18001,10 +18285,10 @@ class PolygonAnnotationPlacement {
   /// Annotation to append to that page.
   final PolygonAnnotationInput annotation;
 
-  const PolygonAnnotationPlacement({
-    required this.pageIndex,
-    required this.annotation,
-  });
+  PolygonAnnotationPlacement({
+    PlatformInt64? pageIndex,
+    this.annotation = const PolygonAnnotationInput(),
+  }) : pageIndex = pageIndex ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode => pageIndex.hashCode ^ annotation.hashCode;
@@ -18030,9 +18314,9 @@ class PostProcessorConfig {
   final List<String>? disabledProcessors;
 
   const PostProcessorConfig({
-    required this.enabled,
-    this.enabledProcessors,
-    this.disabledProcessors,
+    this.enabled = true,
+    this.enabledProcessors = null,
+    this.disabledProcessors = null,
   });
 
   @override
@@ -18101,21 +18385,21 @@ class PptxAppProperties {
   final List<String> slideTitles;
 
   const PptxAppProperties({
-    this.application,
-    this.appVersion,
-    this.totalTime,
-    this.company,
-    this.docSecurity,
-    this.scaleCrop,
-    this.linksUpToDate,
-    this.sharedDoc,
-    this.hyperlinksChanged,
-    this.slides,
-    this.notes,
-    this.hiddenSlides,
-    this.multimediaClips,
-    this.presentationFormat,
-    required this.slideTitles,
+    this.application = null,
+    this.appVersion = null,
+    this.totalTime = null,
+    this.company = null,
+    this.docSecurity = null,
+    this.scaleCrop = null,
+    this.linksUpToDate = null,
+    this.sharedDoc = null,
+    this.hyperlinksChanged = null,
+    this.slides = null,
+    this.notes = null,
+    this.hiddenSlides = null,
+    this.multimediaClips = null,
+    this.presentationFormat = null,
+    this.slideTitles = const [],
   });
 
   @override
@@ -18174,12 +18458,12 @@ class PptxMetadata {
   /// Number of tables
   final PlatformInt64? tableCount;
 
-  const PptxMetadata({
-    required this.slideCount,
-    required this.slideNames,
-    this.imageCount,
-    this.tableCount,
-  });
+  PptxMetadata({
+    PlatformInt64? slideCount,
+    this.slideNames = const [],
+    this.imageCount = null,
+    this.tableCount = null,
+  }) : slideCount = slideCount ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -18214,10 +18498,10 @@ class PreprocessingOptions {
   final bool removeForms;
 
   const PreprocessingOptions({
-    required this.enabled,
-    required this.preset,
-    required this.removeNavigation,
-    required this.removeForms,
+    this.enabled = true,
+    this.preset = PreprocessingPreset.standard,
+    this.removeNavigation = true,
+    this.removeForms = true,
   });
 
   @override
@@ -18371,7 +18655,11 @@ class ProxyConfig {
   /// Optional password for proxy authentication.
   final String? password;
 
-  const ProxyConfig({required this.url, this.username, this.password});
+  const ProxyConfig({
+    this.url = "",
+    this.username = null,
+    this.password = null,
+  });
 
   @override
   int get hashCode => url.hashCode ^ username.hashCode ^ password.hashCode;
@@ -18427,7 +18715,8 @@ class PstMetadata {
   /// Total number of email messages found in the PST archive.
   final PlatformInt64 messageCount;
 
-  const PstMetadata({required this.messageCount});
+  PstMetadata({PlatformInt64? messageCount})
+    : messageCount = messageCount ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode => messageCount.hashCode;
@@ -18514,10 +18803,9 @@ class RakeParams {
   /// Maximum words in a keyword phrase (default: 3).
   final PlatformInt64 maxWordsPerPhrase;
 
-  const RakeParams({
-    required this.minWordLength,
-    required this.maxWordsPerPhrase,
-  });
+  RakeParams({PlatformInt64? minWordLength, PlatformInt64? maxWordsPerPhrase})
+    : minWordLength = minWordLength ?? PlatformInt64Util.from(1),
+      maxWordsPerPhrase = maxWordsPerPhrase ?? PlatformInt64Util.from(3);
 
   @override
   int get hashCode => minWordLength.hashCode ^ maxWordsPerPhrase.hashCode;
@@ -18637,17 +18925,17 @@ class RedactionConfig {
   final List<String> countries;
 
   const RedactionConfig({
-    required this.categories,
-    required this.strategy,
-    this.ner,
-    required this.preserveOffsets,
-    required this.customTerms,
-    required this.customPatterns,
-    required this.findings,
-    this.minScore,
-    this.findingsPath,
-    required this.findingsOffsetEncoding,
-    required this.countries,
+    this.categories = const [],
+    this.strategy = RedactionStrategy.mask,
+    this.ner = null,
+    this.preserveOffsets = true,
+    this.customTerms = const [],
+    this.customPatterns = const [],
+    this.findings = const [],
+    this.minScore = null,
+    this.findingsPath = null,
+    this.findingsOffsetEncoding = RedactionOffsetEncoding.unicodeCodePoints,
+    this.countries = const [],
   });
 
   @override
@@ -18957,9 +19245,9 @@ class RendererCapabilities {
   final bool pageContent;
 
   const RendererCapabilities({
-    required this.paragraphText,
-    required this.pictureText,
-    required this.pageContent,
+    this.paragraphText = true,
+    this.pictureText = true,
+    this.pageContent = false,
   });
 
   @override
@@ -19059,15 +19347,17 @@ class RerankerConfig {
   /// CPU. Not enforced on wasm32.
   final BigInt rerankTimeoutSecs;
 
-  const RerankerConfig({
-    required this.model,
-    this.topK,
-    required this.batchSize,
-    required this.showDownloadProgress,
-    this.cacheDir,
-    this.acceleration,
-    required this.rerankTimeoutSecs,
-  });
+  RerankerConfig({
+    RerankerModelType? model,
+    this.topK = null,
+    PlatformInt64? batchSize,
+    this.showDownloadProgress = false,
+    this.cacheDir = null,
+    this.acceleration = null,
+    BigInt? rerankTimeoutSecs,
+  }) : model = model ?? alefDefaultRerankerConfig().model,
+       batchSize = batchSize ?? PlatformInt64Util.from(32),
+       rerankTimeoutSecs = rerankTimeoutSecs ?? BigInt.from(60);
 
   @override
   int get hashCode =>
@@ -19263,9 +19553,9 @@ class RevisionDelta {
   final List<PropertyChange> propertyChanges;
 
   const RevisionDelta({
-    required this.content,
-    required this.tableChanges,
-    required this.propertyChanges,
+    this.content = const [],
+    this.tableChanges = const [],
+    this.propertyChanges = const [],
   });
 
   @override
@@ -19408,19 +19698,28 @@ class SecurityLimits {
   /// default. Conversion memory grows with the element count (about 0.9 KB each).
   final PlatformInt64 maxHtmlElements;
 
-  const SecurityLimits({
-    required this.maxArchiveSize,
-    required this.maxCompressionRatio,
-    required this.maxFilesInArchive,
-    required this.maxNestingDepth,
-    required this.maxEntityLength,
-    required this.maxContentSize,
-    required this.maxIterations,
-    required this.maxXmlDepth,
-    required this.maxTableCells,
-    this.maxPages,
-    required this.maxHtmlElements,
-  });
+  SecurityLimits({
+    PlatformInt64? maxArchiveSize,
+    PlatformInt64? maxCompressionRatio,
+    PlatformInt64? maxFilesInArchive,
+    PlatformInt64? maxNestingDepth,
+    PlatformInt64? maxEntityLength,
+    PlatformInt64? maxContentSize,
+    PlatformInt64? maxIterations,
+    PlatformInt64? maxXmlDepth,
+    PlatformInt64? maxTableCells,
+    this.maxPages = null,
+    PlatformInt64? maxHtmlElements,
+  }) : maxArchiveSize = maxArchiveSize ?? PlatformInt64Util.from(524288000),
+       maxCompressionRatio = maxCompressionRatio ?? PlatformInt64Util.from(100),
+       maxFilesInArchive = maxFilesInArchive ?? PlatformInt64Util.from(10000),
+       maxNestingDepth = maxNestingDepth ?? PlatformInt64Util.from(1024),
+       maxEntityLength = maxEntityLength ?? PlatformInt64Util.from(1048576),
+       maxContentSize = maxContentSize ?? PlatformInt64Util.from(104857600),
+       maxIterations = maxIterations ?? PlatformInt64Util.from(10000000),
+       maxXmlDepth = maxXmlDepth ?? PlatformInt64Util.from(1024),
+       maxTableCells = maxTableCells ?? PlatformInt64Util.from(100000),
+       maxHtmlElements = maxHtmlElements ?? PlatformInt64Util.from(1000000);
 
   @override
   int get hashCode =>
@@ -19510,24 +19809,29 @@ class ServerConfig {
   final List<String>? alefCarriedApiToken;
   final List<String>? alefCarriedAdminToken;
 
-  const ServerConfig({
-    required this.host,
-    required this.port,
-    required this.corsOrigins,
-    required this.maxRequestBodyBytes,
-    required this.maxMultipartFieldBytes,
-    required this.jobTimeoutSecs,
-    this.alefCarriedMaxConcurrentRequests,
-    this.alefCarriedRequestTimeoutSecs,
-    this.alefCarriedMaxInputsPerRequest,
-    this.alefCarriedMaxQueuedJobBytes,
-    this.alefCarriedWarm,
-    this.alefCarriedAllowLocalUriInputs,
-    this.alefCarriedAllowUnauthenticated,
-    this.alefCarriedAllowCallerLlmEnvCredentials,
-    this.alefCarriedApiToken,
-    this.alefCarriedAdminToken,
-  });
+  ServerConfig({
+    this.host = "127.0.0.1",
+    PlatformInt64? port,
+    this.corsOrigins = const [],
+    PlatformInt64? maxRequestBodyBytes,
+    PlatformInt64? maxMultipartFieldBytes,
+    BigInt? jobTimeoutSecs,
+    this.alefCarriedMaxConcurrentRequests = null,
+    this.alefCarriedRequestTimeoutSecs = null,
+    this.alefCarriedMaxInputsPerRequest = null,
+    this.alefCarriedMaxQueuedJobBytes = null,
+    this.alefCarriedWarm = null,
+    this.alefCarriedAllowLocalUriInputs = null,
+    this.alefCarriedAllowUnauthenticated = null,
+    this.alefCarriedAllowCallerLlmEnvCredentials = null,
+    this.alefCarriedApiToken = null,
+    this.alefCarriedAdminToken = null,
+  }) : port = port ?? PlatformInt64Util.from(8000),
+       maxRequestBodyBytes =
+           maxRequestBodyBytes ?? PlatformInt64Util.from(104857600),
+       maxMultipartFieldBytes =
+           maxMultipartFieldBytes ?? PlatformInt64Util.from(104857600),
+       jobTimeoutSecs = jobTimeoutSecs ?? BigInt.from(600);
 
   @override
   int get hashCode =>
@@ -19588,11 +19892,12 @@ class ShapefileAttributes {
   /// Attribute fields.
   final List<ShapefileField> fields;
 
-  const ShapefileAttributes({
-    required this.recordCount,
-    required this.deletedRecordCount,
-    required this.fields,
-  });
+  ShapefileAttributes({
+    BigInt? recordCount,
+    BigInt? deletedRecordCount,
+    this.fields = const [],
+  }) : recordCount = recordCount ?? BigInt.zero,
+       deletedRecordCount = deletedRecordCount ?? BigInt.zero;
 
   @override
   int get hashCode =>
@@ -19622,7 +19927,12 @@ class ShapefileBounds {
   /// `[min, max]` of the measure, when the file holds one.
   final Float64List? m;
 
-  const ShapefileBounds({this.x, this.y, this.z, this.m});
+  const ShapefileBounds({
+    this.x = null,
+    this.y = null,
+    this.z = null,
+    this.m = null,
+  });
 
   @override
   int get hashCode => x.hashCode ^ y.hashCode ^ z.hashCode ^ m.hashCode;
@@ -19649,7 +19959,7 @@ class ShapefileCrs {
   /// EPSG code, when the file states one.
   final PlatformInt64? epsg;
 
-  const ShapefileCrs({required this.kind, required this.name, this.epsg});
+  const ShapefileCrs({this.kind = "", this.name = "", this.epsg = null});
 
   @override
   int get hashCode => kind.hashCode ^ name.hashCode ^ epsg.hashCode;
@@ -19678,12 +19988,13 @@ class ShapefileField {
   /// Decimal places.
   final PlatformInt64 decimals;
 
-  const ShapefileField({
-    required this.name,
-    required this.fieldType,
-    required this.length,
-    required this.decimals,
-  });
+  ShapefileField({
+    this.name = "",
+    this.fieldType = "",
+    BigInt? length,
+    PlatformInt64? decimals,
+  }) : length = length ?? BigInt.zero,
+       decimals = decimals ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -19717,13 +20028,15 @@ class ShapefileGeometry {
   /// Declared extent.
   final ShapefileBounds bounds;
 
-  const ShapefileGeometry({
-    required this.geometryType,
-    required this.featureCount,
-    required this.nullFeatureCount,
-    required this.pointCount,
-    required this.bounds,
-  });
+  ShapefileGeometry({
+    this.geometryType = "",
+    BigInt? featureCount,
+    BigInt? nullFeatureCount,
+    BigInt? pointCount,
+    this.bounds = const ShapefileBounds(),
+  }) : featureCount = featureCount ?? BigInt.zero,
+       nullFeatureCount = nullFeatureCount ?? BigInt.zero,
+       pointCount = pointCount ?? BigInt.zero;
 
   @override
   int get hashCode =>
@@ -19762,13 +20075,13 @@ class ShapefileLayer {
   /// Attribute table.
   final ShapefileAttributes? attributes;
 
-  const ShapefileLayer({
-    required this.shp,
-    this.dbf,
-    required this.geometry,
-    this.crs,
-    this.attributes,
-  });
+  ShapefileLayer({
+    this.shp = "",
+    this.dbf = null,
+    ShapefileGeometry? geometry,
+    this.crs = null,
+    this.attributes = null,
+  }) : geometry = geometry ?? ShapefileGeometry();
 
   @override
   int get hashCode =>
@@ -19798,7 +20111,7 @@ class ShapefileMetadata {
   /// Layers of a zipped bundle.
   final List<ShapefileLayer> layers;
 
-  const ShapefileMetadata({this.geometry, required this.layers});
+  const ShapefileMetadata({this.geometry = null, this.layers = const []});
 
   @override
   int get hashCode => geometry.hashCode ^ layers.hashCode;
@@ -19824,7 +20137,11 @@ class SheetMetadata {
   /// Revision code such as `C` from `REV C` or `REVISION: C`.
   final String? revision;
 
-  const SheetMetadata({this.sheetNumber, this.title, this.revision});
+  const SheetMetadata({
+    this.sheetNumber = null,
+    this.title = null,
+    this.revision = null,
+  });
 
   @override
   int get hashCode => sheetNumber.hashCode ^ title.hashCode ^ revision.hashCode;
@@ -19854,10 +20171,10 @@ class SitemapUrl {
   final String? priority;
 
   const SitemapUrl({
-    required this.url,
-    this.lastmod,
-    this.changefreq,
-    this.priority,
+    this.url = "",
+    this.lastmod = null,
+    this.changefreq = null,
+    this.priority = null,
   });
 
   @override
@@ -19890,12 +20207,8 @@ class SourceInfo {
   /// The path or URL that was read after resolving the URI and following redirects.
   final String finalUri;
 
-  const SourceInfo({
-    required this.index,
-    required this.uri,
-    required this.kind,
-    required this.finalUri,
-  });
+  SourceInfo({BigInt? index, this.uri = "", this.kind = "", this.finalUri = ""})
+    : index = index ?? BigInt.zero;
 
   @override
   int get hashCode =>
@@ -19986,15 +20299,18 @@ class SparseEmbeddingConfig {
   /// CPU. Not enforced on wasm32.
   final BigInt embedTimeoutSecs;
 
-  const SparseEmbeddingConfig({
-    required this.model,
-    required this.batchSize,
-    required this.maxLength,
-    required this.showDownloadProgress,
-    this.cacheDir,
-    this.acceleration,
-    required this.embedTimeoutSecs,
-  });
+  SparseEmbeddingConfig({
+    SparseEmbeddingModelType? model,
+    PlatformInt64? batchSize,
+    PlatformInt64? maxLength,
+    this.showDownloadProgress = false,
+    this.cacheDir = null,
+    this.acceleration = null,
+    BigInt? embedTimeoutSecs,
+  }) : model = model ?? alefDefaultSparseEmbeddingConfig().model,
+       batchSize = batchSize ?? PlatformInt64Util.from(16),
+       maxLength = maxLength ?? PlatformInt64Util.from(256),
+       embedTimeoutSecs = embedTimeoutSecs ?? BigInt.from(60);
 
   @override
   int get hashCode =>
@@ -20141,7 +20457,7 @@ class SpreadsheetConfig {
   /// rather than printing a guess.
   final bool finalView;
 
-  const SpreadsheetConfig({required this.finalView});
+  const SpreadsheetConfig({this.finalView = false});
 
   @override
   int get hashCode => finalView.hashCode;
@@ -20195,13 +20511,13 @@ class SsrfPolicy {
   /// Only `http` and `https` are supported. An empty list denies every URL.
   final List<String> schemeAllowlist;
 
-  const SsrfPolicy({
-    required this.denyPrivate,
-    required this.allowlist,
-    required this.denylist,
-    required this.maxRedirects,
-    required this.schemeAllowlist,
-  });
+  SsrfPolicy({
+    this.denyPrivate = true,
+    this.allowlist = const [],
+    this.denylist = const [],
+    PlatformInt64? maxRedirects,
+    this.schemeAllowlist = const ["http", "https"],
+  }) : maxRedirects = maxRedirects ?? PlatformInt64Util.from(5);
 
   @override
   int get hashCode =>
@@ -20361,14 +20677,14 @@ class StructuredExtractionConfig {
   /// LLM configuration for the extraction.
   final LlmConfig llm;
 
-  const StructuredExtractionConfig({
-    required this.schema,
-    required this.schemaName,
-    this.schemaDescription,
-    required this.strict,
-    this.prompt,
-    required this.llm,
-  });
+  StructuredExtractionConfig({
+    String? schema,
+    this.schemaName = "extraction",
+    this.schemaDescription = null,
+    this.strict = false,
+    this.prompt = null,
+    this.llm = const LlmConfig(),
+  }) : schema = schema ?? alefDefaultStructuredExtractionConfig().schema;
 
   @override
   int get hashCode =>
@@ -20404,7 +20720,11 @@ class SummarizationConfig {
   /// `strategy = Extractive`. Required when `strategy = Abstractive`.
   final LlmConfig? llm;
 
-  const SummarizationConfig({required this.strategy, this.maxTokens, this.llm});
+  const SummarizationConfig({
+    this.strategy = SummaryStrategy.extractive,
+    this.maxTokens = null,
+    this.llm = null,
+  });
 
   @override
   int get hashCode => strategy.hashCode ^ maxTokens.hashCode ^ llm.hashCode;
@@ -20483,7 +20803,7 @@ class SvgOptions {
   /// pixel buffer is allocated.  Defaults to `96.0` (1× CSS pixel density).
   final double renderDpi;
 
-  const SvgOptions({required this.sanitize, required this.renderDpi});
+  const SvgOptions({this.sanitize = true, this.renderDpi = 96.0});
 
   @override
   int get hashCode => sanitize.hashCode ^ renderDpi.hashCode;
@@ -20587,16 +20907,16 @@ class Table {
   /// column.
   final List<TableCellAnnotation> cellAnnotations;
 
-  const Table({
-    required this.cells,
-    required this.pageNumber,
-    this.boundingBox,
-    this.tableId,
-    required this.cellStyles,
-    this.columns,
-    required this.hasHeader,
-    required this.cellAnnotations,
-  });
+  Table({
+    this.cells = const [],
+    PlatformInt64? pageNumber,
+    this.boundingBox = null,
+    this.tableId = null,
+    this.cellStyles = const [],
+    this.columns = null,
+    this.hasHeader = true,
+    this.cellAnnotations = const [],
+  }) : pageNumber = pageNumber ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -20673,12 +20993,13 @@ class TableCellStyle {
   /// Human-readable style name, e.g. `heading 2`.
   final String? styleName;
 
-  const TableCellStyle({
-    required this.row,
-    required this.col,
-    this.headingLevel,
-    this.styleName,
-  });
+  TableCellStyle({
+    PlatformInt64? row,
+    PlatformInt64? col,
+    this.headingLevel = null,
+    this.styleName = null,
+  }) : row = row ?? PlatformInt64Util.from(0),
+       col = col ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -20751,11 +21072,9 @@ class TableGrid {
   /// All cells in row-major order.
   final List<GridCell> cells;
 
-  const TableGrid({
-    required this.rows,
-    required this.cols,
-    required this.cells,
-  });
+  TableGrid({PlatformInt64? rows, PlatformInt64? cols, this.cells = const []})
+    : rows = rows ?? PlatformInt64Util.from(0),
+      cols = cols ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode => rows.hashCode ^ cols.hashCode ^ cells.hashCode;
@@ -20952,26 +21271,29 @@ class TesseractConfig {
   /// `0` (Otsu, the prior no-op), `true` -> `1` (LeptonicaOtsu, the old "adaptive" doc).
   final PlatformInt64 thresholdingMethod;
 
-  const TesseractConfig({
-    this.psm,
-    required this.outputFormat,
-    required this.oem,
-    required this.minConfidence,
-    required this.enableTableDetection,
-    required this.tableMinConfidence,
-    required this.tableColumnThreshold,
-    required this.tableRowThresholdRatio,
-    required this.classifyUsePreAdaptedTemplates,
-    required this.languageModelNgramOn,
-    required this.tesseditDontBlkrejGoodWds,
-    required this.tesseditDontRowrejGoodWds,
-    required this.tesseditEnableDictCorrection,
-    required this.tesseditCharWhitelist,
-    required this.tesseditCharBlacklist,
-    required this.tesseditUsePrimaryParamsModel,
-    required this.textordSpaceSizeIsVariable,
-    required this.thresholdingMethod,
-  });
+  TesseractConfig({
+    this.psm = null,
+    this.outputFormat = TesseractOutputFormat.markdown,
+    PlatformInt64? oem,
+    this.minConfidence = 0.0,
+    this.enableTableDetection = true,
+    this.tableMinConfidence = 0.0,
+    PlatformInt64? tableColumnThreshold,
+    this.tableRowThresholdRatio = 0.5,
+    this.classifyUsePreAdaptedTemplates = true,
+    this.languageModelNgramOn = true,
+    this.tesseditDontBlkrejGoodWds = true,
+    this.tesseditDontRowrejGoodWds = true,
+    this.tesseditEnableDictCorrection = true,
+    this.tesseditCharWhitelist = "",
+    this.tesseditCharBlacklist = "",
+    this.tesseditUsePrimaryParamsModel = true,
+    this.textordSpaceSizeIsVariable = true,
+    PlatformInt64? thresholdingMethod,
+  }) : oem = oem ?? PlatformInt64Util.from(3),
+       tableColumnThreshold =
+           tableColumnThreshold ?? PlatformInt64Util.from(50),
+       thresholdingMethod = thresholdingMethod ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -21120,14 +21442,16 @@ class TextMetadata {
   /// Code blocks (for Markdown files).
   final List<MarkdownCodeBlock>? codeBlocks;
 
-  const TextMetadata({
-    required this.lineCount,
-    required this.wordCount,
-    required this.characterCount,
-    this.headers,
-    this.links,
-    this.codeBlocks,
-  });
+  TextMetadata({
+    PlatformInt64? lineCount,
+    PlatformInt64? wordCount,
+    PlatformInt64? characterCount,
+    this.headers = null,
+    this.links = null,
+    this.codeBlocks = null,
+  }) : lineCount = lineCount ?? PlatformInt64Util.from(0),
+       wordCount = wordCount ?? PlatformInt64Util.from(0),
+       characterCount = characterCount ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode =>
@@ -21173,8 +21497,8 @@ class TokenReductionOptions {
   final bool preserveImportantWords;
 
   const TokenReductionOptions({
-    required this.mode,
-    required this.preserveImportantWords,
+    this.mode = ReductionLevel.off,
+    this.preserveImportantWords = true,
   });
 
   @override
@@ -21280,18 +21604,37 @@ class TranscriptionConfig {
   /// fetched at a pinned revision, and hashing the larger models takes seconds.
   final bool verifyHash;
 
-  const TranscriptionConfig({
-    required this.enabled,
-    required this.model,
-    this.language,
-    required this.timestamps,
-    this.maxDurationMs,
-    this.maxBytes,
-    required this.transcriptionTimeoutSecs,
-    this.modelCacheDir,
-    required this.allowNetwork,
-    required this.verifyHash,
-  });
+  factory TranscriptionConfig({
+    bool enabled,
+    WhisperModel model,
+    String? language,
+    bool timestamps,
+    BigInt? maxDurationMs,
+    BigInt? maxBytes,
+    BigInt? transcriptionTimeoutSecs,
+    String? modelCacheDir,
+    bool allowNetwork,
+    bool verifyHash,
+  }) = TranscriptionConfig._alefDefaults;
+
+  TranscriptionConfig._alefDefaults({
+    this.enabled = true,
+    this.model = WhisperModel.tiny,
+    this.language = null,
+    this.timestamps = false,
+    Object? maxDurationMs = const _AlefUnset(),
+    Object? maxBytes = const _AlefUnset(),
+    BigInt? transcriptionTimeoutSecs,
+    this.modelCacheDir = null,
+    this.allowNetwork = true,
+    this.verifyHash = false,
+  }) : maxDurationMs = identical(maxDurationMs, const _AlefUnset())
+           ? BigInt.from(1800000)
+           : maxDurationMs as BigInt?,
+       maxBytes = identical(maxBytes, const _AlefUnset())
+           ? BigInt.from(536870912)
+           : maxBytes as BigInt?,
+       transcriptionTimeoutSecs = transcriptionTimeoutSecs ?? BigInt.from(600);
 
   @override
   int get hashCode =>
@@ -21468,11 +21811,11 @@ class TreeSitterConfig {
   final TreeSitterProcessConfig process;
 
   const TreeSitterConfig({
-    required this.enabled,
-    this.cacheDir,
-    this.languages,
-    this.groups,
-    required this.process,
+    this.enabled = true,
+    this.cacheDir = null,
+    this.languages = null,
+    this.groups = null,
+    this.process = const TreeSitterProcessConfig(),
   });
 
   @override
@@ -21531,16 +21874,16 @@ class TreeSitterProcessConfig {
   final CodeContentMode contentMode;
 
   const TreeSitterProcessConfig({
-    required this.structure,
-    required this.imports,
-    required this.exports,
-    required this.comments,
-    required this.docstrings,
-    required this.symbols,
-    required this.diagnostics,
-    required this.dataExtraction,
-    this.chunkMaxSize,
-    required this.contentMode,
+    this.structure = true,
+    this.imports = true,
+    this.exports = true,
+    this.comments = false,
+    this.docstrings = false,
+    this.symbols = false,
+    this.diagnostics = false,
+    this.dataExtraction = false,
+    this.chunkMaxSize = null,
+    this.contentMode = CodeContentMode.chunks,
   });
 
   @override
@@ -21592,11 +21935,11 @@ class TrocrBackendOptions {
   final bool? fullPage;
 
   const TrocrBackendOptions({
-    this.variant,
-    this.device,
-    this.cacheDir,
-    this.hfRevision,
-    this.fullPage,
+    this.variant = null,
+    this.device = null,
+    this.cacheDir = null,
+    this.hfRevision = null,
+    this.fullPage = null,
   });
 
   @override
@@ -21683,15 +22026,31 @@ class UrlExtractionConfig {
   /// Allow local `file://` URI inputs.
   final bool allowFileUris;
 
-  const UrlExtractionConfig({
-    required this.mode,
+  factory UrlExtractionConfig({
+    UrlExtractionMode mode,
+    required CrawlConfig crawl,
+    String? documentUrlPattern,
+    PlatformInt64? maxDocumentUrlsPerResult,
+    PlatformInt64? maxTotalUrls,
+    bool allowLocalFileInputs,
+    bool allowFileUris,
+  }) = UrlExtractionConfig._alefDefaults;
+
+  UrlExtractionConfig._alefDefaults({
+    this.mode = UrlExtractionMode.auto,
     required this.crawl,
-    this.documentUrlPattern,
-    this.maxDocumentUrlsPerResult,
-    this.maxTotalUrls,
-    required this.allowLocalFileInputs,
-    required this.allowFileUris,
-  });
+    this.documentUrlPattern = null,
+    Object? maxDocumentUrlsPerResult = const _AlefUnset(),
+    Object? maxTotalUrls = const _AlefUnset(),
+    this.allowLocalFileInputs = true,
+    this.allowFileUris = true,
+  }) : maxDocumentUrlsPerResult =
+           identical(maxDocumentUrlsPerResult, const _AlefUnset())
+           ? PlatformInt64Util.from(100)
+           : maxDocumentUrlsPerResult as PlatformInt64?,
+       maxTotalUrls = identical(maxTotalUrls, const _AlefUnset())
+           ? PlatformInt64Util.from(1000)
+           : maxTotalUrls as PlatformInt64?;
 
   @override
   int get hashCode =>
@@ -21740,7 +22099,7 @@ class VectorColor {
   /// Blue channel.
   final double b;
 
-  const VectorColor({required this.r, required this.g, required this.b});
+  const VectorColor({this.r = 0.0, this.g = 0.0, this.b = 0.0});
 
   @override
   int get hashCode => r.hashCode ^ g.hashCode ^ b.hashCode;
@@ -21763,7 +22122,8 @@ class VectorDashPattern {
   /// Distance into the pattern at which the stroke starts.
   final double phase;
 
-  const VectorDashPattern({required this.dashes, required this.phase});
+  VectorDashPattern({Float64List? dashes, this.phase = 0.0})
+    : dashes = dashes ?? Float64List(0);
 
   @override
   int get hashCode => dashes.hashCode ^ phase.hashCode;
@@ -21829,11 +22189,11 @@ class VectorPath {
   final String? layer;
 
   const VectorPath({
-    required this.subpaths,
-    required this.boundingBox,
-    this.fillColor,
-    this.stroke,
-    this.layer,
+    this.subpaths = const [],
+    this.boundingBox = const BoundingBox(),
+    this.fillColor = null,
+    this.stroke = null,
+    this.layer = null,
   });
 
   @override
@@ -21864,7 +22224,7 @@ class VectorPoint {
   /// Vertical coordinate in PDF points, increasing upwards.
   final double y;
 
-  const VectorPoint({required this.x, required this.y});
+  const VectorPoint({this.x = 0.0, this.y = 0.0});
 
   @override
   int get hashCode => x.hashCode ^ y.hashCode;
@@ -21919,11 +22279,11 @@ class VectorStroke {
   final VectorLineJoin lineJoin;
 
   const VectorStroke({
-    required this.color,
-    required this.width,
-    this.dashPattern,
-    required this.lineCap,
-    required this.lineJoin,
+    this.color = const VectorColor(),
+    this.width = 0.0,
+    this.dashPattern = null,
+    this.lineCap = VectorLineCap.butt,
+    this.lineJoin = VectorLineJoin.miter,
   });
 
   @override
@@ -21961,9 +22321,9 @@ class VectorSubpath {
   final bool closed;
 
   const VectorSubpath({
-    required this.start,
-    required this.segments,
-    required this.closed,
+    this.start = const VectorPoint(),
+    this.segments = const [],
+    this.closed = false,
   });
 
   @override
@@ -22033,10 +22393,10 @@ class VlmRegionConfig {
   final String? formulaPrompt;
 
   const VlmRegionConfig({
-    required this.tables,
-    required this.figures,
-    this.tablePrompt,
-    this.formulaPrompt,
+    this.tables = true,
+    this.figures = false,
+    this.tablePrompt = null,
+    this.formulaPrompt = null,
   });
 
   @override
@@ -22235,15 +22595,15 @@ class XlsxAppProperties {
   final List<String> worksheetNames;
 
   const XlsxAppProperties({
-    this.application,
-    this.appVersion,
-    this.docSecurity,
-    this.scaleCrop,
-    this.linksUpToDate,
-    this.sharedDoc,
-    this.hyperlinksChanged,
-    this.company,
-    required this.worksheetNames,
+    this.application = null,
+    this.appVersion = null,
+    this.docSecurity = null,
+    this.scaleCrop = null,
+    this.linksUpToDate = null,
+    this.sharedDoc = null,
+    this.hyperlinksChanged = null,
+    this.company = null,
+    this.worksheetNames = const [],
   });
 
   @override
@@ -22284,7 +22644,8 @@ class XmlMetadata {
   /// List of unique element tag names (sorted)
   final List<String> uniqueElements;
 
-  const XmlMetadata({required this.elementCount, required this.uniqueElements});
+  XmlMetadata({PlatformInt64? elementCount, this.uniqueElements = const []})
+    : elementCount = elementCount ?? PlatformInt64Util.from(0);
 
   @override
   int get hashCode => elementCount.hashCode ^ uniqueElements.hashCode;
@@ -22305,7 +22666,8 @@ class YakeParams {
   /// Controls the context window for computing co-occurrence statistics.
   final PlatformInt64 windowSize;
 
-  const YakeParams({required this.windowSize});
+  YakeParams({PlatformInt64? windowSize})
+    : windowSize = windowSize ?? PlatformInt64Util.from(2);
 
   @override
   int get hashCode => windowSize.hashCode;
@@ -22343,4 +22705,8 @@ class YearRange {
           min == other.min &&
           max == other.max &&
           years == other.years;
+}
+
+class _AlefUnset {
+  const _AlefUnset();
 }
