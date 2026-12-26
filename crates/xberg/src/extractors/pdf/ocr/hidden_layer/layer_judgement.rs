@@ -3,20 +3,29 @@
 use crate::core::config::OcrQualityThresholds;
 
 /// Largest percentage of an invisible layer's words that a confident OCR read may repeat while the
-/// read still replaces the layer. Measured on NACA 1135 p25, whose junk layer shares 9% of its
-/// words with its OCR read after normalization; the other audited NACA 1135 layers share 47% or
+/// read still replaces the layer. Measured on NACA 1135 p25, whose junk layer shared 9% of its
+/// words with its OCR read while its strings ran together; the other audited NACA 1135 layers share 47% or
 /// more (57% to 70% for all but p53).
 const MAX_REPLACEABLE_LAYER_OVERLAP_PERCENT: usize = 15;
 /// A layer shorter than this many words is too small to call a different text rather than a
 /// spelling variant: a stamp or a page number.
 const MIN_JUDGED_LAYER_WORDS: usize = 20;
 
+/// Largest percentages of the read's words, and of a long invisible layer's own words, that the two may
+/// share while a confident read still replaces the layer. Such a layer lacks most of its page and has much
+/// of the rest wrong. Of the audited NACA 1135 pages, p25 shares 17% of the read and 52% of its own words
+/// (#4816); every other page shares 28% or more of the read. ~keep
+const MAX_REPLACEABLE_SHARE_OF_READ_PERCENT: usize = 20;
+const MAX_REPLACEABLE_LONG_LAYER_OVERLAP_PERCENT: usize = 60;
+/// A layer shorter than this many words says too little about the page for those shares. ~keep
+const MIN_LONG_LAYER_WORDS: usize = 200;
+
 /// The share of an invisible layer's words that must lie on a word of the read for the layer to be a
 /// transcript of the picture and not a text of its own. ~keep
 const MIN_TRANSCRIPT_ALIGNMENT: f64 = 0.4;
 
-/// The share of the read's words that a displaced or re-set invisible layer must hold for it to be a
-/// transcript of the picture rather than a short label laid over it. ~keep
+/// The share of the read's words, or of its letters and digits, that a displaced or re-set invisible layer must hold for it to
+/// be a transcript of the picture rather than a short label laid over it. ~keep
 const MIN_PAGE_SIZED_LAYER_SHARE_PERCENT: usize = 50;
 
 /// Under this share of the read's words, an invisible layer leaves its page nearly empty. The pages that a
@@ -28,20 +37,29 @@ fn normalized(word: &str) -> String {
     word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()
 }
 
+/// The words of a text that hold a letter or a digit, or `None` for more than [`super::MAX_OPERATORS`] of
+/// them. The marks of a Markdown table are no words, so they do not count.
 fn normalized_words(text: &str) -> Option<Vec<String>> {
-    Some(
-        super::bounded_words(text)?
-            .into_iter()
-            .map(normalized)
-            .filter(|word| !word.is_empty())
-            .collect(),
-    )
+    let words: Vec<_> = text
+        .split_whitespace()
+        .map(normalized)
+        .filter(|word| !word.is_empty())
+        .take(super::MAX_OPERATORS + 1)
+        .collect();
+    (words.len() <= super::MAX_OPERATORS).then_some(words)
 }
 
-/// Whether an OCR read and an invisible layer are so nearly disjoint that the layer is not a
-/// partial transcript of the raster but a different text, so the read may replace it. The layer
-/// must already be proven invisible and the read confident; this judges only the overlap, on
-/// normalized words, and only for a layer of at least [`MIN_JUDGED_LAYER_WORDS`] of them.
+fn letters_and_digits(words: &[String]) -> usize {
+    words
+        .iter()
+        .map(|word| word.chars().filter(|c| c.is_alphanumeric()).count())
+        .sum()
+}
+
+/// Whether an OCR read and an invisible layer share so few words that the read may replace the layer:
+/// they are nearly disjoint, or a long layer lacks most of the read. The layer must already be proven
+/// invisible and the read confident; this judges only the overlap, on normalized words, and only for a
+/// layer of at least [`MIN_JUDGED_LAYER_WORDS`] of them.
 ///
 /// The audit that precedes this accepts only unembedded simple Type1 fonts without a ToUnicode
 /// map, so the layer is Latin text and whitespace tokenization is sound; CJK text cannot reach it.
@@ -67,6 +85,9 @@ pub(in crate::extractors::pdf::ocr) fn ocr_supersedes_disjoint_layer(native: &st
         })
         .count();
     shared * 100 <= native.len() * MAX_REPLACEABLE_LAYER_OVERLAP_PERCENT
+        || (native.len() >= MIN_LONG_LAYER_WORDS
+            && shared * 100 <= candidate.len() * MAX_REPLACEABLE_SHARE_OF_READ_PERCENT
+            && shared * 100 <= native.len() * MAX_REPLACEABLE_LONG_LAYER_OVERLAP_PERCENT)
 }
 
 /// Whether the words of an invisible layer lie on the words of the read as a transcript of the picture
@@ -75,15 +96,17 @@ pub(in crate::extractors::pdf::ocr) fn layer_is_transcript_of_picture(aligned_sh
     aligned_share.is_some_and(|share| share >= MIN_TRANSCRIPT_ALIGNMENT)
 }
 
-/// Whether an invisible layer holds at least half as many words as the picture's read. A junk layer that
-/// stands in for the page's text is comparable in length to the read even when its lines are displaced
-/// or its words have other widths, while a short label laid over a picture holds far fewer words.
+/// Whether an invisible layer holds at least half as many words, or letters and digits, as the picture's read. A junk
+/// layer that stands in for the page's text is comparable in length to the read even when its lines are
+/// displaced or its numbers run into one word, while a short label laid over a picture holds far fewer.
 /// Unknown word counts and an empty read are no proof, so the layer stays.
 pub(in crate::extractors::pdf::ocr) fn layer_is_page_sized(native: &str, read: &str) -> bool {
     let (Some(native), Some(read)) = (normalized_words(native), normalized_words(read)) else {
         return false;
     };
-    !read.is_empty() && native.len() * 100 >= read.len() * MIN_PAGE_SIZED_LAYER_SHARE_PERCENT
+    let holds_half = |native: usize, read: usize| native * 100 >= read * MIN_PAGE_SIZED_LAYER_SHARE_PERCENT;
+    !read.is_empty()
+        && (holds_half(native.len(), read.len()) || holds_half(letters_and_digits(&native), letters_and_digits(&read)))
 }
 
 /// Whether an invisible layer holds so few of the read's words that the page prints nearly empty from it.

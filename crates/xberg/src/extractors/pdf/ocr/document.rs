@@ -5329,7 +5329,9 @@ pub(super) fn apply_ocr_text_list_fallback(paragraphs: &mut [crate::pdf::structu
         if paragraph.is_list_item || paragraph.is_code_block || paragraph.is_formula || paragraph.is_page_furniture {
             continue;
         }
-        if crate::pdf::structure::pipeline::looks_like_list_item(paragraph.text.trim()) {
+        // OCR reads the table number `54.529` as `54. 529`. As a list item it would take another number. ~keep
+        let has_letters = paragraph.text.chars().any(char::is_alphabetic);
+        if has_letters && crate::pdf::structure::pipeline::looks_like_list_item(paragraph.text.trim()) {
             paragraph.is_list_item = true;
             paragraph.heading_level = None;
             paragraph.layout_class = Some(crate::pdf::structure::types::LayoutHintClass::ListItem);

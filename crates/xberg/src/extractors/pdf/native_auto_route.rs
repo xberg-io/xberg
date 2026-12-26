@@ -28,7 +28,6 @@ use super::{
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-use crate::core::config::OutputFormat;
 use crate::types::ExtractionMethod;
 
 struct AutoGate {
@@ -1161,7 +1160,7 @@ async fn probe_hidden_layers(
     let Some(mixed_run) = probe else {
         return Ok(HiddenLayerReads::default());
     };
-    Ok(HiddenLayerReads::from_run(mixed_run, config.output_format != OutputFormat::Plain).1)
+    Ok(HiddenLayerReads::from_run(mixed_run).1)
 }
 
 /// What a run of the hidden-layer probe put in place of the layers it replaced, kept apart from the routing
@@ -1179,18 +1178,14 @@ struct HiddenLayerReads {
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 impl HiddenLayerReads {
-    /// The probe's text and its reads. Structured formats carry the read's structured page
-    /// documents so their renderer replaces the hidden layer with the same paragraphs as the
-    /// page content; plain text renders from the flat transcript only. ~keep
-    fn from_run(run: ocr::MixedOcrRun, structured: bool) -> (String, Self) {
+    /// The probe's text and its reads. The structured page documents let the renderer replace the hidden
+    /// layer with the same paragraphs as the page content, and let Plain write a table as rows and not as
+    /// the Markdown of the transcript. ~keep
+    fn from_run(run: ocr::MixedOcrRun) -> (String, Self) {
         let (text, pages, structured_pages, _, _, _, preprocessing, confidence, warnings, page_failures) = run.output;
         let reads = Self {
             pages,
-            structured_pages: if structured {
-                structured_pages
-            } else {
-                Default::default()
-            },
+            structured_pages,
             preprocessing,
             confidence,
             warnings,
@@ -1283,7 +1278,7 @@ async fn judge_hidden_layers_first(
         if let Some(inputs) = run.layout_inputs.take() {
             route.probe_layout_inputs = Some(inputs);
         }
-        HiddenLayerReads::from_run(run, route.config.output_format != OutputFormat::Plain).1
+        HiddenLayerReads::from_run(run).1
     } else {
         HiddenLayerReads::default()
     };

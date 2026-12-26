@@ -245,9 +245,41 @@ async fn naca_2425_all_pages_replaces_the_junk_layer_with_the_confident_read() {
     assert!(automatic.metadata.ocr_used);
     assert!(!automatic.content.contains("COMMI2\"rEE"));
     assert!(automatic.content.split_whitespace().any(|word| word == "COMMITTEE"));
-    assert_eq!(
-        automatic.content.split_whitespace().count(),
-        forced.content.split_whitespace().count()
+    // Automatic keeps a second reading that differs from the table (`51. 000 090`), which the forced
+    // Plain page leaves out. So it prints every forced word, and no word that only the junk layer
+    // holds. ~keep
+    let runs = |text: &str| {
+        let mut counts = std::collections::BTreeMap::<String, usize>::new();
+        for run in text.split(|c: char| !c.is_alphanumeric()).filter(|run| !run.is_empty()) {
+            *counts.entry(run.to_owned()).or_default() += 1;
+        }
+        counts
+    };
+    let (printed, wanted) = (runs(&automatic.content), runs(&forced.content));
+    let missing: Vec<_> = wanted
+        .iter()
+        .filter(|(run, count)| printed.get(*run).is_none_or(|printed| printed < count))
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
+    let markdown = read(
+        &bytes,
+        &ExtractionConfig {
+            output_format: xberg::OutputFormat::Markdown,
+            ..forced_config(&config)
+        },
+    )
+    .await;
+    let read_runs = runs(&markdown.content);
+    let layer = runs(&native.content);
+    let foreign: Vec<_> = printed
+        .keys()
+        .filter(|run| layer.contains_key(*run) && !read_runs.contains_key(*run))
+        .collect();
+    assert!(foreign.is_empty(), "{foreign:?}");
+    let (printed, wanted) = (printed.values().sum::<usize>(), wanted.values().sum::<usize>());
+    assert!(
+        printed * 100 <= wanted * 105,
+        "{printed} against {wanted}: the page repeats its table"
     );
     assert!(
         automatic.pages.as_ref().unwrap()[0]

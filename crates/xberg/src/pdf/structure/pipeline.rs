@@ -1743,6 +1743,14 @@ fn detached_list_marker(paragraph: &PdfParagraph) -> Option<SegmentData> {
     geometry_is_usable.then(|| segment.clone())
 }
 
+pub(super) fn paragraph_has_letters(paragraph: &PdfParagraph) -> bool {
+    paragraph
+        .lines
+        .iter()
+        .flat_map(|line| line.segments.iter())
+        .any(|segment| segment.text.chars().any(char::is_alphabetic))
+}
+
 /// Whether `paragraph` is the body line the detached `marker` belongs to.
 ///
 /// Also reused by the OCR layout route's own reattachment pass
@@ -1790,6 +1798,10 @@ pub(super) fn accepts_detached_list_marker(
         .flat_map(|segment| segment.text.split_whitespace())
         .count();
     if body_words < DETACHED_MARKER_MIN_BODY_WORDS {
+        return false;
+    }
+    // OCR reads the table number `54.529` as `54.` and `529`. As a list item it would take another number. ~keep
+    if matches!(frame, DetachedMarkerFrame::OcrOnPage(_)) && !paragraph_has_letters(paragraph) {
         return false;
     }
 
@@ -8512,63 +8524,33 @@ pub(crate) fn should_preserve_lexical_hyphen(
 /// farther apart.
 const MAX_RUN_GAP_IN_COLUMN_EM: f32 = 0.75;
 
-/// Whether the word that ends `previous` cannot go on at the start of `next`, because the two stand in
-/// different columns.
+/// Whether the word that ends `previous` cannot go on at the start of `next`, because `next` lies wholly to
+/// the right of it, in another column. It holds the rest of the word only at the head of that column, above
+/// `previous`.
 ///
-/// `next` can lie wholly beside `previous`. It then holds the rest of the word only at the head of the
-/// column to the right, above `previous`. Or both are rows of two columns, `left | right`, and the word
-/// goes on in the right column of `next`. Both rows must show the gutter, so a short last line of a
-/// paragraph is no such row. ~keep
+/// A line wholly to the left is no such case: `previous` can be the tail of its line, after a run of another
+/// style, and a short last line ends before that tail starts. ~keep
 pub(super) fn line_end_is_in_another_column(previous: &PdfLine, next: &PdfLine) -> bool {
-    fn runs(line: &PdfLine) -> Vec<(f32, f32, f32)> {
+    fn runs(line: &PdfLine) -> Vec<&SegmentData> {
         line.segments
             .iter()
             .filter(|segment| !segment.text.trim().is_empty() && segment.is_unrotated() && segment.width > 0.0)
-            .map(|segment| {
-                (
-                    segment.x,
-                    segment.x + segment.width,
-                    MAX_RUN_GAP_IN_COLUMN_EM * segment.font_size,
-                )
-            })
             .collect()
     }
-    let extent = |runs: &[(f32, f32, f32)]| {
-        runs.iter()
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), run| {
-                (left.min(run.0), right.max(run.1))
-            })
-    };
-    let baseline = |line: &PdfLine| line.segments.iter().map(SegmentData::upright_baseline).next();
-    let line_height = previous
-        .segments
-        .iter()
-        .map(|segment| segment.font_size)
-        .fold(0.0, f32::max);
-    let next_is_above =
-        matches!((baseline(previous), baseline(next)), (Some(previous), Some(next)) if next - previous > line_height);
     let (previous, next) = (runs(previous), runs(next));
-    if previous.is_empty() || next.is_empty() {
-        return false;
-    }
-    let (previous_extent, next_extent) = (extent(&previous), extent(&next));
-    if next_extent.0 - previous_extent.1 > next[0].2 {
-        return !next_is_above;
-    }
-    if next_extent.1 <= previous_extent.0 {
-        return true;
-    }
-    let Some(right_column) = previous
-        .windows(2)
-        .rev()
-        .find(|pair| pair[1].0 - pair[0].1 > pair[1].2)
-        .map(|pair| pair[1].0)
-    else {
+    let (Some(last), Some(first)) = (previous.first(), next.first()) else {
         return false;
     };
-    next.windows(2)
-        .find(|pair| pair[1].0 - pair[0].1 > pair[1].2)
-        .is_some_and(|pair| pair[0].1 < right_column && pair[1].1 > right_column)
+    let line_height = previous.iter().map(|segment| segment.font_size).fold(0.0, f32::max);
+    if first.upright_baseline() - last.upright_baseline() > line_height {
+        return false;
+    }
+    let right = previous
+        .iter()
+        .map(|run| run.x + run.width)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let left = next.iter().map(|run| run.x).fold(f32::INFINITY, f32::min);
+    left - right > MAX_RUN_GAP_IN_COLUMN_EM * first.font_size
 }
 
 /// Rejoin words that a hyphen split across a visual line boundary inside a paragraph.
