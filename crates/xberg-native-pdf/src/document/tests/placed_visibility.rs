@@ -1173,3 +1173,18 @@ fn placed_text_drawn_with_alpha_0_is_not_added() {
         assert_eq!(out.matches(HIDDEN).count(), count, "{state} {mode}: {out:?}");
     }
 }
+
+/// A hidden drawing of a label does not stand for the visible drawing at its place.
+#[test]
+fn a_visible_copy_of_hidden_placed_text_is_added() {
+    let resources = "/ExtGState << /Both << /ca 0 /CA 0 >> >>";
+    let line = target_at(300);
+    for hide in ["/Both gs", "3 Tr"] {
+        let hidden = format!("q {hide}\n{line}Q\n");
+        let counts = [format!("{hidden}{line}"), format!("{line}{hidden}"), hidden.clone()].map(|content| {
+            let pdf = build_pages_pdf(&[("[0 0 600 800]", &placed(&content))], &[], "", resources);
+            added(pdf).matches(HIDDEN).count()
+        });
+        assert_eq!(counts, [1, 1, 0], "{hide}: hidden first, hidden second, hidden alone");
+    }
+}

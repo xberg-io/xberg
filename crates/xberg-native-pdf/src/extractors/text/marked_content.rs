@@ -159,14 +159,20 @@ impl<'doc> TextExtractor<'doc> {
         if (!self.skip_nonpainting_text || !matches!(render_mode, 3 | 7))
             && let Some(hold) = self.emit_hold()
         {
-            // Text whose every paint has alpha 0 shows nothing, like text in render mode 3.
-            let state = self.state_stack.current();
-            let shows = match render_mode {
-                0 | 4 => state.fill_alpha > 0.0,
-                1 | 5 => state.stroke_alpha > 0.0,
-                _ => state.fill_alpha > 0.0 || state.stroke_alpha > 0.0,
-            };
-            if self.judges_placed_text() && !self.placed_pdf_keep && !matches!(render_mode, 3 | 7) && shows {
+            if self.judges_placed_text() && !self.placed_pdf_keep {
+                // Text in render mode 3 or 7, or whose every paint has alpha 0, shows nothing. It is not
+                // pushed: a span that is not noted counts as text of the page, and it would block a
+                // visible copy at its place.
+                let state = self.state_stack.current();
+                let shows = match render_mode {
+                    3 | 7 => false,
+                    0 | 4 => state.fill_alpha > 0.0,
+                    1 | 5 => state.stroke_alpha > 0.0,
+                    _ => state.fill_alpha > 0.0 || state.stroke_alpha > 0.0,
+                };
+                if !shows {
+                    return;
+                }
                 self.placed_paint.note_span(span.sequence, rendering);
             }
             self.push_shown_span(span, render_mode, invisible, hold);
