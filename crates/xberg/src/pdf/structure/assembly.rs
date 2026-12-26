@@ -972,7 +972,7 @@ fn line_is_carried_by_rows(line: &str, rows: &[TokenCounts]) -> bool {
         })
 }
 
-pub(super) fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
+fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
     paragraph
         .block_bbox
         .is_some_and(|rect| rect_is_covered_by_box(rect, bbox))
