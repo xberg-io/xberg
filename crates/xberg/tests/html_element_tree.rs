@@ -5,6 +5,7 @@
 mod helpers;
 
 use helpers::extract_bytes_document_blocking;
+use html_to_markdown_rs::options::LinkStyle;
 use xberg::core::config::{ExtractionConfig, OutputFormat};
 use xberg::types::document_structure::NodeContent;
 use xberg::{ConversionOptions, ExtractedDocument};
@@ -59,8 +60,28 @@ fn should_keep_an_image_in_its_table_cell() {
 
     assert_eq!(
         content(html, OutputFormat::Markdown),
-        "| Pic |\n| --- |\n| ![cat](a.png) |\n"
+        "| Pic           |\n| ------------- |\n| ![cat](a.png) |\n"
     );
+}
+
+#[test]
+fn should_pad_table_cells_unless_compact_tables_is_set() {
+    let html = "<table><tr><th>Name</th><th>N</th></tr><tr><td>A</td><td>12345</td></tr></table>";
+    let compact = ConversionOptions {
+        compact_tables: true,
+        ..Default::default()
+    };
+
+    for format in [OutputFormat::Markdown, OutputFormat::Djot] {
+        assert_eq!(
+            content(html, format.clone()),
+            "| Name | N     |\n| ---- | ----- |\n| A    | 12345 |\n"
+        );
+        assert_eq!(
+            extract_with(html, format, Some(compact.clone())).content,
+            "| Name | N |\n| --- | --- |\n| A | 12345 |\n"
+        );
+    }
 }
 
 #[test]
@@ -75,6 +96,90 @@ fn should_keep_an_image_in_a_heading_named_by_keep_inline_images_in() {
         let document = extract_with(html, format, Some(options.clone()));
         assert_eq!(document.content, "# Title ![logo](a.png)\n");
     }
+
+    let plain = extract_with(html, OutputFormat::Plain, Some(options.clone()));
+    assert!(!plain.content.contains("!["), "{}", plain.content);
+    assert!(plain.content.contains("Title"), "{}", plain.content);
+    assert!(plain.content.contains("logo"), "{}", plain.content);
+}
+
+#[test]
+fn should_leave_heading_picture_markup_out_of_the_document_structure() {
+    let html = r#"<h1>Title <img src="a.png" alt="logo"></h1>"#;
+    let mut config = ExtractionConfig {
+        html_options: Some(ConversionOptions {
+            keep_inline_images_in: vec!["h1".to_string()],
+            ..Default::default()
+        }),
+        use_cache: false,
+        ..Default::default()
+    };
+    config.include_document_structure = true;
+
+    let document = extract_bytes_document_blocking(html.as_bytes(), "text/html", &config).expect("extraction");
+    let structure = serde_json::to_string(&document.document).expect("serialize the structure");
+
+    assert!(structure.contains("Title"), "{structure}");
+    assert!(!structure.contains("![logo]"), "{structure}");
+}
+
+#[test]
+fn should_write_a_kept_tag_as_markup_in_markdown_and_djot() {
+    let html = r#"<p>Press <kbd>K</kbd> now.</p><table><tr><th>Key</th></tr><tr><td><kbd>Q</kbd></td></tr></table>"#;
+    let options = ConversionOptions {
+        preserve_tags: vec!["kbd".to_string()],
+        ..Default::default()
+    };
+
+    for format in [OutputFormat::Markdown, OutputFormat::Djot] {
+        let content = extract_with(html, format, Some(options.clone())).content;
+        assert!(content.contains("Press <kbd>K</kbd> now."), "{content}");
+        assert!(content.contains("<kbd>Q</kbd>"), "{content}");
+    }
+
+    let content = extract_with(html, OutputFormat::Html, Some(options)).content;
+    assert!(content.contains("&lt;kbd&gt;K&lt;/kbd&gt;"), "{content}");
+}
+
+#[test]
+fn should_number_reference_links_after_the_numbers_of_the_text() {
+    let html = r#"<p>As [1] says, see <a href="https://example.com/a">this</a>.</p>"#;
+    let options = ConversionOptions {
+        link_style: LinkStyle::Reference,
+        ..Default::default()
+    };
+
+    for format in [OutputFormat::Markdown, OutputFormat::Djot] {
+        let content = extract_with(html, format, Some(options.clone())).content;
+        assert!(content.contains("[this][2]"), "{content}");
+        assert!(content.contains("[2]: https://example.com/a"), "{content}");
+    }
+}
+
+#[test]
+fn should_write_a_task_list_checkbox_as_an_input_in_html() {
+    let html = r#"<ul><li><input type="checkbox" checked> done</li><li><input type="checkbox"> open</li></ul>"#;
+
+    let output = content(html, OutputFormat::Html);
+
+    assert!(
+        output.contains(r#"<input type="checkbox" checked="" disabled="" /> done"#),
+        "{output}"
+    );
+    assert!(
+        output.contains(r#"<input type="checkbox" disabled="" /> open"#),
+        "{output}"
+    );
+    assert!(!output.contains("[x]"), "{output}");
+    assert!(content(html, OutputFormat::Markdown).contains("[x] done"));
+}
+
+#[test]
+fn should_mark_inserted_text_in_djot() {
+    let html = "<p>Now <ins>added</ins> and <u>lined</u>.</p>";
+
+    assert_eq!(content(html, OutputFormat::Djot), "Now {+added+} and lined.\n");
+    assert!(!content(html, OutputFormat::Plain).contains('\u{e013}'));
 }
 
 #[test]
@@ -145,4 +250,30 @@ fn should_place_a_layout_table_once_in_other_outputs() {
     assert_eq!(document.content.matches("<table").count(), 1);
     assert_eq!(document.content.matches("One").count(), 1);
     assert_eq!(document.content.matches("<li>").count(), 0);
+}
+
+#[cfg(feature = "chunking")]
+#[test]
+fn should_read_chunk_headings_from_the_body_of_a_plain_extraction() {
+    let html = "<html><head><title>Cover</title></head><body><h1>Report</h1><p>Body text.</p></body></html>";
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        chunking: Some(xberg::ChunkingConfig {
+            chunker_type: xberg::ChunkerType::Markdown,
+            ..Default::default()
+        }),
+        use_cache: false,
+        ..Default::default()
+    };
+
+    let document = extract_bytes_document_blocking(html.as_bytes(), "text/html", &config).expect("extraction");
+    let headings: Vec<String> = document
+        .chunks
+        .iter()
+        .filter_map(|chunk| chunk.metadata.heading_context.as_ref())
+        .flat_map(|context| context.headings.iter().map(|heading| heading.text.clone()))
+        .collect();
+
+    assert!(!headings.is_empty());
+    assert!(headings.iter().all(|heading| heading == "Report"), "{headings:?}");
 }

@@ -9,12 +9,13 @@
 
 use super::flattened::place_flattened_tables;
 use super::{SourceTable, push_link_uris_from_annotations};
+use crate::extraction::html::structure::is_void_element;
 use crate::extractors::security::SecurityBudget;
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 use crate::types::internal::{
     HARD_LINE_BREAKS_ATTRIBUTE, INLINE_IMAGE_MARK, InternalDocument, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE,
     MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, PICTURE_PLACEHOLDER_ATTRIBUTE,
-    TASK_STATE_ATTRIBUTE, annotated_picture, picture_annotation,
+    TASK_STATE_ATTRIBUTE, inserted_annotation, is_inserted_annotation, picture_annotation, raw_inline_annotation,
 };
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::uri::{ExtractedUri, classify_uri};
@@ -32,6 +33,8 @@ use std::collections::HashMap;
 /// is which.
 const TERM_MARK: char = '\u{e010}';
 const DESCRIPTION_MARK: char = '\u{e011}';
+/// Written before the text of an `<ins>`, which the conversion writes like a `<u>`.
+const INSERTED_MARK: char = '\u{e013}';
 
 /// `options` with every choice that shapes the Markdown fixed, so that the parser reads one
 /// dialect. The choices that decide which content is converted stay the caller's.
@@ -68,10 +71,65 @@ pub(super) fn tree_options(options: &ConversionOptions) -> ConversionOptions {
 /// `html` as the tree's conversion reads it: a mark after each `<dt>` and `<dd>` open tag, and
 /// the title of each `<abbr>` as literal Markdown, since the conversion writes it unescaped.
 pub(super) fn prepare_html(html: &str) -> Cow<'_, str> {
-    match escape_abbreviation_titles(html) {
+    let escaped = escape_abbreviation_titles(html);
+    let defined = match escaped {
         Cow::Borrowed(html) => mark_definitions(html),
         Cow::Owned(html) => Cow::Owned(mark_definitions(&html).into_owned()),
+    };
+    match defined {
+        Cow::Borrowed(html) => mark_insertions(html),
+        Cow::Owned(html) => Cow::Owned(mark_insertions(&html).into_owned()),
     }
+}
+
+/// A mark before the text of each `<ins>`, which the conversion writes like a `<u>`.
+fn mark_insertions(html: &str) -> Cow<'_, str> {
+    static INSERTION_RE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r#"(?i)<ins(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>\s*"#).unwrap());
+    INSERTION_RE.replace_all(html, |caps: &regex::Captures<'_>| {
+        // A mark before a block, or in an empty element, would become a paragraph of its own. ~keep
+        let rest = caps.get(0).map_or("", |tag| &html[tag.end()..]);
+        let before_block = [
+            "</ins",
+            "<address",
+            "<article",
+            "<aside",
+            "<blockquote",
+            "<details",
+            "<div",
+            "<dl",
+            "<figure",
+            "<footer",
+            "<h1",
+            "<h2",
+            "<h3",
+            "<h4",
+            "<h5",
+            "<h6",
+            "<header",
+            "<hr",
+            "<li",
+            "<main",
+            "<nav",
+            "<ol",
+            "<p>",
+            "<p ",
+            "<pre",
+            "<section",
+            "<table",
+            "<ul",
+        ]
+        .iter()
+        .any(|next| {
+            rest.get(..next.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(next))
+        });
+        if before_block {
+            caps[0].to_string()
+        } else {
+            format!("{}{INSERTED_MARK}", &caps[0])
+        }
+    })
 }
 
 fn escape_abbreviation_titles(html: &str) -> Cow<'_, str> {
@@ -141,6 +199,8 @@ pub(super) struct SourceImage {
 /// What the tree takes from the conversion's structure rather than from its Markdown.
 #[derive(Default)]
 pub(super) struct Sources {
+    /// The tags the caller asked to keep as HTML.
+    preserve_tags: Vec<String>,
     /// The address and title of each link of the source, by [`address_key`].
     links: HashMap<String, (String, Option<String>)>,
     /// The tables of the source and whether the Markdown has written each one.
@@ -150,15 +210,24 @@ pub(super) struct Sources {
 }
 
 impl Sources {
+    /// No sources, for a conversion that returned no structure.
+    pub(super) fn keeping(preserve_tags: &[String]) -> Self {
+        Self {
+            preserve_tags: preserve_tags.to_vec(),
+            ..Self::default()
+        }
+    }
+
     /// `pictures` returns the link around each image node and whether a table writes it.
     pub(super) fn read(
         structure: &DocumentStructure,
         mut pictures: impl FnMut(usize) -> (Option<(String, Option<String>)>, bool),
         equations: Option<&Equations>,
         br_in_tables: bool,
+        preserve_tags: &[String],
         budget: &mut SecurityBudget,
     ) -> crate::Result<Self> {
-        let mut sources = Self::default();
+        let mut sources = Self::keeping(preserve_tags);
         for (index, node) in structure.nodes.iter().enumerate() {
             for annotation in &node.annotations {
                 if let html_to_markdown_rs::types::AnnotationKind::Link { url, title } = &annotation.kind {
@@ -171,7 +240,11 @@ impl Sources {
             }
             match &node.content {
                 NodeContent::Table { grid } => {
-                    let table = SourceTable::from_grid(grid, |cell| parse_cell(cell, equations, br_in_tables), budget)?;
+                    let table = SourceTable::from_grid(
+                        grid,
+                        |cell| parse_cell(cell, equations, br_in_tables, preserve_tags),
+                        budget,
+                    )?;
                     sources.tables.push((table, false));
                 }
                 NodeContent::Image { description, src, .. } => {
@@ -227,7 +300,9 @@ struct Inline {
     hard_break: bool,
     /// Where the last equation written ends.
     equation_end: Option<usize>,
-    /// A table cell and a heading keep each picture in their text, as `![alt](url)`.
+    /// The elements the caller asked to keep that are open.
+    kept_open: usize,
+    /// A table cell keeps each picture in its text, as `![alt](url)`.
     pictures_in_text: bool,
 }
 
@@ -272,9 +347,28 @@ impl Inline {
     }
 
     fn push_literal(&mut self, literal: &str) {
-        match self.image.as_mut() {
-            Some(image) => image.alt.push_str(literal),
-            None => self.text.push_str(literal),
+        let mut pieces = literal.split(INSERTED_MARK);
+        let mut piece = pieces.next().unwrap_or_default();
+        loop {
+            match self.image.as_mut() {
+                Some(image) => image.alt.push_str(piece),
+                None => self.text.push_str(piece),
+            }
+            let Some(next) = pieces.next() else { break };
+            self.mark_inserted();
+            piece = next;
+        }
+    }
+
+    /// The innermost open underline is an `<ins>`: note that over the same text.
+    fn mark_inserted(&mut self) {
+        if let Some(at) = self
+            .open
+            .iter()
+            .rposition(|(kind, _)| matches!(kind, AnnotationKind::Underline))
+        {
+            let start = self.open[at].1;
+            self.open.insert(at + 1, (inserted_annotation(), start));
         }
     }
 
@@ -284,6 +378,11 @@ impl Inline {
             self.push_literal(literal);
             return;
         };
+        if literal.contains(INSERTED_MARK) {
+            self.mark_inserted();
+        }
+        let unmarked = literal.replace(INSERTED_MARK, "");
+        let literal = unmarked.as_str();
         let mut last = 0;
         for caps in equations.placeholder.captures_iter(literal) {
             let Some(found) = caps.get(0) else { continue };
@@ -332,7 +431,19 @@ impl Inline {
                     });
                 }
             }
-            Event::InlineHtml(html) => self.read_html(&html, line_break),
+            Event::InlineHtml(html) => {
+                if self.image.is_none() && self.keeps(&html, &links.preserve_tags) {
+                    let start = self.text.len();
+                    self.push_literal(&html);
+                    self.annotations.push(TextAnnotation {
+                        start: start as u32,
+                        end: self.text.len() as u32,
+                        kind: raw_inline_annotation(),
+                    });
+                } else {
+                    self.read_html(&html, line_break);
+                }
+            }
             Event::SoftBreak => self.push_literal(" "),
             Event::HardBreak => {
                 self.hard_break = true;
@@ -404,6 +515,26 @@ impl Inline {
         });
     }
 
+    /// Whether `html` is a tag of, or inside, an element the caller asked to keep.
+    fn keeps(&mut self, html: &str, preserve_tags: &[String]) -> bool {
+        let tag = html.strip_prefix('<').unwrap_or_default();
+        let closing = tag.starts_with('/');
+        let name = tag
+            .trim_start_matches('/')
+            .split(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))
+            .next()
+            .unwrap_or_default();
+        if !preserve_tags.iter().any(|kept| kept.eq_ignore_ascii_case(name)) {
+            return self.kept_open > 0;
+        }
+        if closing {
+            self.kept_open = self.kept_open.saturating_sub(1);
+        } else if !html.ends_with("/>") && !is_void_element(name) {
+            self.kept_open += 1;
+        }
+        true
+    }
+
     /// The tags the conversion writes for marks Markdown has no syntax for, and `<br>`.
     fn read_html(&mut self, html: &str, line_break: char) {
         if self.image.is_some() {
@@ -421,7 +552,18 @@ impl Inline {
             "<mark>" => self.open(AnnotationKind::Highlight),
             "</sup>" => self.close(|kind| matches!(kind, AnnotationKind::Superscript)),
             "</sub>" => self.close(|kind| matches!(kind, AnnotationKind::Subscript)),
-            "</u>" | "</ins>" => self.close(|kind| matches!(kind, AnnotationKind::Underline)),
+            "</u>" | "</ins>" => {
+                let ends_insertion = self
+                    .open
+                    .iter()
+                    .rev()
+                    .find(|(kind, _)| matches!(kind, AnnotationKind::Underline) || is_inserted_annotation(kind))
+                    .is_some_and(|(kind, _)| is_inserted_annotation(kind));
+                if ends_insertion {
+                    self.close(is_inserted_annotation);
+                }
+                self.close(|kind| matches!(kind, AnnotationKind::Underline));
+            }
             "</mark>" => self.close(|kind| matches!(kind, AnnotationKind::Highlight)),
             _ => self.text.push_str(html),
         }
@@ -518,14 +660,19 @@ fn image_label(source: &str) -> Option<String> {
 
 /// The text and annotations of one table cell of the conversion's structure, which holds it as
 /// Markdown.
-fn parse_cell(cell: &str, equations: Option<&Equations>, br_in_tables: bool) -> (String, Vec<TextAnnotation>) {
+fn parse_cell(
+    cell: &str,
+    equations: Option<&Equations>,
+    br_in_tables: bool,
+    preserve_tags: &[String],
+) -> (String, Vec<TextAnnotation>) {
     // A character in front keeps a cell that starts like a list or a heading in one paragraph. ~keep
     const LEAD: char = '\u{e012}';
     // A table row unescapes every `\|` before its cells are read, also inside code. ~keep
     let cell = cell.replace("\\|", "|");
     let markdown = format!("{LEAD}{}", cell.replace("\r\n", " ").replace(['\r', '\n'], " "));
     let line_break = if br_in_tables { '\n' } else { ' ' };
-    let links = Sources::default();
+    let links = Sources::keeping(preserve_tags);
     let mut inline = Inline {
         pictures_in_text: true,
         ..Default::default()
@@ -626,9 +773,6 @@ impl Tree<'_> {
             Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) => self.flush()?,
             Event::Start(Tag::Heading { .. }) => {
                 self.start_block()?;
-                // The conversion writes a picture in a heading only when `keep_inline_images_in`
-                // names it. ~keep
-                self.inline.pictures_in_text = true;
             }
             Event::End(TagEnd::Heading(level)) => self.heading(level as u8)?,
             Event::Start(Tag::BlockQuote(_)) => {
@@ -695,6 +839,7 @@ impl Tree<'_> {
                     if text.ends_with('\n') {
                         text.pop();
                     }
+                    let text = text.replace(INSERTED_MARK, "");
                     self.budget.account_text(text.len())?;
                     let language = (!language.is_empty()).then_some(language.as_str());
                     self.b.push_code(&text, language, None, None);
@@ -707,7 +852,8 @@ impl Tree<'_> {
             Event::End(TagEnd::HtmlBlock) => {
                 if let Some(html) = self.html_block.take() {
                     self.budget.account_text(html.len())?;
-                    self.b.push_raw_block("html", html.trim_end(), None);
+                    self.b
+                        .push_raw_block("html", &html.trim_end().replace(INSERTED_MARK, ""), None);
                 }
             }
             Event::Html(html) => {
@@ -787,6 +933,11 @@ impl Tree<'_> {
 
     fn heading(&mut self, level: u8) -> crate::Result<()> {
         let mut inline = std::mem::take(&mut self.inline);
+        // Marked before the blanks are trimmed, so that a picture after the words stays apart
+        // from them. The conversion writes a picture in a heading only when
+        // `keep_inline_images_in` names it. ~keep
+        let marked = (!inline.images.is_empty() && self.settings.inject_placeholders)
+            .then(|| marked_text(&inline).trim().to_string());
         inline.finish();
         self.budget.account_text(inline.text.len())?;
         // A heading inside a list item opens no section: the list could not close around it. ~keep
@@ -809,32 +960,10 @@ impl Tree<'_> {
         }
         push_link_uris_from_annotations(&inline.annotations, &inline.text, &mut self.b);
         let element = self.b.push_heading(level, &inline.text, None, None);
-        let pictures: Vec<_> = inline
-            .annotations
-            .iter()
-            .filter_map(|annotation| annotated_picture(&annotation.kind))
-            .collect();
         self.b.set_annotations(element, inline.annotations);
-        for written in pictures {
-            self.heading_picture(written);
-        }
-        Ok(())
-    }
-
-    /// Record the addresses of a picture that stands in its heading's text.
-    fn heading_picture(&mut self, written: MarkdownInlineImage) {
-        let mut picture = Picture {
-            offset: 0,
-            alt: written.alt,
-            url: written.url,
-            title: written.title,
-            link: None,
-        };
-        self.take_source(&mut picture);
-        // The annotation of a link around the picture covers its text and already records it. ~keep
-        picture.link = None;
-        let description = (!picture.alt.is_empty()).then(|| picture.alt.clone());
-        self.picture_uris(&picture, description);
+        let in_sentence = marked.is_some();
+        self.attach(element, marked, &inline.images);
+        self.pictures(inline.images, in_sentence)
     }
 
     /// Give `picture` the address and link of its `<img>`, and mark that one as written.

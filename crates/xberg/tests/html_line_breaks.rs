@@ -85,7 +85,7 @@ fn should_not_put_a_hard_break_inside_a_table_cell() {
 
     assert_eq!(
         extract(html, "text/html", OutputFormat::Markdown),
-        "| Header |\n| --- |\n| line one line two |\n"
+        "| Header            |\n| ----------------- |\n| line one line two |\n"
     );
 }
 

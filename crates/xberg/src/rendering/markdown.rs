@@ -170,7 +170,7 @@ fn render_markdown_inner(
     let runs =
         page_of_element.and_then(|map| crate::rendering::comrak_bridge::insert_page_markers(&arena, root, doc, map));
 
-    style::write_reference_links(root, &arena, &doc.render_settings);
+    style::write_reference_links(root, &arena, doc);
 
     let options = write_options_for(&doc.render_settings);
     let raw = write_ast(root, &options);
@@ -283,6 +283,7 @@ fn finish_markdown(output: String, doc: &InternalDocument) -> String {
     }
     output = literal_span::restore(output, &spans);
     output = style::restyle_lists(output, &doc.render_settings);
+    output = super::style::pad_tables(output, &doc.render_settings);
     output = with_front_matter(front_matter(&doc.render_settings, &doc.metadata), output);
     output = append_annotations_section(output, doc.annotations.as_deref());
     output.truncate(output.trim_end().len());

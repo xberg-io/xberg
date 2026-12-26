@@ -6,12 +6,13 @@ use std::borrow::Cow;
 use comrak::Arena;
 use comrak::nodes::{AstNode, NodeHtmlBlock, NodeValue};
 
+use crate::types::internal::InternalDocument;
 use crate::types::render_settings::{
     RenderCodeBlockStyle, RenderHeadingStyle, RenderHighlightStyle, RenderLinkStyle, RenderNewlineStyle,
     RenderSettings, RenderUrlEscapeStyle,
 };
 
-use super::super::style::{bullet, indent_step, percent_encode_url};
+use super::super::style::{bullet, indent_step, largest_bracketed_number, percent_encode_url};
 use super::literal_span;
 use super::table_item_marker::next_fence_state;
 
@@ -150,11 +151,13 @@ fn code_block(literal: &str, info: &str, style: RenderCodeBlockStyle) -> String 
 }
 
 /// Turn every link and image into a numbered reference and append the definitions to the body.
-pub(super) fn write_reference_links<'a>(root: &'a AstNode<'a>, arena: &'a Arena<'a>, settings: &RenderSettings) {
+pub(super) fn write_reference_links<'a>(root: &'a AstNode<'a>, arena: &'a Arena<'a>, doc: &InternalDocument) {
+    let settings = &doc.render_settings;
     if settings.link_style != RenderLinkStyle::Reference {
         return;
     }
     let mut references: Vec<(String, String)> = Vec::new();
+    let taken = largest_bracketed_number(doc);
     for node in root.descendants().collect::<Vec<_>>() {
         let (link, open) = match &node.data.borrow().value {
             NodeValue::Link(link) => (link.clone(), "["),
@@ -165,7 +168,8 @@ pub(super) fn write_reference_links<'a>(root: &'a AstNode<'a>, arena: &'a Arena<
         let number = references.iter().position(|known| *known == target).unwrap_or_else(|| {
             references.push(target);
             references.len() - 1
-        }) + 1;
+        }) + taken
+            + 1;
         unwrap_between(node, arena, open, &format!("][{number}]"));
     }
     if references.is_empty() {
@@ -181,10 +185,10 @@ pub(super) fn write_reference_links<'a>(root: &'a AstNode<'a>, arena: &'a Arena<
                 Cow::Borrowed(url.as_str())
             };
             if title.is_empty() {
-                format!("[{}]: {url}", index + 1)
+                format!("[{}]: {url}", taken + index + 1)
             } else {
                 let title = title.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ");
-                format!("[{}]: {url} \"{title}\"", index + 1)
+                format!("[{}]: {url} \"{title}\"", taken + index + 1)
             }
         })
         .collect();

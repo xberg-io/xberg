@@ -69,6 +69,7 @@ pub(crate) struct SurfaceCapture {
     plain_annotation_separator: Option<usize>,
     html_heading_sources: Option<Vec<HtmlHeadingSource>>,
     owned_tags: Option<Vec<Range<usize>>>,
+    symbols: Vec<String>,
 }
 
 impl DerivationObserver for SurfaceCapture {
@@ -195,6 +196,9 @@ impl SurfaceContext {
 }
 
 impl RedactionSurfaces for SurfaceContext {
+    fn formatted_symbols(&self) -> &[String] {
+        &self.capture.symbols
+    }
     fn validate(&self, document: &ExtractedDocument) -> crate::Result<()> {
         if let Some(markup) = &self.capture.markup {
             return self.validate_markup(document, markup);
@@ -490,6 +494,7 @@ pub(crate) fn derive_with_surfaces(
         output_format,
         capture,
         (false, false),
+        Vec::new(),
     )
 }
 
@@ -508,6 +513,15 @@ pub(crate) fn derive_with_configured_surfaces(
     });
     #[cfg(not(feature = "html"))]
     let delimiters = (false, false);
+    #[cfg(feature = "html")]
+    let symbols = config
+        .html_options
+        .as_ref()
+        .filter(|_| capture && marks_scripts(&doc))
+        .map(custom_symbols)
+        .unwrap_or_default();
+    #[cfg(not(feature = "html"))]
+    let symbols = Vec::new();
     derive_observed(
         config.plugins(),
         doc,
@@ -515,7 +529,46 @@ pub(crate) fn derive_with_configured_surfaces(
         config.output_format.clone(),
         capture,
         delimiters,
+        symbols,
     )
+}
+
+/// Whether any text of `doc` is a subscript, a superscript or underlined.
+#[cfg(feature = "html")]
+fn marks_scripts(doc: &crate::types::internal::InternalDocument) -> bool {
+    use crate::types::document_structure::AnnotationKind;
+
+    let cells = doc.tables.iter().flat_map(|table| &table.cell_annotations);
+    doc.elements
+        .iter()
+        .flat_map(|element| &element.annotations)
+        .chain(cells.map(|record| &record.annotation))
+        .any(|annotation| {
+            matches!(
+                annotation.kind,
+                AnnotationKind::Subscript | AnnotationKind::Superscript | AnnotationKind::Underline
+            )
+        })
+}
+
+/// The opening and closing marks of `options` that are not the tags a Markdown reading knows.
+#[cfg(feature = "html")]
+fn custom_symbols(options: &html_to_markdown_rs::ConversionOptions) -> Vec<String> {
+    let mut symbols = Vec::new();
+    for (symbol, tag) in [
+        (&options.sup_symbol, "<sup>"),
+        (&options.sub_symbol, "<sub>"),
+        (&options.underline_symbol, "<u>"),
+    ] {
+        if symbol.is_empty() || symbol == tag {
+            continue;
+        }
+        if let Some(name) = symbol.strip_prefix('<') {
+            symbols.push(format!("</{name}"));
+        }
+        symbols.push(symbol.clone());
+    }
+    symbols
 }
 
 fn derive_observed(
@@ -525,6 +578,7 @@ fn derive_observed(
     output_format: crate::core::config::OutputFormat,
     capture: bool,
     unsupported_delimiters: (bool, bool),
+    symbols: Vec<String>,
 ) -> DerivedResult {
     if !capture {
         return DerivedResult::new(
@@ -539,6 +593,7 @@ fn derive_observed(
             matches!(output_format, crate::core::config::OutputFormat::Markdown),
             unsupported_delimiters,
         ),
+        symbols,
         ..Default::default()
     };
     let document = super::super::derive(

@@ -116,14 +116,14 @@ async fn should_resolve_links_and_pictures_against_base_url() {
 }
 
 #[tokio::test]
-async fn should_keep_preserved_elements_as_html_in_code_and_as_text_in_list_items() {
+async fn should_keep_preserved_elements_as_html_in_code_list_items_and_cells() {
     let options = html_to_markdown_rs::ConversionOptions {
         preserve_tags: vec!["kbd".to_string()],
         ..Default::default()
     };
 
     let document = extract_chapter(
-        "<pre><code>a <kbd>K</kbd></code></pre><p><code><kbd>X</kbd></code></p><ul><li><kbd>L</kbd></li></ul>",
+        "<pre><code>a <kbd>K</kbd></code></pre><p><code><kbd>X</kbd></code></p><ul><li><kbd>L</kbd></li></ul><table><tr><th>H</th></tr><tr><td><kbd>C</kbd></td></tr></table>",
         &with_options(OutputFormat::Markdown, options),
     )
     .await;
@@ -132,7 +132,10 @@ async fn should_keep_preserved_elements_as_html_in_code_and_as_text_in_list_item
         .into_iter()
         .filter(|text| !text.is_empty())
         .collect();
-    assert_eq!(texts, ["a <kbd>K</kbd>", "<kbd>X</kbd>", "L"]);
+    assert_eq!(texts, ["a <kbd>K</kbd>", "<kbd>X</kbd>", "<kbd>L</kbd>"]);
+    let markdown = crate::rendering::render_markdown(&document);
+    assert!(markdown.contains("- <kbd>L</kbd>\n"), "{markdown}");
+    assert!(markdown.contains("| <kbd>C</kbd> |"), "{markdown}");
 }
 
 fn epub_with_label_chapter(body: &str) -> Vec<u8> {

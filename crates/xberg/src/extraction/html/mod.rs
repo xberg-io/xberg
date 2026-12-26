@@ -77,7 +77,7 @@ pub(crate) fn decode_attribute(raw: &str) -> std::borrow::Cow<'_, str> {
         rest = &rest[at..];
         match character_reference(rest) {
             Some((decoded, length)) => {
-                out.push(decoded);
+                out.push_str(&decoded);
                 rest = &rest[length..];
             }
             None => {
@@ -91,23 +91,30 @@ pub(crate) fn decode_attribute(raw: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// The character that the reference at the start of `text` stands for, and the reference's length.
-fn character_reference(text: &str) -> Option<(char, usize)> {
+fn character_reference(text: &str) -> Option<(std::borrow::Cow<'_, str>, usize)> {
     let body = text.strip_prefix('&')?;
     let end = body.find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))?;
     if !body[end..].starts_with(';') {
         return None;
     }
     let name = &body[..end];
+    let reference = &text[..end + 2];
     let decoded = match name.strip_prefix('#') {
         Some(number) => {
             let value = match number.strip_prefix(['x', 'X']) {
                 Some(hex) => u32::from_str_radix(hex, 16),
                 None => number.parse::<u32>(),
             };
-            value.ok().filter(|&value| value != 0).and_then(char::from_u32)?
+            let character = value.ok().filter(|&value| value != 0).and_then(char::from_u32)?;
+            std::borrow::Cow::Owned(character.to_string())
         }
-        None if name == "nbsp" => '\u{a0}',
-        None => named_entity_char(name)?,
+        None => {
+            let decoded = html_escape::decode_html_entities(reference);
+            if decoded == reference {
+                return None;
+            }
+            decoded
+        }
     };
     Some((decoded, end + 2))
 }
@@ -157,4 +164,17 @@ fn named_entity_char(name: &str) -> Option<char> {
         "plusmn" => '\u{00B1}',
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod attribute_tests {
+    use super::decode_attribute;
+
+    #[test]
+    fn should_decode_every_named_reference_in_an_attribute() {
+        assert_eq!(
+            decode_attribute("a&hearts;b&alpha;&nbsp;&apos;&#x41;&unknown;&copy=2"),
+            "a\u{2665}b\u{3b1}\u{a0}'A&unknown;&copy=2"
+        );
+    }
 }

@@ -175,6 +175,43 @@ pub(crate) fn annotated_picture(kind: &super::document_structure::AnnotationKind
         .flatten()
 }
 
+/// The name of the annotation over an inline tag the caller asked to keep. Markdown and Djot
+/// write the text it covers as it stands.
+const RAW_INLINE_ANNOTATION: &str = "xberg.raw-inline";
+
+/// The name of the annotation beside the underline of an `<ins>`, which Djot has a mark for.
+const INSERTED_ANNOTATION: &str = "xberg.inserted";
+
+#[cfg(feature = "html")]
+pub(crate) fn raw_inline_annotation() -> super::document_structure::AnnotationKind {
+    super::document_structure::AnnotationKind::Custom {
+        name: RAW_INLINE_ANNOTATION.to_string(),
+        value: None,
+    }
+}
+
+#[cfg(feature = "html")]
+pub(crate) fn inserted_annotation() -> super::document_structure::AnnotationKind {
+    super::document_structure::AnnotationKind::Custom {
+        name: INSERTED_ANNOTATION.to_string(),
+        value: None,
+    }
+}
+
+pub(crate) fn is_raw_inline_annotation(kind: &super::document_structure::AnnotationKind) -> bool {
+    matches!(kind, super::document_structure::AnnotationKind::Custom { name, .. } if name == RAW_INLINE_ANNOTATION)
+}
+
+pub(crate) fn is_inserted_annotation(kind: &super::document_structure::AnnotationKind) -> bool {
+    matches!(kind, super::document_structure::AnnotationKind::Custom { name, .. } if name == INSERTED_ANNOTATION)
+}
+
+/// The HTML that a raw-inline annotation over `span` writes. A span that no longer reads as
+/// markup, as after its text was rewritten, is written as text.
+pub(crate) fn raw_inline<'t>(span: &'t str, kind: &super::document_structure::AnnotationKind) -> Option<&'t str> {
+    (is_raw_inline_annotation(kind) && span.starts_with('<') && span.ends_with('>')).then_some(span)
+}
+
 /// Set on an admonition element whose body is the block elements that follow it, as a
 /// Markdown alert's is.
 pub(crate) const ADMONITION_BLOCKS_ATTRIBUTE: &str = "xberg:internal:admonition-blocks";

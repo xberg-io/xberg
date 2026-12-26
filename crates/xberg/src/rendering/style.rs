@@ -3,8 +3,9 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use crate::types::internal::InternalDocument;
 use crate::types::metadata::{FormatMetadata, Metadata};
-use crate::types::render_settings::{RenderListIndent, RenderSettings};
+use crate::types::render_settings::{RenderCodeBlockStyle, RenderListIndent, RenderSettings};
 
 /// The bullet of an item `depth` levels below the outermost list (0 for that list).
 pub(super) fn bullet(settings: &RenderSettings, depth: usize) -> char {
@@ -145,6 +146,119 @@ fn is_plain_yaml_string(value: &str) -> bool {
             .chars()
             .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
         && !OTHER_TYPES.iter().any(|word| value.eq_ignore_ascii_case(word))
+}
+
+/// The largest number that the text of `doc` writes in brackets, or 0. Reference links are numbered
+/// after it, so that a `[1]` of the text stays text.
+pub(super) fn largest_bracketed_number(doc: &InternalDocument) -> usize {
+    let cells = doc.tables.iter().flat_map(|table| table.cells.iter().flatten());
+    doc.elements
+        .iter()
+        .map(|element| element.text.as_str())
+        .chain(cells.map(String::as_str))
+        .flat_map(|text| text.split('[').skip(1))
+        .filter_map(|after| {
+            let (number, _) = after.split_once(']')?;
+            // Longer runs of digits are identifiers, and no reference reaches them. ~keep
+            let digits = number.len() <= 9 && number.bytes().all(|byte| byte.is_ascii_digit());
+            digits.then(|| number.parse().ok()).flatten()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// The widest a column is padded to.
+const MAX_PADDED_WIDTH: usize = 200;
+
+/// `output` with each cell of each pipe table padded to the width of its column, when the settings
+/// ask for it. Fenced code blocks are left as they are.
+pub(super) fn pad_tables(output: String, settings: &RenderSettings) -> String {
+    // An indented code block cannot be told from a table in a list item. ~keep
+    if !settings.pad_tables || settings.code_block_style == RenderCodeBlockStyle::Indented || !output.contains('|') {
+        return output;
+    }
+    let lines: Vec<&str> = output.split('\n').collect();
+    let mut padded: Vec<Cow<'_, str>> = Vec::with_capacity(lines.len());
+    let mut fence: Option<&str> = None;
+    let mut at = 0;
+    while at < lines.len() {
+        let (prefix, content) = split_container_prefix(lines[at]);
+        if let Some(open) = fence {
+            if content.starts_with(open) {
+                fence = None;
+            }
+        } else if let Some(mark) = ["```", "~~~"].into_iter().find(|mark| content.starts_with(mark)) {
+            let marker = mark.as_bytes()[0];
+            fence = Some(&content[..content.bytes().take_while(|&byte| byte == marker).count()]);
+        } else if content.starts_with('|')
+            && lines.get(at + 1).is_some_and(|next| {
+                let (next_prefix, next) = split_container_prefix(next);
+                next_prefix == prefix && is_separator_row(next)
+            })
+        {
+            let rows: Vec<Vec<&str>> = lines[at..]
+                .iter()
+                .map(|line| split_container_prefix(line))
+                .take_while(|(row_prefix, row)| *row_prefix == prefix && row.starts_with('|'))
+                .map(|(_, row)| table_cells(row))
+                .collect();
+            let mut widths: Vec<usize> = Vec::new();
+            for (index, row) in rows.iter().enumerate() {
+                widths.resize(widths.len().max(row.len()), 0);
+                if index != 1 {
+                    for (width, cell) in widths.iter_mut().zip(row) {
+                        *width = (*width).max(cell.chars().count().min(MAX_PADDED_WIDTH));
+                    }
+                }
+            }
+            for (index, row) in rows.iter().enumerate() {
+                let mut line = format!("{prefix}|");
+                for (column, cell) in row.iter().enumerate() {
+                    let width = widths.get(column).copied().unwrap_or(0);
+                    if index == 1 {
+                        let dashes = "-".repeat(width.max(3));
+                        line.push_str(&format!(" {dashes} |"));
+                    } else {
+                        line.push_str(&format!(" {cell:<width$} |"));
+                    }
+                }
+                padded.push(Cow::Owned(line));
+            }
+            at += rows.len();
+            continue;
+        }
+        padded.push(Cow::Borrowed(lines[at]));
+        at += 1;
+    }
+    padded.join("\n")
+}
+
+/// `line` split after its quote marks and indentation.
+fn split_container_prefix(line: &str) -> (&str, &str) {
+    let content = line.trim_start_matches([' ', '>']);
+    line.split_at(line.len() - content.len())
+}
+
+fn is_separator_row(row: &str) -> bool {
+    row.starts_with('|') && row.contains('-') && row.chars().all(|c| matches!(c, '|' | '-' | ' '))
+}
+
+/// The trimmed cells of one table row, split at each `|` without a backslash before it.
+fn table_cells(row: &str) -> Vec<&str> {
+    let mut cells = Vec::new();
+    let mut start = 1;
+    let mut escaped = false;
+    for (index, c) in row.char_indices().skip(1) {
+        if c == '|' && !escaped {
+            cells.push(row[start..index].trim());
+            start = index + 1;
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    if !row[start..].trim().is_empty() {
+        cells.push(row[start..].trim());
+    }
+    cells
 }
 
 /// Document text with the backslashes the escape settings ask for. A `|` is left to the table

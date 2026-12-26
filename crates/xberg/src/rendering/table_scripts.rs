@@ -111,7 +111,9 @@ pub(crate) fn is_renderable_annotation(text: &str, annotation: &TextAnnotation) 
             | AnnotationKind::Strikethrough
             | AnnotationKind::Subscript
             | AnnotationKind::Superscript
-    ) || crate::types::internal::annotated_picture(&annotation.kind).is_some())
+    ) || crate::types::internal::annotated_picture(&annotation.kind).is_some()
+        || crate::types::internal::is_raw_inline_annotation(&annotation.kind)
+        || crate::types::internal::is_inserted_annotation(&annotation.kind))
         && annotation.start < annotation.end
         && text.get(annotation.start as usize..annotation.end as usize).is_some()
 }

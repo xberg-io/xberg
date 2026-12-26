@@ -621,12 +621,14 @@ fn verify_table_text_readable(doc: &ExtractedDocument, limits: &SecurityLimits, 
 /// `content` (xberg-io/xberg#202).
 /// How a Markdown surface was made, as the surfaces record it.
 #[derive(Clone, Copy)]
-struct MarkdownOrigin {
+struct MarkdownOrigin<'s> {
     tag_exemptions: bool,
     /// The Markdown writer made the text, so its dollar math is escaped as Markdown text. A page
     /// is always written by it; formatted text from an extractor or a custom renderer is not.
     written_by_xberg: bool,
     finishes_as_binary: bool,
+    /// See [`RedactionSurfaces::formatted_symbols`].
+    symbols: &'s [String],
 }
 
 struct RedactionPass<'a> {
@@ -692,6 +694,7 @@ impl<'a> RedactionPass<'a> {
                     tag_exemptions: surfaces.formatted_tag_exemptions(),
                     written_by_xberg: surfaces.formatted_written_by_xberg(),
                     finishes_as_binary: surfaces.formatted_finishes_as_binary(),
+                    symbols: surfaces.formatted_symbols(),
                 },
                 surfaces.formatted_owned_tags(),
                 surfaces.formatted_plain_annotation_separator(),
@@ -773,7 +776,7 @@ impl<'a> RedactionPass<'a> {
         &self,
         text: &str,
         plain: Option<&str>,
-        origin: MarkdownOrigin,
+        origin: MarkdownOrigin<'_>,
         owned_tags: Option<&[std::ops::Range<usize>]>,
         plain_annotation_separator: Option<usize>,
         limits: &SecurityLimits,
@@ -789,6 +792,10 @@ impl<'a> RedactionPass<'a> {
                     None => invalid(),
                 }
             })?;
+        if self.split_by_symbols(text, &projection.text, origin, limits) {
+            plain.ok_or_else(|| crate::XbergError::validation("Generated Markdown has no verified plain backup"))?;
+            return Ok(FormattedPlan::Discard);
+        }
         let sensitive = match_ranges(&self.applicable_matches(&projection.text));
         if let Some(matches) = content_matches(text, self.applicable_matches(text), origin.tag_exemptions, owned_tags)
             && projection.covered(&sensitive, &match_ranges(&matches))
@@ -808,6 +815,40 @@ impl<'a> RedactionPass<'a> {
             return Ok(FormattedPlan::RebuildBinaryMarkdown);
         }
         Ok(FormattedPlan::Discard)
+    }
+
+    /// Whether `markdown` holds a match that only shows once the caller's own marks are left out.
+    /// `visible` is the reading of `markdown` with them.
+    fn split_by_symbols(
+        &self,
+        markdown: &str,
+        visible: &str,
+        origin: MarkdownOrigin<'_>,
+        limits: &SecurityLimits,
+    ) -> bool {
+        let joined = origin
+            .symbols
+            .iter()
+            .fold(markdown.to_owned(), |text, symbol| text.replace(symbol.as_str(), ""));
+        if joined.len() == markdown.len() {
+            return false;
+        }
+        let Ok(reading) = crate::rendering::VisibleMarkdown::read(&joined, limits, origin.written_by_xberg) else {
+            return true;
+        };
+        let mut shown: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for range in match_ranges(&self.applicable_matches(visible)) {
+            *shown.entry(&visible[range]).or_default() += 1;
+        }
+        match_ranges(&self.applicable_matches(&reading.text))
+            .into_iter()
+            .any(|range| match shown.get_mut(&reading.text[range]) {
+                Some(count) if *count > 0 => {
+                    *count -= 1;
+                    false
+                }
+                _ => true,
+            })
     }
 
     fn plan_verified_surfaces(
@@ -924,6 +965,7 @@ impl<'a> RedactionPass<'a> {
                     tag_exemptions: surfaces.page_tag_exemptions(index),
                     written_by_xberg: true,
                     finishes_as_binary: false,
+                    symbols: surfaces.formatted_symbols(),
                 },
                 surfaces.page_owned_tags(index),
                 None,
@@ -2099,6 +2141,22 @@ impl<'a> RedactionPass<'a> {
         }
     }
 
+    /// Rewrite both the names and the values of `entries`. Names that become equal are numbered,
+    /// so no entry is lost.
+    fn redact_named_values(&mut self, entries: &mut std::collections::BTreeMap<String, String>) {
+        for (mut name, mut value) in std::mem::take(entries) {
+            self.redact_in_place(&mut name);
+            self.redact_in_place(&mut value);
+            let mut unique = name.clone();
+            let mut number = 1;
+            while entries.contains_key(&unique) {
+                number += 1;
+                unique = format!("{name} {number}");
+            }
+            entries.insert(unique, value);
+        }
+    }
+
     /// Rewrite the free-text surfaces of `HtmlMetadata`: page-level metadata,
     /// social-card metadata, and every extracted header/link/image/structured-data
     /// element.
@@ -2112,15 +2170,10 @@ impl<'a> RedactionPass<'a> {
         for keyword in html.keywords.iter_mut() {
             self.redact_in_place(keyword);
         }
-        for value in html.meta_tags.values_mut() {
-            self.redact_in_place(value);
-        }
-        for value in html.open_graph.values_mut() {
-            self.redact_in_place(value);
-        }
-        for value in html.twitter_card.values_mut() {
-            self.redact_in_place(value);
-        }
+        // The keys are names the page chose, and the front matter writes them. ~keep
+        self.redact_named_values(&mut html.meta_tags);
+        self.redact_named_values(&mut html.open_graph);
+        self.redact_named_values(&mut html.twitter_card);
         for header in html.headers.iter_mut() {
             self.redact_in_place(&mut header.text);
             self.redact_optional(&mut header.id);

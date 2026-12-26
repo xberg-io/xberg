@@ -1501,6 +1501,15 @@ fn append_annotated_span<'a>(
         parent.append(image);
         return;
     }
+    if let Some(html) = crate::types::internal::raw_inline(span, kind) {
+        // A line end or a `|` would end the heading or the table cell around the tag. ~keep
+        let html = html
+            .replace("\r\n", " ")
+            .replace(['\r', '\n'], " ")
+            .replace('|', "&#124;");
+        parent.append(mk(arena, NodeValue::HtmlInline(html)));
+        return;
+    }
 
     let (leading_ws, trimmed, trailing_ws) = if matches!(
         kind,
@@ -1602,6 +1611,9 @@ fn append_annotated_span<'a>(
             }
             None => build_nested_inlines(arena, parent, trimmed, inner, depth),
         },
+        AnnotationKind::Custom { .. } if crate::types::internal::is_inserted_annotation(kind) => {
+            build_nested_inlines(arena, parent, trimmed, inner_for_node, depth);
+        }
         // `rendered_annotations` leaves these out, so they never open a span. ~keep
         AnnotationKind::Color { .. } | AnnotationKind::FontSize { .. } | AnnotationKind::Custom { .. } => {
             append_text(arena, parent, trimmed);
@@ -2118,7 +2130,22 @@ enum ContainerKind {
 pub(crate) fn build_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
     let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Markdown, false);
     trim_inline_ends(root);
+    escape_kept_tags(root);
     root
+}
+
+/// HTML output shows a tag kept from the source as text, as it shows a kept block: only the
+/// `<br>` that the renderer writes itself is markup.
+fn escape_kept_tags<'a>(root: &'a AstNode<'a>) {
+    for node in root.descendants() {
+        let mut data = node.data.borrow_mut();
+        if let NodeValue::HtmlInline(html) = &mut data.value
+            && html != "<br>"
+        {
+            let text = std::mem::take(html);
+            data.value = NodeValue::Text(text.into());
+        }
+    }
 }
 
 /// [`build_comrak_ast`] for output that is only written: a large top-level table is not built as
@@ -2347,6 +2374,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                     append_label(arena, heading, label);
                 }
                 build_inlines(arena, heading, elem_text, elem_annotations);
+                place_inline_images(arena, heading, images);
                 let attributes = crate::rendering::common::heading_attribute_text(&doc.source_format, elem_attributes);
                 if !attributes.is_empty() {
                     append_text(arena, heading, &attributes);
@@ -2444,7 +2472,13 @@ fn build_comrak_ast_with_table_mode<'a>(
                     )
                 };
                 if let Some(checked) = task_state_from_attributes(elem_attributes) {
-                    let checkbox = if checked { "[x] " } else { "[ ] " };
+                    // HTML has a checkbox of its own, in the form comrak writes for a task item. ~keep
+                    let checkbox = match (table_mode, checked) {
+                        (TableRenderMode::Markdown, true) => "[x] ",
+                        (TableRenderMode::Markdown, false) => "[ ] ",
+                        (TableRenderMode::Html, true) => "<input type=\"checkbox\" checked=\"\" disabled=\"\" /> ",
+                        (TableRenderMode::Html, false) => "<input type=\"checkbox\" disabled=\"\" /> ",
+                    };
                     item_para.append(mk(arena, NodeValue::Raw(checkbox.to_string())));
                 }
                 if let Some(label) = source_label.filter(|_| ordinal.is_none()) {

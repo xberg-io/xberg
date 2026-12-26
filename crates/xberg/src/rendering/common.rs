@@ -153,7 +153,12 @@ pub(crate) fn sorted_inline_annotations<'a>(text: &str, annotations: &'a [TextAn
         let priority = match &annotation.kind {
             AnnotationKind::Link { .. } => 0,
             // Formatting around a picture or an equation wraps it: each replaces its whole span. ~keep
-            kind if kind.math_display().is_some() || crate::types::internal::annotated_picture(kind).is_some() => 2,
+            kind if kind.math_display().is_some()
+                || crate::types::internal::annotated_picture(kind).is_some()
+                || crate::types::internal::is_raw_inline_annotation(kind) =>
+            {
+                2
+            }
             _ => 1,
         };
         (
@@ -173,6 +178,8 @@ pub(crate) fn is_transparent_annotation(kind: &AnnotationKind) -> bool {
         AnnotationKind::Color { .. } | AnnotationKind::FontSize { .. } | AnnotationKind::Custom { .. }
     ) && kind.math_display().is_none()
         && crate::types::internal::annotated_picture(kind).is_none()
+        && !crate::types::internal::is_raw_inline_annotation(kind)
+        && !crate::types::internal::is_inserted_annotation(kind)
 }
 
 pub(crate) fn render_nested_annotated_text(

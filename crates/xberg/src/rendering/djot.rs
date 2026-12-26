@@ -5,7 +5,9 @@ use std::cell::RefCell;
 
 use crate::types::annotations::PdfAnnotation;
 use crate::types::document_structure::AnnotationKind;
-use crate::types::internal::{ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, InternalElement};
+use crate::types::internal::{
+    ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, InternalElement, MarkdownInlineImage,
+};
 use crate::types::render_settings::{
     RenderCodeBlockStyle, RenderHighlightStyle, RenderLinkStyle, RenderSettings, RenderUrlEscapeStyle,
 };
@@ -18,7 +20,10 @@ use super::common::{
     render_nested_annotated_text, render_table_djot, safe_image_url, safe_link_url,
 };
 use super::comrak_bridge::{fill_inline_images, image_ocr_content, marked_sentence, stands_in_sentence};
-use super::style::{bullet, escape_djot_text, escapes_text, front_matter, indent_step, percent_encode_url, wrap_djot};
+use super::style::{
+    bullet, escape_djot_text, escapes_text, front_matter, indent_step, largest_bracketed_number, pad_tables,
+    percent_encode_url, wrap_djot,
+};
 
 mod inert;
 
@@ -27,6 +32,8 @@ struct Spelling<'a> {
     settings: &'a RenderSettings,
     /// The destination and title of each reference link, in the order of their numbers.
     references: RefCell<Vec<(String, Option<String>)>>,
+    /// The reference numbers below this one are written in the text.
+    taken: usize,
 }
 
 impl<'a> Spelling<'a> {
@@ -34,6 +41,7 @@ impl<'a> Spelling<'a> {
         Self {
             settings,
             references: RefCell::default(),
+            taken: 0,
         }
     }
 
@@ -55,7 +63,7 @@ impl<'a> Spelling<'a> {
                     references.push(reference);
                     references.len() - 1
                 });
-            return format!("[{}]", index + 1);
+            return format!("[{}]", self.taken + index + 1);
         }
         let url = escape_djot_destination(&url);
         match title {
@@ -75,7 +83,7 @@ impl<'a> Spelling<'a> {
                 block.push_str(&format!("{{title=\"{title}\"}}\n"));
             }
             let url = url.replace(' ', "%20").replace('\r', "%0D").replace('\n', "%0A");
-            block.push_str(&format!("[{}]: {url}\n", index + 1));
+            block.push_str(&format!("[{}]: {url}\n", self.taken + index + 1));
         }
         block
     }
@@ -118,7 +126,10 @@ fn render_djot_inner(
     page_of_element: Option<&[Option<u32>]>,
 ) -> (String, Option<super::paged::PageSegments>) {
     let settings = &doc.render_settings;
-    let spelling = Spelling::new(settings);
+    let mut spelling = Spelling::new(settings);
+    if settings.link_style == RenderLinkStyle::Reference {
+        spelling.taken = largest_bracketed_number(doc);
+    }
     let footnotes = FootnoteCollector::new(doc);
     let mut state = RenderState::default();
     let mut out = String::with_capacity(doc.elements.len() * 80);
@@ -292,7 +303,14 @@ fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize, source_
         ),
         ElementKind::Heading { level } => {
             let hashes = "#".repeat(level as usize);
-            let mut text = render_djot_heading_text(spelling, &elem.text, &elem.annotations);
+            let mut text = match marked_sentence(&elem.text, &elem.annotations, elem.attributes.as_ref()) {
+                Some((inline, annotations)) => fill_inline_images(
+                    &render_djot_heading_text(spelling, &inline.text, &annotations),
+                    &inline.images,
+                    |image| sentence_image(spelling, image),
+                ),
+                None => render_djot_heading_text(spelling, &elem.text, &elem.annotations),
+            };
             if let Some(label) = elem.list_item_source_label().filter(|label| !label.is_empty()) {
                 text = format!("{} {text}", escape_djot_label(label));
             }
@@ -522,16 +540,19 @@ fn render_djot_sentence(spelling: &Spelling, elem: &InternalElement) -> String {
         Some((inline, annotations)) => fill_inline_images(
             &render_djot_annotated(spelling, &inline.text, &annotations),
             &inline.images,
-            |image| {
-                let url = safe_image_url(&image.url).unwrap_or_default();
-                let markup = image_markup(spelling, &image.alt, url, image.title.as_deref());
-                match image.link.as_ref().and_then(|(link, _)| safe_link_url(link)) {
-                    Some(link) => format!("[{markup}]{}", spelling.target(link, None)),
-                    None => markup,
-                }
-            },
+            |image| sentence_image(spelling, image),
         ),
         None => render_djot_annotated(spelling, &elem.text, &elem.annotations),
+    }
+}
+
+/// A picture that stands in a line of text.
+fn sentence_image(spelling: &Spelling, image: &MarkdownInlineImage) -> String {
+    let url = safe_image_url(&image.url).unwrap_or_default();
+    let markup = image_markup(spelling, &image.alt, url, image.title.as_deref());
+    match image.link.as_ref().and_then(|(link, _)| safe_link_url(link)) {
+        Some(link) => format!("[{markup}]{}", spelling.target(link, None)),
+        None => markup,
     }
 }
 
@@ -656,6 +677,7 @@ fn push_table(out: &mut String, doc: &InternalDocument, table_index: u32, bq_dep
     } else {
         inert::keep_inert(&crate::table_to_markdown(table), inert::BLOCKS).into_owned()
     };
+    let table_str = pad_tables(table_str, spelling.settings);
     if !table_str.trim().is_empty() {
         push_with_bq(out, &format!("{}\n", table_str), bq_depth);
     }
@@ -1396,6 +1418,8 @@ fn render_djot_inline_with(
                 && is_autolink(span, url)
             {
                 Some(format!("<{span}>"))
+            } else if let Some(html) = crate::types::internal::raw_inline(span, kind) {
+                Some(html.replace("\r\n", " ").replace(['\r', '\n'], " "))
             } else if matches!(kind, AnnotationKind::Code) {
                 Some(span_markup(span, kind))
             } else {
@@ -1426,6 +1450,12 @@ fn render_djot_span(spelling: &Spelling, span: &str, kind: &AnnotationKind) -> S
         },
         AnnotationKind::Link { url, .. } if safe_link_url(url).is_none() => span.to_string(),
         AnnotationKind::Link { url, title } => format!("[{span}]{}", spelling.target(url, title.as_deref())),
+        AnnotationKind::Custom { .. }
+            if spelling.settings.underline_symbol.is_empty()
+                && crate::types::internal::is_inserted_annotation(kind) =>
+        {
+            format!("{{+{span}+}}")
+        }
         AnnotationKind::Color { .. } | AnnotationKind::FontSize { .. } | AnnotationKind::Custom { .. } => {
             span.to_string()
         }

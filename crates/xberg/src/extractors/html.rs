@@ -702,10 +702,11 @@ fn element_tree(
                 },
                 equations.as_ref(),
                 options.br_in_tables,
+                &options.preserve_tags,
                 budget,
             )?
         }
-        None => tree::Sources::default(),
+        None => tree::Sources::keeping(&options.preserve_tags),
     };
     let settings = tree::TreeSettings {
         inject_placeholders,
@@ -1395,12 +1396,12 @@ mod tests {
         assert_eq!(
             rows,
             [
-                "| Value |",
-                "| --- |",
+                "| Value                         |",
+                "| ----------------------------- |",
                 "| 10<sup>9</sup> H<sub>2</sub>O |",
-                "|  |",
-                "| --- |",
-                "| H<sub>2</sub>O |",
+                "|                  |",
+                "| ---------------- |",
+                "| H<sub>2</sub>O   |",
                 "| \\<sub\\>x\\</sub\\> |",
             ],
             "{markdown}"
@@ -1434,8 +1435,8 @@ mod tests {
         assert_eq!(
             rendered.lines().collect::<Vec<_>>(),
             [
-                "|  |  |  |  |",
-                "| --- | --- | --- | --- |",
+                "|     |         |                |                |",
+                "| --- | ------- | -------------- | -------------- |",
                 "| `k` | ~~old~~ | <https://x.io> | H<sub>2</sub>O |",
             ],
             "{rendered}"
@@ -1545,7 +1546,11 @@ mod tests {
         assert_eq!(doc.tables[0].cells[0], ["<sup>n</sup>", "109"]);
         assert_eq!(doc.tables[0].cells[2], ["H2O", "z"]);
         let markdown = crate::rendering::render_markdown(&doc);
-        let rows: Vec<_> = markdown.lines().filter(|line| line.starts_with('|')).collect();
+        let rows: Vec<String> = markdown
+            .lines()
+            .filter(|line| line.starts_with('|'))
+            .map(|row| row.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
         assert_eq!(rows[2], "| \\<sup\\>n\\</sup\\> | 10<sup>9</sup> |", "{markdown}");
         assert_eq!(rows[4], "| H<sub>2</sub>O | z |", "{markdown}");
     }

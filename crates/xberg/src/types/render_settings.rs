@@ -129,6 +129,8 @@ pub struct RenderSettings {
     pub url_escape_style: RenderUrlEscapeStyle,
     /// Lead the output with a YAML block of the document's metadata.
     pub front_matter: bool,
+    /// Pad the cells of a table to the width of their column.
+    pub pad_tables: bool,
     /// Write hard line breaks in Djot too.
     pub djot_hard_breaks: bool,
     /// Write a link whose text is its address as `<address>` in Djot too.
@@ -160,6 +162,7 @@ impl Default for RenderSettings {
             highlight_style: RenderHighlightStyle::DoubleEqual,
             url_escape_style: RenderUrlEscapeStyle::Angle,
             front_matter: false,
+            pad_tables: false,
             djot_hard_breaks: false,
             djot_autolinks: false,
         }
@@ -228,6 +231,7 @@ impl RenderSettings {
                 _ => RenderUrlEscapeStyle::Angle,
             },
             front_matter: options.extract_metadata && !options.convert_as_inline,
+            pad_tables: !options.compact_tables,
             djot_hard_breaks: true,
             djot_autolinks: options.autolinks,
         }
@@ -295,6 +299,7 @@ mod tests {
             highlight_style: RenderHighlightStyle::Bold,
             url_escape_style: RenderUrlEscapeStyle::Percent,
             front_matter: true,
+            pad_tables: true,
             djot_hard_breaks: true,
             djot_autolinks: false,
         };

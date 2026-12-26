@@ -198,6 +198,11 @@ pub(crate) trait RedactionSurfaces: Send + Sync {
     fn formatted_plain_annotation_separator(&self) -> Option<usize> {
         None
     }
+    /// The subscript, superscript and underline marks of the caller's own that the Markdown writer
+    /// puts around text, which a reading of the Markdown does not know.
+    fn formatted_symbols(&self) -> &[String] {
+        &[]
+    }
     fn formatted_literal_backup(&self) -> Option<&str> {
         None
     }

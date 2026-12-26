@@ -1147,6 +1147,19 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Document formats
 
+- **EPUB:** `html_options.hidden_content`, `max_depth`, `data_as_elements` and `base_url` take effect again (#5078).
+- **EPUB:** `preserve_tags` also applies in list items, table cells, code blocks and inline code spans (#5078).
+- **EPUB:** an image inside a sentence or list item stays in its line instead of splitting it, and a heading is no longer split at its picture (#5078).
+- **EPUB:** HTML entity names in body text and image alternative text are decoded (#5078).
+- **EPUB:** equations that use HTML named entities, or have `>` in an attribute, are no longer dropped (#5078).
+- **HTML:** `html_options.keep_inline_images_in` keeps images in the named headings, and in link labels that hold a block, in Markdown and Djot again (#5078).
+- **HTML:** image alt text keeps literal `*`, `_`, `~` and backtick characters (#5078).
+- **HTML:** a table with an escaped pipe inside inline code no longer appears twice in `tables` (#5078).
+- **HTML:** layout and nested tables that Markdown writes without pipes now have a table element in the document tree with Markdown and Djot output; their text is written as before (#5078).
+- **HTML:** `html_options.whitespace_mode = strict` no longer keeps runs of spaces and source newlines in Markdown or Djot prose (#5078).
+- **tables:** public table cell annotations and JSON output no longer include the internal picture record (#5078).
+- **HTML:** inline tags named in `preserve_tags` are written as HTML in Markdown and Djot instead of escaped text (#5078).
+- **HTML, EPUB:** every HTML entity name is decoded in link addresses, link titles and image attributes (#5078).
 - **epub, email:** tables keep bold, italics, code, scripts, underline, strikethrough, highlight and links inside their cells; line and paragraph breaks in a cell no longer join words, and EPUB table links are listed in `uris`. (#5078)
 - **odp:** a slide's header, footer and fixed date text, the alternative text of its objects, text written on a picture and numbered paragraphs are no longer lost; the text of plain shapes, which LibreOffice makes from PPTX shapes, is read (#5137).
 - **odp:** comments placed on a slide are read under `include_comments` as ODT comments are, the target of a linked shape or frame is listed with the document's links, and the alternative text of objects in speaker notes and master pages is no longer lost. Header and footer text is on the header and footer content layers, so `include_headers` and `include_footers` set to `false` remove it; without a content filter the output keeps it.
@@ -1280,6 +1293,13 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Text output, chunking and language
 
+- **djot:** reference link style, autolinks, text escape options, highlight style and an empty underline symbol are honoured again for documents converted from HTML. With the default empty underline symbol, `<u>` text is written unmarked and `<ins>` text as `{+x+}` (#5078).
+- **djot:** percent URL escaping also applies to images inside a sentence (#5078).
+- **markdown:** bullet and list indentation settings apply to lists inside a quote within a list item (#5078).
+- **docx, pdf:** task list items are drawn with checkboxes instead of the text [x] or [ ] (#5078).
+- **docx/pdf:** DOCX and PDF output from HTML and EPUB keeps underline, superscript and subscript and has no front matter block (#5078).
+- **markdown, djot:** reference links are numbered after the numbers that the text writes in brackets, so a literal `[1]` stays text (#5078).
+- **html:** task list items are written with checkbox inputs instead of the text `[x]` or `[ ]` (#5078).
 - **chunking:** a PDF page that starts with a bare list marker no longer gives its chunks the page number of the page before it, or none.
 - **extraction:** the plain-text fallback for files that cannot be parsed keeps its rendered text within `security_limits.max_content_size`. Markdown escaping could make it longer.
 - **captioning:** text rewritten by a captioning processor is no longer overwritten by the Markdown, Djot or HTML rendering. The rewritten plain text is returned with an `output_format` warning.

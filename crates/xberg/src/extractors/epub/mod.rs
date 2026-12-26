@@ -624,6 +624,7 @@ impl EpubExtractor {
         );
         // The chapters are read without their heads, so no conversion of them writes front matter.
         doc.render_settings.front_matter = false;
+        doc.render_settings.pad_tables = false;
 
         Ok(doc)
     }

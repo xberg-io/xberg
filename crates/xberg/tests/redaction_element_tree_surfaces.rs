@@ -172,3 +172,72 @@ async fn an_epub_heading_split_by_a_custom_superscript_mark_is_refused() {
         .expect_err("a heading that cannot be proved must be refused");
     assert!(error.to_string().contains("styled HTML heading redaction"), "{error}");
 }
+
+#[tokio::test]
+async fn a_term_split_by_a_custom_mark_is_absent_from_markdown() {
+    let config = |redact: bool| ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        use_cache: false,
+        include_document_structure: true,
+        html_options: Some(xberg::ConversionOptions {
+            sup_symbol: "!".to_string(),
+            sub_symbol: "!".to_string(),
+            underline_symbol: "!!".to_string(),
+            ..Default::default()
+        }),
+        redaction: redact.then(|| RedactionConfig {
+            strategy: RedactionStrategy::Mask,
+            custom_terms: vec![RedactionTerm::labeled("private", "ZarnakQuill")],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    for (html, written) in [
+        ("<p>Zarnak<sup>Quill</sup></p>", "Zarnak!Quill!"),
+        ("<p>Zarnak<sub>Quill</sub></p>", "Zarnak!Quill!"),
+        ("<ul><li>Zarnak<u>Quill</u></li></ul>", "Zarnak!!Quill!!"),
+    ] {
+        let input = || ExtractInput::from_bytes(html.as_bytes().to_vec(), "text/html", None);
+        let baseline = extract(input(), &config(false)).await.expect("baseline");
+        let content = &baseline.results[0].content;
+        assert!(content.contains(written), "{content}");
+
+        let redacted = extract(input(), &config(true)).await.expect("redaction");
+        let output = serialized(&redacted.results[0]);
+        assert!(!output.contains("Quill"), "{html}: {output}");
+        assert!(output.contains("[REDACTED]"), "{html}: {output}");
+    }
+
+    let cell = "<table><tr><th>Mark</th></tr><tr><td>Zarnak<sup>Quill</sup></td></tr></table>";
+    let input = ExtractInput::from_bytes(cell.as_bytes().to_vec(), "text/html", None);
+    // A refusal gives the caller no output at all.
+    if let Ok(redacted) = extract(input, &config(true)).await {
+        for document in &redacted.results {
+            let output = serialized(document);
+            assert!(!output.contains("Quill"), "{output}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_metadata_name_is_absent_from_every_output_format() {
+    let html = concat!(
+        r#"<html><head><meta name="Zarnak Quill" content="x"></head>"#,
+        "<body><p>Text.</p></body></html>",
+    );
+    let baseline = run(html, OutputFormat::Markdown, None).await.expect("baseline");
+    assert!(serialized(&baseline).contains("Zarnak Quill"), "{}", baseline.content);
+
+    let mut returned = Vec::new();
+    for format in FORMATS {
+        let Some(redacted) = run(html, format.clone(), Some("Zarnak Quill")).await else {
+            continue;
+        };
+        let output = serialized(&redacted);
+        assert!(!output.contains("Zarnak"), "{format:?}: {output}");
+        returned.push(format);
+    }
+    assert!(returned.contains(&OutputFormat::Plain), "{returned:?}");
+    assert!(returned.contains(&OutputFormat::Json), "{returned:?}");
+}

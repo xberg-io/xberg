@@ -1226,7 +1226,11 @@ async fn run_pipeline_impl(
             .is_some_and(|c| reads_headings(c.chunker_type) || reads_headings(c.resolve_preset().chunker_type))
             && config.output_format == crate::core::config::OutputFormat::Plain;
         if needs_markdown {
-            Some(crate::rendering::render_markdown(&doc))
+            // Headings are looked up in this text, and front matter repeats the title. ~keep
+            let front_matter = std::mem::replace(&mut doc.render_settings.front_matter, false);
+            let source = crate::rendering::render_markdown(&doc);
+            doc.render_settings.front_matter = front_matter;
+            Some(source)
         } else {
             None
         }

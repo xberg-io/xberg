@@ -644,9 +644,8 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         true
     }
 
-    /// Keep a preserved element as the HTML it is: in the text of a code block or code span, or as
-    /// a block of its own. The text of a list item or table cell cannot hold markup, so there it is
-    /// converted like any other element.
+    /// Keep a preserved element as the HTML it is: in the text of a code block or code span, as raw
+    /// inline HTML in a list item or table cell, or as a block of its own.
     fn preserve(&mut self, tag: &str, written: &str, is_self_closing: bool, tag_start: usize) -> bool {
         if !self.markup
             || !self
@@ -666,8 +665,9 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         if code_block && tag == "code" {
             return false;
         }
-        if !code_block && !code_span {
-            if self.table.is_some() || self.in_list_item {
+        let inline = !code_block && !code_span && self.table.as_ref().map_or(self.in_list_item, |table| table.in_cell);
+        if !code_block && !code_span && !inline {
+            if self.table.is_some() {
                 return false;
             }
             self.flush_paragraph();
@@ -683,6 +683,17 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             }
         } else if code_span {
             self.push_decoded(html);
+        } else if inline {
+            let start = self.inline_target().2;
+            self.push_decoded(html);
+            let (_, annotations, end) = self.inline_target();
+            if end > start {
+                annotations.push(TextAnnotation {
+                    start,
+                    end,
+                    kind: crate::types::internal::raw_inline_annotation(),
+                });
+            }
         } else {
             self.builder.push_raw_block("html", html, None);
         }
@@ -978,7 +989,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
     }
 }
 
-fn is_void_element(tag: &str) -> bool {
+pub(crate) fn is_void_element(tag: &str) -> bool {
     matches!(
         tag,
         "area"
