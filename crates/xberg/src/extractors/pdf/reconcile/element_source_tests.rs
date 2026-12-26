@@ -347,6 +347,46 @@ fn should_print_the_native_table_of_the_one_page_of_a_mixed_document_that_ocr_re
 }
 
 #[test]
+fn should_not_inject_the_native_table_of_a_rejected_text_layer() {
+    let mut doc = InternalDocument::new("pdf");
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "read text", 0).with_page(2));
+    doc.push_table(crate::types::Table {
+        cells: vec![WORDS.split(' ').map(str::to_string).collect()],
+        page_number: 2,
+        ..Default::default()
+    });
+    let mut selected = SelectedDocument {
+        doc,
+        is_structured: false,
+        origin: PdfDocumentOrigin::Ocr,
+        backend_metadata: Default::default(),
+    };
+
+    attach_unrepresented_content(
+        &mut selected,
+        Vec::new(),
+        Vec::new(),
+        &Default::default(),
+        &ExtractionConfig::default(),
+        &OcrTables {
+            every_table: false,
+            pages: Default::default(),
+            source: ElementSource::Ocr,
+        },
+        &OcrRoutingState::default(),
+        &ahash::AHashSet::from([2]),
+    );
+
+    assert!(
+        selected
+            .doc
+            .elements
+            .iter()
+            .all(|element| !matches!(element.kind, ElementKind::Table { .. }))
+    );
+}
+
+#[test]
 fn should_not_print_the_native_table_of_a_page_whose_text_layer_was_rejected() {
     let mut doc = InternalDocument::new("pdf");
     doc.push_element(InternalElement::text(ElementKind::Paragraph, "native words", 0).with_page(1));

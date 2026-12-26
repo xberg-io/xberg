@@ -672,7 +672,7 @@ mod tests {
 
         print_tables_of_read_pages(&mut doc, &reads(&[1]));
 
-        assert_eq!(printed(&doc), ["table 0 on 1", "8.55 3397 491"]);
+        assert_eq!(printed(&doc), ["8.55 3397 491", "table 0 on 1"]);
     }
 
     #[test]
@@ -683,7 +683,7 @@ mod tests {
 
         print_tables_of_read_pages(&mut doc, &reads(&[1]));
 
-        assert_eq!(printed(&doc), ["table 0 on 1", "349.8 491"]);
+        assert_eq!(printed(&doc), ["349.8 491", "table 0 on 1"]);
     }
 
     #[test]

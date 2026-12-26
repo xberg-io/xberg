@@ -820,7 +820,7 @@ fn attach_unrepresented_content(
     let table_source = |_: &crate::types::Table| ElementSource::Native;
     // Before the injection, which appends at the end and leaves the read's lines of the table in place. ~keep
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    let withheld = match selected.origin {
+    let mut withheld = match selected.origin {
         PdfDocumentOrigin::Mixed => match routing.results_map.as_ref() {
             Some(read_pages) => super::read_page_tables::print_tables_of_read_pages(doc, &|page| {
                 !rejected_text_layer_pages.contains(&page)
@@ -835,6 +835,28 @@ fn attach_unrepresented_content(
         }
         PdfDocumentOrigin::Ocr | PdfDocumentOrigin::Native => ahash::AHashSet::new(),
     };
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    {
+        let read_page = |page: u32| match selected.origin {
+            PdfDocumentOrigin::Mixed => routing
+                .results_map
+                .as_ref()
+                .is_some_and(|read| read.get(&page).is_some_and(|text| !text.trim().is_empty())),
+            PdfDocumentOrigin::Ocr => true,
+            PdfDocumentOrigin::Native => false,
+        };
+        withheld.extend(
+            doc.tables
+                .iter()
+                .enumerate()
+                .filter(|(_, table)| {
+                    read_page(table.page_number)
+                        && rejected_text_layer_pages.contains(&table.page_number)
+                        && table_source(table) == ElementSource::Native
+                })
+                .map(|(index, _)| index as u32),
+        );
+    }
     #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
     let withheld = ahash::AHashSet::new();
     inject_unrepresented_table_elements(doc, allow_table_injection, &withheld, table_source);
