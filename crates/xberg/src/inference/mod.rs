@@ -47,7 +47,7 @@ pub mod discovery;
 // binding gate on a cfg its own crate cannot observe (the `paddle_ocr` build-script cfg)
 // would drop the type from builds that still need it. A build with no ORT-backed feature
 // exposes them without having a session to apply them to.
-pub(crate) mod options;
+pub mod options;
 
 pub(crate) mod ort;
 
