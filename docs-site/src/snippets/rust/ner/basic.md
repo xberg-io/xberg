@@ -15,7 +15,7 @@ async fn main() -> xberg::Result<()> {
         ..Default::default()
     };
     let output = extract(ExtractInput::from_uri("contract.pdf"), &config).await?;
-    for entity in output.results[0].entities.iter().flatten() {
+    for entity in output.results[0].entities.iter() {
         println!("{:?}: {} (confidence={:?})", entity.category, entity.text, entity.confidence);
     }
     Ok(())

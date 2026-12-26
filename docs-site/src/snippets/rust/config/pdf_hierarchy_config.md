@@ -16,7 +16,7 @@ async fn main() -> xberg::Result<()> {
     };
 
     let output = extract(ExtractInput::from_uri("document.pdf"), &config).await?;
-    for page in output.results[0].pages.iter().flatten() {
+    for page in &output.results[0].pages {
         if let Some(hierarchy) = &page.hierarchy {
             println!("Page {}: {} hierarchy blocks", page.page_number, hierarchy.block_count);
         }

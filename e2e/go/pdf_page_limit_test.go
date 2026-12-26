@@ -11,7 +11,7 @@ import (
 	xberg "github.com/xberg-io/xberg/packages/go/v2"
 )
 
-func TestExtractBatchWithPageLimits(t *testing.T) {
+func TestExtractBatchPdfPageLimit(t *testing.T) {
 	_, filename, _, _ := runtime.Caller(0)
 	pdf, err := os.ReadFile(filepath.Join(filepath.Dir(filename), "../../fixtures/repros/blank-page-coverage/empty-middle.pdf"))
 	if err != nil {
@@ -19,12 +19,12 @@ func TestExtractBatchWithPageLimits(t *testing.T) {
 	}
 	kind := xberg.ExtractInputKindBytes
 	mime := "application/pdf"
-	input := xberg.ExtractInputWithOptions{Input: &xberg.ExtractInput{Kind: kind, Bytes: pdf, MimeType: &mime}}
+	input := xberg.ExtractInput{Kind: &kind, Bytes: pdf, MimeType: &mime}
 	limit := int64(1)
-	useCache := false
-	config := xberg.ExtractionConfig{OcrMode: xberg.OcrModeDisabled{}, UseCache: &useCache}
-	batch := []xberg.ExtractInputWithPageLimit{{ExtractInputWithOptions: input, PdfPageLimit: &limit}, {ExtractInputWithOptions: input}}
-	result, err := xberg.ExtractBatchWithPageLimits(batch, config)
+	config := xberg.ExtractionConfig{OcrMode: xberg.OcrModeDisabled{}, UseCache: false}
+	limited := input
+	limited.PdfPageLimit = &limit
+	result, err := xberg.ExtractBatch([]xberg.ExtractInput{limited, input}, config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,8 +37,9 @@ func TestExtractBatchWithPageLimits(t *testing.T) {
 	}
 
 	for _, invalidLimit := range []int64{0, -1} {
-		batch := []xberg.ExtractInputWithPageLimit{{ExtractInputWithOptions: input, PdfPageLimit: &invalidLimit}}
-		result, err := xberg.ExtractBatchWithPageLimits(batch, config)
+		invalid := input
+		invalid.PdfPageLimit = &invalidLimit
+		result, err := xberg.ExtractBatch([]xberg.ExtractInput{invalid}, config)
 		if result != nil || !errors.Is(err, xberg.ErrValidation) || !strings.Contains(err.Error(), "pdf_page_limit") {
 			t.Fatalf("limit %d: expected a pdf_page_limit validation error, got result %v, error %v", invalidLimit, result, err)
 		}
