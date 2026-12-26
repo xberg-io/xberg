@@ -69,7 +69,7 @@ url-ingestion = ["xberg/url-ingestion"]
 [dependencies]
 async-trait = "0.1"
 crawlberg = { default-features = false, version = "2.1.1" }
-html-to-markdown-rs = { default-features = false, version = "4.1.0" }
+html-to-markdown-rs = { default-features = false, version = "4.2.0" }
 napi = { version = "3", features = ["async", "napi6", "serde-json"] }
 napi-derive = "3"
 serde = { version = "1", features = ["derive"] }

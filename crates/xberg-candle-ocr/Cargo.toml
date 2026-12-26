@@ -54,7 +54,7 @@ parking_lot = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"], optional = true }
+tokenizers = { version = "1.0", default-features = false, features = ["fancy-regex"], optional = true }
 tracing = { workspace = true }
 
 # Integration tests resolve real weights with hf-hub; the library takes a resolver from its caller.
