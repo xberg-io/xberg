@@ -1,13 +1,9 @@
 //! Regression tests for two EPUB defects:
 //!
 //! 1. A reachable char-boundary panic in `collect_annotation_uris`
-//!    (`crates/xberg/src/extractors/epub/mod.rs`). `TextAnnotation` byte offsets are
-//!    recorded against the *raw* text buffer by `extraction::html::structure`
-//!    (`structure.rs:749`), but the text they are later sliced from has already been
-//!    through `normalize_whitespace` (`structure.rs:824`), which collapses whitespace
-//!    runs and trims. That shift routinely lands an offset mid-codepoint on non-ASCII
-//!    content, and the length-only guard that used to sit at the slice site did not
-//!    catch that -- only a char-boundary check does.
+//!    (`crates/xberg/src/extractors/epub/mod.rs`): `TextAnnotation` byte offsets were
+//!    taken before the whitespace of the text was collapsed, so on non-ASCII content
+//!    they could land mid-codepoint in the text they were sliced from.
 //!
 //! 2. Unbounded ZIP member reads: EPUB opened its ZIP archive with no size validation
 //!    at all (`ZipBombValidator` was never called) and read every member --
@@ -154,20 +150,9 @@ fn patch_central_directory_uncompressed_size(buffer: &mut [u8], filename: &str, 
     panic!("could not locate a central directory record for '{filename}' to patch");
 }
 
-/// A link annotation whose recorded byte offsets no longer align with a character
-/// boundary after whitespace normalization must not panic. Before the fix,
-/// `collect_annotation_uris` guarded only the annotation's length against the text's
-/// byte length, not that `start`/`end` fell on a UTF-8 char boundary.
-///
-/// The fixture's raw text is `"a  xyééé"` (the `<a>` contributes no visible
-/// whitespace around it); `normalize_whitespace` collapses the double space and trims
-/// it to `"a xyééé"`. The link annotation recorded against the *raw* buffer as
-/// `start=4,end=5` therefore lands on `"a xyééé"` at a position where byte 4 begins
-/// the first 'é' (a 2-byte UTF-8 sequence: valid boundaries are 4 and 6, not 5). The
-/// unfixed code's length-only guard (`ann.end as usize <= text.len()`) passes, and
-/// `&text[4..5]` panics with:
-///
-///   byte index 5 is not a char boundary; it is inside 'é' (bytes 4..6) of `a xyééé`
+/// A link after a collapsed run of spaces and before non-ASCII letters must be labelled with its
+/// own text. Offsets taken in `"a  xyééé"` and applied to `"a xyééé"` would give bytes 4..5, the
+/// first half of an 'é'.
 // `tokio::runtime::Runtime::new` needs tokio's `rt-multi-thread`, which the `office`
 // feature alone does not pull in, so an `office`-only build failed to compile this test
 // crate. The file's other tests are runtime-free; only this one needs the gate. ~keep
@@ -187,18 +172,14 @@ fn test_link_annotation_landing_mid_codepoint_does_not_panic() {
         "extraction panicked on a link annotation whose offsets landed mid-codepoint"
     );
 
-    let document = outcome
-        .unwrap()
-        .expect("extraction must still succeed; only the label is dropped, not the document");
+    let document = outcome.unwrap().expect("extraction must succeed");
 
-    assert!(
-        document
-            .processing_warnings
-            .iter()
-            .any(|warning| warning.message.contains("did not align with a character boundary")),
-        "expected a warning documenting the dropped label, got: {:?}",
-        document.processing_warnings
-    );
+    let links: Vec<(&str, Option<&str>)> = document
+        .uris
+        .iter()
+        .map(|uri| (uri.url.as_str(), uri.label.as_deref()))
+        .collect();
+    assert_eq!(links, [("http://example.com/e", Some("y"))]);
 }
 
 /// Positive control: an ordinary chapter with no non-ASCII offset drift must keep

@@ -52,3 +52,15 @@ fn exponent_field_rows_fix_the_columns() {
 
     assert_eq!(fixed_width_fortran_columns(&words), Some(vec![100, 185]));
 }
+
+#[test]
+fn plain_decimal_rows_fix_the_columns() {
+    let words = [
+        word("-0.021", 100, 100, 36),
+        word("0.301", 185, 100, 36),
+        word("1.79", 100, 120, 36),
+        word("2.30", 185, 120, 36),
+    ];
+
+    assert_eq!(fixed_width_fortran_columns(&words), Some(vec![100, 185]));
+}

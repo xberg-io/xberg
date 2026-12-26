@@ -18,6 +18,7 @@ use crate::extractors::pdf::ocr::symbol_noise_lines::{is_symbol_noise_line, page
 use crate::ocr::hocr_parser::{
     HocrLineSummary, PositionedWord, WordReading, hocr_line_summaries, parse_hocr_merge_lines,
 };
+use crate::table_core::HocrWord;
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OCR_HEADING_TEXT_ATTRIBUTE};
 use std::collections::{HashMap, HashSet};
@@ -178,7 +179,7 @@ fn read_and_merge(
 pub(super) fn rebuild_with_table(
     inputs: &MergeInputs,
     filter: &DictionaryLineFilter<'_>,
-    table: Option<(&BoundingBox, &[Vec<String>])>,
+    table: Option<(&BoundingBox, &[Vec<String>], &[HocrWord])>,
     protected: Option<&HashSet<PositionedWord>>,
 ) -> Option<(String, InternalDocument)> {
     let filter = inputs.markdown.then_some(filter);
@@ -497,16 +498,17 @@ fn record_first_read_text(merged: &mut [InternalElement], unworded: &[InternalEl
 /// The cells pay for a line with their words, and each cell word pays once. A line whose centre lies
 /// in the table's box leaves when the cells still hold all of its words, as the page would print
 /// them. Every other line stays whole. The longest line goes first: a heading of one word would
-/// otherwise spend the word of a row, and the row would stay beside the table. ~keep
+/// otherwise spend the word of a row, and the row would stay beside the table. A word the mark
+/// filter dropped from the cells costs them nothing. ~keep
 ///
 /// Returns whether a line left.
 fn claim_lines_held_by_cells(
-    table: (&BoundingBox, &[Vec<String>]),
+    table: (&BoundingBox, &[Vec<String>], &[HocrWord]),
     first: (&[Line], &mut HashSet<[u32; 4]>),
     second: (&[Line], &mut HashSet<[u32; 4]>),
     replacements: &HashMap<[u32; 4], Vec<WordReading>>,
 ) -> bool {
-    let (bbox, cells) = table;
+    let (bbox, cells, removed) = table;
     let mut left = word_counts_of(cells.iter().flatten().map(String::as_str));
     let reads = [(first.0, Some(replacements)), (second.0, None)];
     let keeps = [first.1, second.1];
@@ -517,8 +519,17 @@ fn claim_lines_held_by_cells(
             .filter(|line| keeps[read].contains(&line.key) && line.is_centred_in(bbox))
         {
             let printed = reworded.and_then(|words| words.get(&line.key)).unwrap_or(&line.words);
-            let words = word_counts_of(printed.iter().map(|word| word.text.as_str()));
-            candidates.push((read, line, words));
+            let mut tokens: Vec<&str> = printed.iter().map(|word| word.text.as_str()).collect();
+            for mark in removed {
+                let center_x = f64::from(mark.left) + f64::from(mark.width) / 2.0;
+                let center_y = f64::from(mark.top) + f64::from(mark.height) / 2.0;
+                let inside =
+                    center_x >= line.left && center_x <= line.right && center_y >= line.top && center_y <= line.bottom;
+                if inside && let Some(index) = tokens.iter().position(|token| *token == mark.text) {
+                    tokens.remove(index);
+                }
+            }
+            candidates.push((read, line, word_counts_of(tokens.into_iter())));
         }
     }
     candidates.sort_by(|(_, a, a_words), (_, b, b_words)| {
@@ -545,7 +556,7 @@ fn merge_reads_claiming(
     filter: Option<&DictionaryLineFilter<'_>>,
     page_offset: u32,
     first_text: &str,
-    table: Option<(&BoundingBox, &[Vec<String>])>,
+    table: Option<(&BoundingBox, &[Vec<String>], &[HocrWord])>,
     protected: Option<&HashSet<PositionedWord>>,
 ) -> Option<Merged> {
     let first: Vec<Line> = hocr_line_summaries(first_hocr, filter, protected)
@@ -1144,7 +1155,13 @@ mod tests {
             hocr_document: None,
             retained_hocr_read: None,
         };
-        assert!(super::super::rebuild_merged_page(&mut page, inputs, filter, rejected));
+        assert!(super::super::rebuild_merged_page(
+            &mut page,
+            inputs,
+            filter,
+            rejected,
+            &[]
+        ));
         page
     }
 

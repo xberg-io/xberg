@@ -181,8 +181,8 @@ pub(super) struct PageOcrContext<'a> {
     detached_page_scales: Vec<Option<(f32, f32)>>,
     #[cfg(feature = "pdf")]
     paragraph_rasters: Vec<Option<(u32, u32)>>,
-    /// Per page, whether the backend read its text in a raster turned half a turn from the page's
-    /// (see `half_turn`).
+    /// Per page, the turn in degrees (0, 90, 180 or 270) that brings the text of its raster upright
+    /// (see `half_turn::read_turn`).
     #[cfg(feature = "pdf")]
     page_turns: Vec<u16>,
     public_ocr_pages: ahash::AHashMap<u32, crate::types::internal::InternalDocument>,

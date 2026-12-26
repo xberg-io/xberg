@@ -535,7 +535,7 @@ fn same_line_advance_forces_space(
 /// Whether two words are set one above the other: they share most of the narrower advance on
 /// baselines too far apart for one run. The overlap leaves no gap to read a space from, and joining
 /// the numerator and denominator of `4 1/2` would print the number `412`.
-fn is_stacked_pair(prev_seg: &SegmentData, next_seg: &SegmentData, next_word: &str) -> bool {
+pub(super) fn is_stacked_pair(prev_seg: &SegmentData, next_seg: &SegmentData, next_word: &str) -> bool {
     if !(prev_seg.text.ends_with(char::is_alphanumeric) && next_word.starts_with(char::is_alphanumeric)) {
         return false;
     }

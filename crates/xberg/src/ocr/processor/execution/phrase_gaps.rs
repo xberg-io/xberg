@@ -3,7 +3,7 @@
 //! A recognized word box can stop short of its last glyph, so the space after it measures wider
 //! than the cell-merge gap and the two words of a label land in two columns.
 
-use crate::table_core::{CELL_MERGE_GAP_HEIGHT_RATIO, HocrWord, median_word_height};
+use crate::table_core::{CELL_MERGE_GAP_HEIGHT_RATIO, HocrWord, is_cell_value_text, median_word_height};
 
 /// Widest gap, in median word heights, a lowercase continuation is joined across.
 const MAX_PHRASE_GAP_HEIGHT_RATIO: f64 = 1.05;
@@ -39,6 +39,25 @@ pub(super) fn close_phrase_gaps(words: &[HocrWord]) -> Vec<HocrWord> {
         start += length;
     }
     widened
+}
+
+/// Whether every column after the first holds values below the first row, at least two in each:
+/// the first column then labels the rows of a table. Running text does not form such a grid.
+pub(super) fn labels_value_columns(grid: &[Vec<String>]) -> bool {
+    let width = grid.first().map_or(0, Vec::len);
+    width >= 2
+        && (1..width).all(|column| {
+            let mut values = 0;
+            grid.iter()
+                .skip(1)
+                .filter_map(|row| row.get(column))
+                .filter(|cell| !cell.trim().is_empty())
+                .all(|cell| {
+                    values += 1;
+                    is_cell_value_text(cell)
+                })
+                && values >= 2
+        })
 }
 
 #[cfg(test)]
@@ -134,6 +153,67 @@ mod tests {
         for psm in [TessPageSegMode::PSM_SPARSE_TEXT, TessPageSegMode::PSM_SINGLE_BLOCK] {
             assert_eq!(grid(psm as u8), vec![["Water", "sales", "200"]; 3]);
         }
+    }
+
+    /// One line per row, each word 100px wide at its own left edge.
+    #[cfg(feature = "pdf")]
+    fn lines<const N: usize>(lefts: [u32; N], rows: &[[&str; N]]) -> Vec<HocrWord> {
+        rows.iter()
+            .zip((100..).step_by(100))
+            .flat_map(|(row, top)| {
+                row.iter()
+                    .zip(lefts)
+                    .map(move |(text, left)| word(text, left, top, 100, 32))
+            })
+            .collect()
+    }
+
+    /// The boxes as read do not prove a table, and the widened boxes alone would.
+    #[cfg(feature = "pdf")]
+    fn assert_prose_keeps_the_boxes_as_read<const N: usize>(lefts: [u32; N], rows: &[[&str; N]]) {
+        use crate::ocr::table::{post_process_table, reconstruct_table_with_columns};
+
+        let words = lines(lefts, rows);
+        let config = TesseractConfig::default();
+        let (widened, _) = reconstruct_table_with_columns(
+            &close_phrase_gaps(&words),
+            config.table_column_threshold,
+            config.table_row_threshold_ratio,
+        );
+        assert!(post_process_table(widened, false, false).is_some());
+
+        let (table, _) = reconstruct_cleaned_table(&words, &config);
+
+        assert_eq!(table, rows);
+        assert_eq!(post_process_table(table, false, false), None);
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn two_columns_of_prose_give_no_table() {
+        assert_prose_keeps_the_boxes_as_read(
+            [300, 431, 1095, 1500],
+            &[
+                ["Sensor", "data", "Detect", "Radar."],
+                ["Testing", "data", "Convert", "Images."],
+                ["Other", "sensors", "Remove", "Noise."],
+                ["Better", "results", "Restore", "Signals."],
+            ],
+        );
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn one_column_of_prose_gives_no_table() {
+        assert_prose_keeps_the_boxes_as_read(
+            [300, 431, 562, 702],
+            &[
+                ["The", "wheel", "Evidently", "rests."],
+                ["The", "speed", "Obviously", "drops."],
+                ["This", "motion", "Certainly", "ends."],
+                ["That", "moment", "Probably", "returns."],
+            ],
+        );
     }
 
     #[test]

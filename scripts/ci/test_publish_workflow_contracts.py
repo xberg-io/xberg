@@ -1,4 +1,5 @@
 import ast
+import copy
 import importlib.util
 import itertools
 import json
@@ -2054,17 +2055,19 @@ def test_initial_release_checkout_pins_omitted_ref_dry_runs() -> None:
     mismatches = []
     checked = 0
     for dry, payload_dry in itertools.product((False, True, "false", "true", None), repeat=2):
-        for republish, explicit_ref, tag in (
-            (False, "", ""),
-            (False, "chosen", ""),
-            (False, "", "v1"),
-            (True, "", ""),
-            (True, "chosen", "v1"),
+        for (republish, explicit_ref, tag), from_payload in itertools.product(
+            ((False, "", ""), (False, "chosen", ""), (False, "", "v1"), (True, "", ""), (True, "chosen", "v1")),
+            (False, True),
         ):
+            typed = {"republish": republish, "ref": explicit_ref, "tag": tag}
+            absent = {"republish": None, "ref": "", "tag": ""}
             context = {
-                "inputs": {"republish": republish, "ref": explicit_ref, "tag": tag, "dry_run": dry},
+                "inputs": {**(absent if from_payload else typed), "dry_run": dry},
                 "github": {
-                    "event": {"repository": {"default_branch": "main"}, "client_payload": {"dry_run": payload_dry}},
+                    "event": {
+                        "repository": {"default_branch": "main"},
+                        "client_payload": {**(typed if from_payload else absent), "dry_run": payload_dry},
+                    },
                     "sha": "frozen-dispatch-sha",
                     "ref": "refs/heads/main",
                 },
@@ -2084,8 +2087,99 @@ def test_initial_release_checkout_pins_omitted_ref_dry_runs() -> None:
             if actual != expected:
                 mismatches.append((dry, payload_dry, republish, explicit_ref, tag, actual, expected))
             checked += 1
-    assert checked == 125
+    assert checked == 250
     assert not mismatches, mismatches
+
+
+EXPECTED_SOURCE_CHECKOUTS = 51
+# These publish from the tag itself: one tags the Go modules at it, the other verifies the manifest
+# it pins. Neither runs on a dry run.
+TAG_CHECKOUT_JOBS = ("tag-go-module", "verify-swift-release")
+# Jobs of the plugins-only dispatch, which skips `prepare` and every build.
+PLUGINS_ONLY_JOBS = ("dispatch-plugin-npm", "dispatch-plugin-hermes")
+
+
+def checkouts_off_the_recorded_commit(workflow: dict) -> tuple[int, list[tuple[str, str]]]:
+    """Resolve every source checkout of a dry run and of a release through `prepare`'s outputs.
+
+    Returns how many source checkouts were examined and those that name anything but the commit
+    `prepare` records. Helper scripts in dot directories and other repositories are not sources.
+    """
+    jobs = workflow["jobs"]
+    recorded = "recorded-commit"
+    steps_context = {
+        "release_source": {"outputs": {"commit": recorded}},
+        "meta": {"outputs": {"ref": "dispatch-head", "checkout_ref": "dispatch-head", "tag": "v1"}},
+        "php_source": {"outputs": {"sha": "php-source-commit"}},
+    }
+    # The PHP step resolves whatever it is given, so its output is its input.
+    [php] = [s for s in jobs["prepare"]["steps"] if s.get("id") == "php-source"]
+    php_input = php["env"]["PHP_CHECKOUT_REF"].removeprefix("${{").removesuffix("}}").strip()
+    steps_context["php_source"]["outputs"]["sha"] = evaluate_expression(php_input, {"steps": steps_context})
+
+    def resolve(value: str, context: dict) -> str:
+        return re.sub(r"\$\{\{ (.+?) \}\}", lambda match: str(evaluate_expression(match[1], context)), str(value))
+
+    outputs = {
+        name: value
+        for name, value in jobs["prepare"]["outputs"].items()
+        if name in ("ref", "checkout_ref", "source_sha", "php_checkout_sha", "tag")
+    }
+    prepared = {key: resolve(value, {"steps": steps_context}) for key, value in outputs.items()}
+    examined = 0
+    offenders = []
+    for name, job in jobs.items():
+        if name == "prepare" or name in PLUGINS_ONLY_JOBS:
+            continue
+        for step in job.get("steps", []):
+            if not str(step.get("uses", "")).startswith("actions/checkout@"):
+                continue
+            inputs = step.get("with") or {}
+            ref = str(inputs.get("ref", ""))
+            if "repository" in inputs:
+                continue
+            tools = str(inputs.get("path", "")).startswith(".") and ref in (
+                "${{ github.workflow_sha }}",
+                "${{ github.sha }}",
+            )
+            if tools:
+                continue
+            # A retry of an older release publishes its artifacts with this revision's helpers.
+            if name == "publish-pypi" and ref == "${{ github.workflow_sha }}":
+                continue
+            if name in TAG_CHECKOUT_JOBS and ref == "refs/tags/${{ needs.prepare.outputs.tag }}":
+                continue
+            examined += 1
+            resolved = {
+                resolve(
+                    ref,
+                    {
+                        "github": {"sha": "dispatch-head", "workflow_sha": "dispatch-head"},
+                        "needs": {"prepare": {"outputs": prepared | {"dry_run": dry_run}}},
+                    },
+                )
+                for dry_run in ("true", "false")
+            }
+            if resolved != {recorded}:
+                offenders.append((name, ref))
+    return examined, offenders
+
+
+def test_every_source_checkout_builds_the_commit_the_dry_run_records() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    examined, offenders = checkouts_off_the_recorded_commit(workflow)
+    assert not offenders, offenders
+    assert examined == EXPECTED_SOURCE_CHECKOUTS, examined
+
+    for ref in ("${{ github.sha }}", "${{ needs.prepare.outputs.tag }}", None):
+        mutated = copy.deepcopy(workflow)
+        [step] = [s for s in mutated["jobs"]["python-sdist"]["steps"] if "/checkout@" in str(s.get("uses"))]
+        step["with"].pop("ref") if ref is None else step["with"].update(ref=ref)
+        assert checkouts_off_the_recorded_commit(mutated)[1] == [("python-sdist", ref or "")], ref
+
+    mutated = copy.deepcopy(workflow)
+    mutated["jobs"]["prepare"]["outputs"]["checkout_ref"] = "${{ steps.meta.outputs.checkout_ref }}"
+    assert checkouts_off_the_recorded_commit(mutated)[1]
 
 
 def test_release_retag_skips_boolean_and_string_dry_runs_in_both_channels() -> None:

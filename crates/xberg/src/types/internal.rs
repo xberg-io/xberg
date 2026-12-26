@@ -111,6 +111,10 @@ pub(crate) const MARKDOWN_INLINE_IMAGES_ATTRIBUTE: &str = "xberg:internal:markdo
 /// later element already writes in place.
 pub(crate) const MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE: &str = "xberg:internal:markdown-image-in-sentence";
 
+/// Set on a paragraph whose whole text is the placeholder `![alt](url)` of one picture: a JSON
+/// [`MarkdownInlineImage`], so that a writer that escapes text writes a picture.
+pub(crate) const PICTURE_PLACEHOLDER_ATTRIBUTE: &str = "xberg:internal:picture-placeholder";
+
 /// Where an image stands in [`MarkdownInlineImages::text`]. A noncharacter, so no document
 /// uses it for text.
 pub(crate) const INLINE_IMAGE_MARK: char = '\u{FDD8}';

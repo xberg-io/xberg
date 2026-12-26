@@ -602,28 +602,54 @@ fn table_coverage_tokens(text: &str) -> Vec<String> {
 
 /// The signs of `text` that change what a value says. A dash counts only as a minus sign that
 /// opens a number: a dash apart from a number also marks a nil value, which a grid empties.
-/// A `~` after a letter is an accent. ~keep
+/// A `~` after a letter is an accent.
+///
+/// A recognizer reads one printed minus as `-` in one place and `~` in another, so both written
+/// against a number yield one token, "this number has a minus". Every other sign, and a sign apart
+/// from a number, is its own token. ~keep
 fn value_sign_tokens(text: &str) -> Vec<String> {
     let is_currency = |c: char| matches!(c, '$' | '\u{a3}' | '\u{a5}' | '\u{20ac}');
     let mut signs = Vec::new();
     let mut before: Option<char> = None;
-    let mut characters = text.chars().peekable();
-    while let Some(character) = characters.next() {
+    for (index, character) in text.char_indices() {
+        let following = &text[index + character.len_utf8()..];
         let sign = match character {
             '-' | '\u{2212}' | '\u{2013}' | '\u{2014}' => (before
                 .is_none_or(|c| c.is_whitespace() || c == '(' || is_currency(c))
-                && characters
-                    .peek()
-                    .is_some_and(|&next| next.is_ascii_digit() || is_currency(next)))
+                && following.starts_with(|next: char| next.is_ascii_digit() || is_currency(next)))
             .then_some('-'),
             '~' => (!before.is_some_and(char::is_alphabetic)).then_some('~'),
             '+' | '<' | '>' | '\u{b1}' | '\u{2264}' | '\u{2265}' => Some(character),
             _ => None,
         };
-        signs.extend(sign.map(String::from));
+        signs.extend(sign.map(|sign| {
+            leading_number(following.trim_start_matches(is_currency))
+                .filter(|_| matches!(sign, '-' | '~'))
+                .map_or_else(|| sign.to_string(), |number| format!("-{number}"))
+        }));
         before = Some(character);
     }
     signs
+}
+
+/// The number `text` opens with, cut where [`table_coverage_tokens`] cuts one: digits with their
+/// thousands groups and decimals.
+fn leading_number(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let mut end = 0;
+    while let Some(&byte) = bytes.get(end) {
+        let joins_digits = end > 0
+            && match byte {
+                b'.' => bytes.get(end + 1).is_some_and(u8::is_ascii_digit),
+                b',' => is_three_digit_group(&bytes[end + 1..]),
+                _ => false,
+            };
+        if !byte.is_ascii_digit() && !joins_digits {
+            break;
+        }
+        end += 1;
+    }
+    (end > 0).then(|| &text[..end])
 }
 
 /// Whether `following` opens with exactly three digits: the group after a thousands separator. ~keep
@@ -2833,6 +2859,23 @@ fn annotated_segments_need_space(
     }
 }
 
+/// Whether two runs are the raised and the lowered mark of one base (`x²ᵢ`), which overlap as
+/// stacked words do but print without a space. Two numbers keep theirs: joined, the numerator and
+/// denominator of a small fraction would read as one number.
+fn are_stacked_marks(
+    previous: (Option<SegmentScript>, &crate::pdf::hierarchy::SegmentData, &str),
+    next: (Option<SegmentScript>, &crate::pdf::hierarchy::SegmentData, &str),
+) -> bool {
+    let (Some(previous_script), Some(next_script)) = (previous.0, next.0) else {
+        return false;
+    };
+    let both_numbers =
+        previous.2.ends_with(|c: char| c.is_ascii_digit()) && next.2.starts_with(|c: char| c.is_ascii_digit());
+    previous_script.kind != next_script.kind
+        && !both_numbers
+        && super::lines::is_stacked_pair(previous.1, next.1, next.2)
+}
+
 #[derive(Clone, PartialEq)]
 pub(super) struct SegmentScript {
     kind: AnnotationKind,
@@ -3300,15 +3343,21 @@ fn extract_annotated_line(
             let prev_last = prev_seg.text.split_whitespace().next_back().unwrap_or("");
             let next_first = next_seg.text.split_whitespace().next().unwrap_or("");
 
-            if annotated_segments_need_space(
-                prev_seg,
-                prev_last,
-                next_seg,
-                next_first,
-                native_scripts,
-                prev_seg_idx == 0,
-                SegmentRelation::SameLine,
-            ) {
+            let marks_of_one_base = are_stacked_marks(
+                (script_at(prev_seg_idx), prev_seg, prev_last),
+                (script_at(run_start), next_seg, next_first),
+            );
+            if !marks_of_one_base
+                && annotated_segments_need_space(
+                    prev_seg,
+                    prev_last,
+                    next_seg,
+                    next_first,
+                    native_scripts,
+                    prev_seg_idx == 0,
+                    SegmentRelation::SameLine,
+                )
+            {
                 text.push(' ');
             }
         }
@@ -4575,6 +4624,45 @@ mod tests {
             inferred_space_offsets: Vec::new(),
             text_style: None,
         }
+    }
+
+    #[test]
+    fn raised_and_lowered_marks_of_one_base_touch() {
+        let run = |text: &str, x: f32, width: f32, font_size: f32, baseline_y: f32| SegmentData {
+            text: text.to_string(),
+            x,
+            y: baseline_y,
+            width,
+            height: font_size,
+            font_size,
+            baseline_y,
+            ..plain_segment("")
+        };
+        let line = |raised: &str, lowered: &str| {
+            let base = run("x", 100.0, 6.0, 10.0, 700.0);
+            let upper = run(raised, 106.0, 4.0, 7.0, 703.4);
+            let lower = run(lowered, 106.0, 2.8, 7.0, 698.5);
+            let segments = [&base, &upper, &lower];
+            let scripts: Vec<_> = (0..segments.len())
+                .map(|index| segment_script(&segments, index))
+                .collect();
+            let extracted = extract_annotated_line(&segments, &scripts, &[], 0, None);
+            let marks: Vec<_> = extracted
+                .annotations
+                .into_iter()
+                .map(|annotation| (annotation.start, annotation.end, annotation.kind))
+                .collect();
+            (extracted.text, marks)
+        };
+
+        assert_eq!(
+            line("2", "i"),
+            (
+                "x2i".to_string(),
+                vec![(1, 2, AnnotationKind::Superscript), (2, 3, AnnotationKind::Subscript)]
+            )
+        );
+        assert_eq!(line("1", "2").0, "x1 2");
     }
 
     #[test]
@@ -8512,6 +8600,41 @@ mod tests {
             ("> 2.45 8.71", &[">", "2.45", "8.71"][..], true),
             ("\u{2212}2.45 8.71", &["-2.45", "8.71"][..], true),
             ("- 2.45 8.71", &["2.45", "8.71"][..], true),
+            (">2.45 8.71", &["<2.45", "8.71"][..], false),
+            ("+2.45 8.71", &["-2.45", "8.71"][..], false),
+            ("-2.45 8.71", &["<2.45", "8.71"][..], false),
+        ] {
+            let table = cells_table(&[cells]);
+            let paragraph = make_paragraph_in_box(paragraph_text, 760.0, 40.0, 560.0);
+            let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+            let labels = page_element_labels(&document);
+            assert_eq!(labels.contains(&paragraph_text), !suppressed, "{labels:?}");
+            assert!(labels.contains(&"<table>"), "{labels:?}");
+        }
+    }
+
+    /// A recognizer reads one printed minus as `~` in the page text and `-` in the cell. The number
+    /// is signed in both, so the row is not printed again. A number the table holds unsigned keeps
+    /// the text.
+    #[test]
+    fn should_suppress_a_paragraph_that_misreads_the_sign_of_a_number_the_table_signs() {
+        for (paragraph_text, cells, suppressed) in [
+            (
+                "Offsetting receipts ~40,467",
+                &["Offsetting receipts", "-40,467"][..],
+                true,
+            ),
+            (
+                "Offsetting receipts -$40,467",
+                &["Offsetting receipts", "~40,467"][..],
+                true,
+            ),
+            (
+                "Offsetting receipts ~40,467",
+                &["Offsetting receipts", "40,467"][..],
+                false,
+            ),
+            ("~40,467 -12,000", &["-40,467", "12,000"][..], false),
         ] {
             let table = cells_table(&[cells]);
             let paragraph = make_paragraph_in_box(paragraph_text, 760.0, 40.0, 560.0);

@@ -2694,7 +2694,42 @@ impl RstExtractor {
         if let Some(error) = references.exceeded.take() {
             return Err(error.into());
         }
-        Ok(b.build())
+        let mut doc = b.build();
+        Self::push_link_uris(&mut doc);
+        Ok(doc)
+    }
+
+    /// Record the target of every link of the elements and table cells as a URI of the document. Plain
+    /// and JSON output show only the text of a link, so its address is nowhere else in them.
+    fn push_link_uris(doc: &mut InternalDocument) {
+        let elements = doc.elements.iter().flat_map(|element| {
+            element
+                .annotations
+                .iter()
+                .map(move |annotation| (element.text.as_str(), annotation))
+        });
+        let cells = doc.tables.iter().flat_map(|table| {
+            table.cell_annotations.iter().map(move |cell| {
+                let text = table
+                    .cells
+                    .get(cell.row as usize)
+                    .and_then(|row| row.get(cell.col as usize));
+                (text.map_or("", String::as_str), &cell.annotation)
+            })
+        });
+        let uris: Vec<ExtractedUri> = elements
+            .chain(cells)
+            .filter_map(|(text, annotation)| match &annotation.kind {
+                AnnotationKind::Link { url, .. } if !url.is_empty() => {
+                    let label = text.get(annotation.start as usize..annotation.end as usize);
+                    Some(ExtractedUri::hyperlink(url, label.map(str::to_string)))
+                }
+                _ => None,
+            })
+            .collect();
+        for uri in uris {
+            doc.push_uri(uri);
+        }
     }
 
     /// Extract RST cross-reference roles (`:ref:`, `:doc:`, etc.) and emit relationships.

@@ -102,8 +102,10 @@ jobs:
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
-      ref: ${{ steps.meta.outputs.ref }}
-      checkout_ref: ${{ steps.meta.outputs.checkout_ref }}
+      # Every checkout builds the commit the dry-run gate certifies. The action's own `ref` and
+      # `checkout_ref` name GITHUB_SHA on a dry run, and a branch or tag can move mid-run. ~keep
+      ref: ${{ steps.release-source.outputs.commit }}
+      checkout_ref: ${{ steps.release-source.outputs.commit }}
       source_sha: ${{ steps.release-source.outputs.commit }}
       php_registry_core_available: ${{ steps.php-registry-core.outputs.available }}
       php_checkout_sha: ${{ steps.php-source.outputs.sha }}
@@ -162,7 +164,7 @@ jobs:
         id: release-source
         uses: actions/checkout@v7
         with:
-          ref: ${{ (inputs.republish == true && (inputs.ref || github.event.repository.default_branch)) || inputs.ref || inputs.tag || ((inputs.dry_run == true || inputs.dry_run == 'true' || github.event.client_payload.dry_run == true || github.event.client_payload.dry_run == 'true') && github.sha) || github.ref }}
+          ref: ${{ ((inputs.republish == true || github.event.client_payload.republish == true) && (inputs.ref || github.event.client_payload.ref || github.event.repository.default_branch)) || inputs.ref || github.event.client_payload.ref || inputs.tag || github.event.client_payload.tag || ((inputs.dry_run == true || inputs.dry_run == 'true' || github.event.client_payload.dry_run == true || github.event.client_payload.dry_run == 'true') && github.sha) || github.ref }}
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
           persist-credentials: true
@@ -352,7 +354,7 @@ jobs:
         if: steps.meta.outputs.release_php == 'true'
         shell: bash
         env:
-          PHP_CHECKOUT_REF: ${{ steps.meta.outputs.checkout_ref }}
+          PHP_CHECKOUT_REF: ${{ steps.release-source.outputs.commit }}
         run: |
           set -euo pipefail
           sha="$(git rev-parse --verify --end-of-options "${PHP_CHECKOUT_REF:?}^{commit}")"
@@ -5926,7 +5928,7 @@ jobs:
       # so setup-mise installs the locked Ruby and the shared verifier can read canonical-root. ~keep
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -8254,7 +8256,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
           fetch-depth: 0
       - name: Install ai-rulez
         uses: xberg-io/actions/setup-ai-rulez@v1

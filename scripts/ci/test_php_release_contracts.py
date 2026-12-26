@@ -40,14 +40,14 @@ def test_php_source_resolves_symbolic_refs_before_the_matrix() -> None:
     workflow = WORKFLOW.read_text()
     prepare = job_block(workflow, "prepare")
     php = job_block(workflow, "php-extension")
-    assert "checkout_ref: ${{ steps.meta.outputs.checkout_ref }}" in prepare
+    assert "checkout_ref: ${{ steps.release-source.outputs.commit }}" in prepare
     assert "php_checkout_sha: ${{ steps.php-source.outputs.sha }}" in prepare
     assert "ref: ${{ needs.prepare.outputs.php_checkout_sha }}" in php
     assert "ref: ${{ needs.prepare.outputs.checkout_ref }}" not in php
 
     step = prepare.split("      - name: Resolve PHP source commit", 1)[1]
     step = step.split("\n      - ", 1)[0].split("\n      #", 1)[0]
-    assert "PHP_CHECKOUT_REF: ${{ steps.meta.outputs.checkout_ref }}" in step
+    assert "PHP_CHECKOUT_REF: ${{ steps.release-source.outputs.commit }}" in step
     script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
     root = WORKFLOW.parents[2]
     with tempfile.TemporaryDirectory() as directory:

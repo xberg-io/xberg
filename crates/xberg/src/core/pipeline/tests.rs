@@ -3979,3 +3979,60 @@ mod image_file_ocr_eligibility_tests {
         );
     }
 }
+
+/// Runs the pipeline under a timer whose limit passed before the first poll. Post-processing is off
+/// and the document has no pictures, so only `let_timer_fire` can suspend the run.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn run_under_an_expired_timer(
+    token: crate::cancellation::CancellationToken,
+) -> std::result::Result<Result<ExtractedDocument>, tokio::time::error::Elapsed> {
+    let config = ExtractionConfig {
+        cancel_token: Some(token),
+        postprocessor: Some(crate::core::config::PostProcessorConfig {
+            enabled: false,
+            enabled_set: None,
+            disabled_set: None,
+            enabled_processors: None,
+            disabled_processors: None,
+        }),
+        ..Default::default()
+    };
+    let state = std::sync::Arc::new(initialization::ProcessorRegistryState::new_isolated());
+    let pipeline = Box::pin(run_pipeline_with_isolated_registry(
+        make_doc("test", "text/plain"),
+        &config,
+        state,
+    ));
+    let timed = tokio::time::timeout(std::time::Duration::from_millis(1), pipeline);
+    // The pipeline's phases block the task, so the limit is let to pass without the runtime running.
+    // ast-grep-ignore: blocking-call-in-async-fn
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    timed.await
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn the_timer_around_the_pipeline_fires_between_phases_once_the_deadline_passed() {
+    let token = crate::cancellation::CancellationToken::new();
+    token.set_deadline(web_time::Instant::now());
+
+    let outcome = run_under_an_expired_timer(token).await;
+
+    assert!(
+        outcome.is_err(),
+        "the pipeline ran to its end without giving the timer a turn"
+    );
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn the_pipeline_does_not_give_up_its_turn_before_the_deadline() {
+    let token = crate::cancellation::CancellationToken::new();
+
+    let processed = run_under_an_expired_timer(token)
+        .await
+        .expect("without a passed deadline the pipeline finishes in its first poll")
+        .expect("the pipeline succeeds");
+
+    assert_eq!(processed.content, "test\n");
+}

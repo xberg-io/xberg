@@ -380,7 +380,8 @@ impl EpubExtractor {
                                 builder.push_list(false);
                                 in_list = true;
                             }
-                            builder.push_list_item(text.as_str(), false, vec![], None, None);
+                            builder.push_list_item(text.as_str(), false, node.annotations.clone(), None, None);
+                            collect_annotation_uris(&node.annotations, text, &mut builder);
                         }
                         NodeContent::Table { grid } => {
                             let cells: Vec<Vec<String>> = (0..grid.rows)
@@ -601,14 +602,6 @@ fn join_fragments_trimming_line_ends(fragments: Vec<String>) -> String {
 const EPUB_WARNING_SOURCE: &str = "epub";
 
 /// Extract URIs from document structure annotations (link annotations).
-///
-/// `ann.start`/`ann.end` are byte offsets recorded by
-/// `extraction::html::structure` against the *raw* text buffer (see
-/// `structure.rs:749`), but `text` here has already gone through
-/// `normalize_whitespace` (`structure.rs:824`), which collapses whitespace runs
-/// and trims. That shifts every recorded offset left of where it was taken, so a
-/// mid-codepoint landing on a non-ASCII document is routine, not exotic -- the
-/// length guard below does not imply the offsets are trustworthy.
 #[cfg(feature = "office")]
 fn collect_annotation_uris(
     annotations: &[crate::types::document_structure::TextAnnotation],
@@ -621,34 +614,10 @@ fn collect_annotation_uris(
         if let AnnotationKind::Link { url, .. } = &ann.kind
             && !url.is_empty()
         {
-            let start = ann.start as usize;
-            let end = ann.end as usize;
-            let label = if ann.start < ann.end && end <= text.len() {
-                if text.is_char_boundary(start) && text.is_char_boundary(end) {
-                    let slice = &text[start..end];
-                    if slice.is_empty() {
-                        None
-                    } else {
-                        Some(slice.to_string())
-                    }
-                } else {
-                    // A non-ASCII chapter can have an annotation span whose byte
-                    // offsets land mid-codepoint (see the offset-drift note above);
-                    // slicing on that would panic. Degrade gracefully instead: drop
-                    // the label but keep the URI.
-                    builder.add_warning(crate::core::diagnostics::warning(
-                        EPUB_WARNING_SOURCE,
-                        format!(
-                            "A link annotation ({start}..{end}) did not align with a character \
-                             boundary in the source text; its label text was dropped, though the \
-                             link URL was preserved"
-                        ),
-                    ));
-                    None
-                }
-            } else {
-                None
-            };
+            let label = text
+                .get(ann.start as usize..ann.end as usize)
+                .filter(|label| !label.is_empty())
+                .map(str::to_string);
             builder.push_uri(ExtractedUri {
                 url: url.clone(),
                 label,

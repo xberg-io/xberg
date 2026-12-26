@@ -164,6 +164,7 @@ fn assert_sdm_word_difference(native: &str, forced: &str) {
     assert_eq!(token_surplus(forced, native), expected_forced_surplus());
     assert_eq!(token_surplus(native, forced), expected_native_surplus());
     assert_eq!(token_digest(native), NATIVE_SDM_DIGEST);
+    // The forced read puts the page header first and keeps the 00H row in one piece around the caption. ~keep
     assert_eq!(
         token_digest(forced),
         "9661768c57cf332cd254aeb8505e41c307b70400932a91ee1710ef8d0b7cb907"
