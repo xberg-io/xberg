@@ -716,6 +716,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **pdf:** Markdown output keeps `!`, `"`, `#` and `*` next to letters. They printed as `fi`, `ff`, `ffi` or `tt`, so `#summer` read `fisummer`, `SELECT*FROM` read `SELECTttFROM` and Chinese quotation marks were lost (#5166).
 - **pdf:** a fake-bold letter whose second draw also holds the following space no longer prints twice (#4623).
 - **pdf:** cancelling an extraction now stops native PDF parsing and rendering inside a page, and a cancelled PDF extraction returns a cancellation error even when a later stage recovered from the failed read.
 - **pdf:** cancellation and `extraction_timeout_secs` are honoured in the table and segment page loops. At the time limit the tables already found are returned, and a `pdf_time_limit` warning lists the skipped stages.
