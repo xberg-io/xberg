@@ -8673,7 +8673,7 @@ dependencies = [
 
 [[package]]
 name = "xberg"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "aes-gcm",
  "ahash",
@@ -8818,7 +8818,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-candle-ocr"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -8834,7 +8834,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-e2e-rust"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8851,7 +8851,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-gliner"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.3.4",
@@ -8865,7 +8865,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-libwpd"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "cc",
  "flate2",
@@ -8878,7 +8878,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-model2vec"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
  "half",
@@ -8892,7 +8892,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-native-pdf"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "aes",
  "ahash",
@@ -8940,7 +8940,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-paddle-ocr"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "geo-clipper",
  "geo-types",
@@ -8955,7 +8955,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-tesseract"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "cc",
  "cmake",

@@ -2314,6 +2314,7 @@ version = "2.0.0-rc.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37c87aa7a90b7ff3e0fe36cccd475df8d67f15f07f4d6c370c4b38464232813c"
 dependencies = [
+ "half",
  "ndarray",
  "ort-sys",
  "smallvec",
@@ -4483,7 +4484,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xberg"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "ahash",
  "aho-corasick",
@@ -4498,6 +4499,7 @@ dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "getrandom 0.4.4",
+ "half",
  "hex",
  "hf-hub",
  "image",
@@ -4538,7 +4540,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-gliner"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.3.4",

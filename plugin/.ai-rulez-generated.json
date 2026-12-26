@@ -1,21 +1,21 @@
 {
   "schema_version": "v1",
-  "source_hash": "blake3:8786ae7639eb36e734a4b8e9b800d1af51e02d2bddbbfd0491c84495abd481a7",
+  "source_hash": "blake3:9130668e69ea2e55d7beac650df7bb82662cf4a556ecf448b459bec5a0a779f0",
   "outputs": {
     ".agents/plugins/marketplace.json": {
       "content_hash": "blake3:4aa0304ff4c021c282876c972e3135524221a9d11c3a291bd8db4395f2cc1c86",
       "mode": "0644"
     },
     ".claude-plugin/marketplace.json": {
-      "content_hash": "blake3:9411b7e83cf763c76a81ec72cd66d70fff9b24ac17496c41e7b6da3f3605cdd3",
+      "content_hash": "blake3:efcd69db19e21d252605dd23af22c7c47d8e673c096e461dab36a65ec3c290fc",
       "mode": "0644"
     },
     ".claude-plugin/plugin.json": {
-      "content_hash": "blake3:423cf663dccfb2268d0ab8da1d9cc9a61a36b89bf5519bd5a716d49265520207",
+      "content_hash": "blake3:06603d399378bbc73c9c7d81cc94fe075e3e2c3491d54358a7d03c3c3be469df",
       "mode": "0644"
     },
     ".codex-plugin/plugin.json": {
-      "content_hash": "blake3:4753b5979ce65a6761f896fa3488e89f1c4fb8056ff7913c124e6e3f9660c24a",
+      "content_hash": "blake3:d79bb96ae97cd3630f8496c78d762a640cc5f3b6cce4247c054bdaec1d7e67c2",
       "mode": "0644"
     },
     ".cursor-plugin/commands/xberg-extract.md": {
@@ -27,11 +27,11 @@
       "mode": "0644"
     },
     ".cursor-plugin/marketplace.json": {
-      "content_hash": "blake3:c1be9fdc2d00f6a463f55c90b415cac08b08bb83ae2629deaf4cfbbd69040096",
+      "content_hash": "blake3:7ff8d28cd23ca41f36be0cfc49d22c9cc15bf16db19602b29249db27b157cba3",
       "mode": "0644"
     },
     ".cursor-plugin/plugin.json": {
-      "content_hash": "blake3:4bbb47e4011f266ba8bb9b3ae7b745343e732ecc84077b956d7d9a6fef27a82e",
+      "content_hash": "blake3:78651553dfdbf6d78826aed7b8f334ba6459035fece1e41bf14d82d22bc561b9",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-batch-extraction/SKILL.md": {
@@ -51,7 +51,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-batch-extraction/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-batch-extraction/references/nodejs-api.md": {
@@ -59,7 +59,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-batch-extraction/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-batch-extraction/references/python-api.md": {
@@ -67,7 +67,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-batch-extraction/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-batch-extraction/references/supported-formats.md": {
@@ -91,7 +91,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-chunking/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-chunking/references/nodejs-api.md": {
@@ -99,7 +99,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-chunking/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-chunking/references/python-api.md": {
@@ -107,7 +107,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-chunking/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-chunking/references/supported-formats.md": {
@@ -131,7 +131,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-keywords/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-keywords/references/nodejs-api.md": {
@@ -139,7 +139,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-keywords/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-keywords/references/python-api.md": {
@@ -147,7 +147,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-keywords/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-keywords/references/supported-formats.md": {
@@ -171,7 +171,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-tables/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-tables/references/nodejs-api.md": {
@@ -179,7 +179,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-tables/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-tables/references/python-api.md": {
@@ -187,7 +187,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-tables/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-tables/references/supported-formats.md": {
@@ -211,7 +211,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-with-ocr/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-with-ocr/references/nodejs-api.md": {
@@ -219,7 +219,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-with-ocr/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-with-ocr/references/python-api.md": {
@@ -227,7 +227,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-with-ocr/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-with-ocr/references/supported-formats.md": {
@@ -251,7 +251,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-picking-a-format/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-picking-a-format/references/nodejs-api.md": {
@@ -259,7 +259,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-picking-a-format/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-picking-a-format/references/python-api.md": {
@@ -267,7 +267,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-picking-a-format/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-picking-a-format/references/supported-formats.md": {
@@ -275,7 +275,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg/SKILL.md": {
-      "content_hash": "blake3:e3d49faec7cae959b06a7e40338edde216196ba032c3b759d5f8423d84e3992a",
+      "content_hash": "blake3:38662c6c46910fa5d9843d922b1d9e1698975163da04d2d25b6f75bef41d5797",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg/index.md": {
@@ -291,7 +291,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg/references/nodejs-api.md": {
@@ -299,7 +299,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg/references/python-api.md": {
@@ -307,7 +307,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg/references/supported-formats.md": {
@@ -315,19 +315,19 @@
       "mode": "0644"
     },
     ".factory-plugin/plugin.json": {
-      "content_hash": "blake3:247703182cb1cc9f9d7c8c9744c277f06cf4151b8963ee767f0af07c090bc19c",
+      "content_hash": "blake3:7303ad6ef48345ffb25a298a98b6657708da7b10b3f0c366ddaa33ee28b61b93",
       "mode": "0644"
     },
     ".github/plugin/marketplace.json": {
-      "content_hash": "blake3:6cf5229d65dbad8c850ee05bd7fb9bf7492fb5252057783745ceb8f28beaf495",
+      "content_hash": "blake3:9dcd617b65029da67a8819d5675e5df8ad77c1883a9797e38aeb194bd960b4ef",
       "mode": "0644"
     },
     ".hermes/package/pyproject.toml": {
-      "content_hash": "blake3:671fda6e94a60bc00196bc4d6979567a2b6d0addd9c9e2c1e0ee98612e387e36",
+      "content_hash": "blake3:08aaf4cea0445f99ee0ca6eb4848a4c8c97bd0796e485a44d7b26f441db75245",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/__init__.py": {
-      "content_hash": "blake3:2d5562e8742432f8cb82d54ce45c2a772622fd02dba1be3f7653bc4a442aa159",
+      "content_hash": "blake3:aedf49e50ae9b8b58bc866fe3e65b6a65792599b52092a06e18decbf6923476d",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/commands/xberg-extract.md": {
@@ -343,7 +343,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/plugin.yaml": {
-      "content_hash": "blake3:db8bbc8cec0e07608a51bce0bafc009f235bdcce0157a5e9b32337b9b22ea42f",
+      "content_hash": "blake3:10bf1804f7307e7637bd45af4572d31ba14d803eefed9d3e9040069c5ae090b2",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-batch-extraction/SKILL.md": {
@@ -363,7 +363,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-batch-extraction/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-batch-extraction/references/nodejs-api.md": {
@@ -371,7 +371,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-batch-extraction/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-batch-extraction/references/python-api.md": {
@@ -379,7 +379,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-batch-extraction/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-batch-extraction/references/supported-formats.md": {
@@ -403,7 +403,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-chunking/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-chunking/references/nodejs-api.md": {
@@ -411,7 +411,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-chunking/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-chunking/references/python-api.md": {
@@ -419,7 +419,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-chunking/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-chunking/references/supported-formats.md": {
@@ -443,7 +443,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-keywords/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-keywords/references/nodejs-api.md": {
@@ -451,7 +451,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-keywords/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-keywords/references/python-api.md": {
@@ -459,7 +459,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-keywords/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-keywords/references/supported-formats.md": {
@@ -483,7 +483,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-tables/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-tables/references/nodejs-api.md": {
@@ -491,7 +491,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-tables/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-tables/references/python-api.md": {
@@ -499,7 +499,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-tables/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-tables/references/supported-formats.md": {
@@ -523,7 +523,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-with-ocr/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-with-ocr/references/nodejs-api.md": {
@@ -531,7 +531,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-with-ocr/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-with-ocr/references/python-api.md": {
@@ -539,7 +539,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-with-ocr/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-with-ocr/references/supported-formats.md": {
@@ -563,7 +563,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-picking-a-format/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-picking-a-format/references/nodejs-api.md": {
@@ -571,7 +571,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-picking-a-format/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-picking-a-format/references/python-api.md": {
@@ -579,7 +579,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-picking-a-format/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-picking-a-format/references/supported-formats.md": {
@@ -587,7 +587,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg/SKILL.md": {
-      "content_hash": "blake3:e3d49faec7cae959b06a7e40338edde216196ba032c3b759d5f8423d84e3992a",
+      "content_hash": "blake3:38662c6c46910fa5d9843d922b1d9e1698975163da04d2d25b6f75bef41d5797",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg/index.md": {
@@ -603,7 +603,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg/references/nodejs-api.md": {
@@ -611,7 +611,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg/references/python-api.md": {
@@ -619,7 +619,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg/references/supported-formats.md": {
@@ -627,7 +627,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/__init__.py": {
-      "content_hash": "blake3:2d5562e8742432f8cb82d54ce45c2a772622fd02dba1be3f7653bc4a442aa159",
+      "content_hash": "blake3:aedf49e50ae9b8b58bc866fe3e65b6a65792599b52092a06e18decbf6923476d",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/commands/xberg-extract.md": {
@@ -643,7 +643,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/plugin.yaml": {
-      "content_hash": "blake3:db8bbc8cec0e07608a51bce0bafc009f235bdcce0157a5e9b32337b9b22ea42f",
+      "content_hash": "blake3:10bf1804f7307e7637bd45af4572d31ba14d803eefed9d3e9040069c5ae090b2",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-batch-extraction/SKILL.md": {
@@ -663,7 +663,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-batch-extraction/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-batch-extraction/references/nodejs-api.md": {
@@ -671,7 +671,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-batch-extraction/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-batch-extraction/references/python-api.md": {
@@ -679,7 +679,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-batch-extraction/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-batch-extraction/references/supported-formats.md": {
@@ -703,7 +703,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-chunking/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-chunking/references/nodejs-api.md": {
@@ -711,7 +711,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-chunking/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-chunking/references/python-api.md": {
@@ -719,7 +719,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-chunking/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-chunking/references/supported-formats.md": {
@@ -743,7 +743,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-keywords/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-keywords/references/nodejs-api.md": {
@@ -751,7 +751,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-keywords/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-keywords/references/python-api.md": {
@@ -759,7 +759,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-keywords/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-keywords/references/supported-formats.md": {
@@ -783,7 +783,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-tables/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-tables/references/nodejs-api.md": {
@@ -791,7 +791,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-tables/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-tables/references/python-api.md": {
@@ -799,7 +799,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-tables/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-tables/references/supported-formats.md": {
@@ -823,7 +823,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-with-ocr/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-with-ocr/references/nodejs-api.md": {
@@ -831,7 +831,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-with-ocr/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-with-ocr/references/python-api.md": {
@@ -839,7 +839,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-with-ocr/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-with-ocr/references/supported-formats.md": {
@@ -863,7 +863,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-picking-a-format/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-picking-a-format/references/nodejs-api.md": {
@@ -871,7 +871,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-picking-a-format/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-picking-a-format/references/python-api.md": {
@@ -879,7 +879,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-picking-a-format/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-picking-a-format/references/supported-formats.md": {
@@ -887,7 +887,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg/SKILL.md": {
-      "content_hash": "blake3:e3d49faec7cae959b06a7e40338edde216196ba032c3b759d5f8423d84e3992a",
+      "content_hash": "blake3:38662c6c46910fa5d9843d922b1d9e1698975163da04d2d25b6f75bef41d5797",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg/index.md": {
@@ -903,7 +903,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg/references/nodejs-api.md": {
@@ -911,7 +911,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg/references/python-api.md": {
@@ -919,7 +919,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg/references/supported-formats.md": {
@@ -967,7 +967,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-batch-extraction/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".opencode/skills/xberg-batch-extraction/references/nodejs-api.md": {
@@ -975,7 +975,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-batch-extraction/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".opencode/skills/xberg-batch-extraction/references/python-api.md": {
@@ -983,7 +983,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-batch-extraction/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".opencode/skills/xberg-batch-extraction/references/supported-formats.md": {
@@ -1007,7 +1007,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-chunking/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".opencode/skills/xberg-chunking/references/nodejs-api.md": {
@@ -1015,7 +1015,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-chunking/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".opencode/skills/xberg-chunking/references/python-api.md": {
@@ -1023,7 +1023,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-chunking/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".opencode/skills/xberg-chunking/references/supported-formats.md": {
@@ -1047,7 +1047,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-keywords/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-keywords/references/nodejs-api.md": {
@@ -1055,7 +1055,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-keywords/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-keywords/references/python-api.md": {
@@ -1063,7 +1063,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-keywords/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-keywords/references/supported-formats.md": {
@@ -1087,7 +1087,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-tables/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-tables/references/nodejs-api.md": {
@@ -1095,7 +1095,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-tables/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-tables/references/python-api.md": {
@@ -1103,7 +1103,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-tables/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-tables/references/supported-formats.md": {
@@ -1127,7 +1127,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-with-ocr/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-with-ocr/references/nodejs-api.md": {
@@ -1135,7 +1135,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-with-ocr/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-with-ocr/references/python-api.md": {
@@ -1143,7 +1143,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-with-ocr/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-with-ocr/references/supported-formats.md": {
@@ -1167,7 +1167,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-picking-a-format/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".opencode/skills/xberg-picking-a-format/references/nodejs-api.md": {
@@ -1175,7 +1175,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-picking-a-format/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".opencode/skills/xberg-picking-a-format/references/python-api.md": {
@@ -1183,7 +1183,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-picking-a-format/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".opencode/skills/xberg-picking-a-format/references/supported-formats.md": {
@@ -1191,7 +1191,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg/SKILL.md": {
-      "content_hash": "blake3:e3d49faec7cae959b06a7e40338edde216196ba032c3b759d5f8423d84e3992a",
+      "content_hash": "blake3:38662c6c46910fa5d9843d922b1d9e1698975163da04d2d25b6f75bef41d5797",
       "mode": "0644"
     },
     ".opencode/skills/xberg/index.md": {
@@ -1207,7 +1207,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".opencode/skills/xberg/references/nodejs-api.md": {
@@ -1215,7 +1215,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".opencode/skills/xberg/references/python-api.md": {
@@ -1223,7 +1223,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".opencode/skills/xberg/references/supported-formats.md": {
@@ -1255,7 +1255,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-batch-extraction/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".pi/skills/xberg-batch-extraction/references/nodejs-api.md": {
@@ -1263,7 +1263,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-batch-extraction/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".pi/skills/xberg-batch-extraction/references/python-api.md": {
@@ -1271,7 +1271,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-batch-extraction/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".pi/skills/xberg-batch-extraction/references/supported-formats.md": {
@@ -1295,7 +1295,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-chunking/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".pi/skills/xberg-chunking/references/nodejs-api.md": {
@@ -1303,7 +1303,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-chunking/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".pi/skills/xberg-chunking/references/python-api.md": {
@@ -1311,7 +1311,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-chunking/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".pi/skills/xberg-chunking/references/supported-formats.md": {
@@ -1335,7 +1335,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-keywords/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-keywords/references/nodejs-api.md": {
@@ -1343,7 +1343,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-keywords/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-keywords/references/python-api.md": {
@@ -1351,7 +1351,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-keywords/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-keywords/references/supported-formats.md": {
@@ -1375,7 +1375,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-tables/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-tables/references/nodejs-api.md": {
@@ -1383,7 +1383,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-tables/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-tables/references/python-api.md": {
@@ -1391,7 +1391,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-tables/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-tables/references/supported-formats.md": {
@@ -1415,7 +1415,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-with-ocr/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-with-ocr/references/nodejs-api.md": {
@@ -1423,7 +1423,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-with-ocr/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-with-ocr/references/python-api.md": {
@@ -1431,7 +1431,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-with-ocr/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-with-ocr/references/supported-formats.md": {
@@ -1455,7 +1455,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-picking-a-format/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".pi/skills/xberg-picking-a-format/references/nodejs-api.md": {
@@ -1463,7 +1463,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-picking-a-format/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".pi/skills/xberg-picking-a-format/references/python-api.md": {
@@ -1471,7 +1471,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-picking-a-format/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".pi/skills/xberg-picking-a-format/references/supported-formats.md": {
@@ -1479,7 +1479,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg/SKILL.md": {
-      "content_hash": "blake3:e3d49faec7cae959b06a7e40338edde216196ba032c3b759d5f8423d84e3992a",
+      "content_hash": "blake3:38662c6c46910fa5d9843d922b1d9e1698975163da04d2d25b6f75bef41d5797",
       "mode": "0644"
     },
     ".pi/skills/xberg/index.md": {
@@ -1495,7 +1495,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     ".pi/skills/xberg/references/nodejs-api.md": {
@@ -1503,7 +1503,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     ".pi/skills/xberg/references/python-api.md": {
@@ -1511,7 +1511,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     ".pi/skills/xberg/references/supported-formats.md": {
@@ -1543,11 +1543,11 @@
       "mode": "0644"
     },
     "gemini-extension.json": {
-      "content_hash": "blake3:389c4dc2226c74a2fe735ccd54590460d0788d99ee547ef3753ec081724187f0",
+      "content_hash": "blake3:34cc9e6dad9033fe1f904a58accf36f2d006ff3bf57b589e6518563776743e72",
       "mode": "0644"
     },
     "kimi.plugin.json": {
-      "content_hash": "blake3:129ee5b12ab540cb0158a88302892261ee61028cc6aac988d2f6df9956b35b79",
+      "content_hash": "blake3:cdbb44c6340a60407f070dc4c68241cdd3785c0327d31d26592bc8f7d72efc55",
       "mode": "0644"
     },
     "mcp.json": {
@@ -1555,15 +1555,15 @@
       "mode": "0644"
     },
     "package.json": {
-      "content_hash": "blake3:a67229e24b6dcc2c86f34a1d875123e2676528216732ffcd4759096a87742b6c",
+      "content_hash": "blake3:6ff9ab03f145af5856c308adc165eb93d459fdc03fbef8b94a3869b9c4194938",
       "mode": "0644"
     },
     "plugin.json": {
-      "content_hash": "blake3:f1004cc470b6d20325b2561a915340494498e30709460a1478f58cffe8a78057",
+      "content_hash": "blake3:f2645ac1fdadc545cdceb334ffe00e11416f7457a753e722b8af9a8e12e42785",
       "mode": "0644"
     },
     "scripts/mcp-launch.sh": {
-      "content_hash": "blake3:903bc34da341bb59bc0170894e9c974ef59912efda41b4508629328a053e5e5b",
+      "content_hash": "blake3:93da5f3d2188a8b04879778959f23e2d26500a6d17212c1f1b2d4b0e2edc2b37",
       "mode": "0755"
     },
     "skills/xberg-batch-extraction/SKILL.md": {
@@ -1583,7 +1583,7 @@
       "mode": "0644"
     },
     "skills/xberg-batch-extraction/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     "skills/xberg-batch-extraction/references/nodejs-api.md": {
@@ -1591,7 +1591,7 @@
       "mode": "0644"
     },
     "skills/xberg-batch-extraction/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     "skills/xberg-batch-extraction/references/python-api.md": {
@@ -1599,7 +1599,7 @@
       "mode": "0644"
     },
     "skills/xberg-batch-extraction/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     "skills/xberg-batch-extraction/references/supported-formats.md": {
@@ -1623,7 +1623,7 @@
       "mode": "0644"
     },
     "skills/xberg-chunking/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     "skills/xberg-chunking/references/nodejs-api.md": {
@@ -1631,7 +1631,7 @@
       "mode": "0644"
     },
     "skills/xberg-chunking/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     "skills/xberg-chunking/references/python-api.md": {
@@ -1639,7 +1639,7 @@
       "mode": "0644"
     },
     "skills/xberg-chunking/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     "skills/xberg-chunking/references/supported-formats.md": {
@@ -1663,7 +1663,7 @@
       "mode": "0644"
     },
     "skills/xberg-extracting-keywords/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     "skills/xberg-extracting-keywords/references/nodejs-api.md": {
@@ -1671,7 +1671,7 @@
       "mode": "0644"
     },
     "skills/xberg-extracting-keywords/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     "skills/xberg-extracting-keywords/references/python-api.md": {
@@ -1679,7 +1679,7 @@
       "mode": "0644"
     },
     "skills/xberg-extracting-keywords/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     "skills/xberg-extracting-keywords/references/supported-formats.md": {
@@ -1703,7 +1703,7 @@
       "mode": "0644"
     },
     "skills/xberg-extracting-tables/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     "skills/xberg-extracting-tables/references/nodejs-api.md": {
@@ -1711,7 +1711,7 @@
       "mode": "0644"
     },
     "skills/xberg-extracting-tables/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     "skills/xberg-extracting-tables/references/python-api.md": {
@@ -1719,7 +1719,7 @@
       "mode": "0644"
     },
     "skills/xberg-extracting-tables/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     "skills/xberg-extracting-tables/references/supported-formats.md": {
@@ -1743,7 +1743,7 @@
       "mode": "0644"
     },
     "skills/xberg-extracting-with-ocr/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     "skills/xberg-extracting-with-ocr/references/nodejs-api.md": {
@@ -1751,7 +1751,7 @@
       "mode": "0644"
     },
     "skills/xberg-extracting-with-ocr/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     "skills/xberg-extracting-with-ocr/references/python-api.md": {
@@ -1759,7 +1759,7 @@
       "mode": "0644"
     },
     "skills/xberg-extracting-with-ocr/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     "skills/xberg-extracting-with-ocr/references/supported-formats.md": {
@@ -1783,7 +1783,7 @@
       "mode": "0644"
     },
     "skills/xberg-picking-a-format/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     "skills/xberg-picking-a-format/references/nodejs-api.md": {
@@ -1791,7 +1791,7 @@
       "mode": "0644"
     },
     "skills/xberg-picking-a-format/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     "skills/xberg-picking-a-format/references/python-api.md": {
@@ -1799,7 +1799,7 @@
       "mode": "0644"
     },
     "skills/xberg-picking-a-format/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     "skills/xberg-picking-a-format/references/supported-formats.md": {
@@ -1807,7 +1807,7 @@
       "mode": "0644"
     },
     "skills/xberg/SKILL.md": {
-      "content_hash": "blake3:e3d49faec7cae959b06a7e40338edde216196ba032c3b759d5f8423d84e3992a",
+      "content_hash": "blake3:38662c6c46910fa5d9843d922b1d9e1698975163da04d2d25b6f75bef41d5797",
       "mode": "0644"
     },
     "skills/xberg/index.md": {
@@ -1823,7 +1823,7 @@
       "mode": "0644"
     },
     "skills/xberg/references/configuration.md": {
-      "content_hash": "blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5",
+      "content_hash": "blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b",
       "mode": "0644"
     },
     "skills/xberg/references/nodejs-api.md": {
@@ -1831,7 +1831,7 @@
       "mode": "0644"
     },
     "skills/xberg/references/other-bindings.md": {
-      "content_hash": "blake3:791ce976ada08d2ef92169172ae74b29e7375cd6f3e83b47b04a72b204045af6",
+      "content_hash": "blake3:1b7179f439aaae7993cad53964fba502201a44eaf1589ecb84459907739092c8",
       "mode": "0644"
     },
     "skills/xberg/references/python-api.md": {
@@ -1839,7 +1839,7 @@
       "mode": "0644"
     },
     "skills/xberg/references/rust-api.md": {
-      "content_hash": "blake3:b465c3e40574ef96d3687d641f098e650c30ae255e03c884666a7ebd56965d11",
+      "content_hash": "blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f",
       "mode": "0644"
     },
     "skills/xberg/references/supported-formats.md": {

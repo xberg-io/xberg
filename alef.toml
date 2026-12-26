@@ -375,6 +375,7 @@ extra_paths = [
   "packages/python/xberg/__init__.py",
   "packages/ruby/lib/xberg/version.rb",
   "packages/ruby/ext/xberg_rb/native/Cargo.toml",
+  "packages/elixir/native/xberg_nif/Cargo.toml",
   "crates/xberg-node/package.json",
   "crates/xberg-node/npm/*/package.json",
   "packages/go/go.mod",

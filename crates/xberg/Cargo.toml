@@ -1469,7 +1469,7 @@ uuid = { version = "1", features = ["v4"], optional = true }
 web-time = "1.1"
 whatlang = { version = "0.18.0", optional = true }
 xberg-gliner = { workspace = true, optional = true }
-xberg-libwpd = { path = "../xberg-libwpd", version = "2.0.0", optional = true }
+xberg-libwpd = { path = "../xberg-libwpd", version = "2.0.0-rc.1", optional = true }
 xberg-native-pdf = { workspace = true, optional = true }
 # No `version` on this path-dep: xberg-tesseract carries `links =
 # "xberg_tesseract"`, and a versioned path-dep makes the maturin sdist
@@ -1531,10 +1531,10 @@ tokenizers = { version = "0.23", default-features = false, features = ["fancy-re
 # why `candle-vlm-ocr` is safe in `full`/`windows-target`. GPU acceleration (cudarc / metal) is
 # strictly opt-in via candle-cuda/metal/mkl/accelerate and must be enabled with platform awareness.
 # CI uses `--features full` which keeps GPU accel off.
-xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "2.0.0", optional = true }
+xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "2.0.0-rc.1", optional = true }
 # PaddleOCR via ONNX Runtime or tract (vendored from paddle-ocr-rs). The backend is selected
 # by the enabling feature (`paddle-ocr-ort` / `paddle-ocr-tract`), never by a default.
-xberg-paddle-ocr = { path = "../xberg-paddle-ocr", version = "2.0.0", optional = true, default-features = false }
+xberg-paddle-ocr = { path = "../xberg-paddle-ocr", version = "2.0.0-rc.1", optional = true, default-features = false }
 
 # Desktop / server hosts (Linux + macOS, NOT Android): xberg's direct `ureq` client uses
 # ring-backed rustls plus `platform-verifier`, which trusts the OS certificate store
@@ -1575,10 +1575,10 @@ ureq = { version = "3.6", default-features = false, features = [
 # File ID and change time of an open tessdata pack, so its digest memo is as safe as Unix's inode and ctime.
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 # Candle-based VLM OCR backends - pure-Rust transformer inference, not on WASM yet.
-xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "2.0.0", optional = true }
+xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "2.0.0-rc.1", optional = true }
 # PaddleOCR via ONNX Runtime or tract (vendored from paddle-ocr-rs). The backend is selected
 # by the enabling feature (`paddle-ocr-ort` / `paddle-ocr-tract`), never by a default.
-xberg-paddle-ocr = { path = "../xberg-paddle-ocr", version = "2.0.0", optional = true, default-features = false }
+xberg-paddle-ocr = { path = "../xberg-paddle-ocr", version = "2.0.0-rc.1", optional = true, default-features = false }
 
 # tokio OS features (every native target, including Android and Windows): `process`, `fs`, and
 # `rt-multi-thread` all fail to compile on wasm32 — tokio's own wasm32 gate only allows
@@ -1629,7 +1629,7 @@ optional = true
 # workaround is needed here. Path dependency with an explicit version, like xberg-libwpd.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies.xberg-model2vec]
 path = "../../vendored/model2vec-rs"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 optional = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -1644,7 +1644,7 @@ tree-sitter-language-pack = { workspace = true, default-features = false, featur
 # xberg-model2vec (WASM): the `wasm` feature enables `tokenizers/unstable_wasm` (pure-Rust
 # regex, no `esaxx_fast` C++ build). Model acquisition is `StaticEmbeddingEngine::from_bytes`-only
 # on this target — see `embeddings/static_engine.rs`.
-xberg-model2vec = { path = "../../vendored/model2vec-rs", version = "2.0.0", features = ["wasm"], optional = true }
+xberg-model2vec = { path = "../../vendored/model2vec-rs", version = "2.0.0-rc.1", features = ["wasm"], optional = true }
 # On wasm32, swap xberg-tesseract from its native default ("static-linking" -> "build-tesseract")
 # to the WASI-SDK build path ("build-tesseract-wasm") and bundle eng.traineddata so OCR works
 # in-memory with no filesystem.

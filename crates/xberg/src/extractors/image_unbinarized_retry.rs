@@ -1498,6 +1498,17 @@ fn keeps_first_read(config: &OcrConfig) -> bool {
     keep
 }
 
+/// Whether the page was turned before it was read. There the second read of a number is wrong far more often
+/// than the first (19 of 20 on a scanned table turned by a quarter), so only its missing words count.
+fn was_turned(primary: &ExtractedDocument) -> bool {
+    primary
+        .metadata
+        .additional
+        .get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY)
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
 /// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
 /// word was added; when it returns false `primary` is unchanged. With `keep_first` a changed `primary`
 /// holds a copy of itself as it was.
@@ -1554,6 +1565,9 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_fi
         }
     }
     merge_replacements(&primary_lines, &table_cells, &mut changes, replacements);
+    if was_turned(primary) {
+        second_readings.clear();
+    }
     place_second_readings(
         &primary_lines,
         &table_cells,

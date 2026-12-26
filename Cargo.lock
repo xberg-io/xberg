@@ -721,7 +721,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "benchmark-harness"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "ahash",
  "async-trait",
@@ -6338,7 +6338,7 @@ dependencies = [
  "console_log",
  "itertools 0.15.0",
  "js-sys",
- "libloading 0.9.1",
+ "libloading 0.8.9",
  "log",
  "maybe-owned",
  "once_cell",
@@ -11087,7 +11087,7 @@ dependencies = [
 
 [[package]]
 name = "xberg"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "aes-gcm",
  "ahash",
@@ -11250,7 +11250,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-candle-ocr"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -11271,7 +11271,7 @@ version = "0.0.0"
 
 [[package]]
 name = "xberg-cli"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "anstyle",
  "anyhow",
@@ -11298,7 +11298,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-dart"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "async-trait",
  "crawlberg",
@@ -11312,7 +11312,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-ffi"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "async-trait",
  "cbindgen",
@@ -11328,7 +11328,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-gliner"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -11351,7 +11351,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-jni"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -11365,7 +11365,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-libwpd"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "cc",
  "flate2",
@@ -11378,7 +11378,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-model2vec"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
  "approx",
@@ -11394,7 +11394,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-native-pdf"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "aes",
  "ahash",
@@ -11448,7 +11448,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-node"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "async-trait",
  "crawlberg",
@@ -11465,7 +11465,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-paddle-ocr"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "geo-clipper",
  "geo-types",
@@ -11482,7 +11482,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-php"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "async-trait",
  "crawlberg",
@@ -11498,7 +11498,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-py"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "async-trait",
  "crawlberg",
@@ -11514,7 +11514,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-swift"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "async-trait",
  "crawlberg",
@@ -11532,7 +11532,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-tesseract"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "cc",
  "cmake",
@@ -11550,7 +11550,7 @@ dependencies = [
 
 [[package]]
 name = "xberg-wasm"
-version = "2.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "async-trait",
  "crawlberg",
