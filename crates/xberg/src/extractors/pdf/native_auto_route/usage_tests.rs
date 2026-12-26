@@ -52,7 +52,7 @@ fn retry_run(failures: Vec<OcrPageFailure>) -> ocr::MixedOcrRun {
         },
         #[cfg(feature = "formula-recognition")]
         formula_layout_inputs: None,
-        #[cfg(feature = "layout-detection")]
+        #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
         layout_inputs: None,
     }
 }

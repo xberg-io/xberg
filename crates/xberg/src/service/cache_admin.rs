@@ -948,12 +948,15 @@ mod tests {
     #[cfg(any(
         paddle_ocr,
         feature = "layout-detection",
+        feature = "formula-recognition",
         feature = "embeddings",
-        feature = "reranker",
-        feature = "sparse-embeddings",
-        feature = "late-interaction",
-        feature = "transcription",
-        feature = "ner-onnx"
+        feature = "ner-onnx",
+        all(
+            feature = "reranker",
+            feature = "sparse-embeddings",
+            feature = "late-interaction",
+            feature = "transcription"
+        )
     ))]
     fn run(options: &WarmOptions, cached: bool) -> (Vec<(String, WarmStatus)>, Vec<String>) {
         let mut store = Staged {
