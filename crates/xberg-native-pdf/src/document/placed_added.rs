@@ -15,7 +15,8 @@ use crate::optional_content::ExcludedLayers;
 
 use super::{PdfDocument, ReadingOrder};
 
-/// Two glyphs are at one place if their left edges differ by at most this part of the text height.
+/// Two glyphs are at one place if their left edges differ by at most this part of the text height, or
+/// by half the width of the narrower glyph.
 const SAME_PLACE_SHARE: f32 = 0.25;
 /// Two glyphs are on one baseline if their bottom edges differ by at most this, in points.
 const SAME_BASELINE: f32 = 1.0;
@@ -86,16 +87,16 @@ impl PdfDocument {
 }
 
 /// The places of the glyphs of a read, by character and by baseline.
-struct Glyphs(HashMap<(char, i32), Vec<(f32, f32)>>);
+struct Glyphs(HashMap<(char, i32), Vec<(f32, f32, f32)>>);
 
 impl Glyphs {
     fn of(spans: &[TextSpan]) -> Self {
-        let mut places: HashMap<(char, i32), Vec<(f32, f32)>> = HashMap::new();
+        let mut places: HashMap<(char, i32), Vec<(f32, f32, f32)>> = HashMap::new();
         for glyph in spans.iter().flat_map(TextSpan::to_chars) {
             places
                 .entry((glyph.char, glyph.bbox.y.round() as i32))
                 .or_default()
-                .push((glyph.bbox.x, glyph.bbox.y));
+                .push((glyph.bbox.x, glyph.bbox.y, glyph.bbox.width));
         }
         Glyphs(places)
     }
@@ -106,19 +107,22 @@ impl Glyphs {
             self.0
                 .entry((glyph.char, glyph.bbox.y.round() as i32))
                 .or_default()
-                .push((glyph.bbox.x, glyph.bbox.y));
+                .push((glyph.bbox.x, glyph.bbox.y, glyph.bbox.width));
         }
         self
     }
 
     fn holds(&self, character: char, bbox: &Rect) -> bool {
         let row = bbox.y.round() as i32;
-        let reach = (bbox.height * SAME_PLACE_SHARE).max(1.0);
+        let least = (bbox.height * SAME_PLACE_SHARE).max(1.0);
         (row - 1..=row + 1).any(|near| {
             self.0.get(&(character, near)).is_some_and(|places| {
-                places
-                    .iter()
-                    .any(|&(x, y)| (x - bbox.x).abs() <= reach && (y - bbox.y).abs() <= SAME_BASELINE)
+                places.iter().any(|&(x, y, width)| {
+                    // Two drawings of one glyph that overlap by half the width of the narrower one are
+                    // one glyph to a reader.
+                    let reach = least.max(bbox.width.min(width) * 0.5);
+                    (x - bbox.x).abs() <= reach && (y - bbox.y).abs() <= SAME_BASELINE
+                })
             })
         })
     }

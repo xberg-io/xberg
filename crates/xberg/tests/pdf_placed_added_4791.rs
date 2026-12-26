@@ -614,3 +614,25 @@ async fn a_turned_or_spaced_line_drawn_again_at_its_place_adds_nothing() {
     }
     assert!(added.is_empty(), "{added:#?}");
 }
+
+/// A placed copy of a page word that holds a space has its second part one space further along.
+#[tokio::test]
+async fn a_copy_with_a_space_of_a_page_word_adds_nothing() {
+    let page = format!("{}{}", body(), line(60.0, 300.0, "LIGHTHOUSEKEEPERS"));
+    let with = read(
+        &[format!("{page}{}", placed(&line(60.0, 300.0, "LIGHTHOUSE KEEPERS")))],
+        OutputFormat::Plain,
+    )
+    .await;
+    let without = read(&[page], OutputFormat::Plain).await;
+    assert_eq!(with, without);
+}
+
+/// A large placed letter just before the same small letter of the page is another glyph.
+#[tokio::test]
+async fn a_large_letter_beside_the_same_small_letter_is_added() {
+    let large = "BT /F1 30 Tf 1 0 0 1 60 300 Tm (W) Tj ET\n";
+    let page = format!("{}{}", body(), line(70.0, 300.0, "Word"));
+    let with = read(&[format!("{page}{}", placed(large))], OutputFormat::Plain).await;
+    assert_eq!(with.matches('W').count(), 2, "{with}");
+}
