@@ -1,79 +1,11 @@
 use super::super::*;
 use super::*;
-#[allow(unused_imports)]
-use std::sync::Arc;
 
 /// What one prepared run is: a document-level backend already returned the whole answer, or the
 /// phase context every page batch runs through.
 pub(super) enum PageOcrStart<'a> {
     DocumentLevel(Box<PageOcrOutput>),
     Pages(Box<PageOcrContext<'a>>),
-}
-
-/// What the caller asked for, with the facts about it that every setup step reads.
-struct PageOcrInputs<'a> {
-    content: Option<&'a bytes::Bytes>,
-    images: Option<&'a [image::DynamicImage]>,
-    #[cfg(feature = "layout-detection")]
-    layout_detections: Option<&'a [crate::layout::DetectionResult]>,
-    config: &'a ExtractionConfig,
-    page_rotation_override: u32,
-    skip_document_global_heuristic: bool,
-    points_per_pixel_override: Option<f32>,
-    page_ocr_hints: Option<PageOcrHints>,
-    page_index_offset: usize,
-    detached_page: Option<DetachedOcrPage<'a>>,
-    xobject_document: Option<&'a xberg_native_pdf::PdfDocument>,
-    #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-    stored_scan: Option<&'a stored_scan_retry::StoredScan>,
-    has_stored_scan: bool,
-    has_layout_detections: bool,
-}
-
-/// The backend of a run and what it can do.
-struct ResolvedBackend {
-    backend: std::sync::Arc<dyn crate::plugins::OcrBackend>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    builtin_tesseract: bool,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    can_retry_orientation: bool,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    has_forced_layout_frames: bool,
-    can_prove_no_admitted_images: bool,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "pdf",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
-    tall_source_unsupported: Option<&'static str>,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "pdf",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
-    try_tall_source: bool,
-    backend_confidence_semantics: crate::plugins::ConfidenceSemantics,
-    backend_name: String,
-    backend_confidence_scale: Option<f64>,
-    #[cfg(feature = "pdf")]
-    orientation_handling: crate::plugins::PageOrientationHandling,
-}
-
-/// How the run gets its pages and how many it reads at once.
-struct RenderPlan {
-    preprocessing_render_dpi: Option<i32>,
-    capture_rasters: bool,
-    #[cfg(feature = "pdf")]
-    lazy_pdf_render_state: Option<super::rendering::FullPdfRenderState>,
-    lazy_pdf_page_count: usize,
-    batch_size: usize,
-    ocr_config_owned: crate::core::config::ocr::OcrConfig,
-    total_pages: usize,
-    progress_total_pages: usize,
-    #[cfg(feature = "pdf")]
-    external_image_page_geometry: Option<super::rendering::PreRenderedPageGeometry>,
 }
 
 /// Resolve the backend, the render plan and every accumulator the page batches write, or hand
@@ -118,117 +50,12 @@ pub(super) async fn prepare<'a>(
     let resolved_ocr_config = pre_page_ocr_config(config);
     let base_ocr_config = resolved_ocr_config.as_ref();
 
-    let inputs = PageOcrInputs {
-        content,
-        images,
-        #[cfg(feature = "layout-detection")]
-        layout_detections,
-        config,
-        page_rotation_override,
-        skip_document_global_heuristic,
-        points_per_pixel_override,
-        page_ocr_hints,
-        page_index_offset,
-        detached_page,
-        xobject_document,
-        #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-        stored_scan,
-        has_stored_scan,
-        has_layout_detections,
-    };
-    let resolved = resolve_backend(&inputs, base_ocr_config)?;
-    let backend = &resolved.backend;
-
-    let structured_ocr_config;
-    let ocr_config = {
-        let cfg = ensure_elements_enabled(base_ocr_config);
-        #[cfg(all(feature = "ocr", feature = "layout-detection"))]
-        let cfg = if layout_detections.is_some() || backend.capabilities().emits_structured_markdown {
-            inject_layout_config_to_backend(&cfg, config)
-        } else {
-            cfg
-        };
-        structured_ocr_config = cfg;
-        &structured_ocr_config
-    };
-
-    #[cfg(not(feature = "layout-detection"))]
-    let supports_doc = backend.capabilities().document_processing;
-    #[cfg(feature = "layout-detection")]
-    let supports_doc = backend.capabilities().document_processing && layout_detections.is_none();
-
-    #[cfg(feature = "pdf")]
-    let page_margins = crate::pdf::native::text::PageMarginFractions::from_extraction_config(Some(config));
-    #[cfg(not(feature = "pdf"))]
-    let use_document_processing = supports_doc && path.is_some();
-    #[cfg(feature = "pdf")]
-    let use_document_processing = should_use_document_processing(supports_doc, path.is_some(), page_margins);
-
-    if let Some(doc_path) = path
-        && use_document_processing
-    {
-        let output = read_whole_document(
-            backend,
-            doc_path,
-            ocr_config,
-            base_ocr_config,
-            resolved.backend_confidence_scale,
-        )
-        .await?;
-        return Ok(PageOcrStart::DocumentLevel(Box::new(output)));
-    }
-    let plan = plan_render(&inputs, backend, ocr_config, use_document_processing, base_ocr_config).await?;
-    #[cfg_attr(not(feature = "layout-detection"), allow(unused_mut))]
-    let mut context = new_context(inputs, resolved, plan, resolved_ocr_config);
-    // #1812: `take_or_create_tatr` can block on a `std::sync::Condvar` (pool exhaustion, or a
-    // competing default-acceleration model load) and, on a cache miss, performs synchronous
-    // model-file I/O and ONNX Runtime session construction. None of that may run on a tokio
-    // worker thread -- two concurrent layout-enabled extractions on a small worker pool could
-    // starve every worker with nothing left to poll the task that would return a lease. Route
-    // through `spawn_blocking`, mirroring the boundary already used for the RT-DETR layout
-    // engine in `layout_runner::run_layout_for_pdf_pages_async`. ~keep
-    #[cfg(feature = "layout-detection")]
-    {
-        context.tatr_model = if pdf_ocr_needs_table_model(config, layout_detections) {
-            let tatr_acceleration = config.resolved_layout_acceleration().cloned();
-            let tatr_thread_budget = config.thread_budget();
-            let span = tracing::Span::current();
-            tokio::task::spawn_blocking(move || {
-                let _entered = span.entered();
-                crate::layout::take_or_create_tatr(tatr_acceleration.as_ref(), tatr_thread_budget)
-            })
-            .await
-            .map_err(crate::core::runtime::join_error)?
-        } else {
-            None
-        };
-    }
-
-    #[cfg(feature = "layout-detection")]
-    if let Some(warning) = tatr_unavailable_warning(config, layout_detections, context.tatr_model.is_some()) {
-        crate::core::diagnostics::push_warning_deduped(&mut context.backend_page_warnings, warning);
-    }
-
-    Ok(PageOcrStart::Pages(Box::new(context)))
-}
-
-/// Look the configured backend up and derive what the run may ask of it.
-fn resolve_backend(
-    inputs: &PageOcrInputs<'_>,
-    base_ocr_config: &crate::core::config::OcrConfig,
-) -> OcrRunResult<ResolvedBackend> {
-    #[allow(unused_variables)]
-    let &PageOcrInputs {
-        images,
-        config,
-        ref page_ocr_hints,
-        detached_page,
-        has_stored_scan,
-        has_layout_detections,
-        ..
-    } = inputs;
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let can_retry_orientation;
+    #[cfg(feature = "pdf")]
+    let no_admitted_images = false;
+    #[cfg(not(feature = "pdf"))]
+    let no_admitted_images = false;
     #[cfg(all(feature = "pdf", not(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))))]
     let can_prove_no_admitted_images = false;
     #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
@@ -313,6 +140,13 @@ fn resolve_backend(
         not(target_arch = "wasm32")
     ))]
     let try_tall_source = tall_source_candidate && tall_source_unsupported.is_none();
+    #[cfg(all(
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    let tall_ordered_primary = None;
     let backend_confidence_semantics = backend.capabilities().confidence_semantics;
     // Owned up front: the per-page summaries below outlive the borrow-heavy OCR loop, and
     // the backend that actually produced a page is part of what `ocr_confidence` reports. ~keep
@@ -325,151 +159,121 @@ fn resolve_backend(
     // (`page_rotation_degrees` is always `0` below), so nothing reads this in that build.
     #[cfg(feature = "pdf")]
     let orientation_handling = backend.capabilities().page_orientation_handling;
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    let has_forced_layout_frames = forced_layout_frames.is_some();
-    Ok(ResolvedBackend {
-        backend,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        builtin_tesseract,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        can_retry_orientation,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        has_forced_layout_frames,
-        can_prove_no_admitted_images,
-        #[cfg(all(
-            feature = "ocr",
-            feature = "pdf",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
-        tall_source_unsupported,
-        #[cfg(all(
-            feature = "ocr",
-            feature = "pdf",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
-        try_tall_source,
-        backend_confidence_semantics,
-        backend_name,
-        backend_confidence_scale,
-        #[cfg(feature = "pdf")]
-        orientation_handling,
-    })
-}
 
-/// Hand the whole document to a backend that reads documents itself.
-async fn read_whole_document(
-    backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
-    doc_path: &std::path::Path,
-    ocr_config: &crate::core::config::OcrConfig,
-    base_ocr_config: &crate::core::config::OcrConfig,
-    backend_confidence_scale: Option<f64>,
-) -> OcrRunResult<PageOcrOutput> {
-    tracing::debug!(backend = %ocr_config.backend, "Using document-level OCR processing");
-    let result = backend.process_document(doc_path, ocr_config).await?;
-    let preprocessing = result
-        .metadata
-        .image_preprocessing
-        .clone()
-        .map(|metadata| ahash::AHashMap::from([(1, metadata)]))
-        .unwrap_or_default();
-    let mean_conf = backend_confidence_scale.and_then(|scale_max| {
-        result
-            .metadata
-            .additional
-            .get("mean_text_conf")
-            .and_then(|v| v.as_f64())
-            .map(|v| v / scale_max)
-    });
-    let backend_elements = result.ocr_elements;
-    let ocr_elements = filter_public_ocr_elements(&backend_elements, base_ocr_config);
-    let llm_usage = result.llm_usage;
-    let formulas = result.formulas;
-    let page_texts = if result.pages.is_empty() {
-        vec![result.content.clone()]
-    } else {
-        result.pages.into_iter().map(|p| p.content).collect()
+    let structured_ocr_config;
+    let ocr_config = {
+        let cfg = ensure_elements_enabled(base_ocr_config);
+        #[cfg(all(feature = "ocr", feature = "layout-detection"))]
+        let cfg = if layout_detections.is_some() || backend.capabilities().emits_structured_markdown {
+            inject_layout_config_to_backend(&cfg, config)
+        } else {
+            cfg
+        };
+        structured_ocr_config = cfg;
+        &structured_ocr_config
     };
-    // #1575: this route returns `None` for the structured document, so a backend
-    // warning (e.g. a document-processing capability notice) had nowhere to land and
-    // was silently dropped. Only builds a document when there is a warning to carry --
-    // `None` otherwise, matching this branch's pre-#1575 output byte-for-byte. Restricted
-    // to the single-page case: `select_pdf_document`'s `ExtractionMethod::Ocr` arm uses
-    // `ocr_doc` verbatim as *the* document when it is `Some`, and for `page_texts.len() >
-    // 1` a document built from `result.content` alone would not reflect this route's own
-    // per-page split (`page_texts`, above) -- risking a content regression worse than the
-    // warning loss this fixes. `None` still falls through to the caller's own
-    // `flat_pdf_document(text, ..)`, built from the correctly page-joined `text`, so the
-    // warning is the only thing still missing for a multi-page document-level result.
+
+    #[cfg(not(feature = "layout-detection"))]
+    let supports_doc = backend.capabilities().document_processing;
+    #[cfg(feature = "layout-detection")]
+    let supports_doc = backend.capabilities().document_processing && layout_detections.is_none();
+
     #[cfg(feature = "pdf")]
-    let ocr_doc = if result.processing_warnings.is_empty() || page_texts.len() > 1 {
-        None
-    } else {
-        let mut doc = super::document::flat_ocr_page_document(&result.content);
-        doc.processing_warnings = result.processing_warnings.clone();
-        Some(doc)
-    };
+    let page_margins = crate::pdf::native::text::PageMarginFractions::from_extraction_config(Some(config));
     #[cfg(not(feature = "pdf"))]
-    let ocr_doc = None;
-    let mut tables = crate::types::tables::into_owned_tables(result.tables);
-    // Page numbers are 1-based; a backend that sets none leaves its table on the first page. ~keep
-    for table in &mut tables {
-        table.page_number = table.page_number.max(1);
-    }
-    Ok((
-        result.content,
-        mean_conf,
-        tables,
-        ocr_elements,
-        ocr_doc,
-        llm_usage,
-        page_texts,
-        None,
-        formulas,
-        // The document-level backend route returns whole-document content, not per-page
-        // paragraph geometry, so there is nothing for the document-global heuristic to
-        // cluster over here.
-        Vec::new(),
-        preprocessing,
-        // The backend judged the document as a whole, so there is no per-page confidence
-        // to report. An empty map keeps every page's `ocr_confidence` absent rather than
-        // pinning a document-wide number onto page 1 and leaving the rest bare (#1568). ~keep
-        ahash::AHashMap::new(),
-        // Same reasoning: this route never calls `accept_or_reject_ocr_page` per page.
-        Vec::new(),
-        OcrReadEvidence::default(),
-    ))
-}
+    let use_document_processing = supports_doc && path.is_some();
+    #[cfg(feature = "pdf")]
+    let use_document_processing = should_use_document_processing(supports_doc, path.is_some(), page_margins);
 
-/// Open the source, size the batches and settle the config every page read starts from.
-async fn plan_render(
-    inputs: &PageOcrInputs<'_>,
-    backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
-    ocr_config: &crate::core::config::OcrConfig,
-    use_document_processing: bool,
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))]
-    base_ocr_config: &crate::core::config::OcrConfig,
-) -> OcrRunResult<RenderPlan> {
-    #[allow(unused_variables)]
-    let &PageOcrInputs {
-        content,
-        images,
-        config,
-        page_index_offset,
-        xobject_document,
-        has_stored_scan,
-        ..
-    } = inputs;
+    if let Some(doc_path) = path
+        && use_document_processing
+    {
+        tracing::debug!(backend = %ocr_config.backend, "Using document-level OCR processing");
+        let result = backend.process_document(doc_path, ocr_config).await?;
+        let preprocessing = result
+            .metadata
+            .image_preprocessing
+            .clone()
+            .map(|metadata| ahash::AHashMap::from([(1, metadata)]))
+            .unwrap_or_default();
+        let mean_conf = backend_confidence_scale.and_then(|scale_max| {
+            result
+                .metadata
+                .additional
+                .get("mean_text_conf")
+                .and_then(|v| v.as_f64())
+                .map(|v| v / scale_max)
+        });
+        let backend_elements = result.ocr_elements;
+        let ocr_elements = filter_public_ocr_elements(&backend_elements, base_ocr_config);
+        let llm_usage = result.llm_usage;
+        let formulas = result.formulas;
+        let page_texts = if result.pages.is_empty() {
+            vec![result.content.clone()]
+        } else {
+            result.pages.into_iter().map(|p| p.content).collect()
+        };
+        // #1575: this route returns `None` for the structured document, so a backend
+        // warning (e.g. a document-processing capability notice) had nowhere to land and
+        // was silently dropped. Only builds a document when there is a warning to carry --
+        // `None` otherwise, matching this branch's pre-#1575 output byte-for-byte. Restricted
+        // to the single-page case: `select_pdf_document`'s `ExtractionMethod::Ocr` arm uses
+        // `ocr_doc` verbatim as *the* document when it is `Some`, and for `page_texts.len() >
+        // 1` a document built from `result.content` alone would not reflect this route's own
+        // per-page split (`page_texts`, above) -- risking a content regression worse than the
+        // warning loss this fixes. `None` still falls through to the caller's own
+        // `flat_pdf_document(text, ..)`, built from the correctly page-joined `text`, so the
+        // warning is the only thing still missing for a multi-page document-level result.
+        #[cfg(feature = "pdf")]
+        let ocr_doc = if result.processing_warnings.is_empty() || page_texts.len() > 1 {
+            None
+        } else {
+            let mut doc = super::document::flat_ocr_page_document(&result.content);
+            doc.processing_warnings = result.processing_warnings.clone();
+            Some(doc)
+        };
+        #[cfg(not(feature = "pdf"))]
+        let ocr_doc = None;
+        let mut tables = crate::types::tables::into_owned_tables(result.tables);
+        // Page numbers are 1-based; a backend that sets none leaves its table on the first page. ~keep
+        for table in &mut tables {
+            table.page_number = table.page_number.max(1);
+        }
+        return Ok(PageOcrStart::DocumentLevel(Box::new((
+            result.content,
+            mean_conf,
+            tables,
+            ocr_elements,
+            ocr_doc,
+            llm_usage,
+            page_texts,
+            None,
+            formulas,
+            // The document-level backend route returns whole-document content, not per-page
+            // paragraph geometry, so there is nothing for the document-global heuristic to
+            // cluster over here.
+            Vec::new(),
+            preprocessing,
+            // The backend judged the document as a whole, so there is no per-page confidence
+            // to report. An empty map keeps every page's `ocr_confidence` absent rather than
+            // pinning a document-wide number onto page 1 and leaving the rest bare (#1568). ~keep
+            ahash::AHashMap::new(),
+            // Same reasoning: this route never calls `accept_or_reject_ocr_page` per page.
+            Vec::new(),
+            OcrReadEvidence::default(),
+        ))));
+    }
     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     let preprocessing_render_dpi = configured_preprocessing_render_dpi(
         config,
         base_ocr_config,
-        config.plugins().ocr().read().is_builtin_tesseract(backend),
+        config.plugins().ocr().read().is_builtin_tesseract(&backend),
     );
     #[cfg(not(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32"))))]
     let preprocessing_render_dpi: Option<i32> = None;
     let capture_rasters = config.images.as_ref().is_some_and(|c| c.include_page_rasters);
+    let captured_rasters: Vec<crate::types::ExtractedImage> = Vec::new();
+    let preprocessing_by_page: ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata> = ahash::AHashMap::new();
 
     #[cfg(feature = "pdf")]
     let lazy_pdf_render_state = if !use_document_processing && images.is_none() {
@@ -485,6 +289,9 @@ async fn plan_render(
         .map_or(0, |(_, page_count, _)| *page_count);
     #[cfg(not(feature = "pdf"))]
     let lazy_pdf_page_count = 0;
+
+    #[allow(unused_imports)]
+    use std::sync::Arc;
 
     let configured_batch_size = config.thread_budget();
 
@@ -519,7 +326,7 @@ async fn plan_render(
     // would only hold their rasters while they wait. ~keep
     let batch_size = bound_batch_to_recognition(
         batch_size,
-        direct_route_recognition_sessions(config.plugins(), None, Some(backend)),
+        direct_route_recognition_sessions(config.plugins(), None, Some(&backend)),
     );
     #[cfg(feature = "pdf")]
     let batch_size = if images.is_none() && !has_stored_scan {
@@ -551,6 +358,7 @@ async fn plan_render(
         .unwrap_or(page_index_offset + total_pages);
     #[cfg(not(feature = "pdf"))]
     let progress_total_pages = page_index_offset + total_pages;
+
     // The layout-detection route hands in pre-rendered `images`, so `lazy_pdf_render_state`
     // above is never populated (it's gated on `images.is_none()`) and the page-rotation
     // lookups below would always fall back to their `unwrap_or(0)` default. When the
@@ -568,47 +376,196 @@ async fn plan_render(
     } else {
         None
     };
-    Ok(RenderPlan {
-        preprocessing_render_dpi,
-        capture_rasters,
-        #[cfg(feature = "pdf")]
-        lazy_pdf_render_state,
-        lazy_pdf_page_count,
-        batch_size,
-        ocr_config_owned,
-        total_pages,
-        progress_total_pages,
-        #[cfg(feature = "pdf")]
-        external_image_page_geometry,
-    })
-}
 
-/// Build the state the page batches run on, with every accumulator empty.
-fn new_context<'a>(
-    inputs: PageOcrInputs<'a>,
-    resolved: ResolvedBackend,
-    plan: RenderPlan,
-    resolved_ocr_config: std::borrow::Cow<'a, crate::core::config::ocr::OcrConfig>,
-) -> PageOcrContext<'a> {
-    let base_ocr_config = resolved_ocr_config.as_ref();
-    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let certified_background = inputs
-        .content
-        .is_some_and(|bytes| super::symbol_noise_background::certified_source(bytes));
-    #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let certified_background = certified_background && !super::symbol_noise_lines::texture::replay_disabled();
-    #[cfg(feature = "pdf")]
-    let raster_dpis = supplied_raster_dpis(&inputs);
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
-    let detached_number_source = inputs
-        .page_ocr_hints
-        .as_ref()
-        .and_then(|hints| hints.number_source.as_ref());
+    let leading_khmer_rows = ahash::AHashMap::new();
+    let page_texts = vec![String::new(); total_pages];
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let paint_retention = ahash::AHashMap::new();
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let background_noise = ahash::AHashMap::<usize, super::symbol_noise_background::Evidence>::new();
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let certified_background = content.is_some_and(|bytes| super::symbol_noise_background::certified_source(bytes));
+    #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let certified_background = certified_background && !super::symbol_noise_lines::texture::replay_disabled();
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let paint_work = super::hidden_layer::PreviewWorkBudget::new(config);
+    // Which pages the quality gate rejected. Kept separately from `page_texts` because an
+    // empty string is ambiguous -- a blank page produces one too -- and the structured
+    // paragraphs of a rejected page must be dropped along with its text.
+    let rejected_pages = vec![false; total_pages];
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    let owned_scan_rows = None;
+    let all_page_paragraphs: Vec<Option<Vec<crate::pdf::structure::types::PdfParagraph>>> = vec![None; total_pages];
+    #[cfg(all(
+        feature = "ocr",
+        feature = "layout-detection",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    let column_lanes_by_page = (0..total_pages).map(|_| None).collect::<Vec<_>>();
+    #[cfg(all(
+        feature = "ocr",
+        feature = "layout-detection",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    let ordered_layout_pages = vec![false; total_pages];
+    // The factor from each page's OCR raster to points, recorded beside its paragraphs for the
+    // layer merge. ~keep
+    #[cfg_attr(
+        all(feature = "layout-detection", not(feature = "ocr"), not(feature = "ocr-wasm")),
+        allow(unused_mut)
+    )]
+    let page_ocr_scales: Vec<Option<(f32, f32)>> = vec![None; total_pages];
+    #[cfg_attr(
+        all(feature = "layout-detection", not(feature = "ocr"), not(feature = "ocr-wasm")),
+        allow(unused_mut)
+    )]
+    let detached_page_scales = vec![None; total_pages];
+    #[cfg(feature = "pdf")]
+    #[cfg_attr(
+        all(feature = "layout-detection", not(feature = "ocr"), not(feature = "ocr-wasm")),
+        allow(unused_mut)
+    )]
+    let paragraph_rasters = vec![None; total_pages];
+    #[cfg(feature = "pdf")]
+    let page_turns = vec![0u16; total_pages];
+    let public_ocr_pages = ahash::AHashMap::new();
+    // Written only by the two OCR-paragraph assembly blocks below (`layout-detection`
+    // *with* `ocr`/`ocr-wasm`, or `not(layout-detection)`); still read unconditionally by
+    // the document-global heuristic. `layout-detection` without either OCR frontend (the
+    // `formula-recognition,pdf` CI leg) leaves it write-free. ~keep
+    #[cfg_attr(
+        all(feature = "layout-detection", not(feature = "ocr"), not(feature = "ocr-wasm")),
+        allow(unused_mut)
+    )]
+    let ocr_page_heights = vec![0.0_f32; total_pages];
+    // Written by the same two assembly blocks as `ocr_page_heights`, from each page backend
+    // report that detected tables claimed all of its text (#1571).
+    #[cfg_attr(
+        all(feature = "layout-detection", not(feature = "ocr"), not(feature = "ocr-wasm")),
+        allow(unused_mut)
+    )]
+    let pages_text_claimed_by_tables = vec![false; total_pages];
+    // The embedded-image retry text of each page that adopted it, without the lines the retry's
+    // tables carry (#2014). The page text keeps every recovered line, as a backend's own page
+    // text does, so the quality checks and the pipeline score see the tables' text; the page's
+    // paragraphs are built from this instead, beside the tables printed on their own.
+    #[cfg_attr(
+        all(feature = "layout-detection", not(feature = "ocr"), not(feature = "ocr-wasm")),
+        allow(unused_mut)
+    )]
+    let retry_texts_outside_tables: Vec<Option<String>> = vec![None; total_pages];
+    #[allow(unused_mut)]
+    let mut collected_tables: Vec<crate::types::Table> = Vec::new();
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let caption = None;
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let capture_caption =
+        detached_page.is_some() && !has_layout_detections && super::caption_conversion::eligible(config);
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    let detached_table_pair = false;
+    #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+    let collected_table_grids = Vec::new();
+    let all_ocr_elements: Vec<crate::types::OcrElement> = Vec::new();
+    let accumulated_llm_usage: Vec<crate::types::LlmUsage> = Vec::new();
+    let accumulated_formulas: Vec<crate::types::Formula> = Vec::new();
+    let conf_sum: f64 = 0.0;
+    let conf_count: usize = 0;
+    // Per-page OCR confidence summaries, keyed by 1-based document page number (#1568).
+    // Only pages this route actually OCR'd get an entry, so an absent key downstream means
+    // "not OCR'd" rather than "OCR'd with nothing to report". ~keep
+    let ocr_confidence_by_page: ahash::AHashMap<u32, crate::types::page::PageOcrConfidence> = ahash::AHashMap::new();
+    // Warnings from the force_ocr image-XObject fallback (#1355): a page rendered
+    // blank by xberg_native_pdf but carrying image XObjects the renderer couldn't paint.
+    #[cfg(feature = "pdf")]
+    let image_fallback_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
+    #[cfg(feature = "pdf")]
+    let xobject_recovery_budget = crate::extractors::security::SecurityBudget::from_config(config);
+
+    // #1444: a backend failure on one page used to propagate with `?`, aborting the whole
+    // extraction and — crucially — never reaching the image-XObject fallback below, which is
+    // exactly the recovery such a page needs. Failures are captured per page instead: the
+    // page degrades to empty text (so the blank-page fallback fires for it), the failure is
+    // surfaced as a warning, and only a document where *every* page failed *and* nothing was
+    // recovered still returns an error.
+    let page_backend_errors = Vec::new();
+    let page_failure_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
+    let pending_page_failure_warnings = Vec::new();
+    let page_failures: Vec<crate::types::OcrPageFailure> = Vec::new();
+    // #1673: page numbers (1-based) whose embedded-image retry ran (attempted at least one
+    // image) but the backend returned successfully with empty content on every one of them --
+    // the shape every candle VLM backend takes when it silently produces nothing
+    // (`tracing::warn!("... output is empty")`, `Ok` rather than `Err`). Distinguishes, on the
+    // failure paths below, "the retry never ran" from "the retry ran and recovered nothing".
+    let pages_with_empty_xobject_retry: Vec<u32> = Vec::new();
+    // A retry can recover only structured payload (most importantly a table), leaving the flat
+    // page text empty. That still prevents a wholesale failure and keeps the structured page. ~keep
+    let pages_with_recovered_xobject_payload = vec![false; total_pages];
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    let complete_native_words = false;
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    let native_ink_owned = false;
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    let native_placed_words = std::collections::HashSet::new();
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    let hidden_layer_alignment = None;
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    let matched_layer_occurrences = None;
+    #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+    let tall_source_used = false;
+
+    #[cfg(feature = "pdf")]
+    let margin_filter_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
+
+    // #1575: the per-page backend result's own warnings (e.g. Tesseract's dictionary-filter
+    // removal notice) and its `additional` metadata (psm, language, dict-invalid ratio) were
+    // read for local bookkeeping but never forwarded to the caller -- unlike
+    // `extract_mixed_ocr_native`, which already merges both via `dedup_extend_warnings`
+    // (pipeline.rs:719-723). Collected here and folded into the returned document below,
+    // mirroring that sibling route. Metadata is captured once, from the first page whose
+    // backend result carries any -- psm/language are constant for the whole OCR run, and a
+    // single representative page is a strict improvement over reporting none at all. ~keep
+    #[cfg(feature = "pdf")]
+    let render_warnings = Vec::new();
+    #[cfg(feature = "pdf")]
+    let raster_dpis = if images.is_some() {
+        page_ocr_hints
+            .as_ref()
+            .and_then(|hints| hints.raster_dpis.as_deref())
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        super::rendering::PageRasterDpis::new()
+    };
+    #[cfg_attr(
+        not(feature = "layout-detection"),
+        allow(unused_mut, reason = "only the TATR availability warning writes here")
+    )]
+    let mut backend_page_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    let detached_number_source = page_ocr_hints.as_ref().and_then(|hints| hints.number_source.as_ref());
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -618,171 +575,235 @@ fn new_context<'a>(
     let number_recovery = detached_number_source
         .map(|source| Arc::clone(&source.run))
         .unwrap_or_else(|| Arc::new(super::number_recovery::Run::default()));
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    let number_primary_text = None;
+    #[cfg(feature = "pdf")]
+    let retained_hocr_read = None;
+    #[cfg(all(
+        test,
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    let region_replay_raster = None;
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    let number_recovered_pages = vec![false; total_pages];
+    let backend_additional_metadata: Option<ahash::AHashMap<std::borrow::Cow<'static, str>, serde_json::Value>> = None;
+    let page_segmentation_modes = std::collections::BTreeMap::<u32, i32>::new();
+
+    // Opened on first blank page only; see `fallback_render_document`.
+    #[cfg(feature = "pdf")]
+    let fallback_pdf_state: Option<Option<xberg_native_pdf::PdfDocument>> = None;
+    #[cfg(feature = "pdf")]
+    let page_reopen = pdf_reopen(config);
+
     // Judged per page just before the OCR text is accepted, so a drawing page contributes
     // nothing instead of contributing invented words. See `is_ocr_recognition_noise`.
     let ocr_output_thresholds = base_ocr_config.quality_thresholds.clone().unwrap_or_default();
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    let orientation_retry = orientation_retry_for(&inputs, &resolved, &ocr_output_thresholds);
-    PageOcrContext {
-        content: inputs.content,
-        images: inputs.images,
+    let orientation_retry = if can_retry_orientation || (builtin_tesseract && forced_layout_frames.is_some()) {
+        detached_page
+            .and_then(|source| source.orientation_retry.cloned())
+            .or_else(|| {
+                (super::orientation_retry::OrientationRetry::allows(config)
+                    && content.is_some()
+                    && (images.is_none() || forced_layout_frames.is_some()))
+                .then(|| {
+                    Arc::new(super::orientation_retry::OrientationRetry::new(
+                        config,
+                        ocr_output_thresholds.clone(),
+                    ))
+                })
+            })
+    } else {
+        None
+    };
+    let recognition_noise_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
+    // Numeric evidence behind each fired `recognition_noise_warnings` entry, so a caller
+    // above the accept/reject decision can observe the signal without recomputing stats
+    // (see `OcrPageNoiseVerdict`). Populated exactly when a warning above is pushed. ~keep
+    let recognition_noise_verdicts: Vec<OcrPageNoiseVerdict> = Vec::new();
+
+    // #1812: `take_or_create_tatr` can block on a `std::sync::Condvar` (pool exhaustion, or a
+    // competing default-acceleration model load) and, on a cache miss, performs synchronous
+    // model-file I/O and ONNX Runtime session construction. None of that may run on a tokio
+    // worker thread -- two concurrent layout-enabled extractions on a small worker pool could
+    // starve every worker with nothing left to poll the task that would return a lease. Route
+    // through `spawn_blocking`, mirroring the boundary already used for the RT-DETR layout
+    // engine in `layout_runner::run_layout_for_pdf_pages_async`. ~keep
+    #[cfg(feature = "layout-detection")]
+    let tatr_model = if pdf_ocr_needs_table_model(config, layout_detections) {
+        let tatr_acceleration = config.resolved_layout_acceleration().cloned();
+        let tatr_thread_budget = config.thread_budget();
+        let span = tracing::Span::current();
+        tokio::task::spawn_blocking(move || {
+            let _entered = span.entered();
+            crate::layout::take_or_create_tatr(tatr_acceleration.as_ref(), tatr_thread_budget)
+        })
+        .await
+        .map_err(crate::core::runtime::join_error)?
+    } else {
+        None
+    };
+
+    #[cfg(feature = "layout-detection")]
+    if let Some(warning) = tatr_unavailable_warning(config, layout_detections, tatr_model.is_some()) {
+        crate::core::diagnostics::push_warning_deduped(&mut backend_page_warnings, warning);
+    }
+
+    Ok(PageOcrStart::Pages(Box::new(PageOcrContext {
+        content,
+        images,
         #[cfg(feature = "layout-detection")]
-        layout_detections: inputs.layout_detections,
-        config: inputs.config,
-        page_rotation_override: inputs.page_rotation_override,
-        skip_document_global_heuristic: inputs.skip_document_global_heuristic,
-        points_per_pixel_override: inputs.points_per_pixel_override,
-        page_ocr_hints: inputs.page_ocr_hints,
-        page_index_offset: inputs.page_index_offset,
-        detached_page: inputs.detached_page,
-        xobject_document: inputs.xobject_document,
+        layout_detections,
+        config,
+        page_rotation_override,
+        skip_document_global_heuristic,
+        points_per_pixel_override,
+        page_ocr_hints,
+        page_index_offset,
+        detached_page,
+        xobject_document,
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-        stored_scan: inputs.stored_scan,
-        has_stored_scan: inputs.has_stored_scan,
-        has_layout_detections: inputs.has_layout_detections,
+        stored_scan,
+        has_stored_scan,
+        has_layout_detections,
         resolved_ocr_config,
-        ocr_config_owned: plan.ocr_config_owned,
+        ocr_config_owned,
         ocr_output_thresholds,
-        backend: resolved.backend,
+        backend,
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        builtin_tesseract: resolved.builtin_tesseract,
+        builtin_tesseract,
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        can_retry_orientation: resolved.can_retry_orientation,
-        can_prove_no_admitted_images: resolved.can_prove_no_admitted_images,
-        no_admitted_images: false,
-        backend_confidence_semantics: resolved.backend_confidence_semantics,
-        backend_name: resolved.backend_name,
-        backend_confidence_scale: resolved.backend_confidence_scale,
+        can_retry_orientation,
+        can_prove_no_admitted_images,
+        no_admitted_images,
+        backend_confidence_semantics,
+        backend_name,
+        backend_confidence_scale,
         #[cfg(feature = "pdf")]
-        orientation_handling: resolved.orientation_handling,
+        orientation_handling,
         #[cfg(feature = "pdf")]
-        page_margins: crate::pdf::native::text::PageMarginFractions::from_extraction_config(Some(inputs.config)),
+        page_margins,
         #[cfg(all(
             feature = "ocr",
             feature = "pdf",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        tall_source_unsupported: resolved.tall_source_unsupported,
+        tall_source_unsupported,
         #[cfg(all(
             feature = "ocr",
             feature = "pdf",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        try_tall_source: resolved.try_tall_source,
+        try_tall_source,
         #[cfg(all(
             feature = "ocr",
             feature = "pdf",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        tall_ordered_primary: None,
-        preprocessing_render_dpi: plan.preprocessing_render_dpi,
-        capture_rasters: plan.capture_rasters,
+        tall_ordered_primary,
+        preprocessing_render_dpi,
+        capture_rasters,
         #[cfg(feature = "pdf")]
-        lazy_pdf_render_state: plan.lazy_pdf_render_state,
-        lazy_pdf_page_count: plan.lazy_pdf_page_count,
-        batch_size: plan.batch_size,
-        total_pages: plan.total_pages,
-        progress_total_pages: plan.progress_total_pages,
+        lazy_pdf_render_state,
+        lazy_pdf_page_count,
+        batch_size,
+        total_pages,
+        progress_total_pages,
         #[cfg(feature = "pdf")]
-        external_image_page_geometry: plan.external_image_page_geometry,
-        // Opened on first blank page only; see `fallback_render_document`.
+        external_image_page_geometry,
         #[cfg(feature = "pdf")]
-        fallback_pdf_state: None,
+        fallback_pdf_state,
         #[cfg(feature = "pdf")]
-        page_reopen: pdf_reopen(inputs.config),
+        page_reopen,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        leading_khmer_rows: ahash::AHashMap::new(),
-        page_texts: vec![String::new(); plan.total_pages],
+        leading_khmer_rows,
+        page_texts,
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        paint_retention: ahash::AHashMap::new(),
+        paint_retention,
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        background_noise: ahash::AHashMap::new(),
+        background_noise,
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         certified_background,
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        paint_work: super::hidden_layer::PreviewWorkBudget::new(inputs.config),
-        // Which pages the quality gate rejected. Kept separately from `page_texts` because an
-        // empty string is ambiguous -- a blank page produces one too -- and the structured
-        // paragraphs of a rejected page must be dropped along with its text.
-        rejected_pages: vec![false; plan.total_pages],
+        paint_work,
+        rejected_pages,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        owned_scan_rows: None,
-        all_page_paragraphs: vec![None; plan.total_pages],
+        owned_scan_rows,
+        all_page_paragraphs,
         #[cfg(all(
             feature = "ocr",
             feature = "layout-detection",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        column_lanes_by_page: (0..plan.total_pages).map(|_| None).collect(),
+        column_lanes_by_page,
         #[cfg(all(
             feature = "ocr",
             feature = "layout-detection",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        ordered_layout_pages: vec![false; plan.total_pages],
-        // The factor from each page's OCR raster to points, recorded beside its paragraphs for the
-        // layer merge. ~keep
-        page_ocr_scales: vec![None; plan.total_pages],
-        detached_page_scales: vec![None; plan.total_pages],
+        ordered_layout_pages,
+        page_ocr_scales,
+        detached_page_scales,
         #[cfg(feature = "pdf")]
-        paragraph_rasters: vec![None; plan.total_pages],
+        paragraph_rasters,
         #[cfg(feature = "pdf")]
-        page_turns: vec![0u16; plan.total_pages],
-        public_ocr_pages: ahash::AHashMap::new(),
-        // Written only by the two OCR-paragraph assembly blocks below (`layout-detection`
-        // *with* `ocr`/`ocr-wasm`, or `not(layout-detection)`); still read unconditionally by
-        // the document-global heuristic. `layout-detection` without either OCR frontend (the
-        // `formula-recognition,pdf` CI leg) leaves it write-free. ~keep
-        ocr_page_heights: vec![0.0_f32; plan.total_pages],
-        // Written by the same two assembly blocks as `ocr_page_heights`, from each page backend
-        // report that detected tables claimed all of its text (#1571).
-        pages_text_claimed_by_tables: vec![false; plan.total_pages],
-        // The embedded-image retry text of each page that adopted it, without the lines the retry's
-        // tables carry (#2014). The page text keeps every recovered line, as a backend's own page
-        // text does, so the quality checks and the pipeline score see the tables' text; the page's
-        // paragraphs are built from this instead, beside the tables printed on their own.
-        retry_texts_outside_tables: vec![None; plan.total_pages],
+        page_turns,
+        public_ocr_pages,
+        ocr_page_heights,
+        pages_text_claimed_by_tables,
+        retry_texts_outside_tables,
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        caption: None,
+        caption,
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        capture_caption: inputs.detached_page.is_some()
-            && !inputs.has_layout_detections
-            && super::caption_conversion::eligible(inputs.config),
+        capture_caption,
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        detached_table_pair: false,
+        detached_table_pair,
         #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-        collected_table_grids: Vec::new(),
+        collected_table_grids,
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         orientation_retry,
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        matched_layer_occurrences: None,
+        matched_layer_occurrences,
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        complete_native_words: false,
+        complete_native_words,
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        native_ink_owned: false,
+        native_ink_owned,
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        native_placed_words: std::collections::HashSet::new(),
+        native_placed_words,
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-        hidden_layer_alignment: None,
+        hidden_layer_alignment,
         #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-        tall_source_used: false,
+        tall_source_used,
         #[cfg(feature = "pdf")]
-        retained_hocr_read: None,
+        retained_hocr_read,
         #[cfg(all(
             test,
             feature = "pdf",
@@ -790,14 +811,14 @@ fn new_context<'a>(
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        region_replay_raster: None,
+        region_replay_raster,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        number_recovered_pages: vec![false; plan.total_pages],
+        number_recovered_pages,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -811,109 +832,38 @@ fn new_context<'a>(
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        number_primary_text: None,
-        page_segmentation_modes: std::collections::BTreeMap::new(),
-        backend_additional_metadata: None,
-        collected_tables: Vec::new(),
-        all_ocr_elements: Vec::new(),
-        accumulated_llm_usage: Vec::new(),
-        accumulated_formulas: Vec::new(),
-        conf_sum: 0.0,
-        conf_count: 0,
-        // Per-page OCR confidence summaries, keyed by 1-based document page number (#1568).
-        // Only pages this route actually OCR'd get an entry, so an absent key downstream means
-        // "not OCR'd" rather than "OCR'd with nothing to report". ~keep
-        ocr_confidence_by_page: ahash::AHashMap::new(),
-        captured_rasters: Vec::new(),
-        preprocessing_by_page: ahash::AHashMap::new(),
-        // Warnings from the force_ocr image-XObject fallback (#1355): a page rendered
-        // blank by xberg_native_pdf but carrying image XObjects the renderer couldn't paint.
+        number_primary_text,
+        page_segmentation_modes,
+        backend_additional_metadata,
+        collected_tables,
+        all_ocr_elements,
+        accumulated_llm_usage,
+        accumulated_formulas,
+        conf_sum,
+        conf_count,
+        ocr_confidence_by_page,
+        captured_rasters,
+        preprocessing_by_page,
         #[cfg(feature = "pdf")]
-        image_fallback_warnings: Vec::new(),
+        image_fallback_warnings,
         #[cfg(feature = "pdf")]
-        xobject_recovery_budget: crate::extractors::security::SecurityBudget::from_config(inputs.config),
-        // #1444: a backend failure on one page used to propagate with `?`, aborting the whole
-        // extraction and — crucially — never reaching the image-XObject fallback below, which is
-        // exactly the recovery such a page needs. Failures are captured per page instead: the
-        // page degrades to empty text (so the blank-page fallback fires for it), the failure is
-        // surfaced as a warning, and only a document where *every* page failed *and* nothing was
-        // recovered still returns an error.
-        page_backend_errors: Vec::new(),
-        page_failure_warnings: Vec::new(),
-        pending_page_failure_warnings: Vec::new(),
-        page_failures: Vec::new(),
-        // #1673: page numbers (1-based) whose embedded-image retry ran (attempted at least one
-        // image) but the backend returned successfully with empty content on every one of them --
-        // the shape every candle VLM backend takes when it silently produces nothing
-        // (`tracing::warn!("... output is empty")`, `Ok` rather than `Err`). Distinguishes, on the
-        // failure paths below, "the retry never ran" from "the retry ran and recovered nothing".
-        pages_with_empty_xobject_retry: Vec::new(),
-        // A retry can recover only structured payload (most importantly a table), leaving the flat
-        // page text empty. That still prevents a wholesale failure and keeps the structured page. ~keep
-        pages_with_recovered_xobject_payload: vec![false; plan.total_pages],
+        xobject_recovery_budget,
+        page_backend_errors,
+        page_failure_warnings,
+        pending_page_failure_warnings,
+        page_failures,
+        pages_with_empty_xobject_retry,
+        pages_with_recovered_xobject_payload,
         #[cfg(feature = "pdf")]
-        margin_filter_warnings: Vec::new(),
-        // #1575: the per-page backend result's own warnings (e.g. Tesseract's dictionary-filter
-        // removal notice) and its `additional` metadata (psm, language, dict-invalid ratio) were
-        // read for local bookkeeping but never forwarded to the caller -- unlike
-        // `extract_mixed_ocr_native`, which already merges both via `dedup_extend_warnings`
-        // (pipeline.rs:719-723). Collected here and folded into the returned document below,
-        // mirroring that sibling route. Metadata is captured once, from the first page whose
-        // backend result carries any -- psm/language are constant for the whole OCR run, and a
-        // single representative page is a strict improvement over reporting none at all. ~keep
+        margin_filter_warnings,
         #[cfg(feature = "pdf")]
-        render_warnings: Vec::new(),
+        render_warnings,
         #[cfg(feature = "pdf")]
         raster_dpis,
-        backend_page_warnings: Vec::new(),
-        recognition_noise_warnings: Vec::new(),
-        // Numeric evidence behind each fired `recognition_noise_warnings` entry, so a caller
-        // above the accept/reject decision can observe the signal without recomputing stats
-        // (see `OcrPageNoiseVerdict`). Populated exactly when a warning above is pushed. ~keep
-        recognition_noise_verdicts: Vec::new(),
+        backend_page_warnings,
+        recognition_noise_warnings,
+        recognition_noise_verdicts,
         #[cfg(feature = "layout-detection")]
-        tatr_model: None,
-    }
-}
-
-/// The orientation retry this run shares, or starts, when its reads may need one.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-fn orientation_retry_for(
-    inputs: &PageOcrInputs<'_>,
-    resolved: &ResolvedBackend,
-    ocr_output_thresholds: &crate::core::config::OcrQualityThresholds,
-) -> Option<std::sync::Arc<super::orientation_retry::OrientationRetry>> {
-    if resolved.can_retry_orientation || (resolved.builtin_tesseract && resolved.has_forced_layout_frames) {
-        inputs
-            .detached_page
-            .and_then(|source| source.orientation_retry.cloned())
-            .or_else(|| {
-                (super::orientation_retry::OrientationRetry::allows(inputs.config)
-                    && inputs.content.is_some()
-                    && (inputs.images.is_none() || resolved.has_forced_layout_frames))
-                    .then(|| {
-                        Arc::new(super::orientation_retry::OrientationRetry::new(
-                            inputs.config,
-                            ocr_output_thresholds.clone(),
-                        ))
-                    })
-            })
-    } else {
-        None
-    }
-}
-
-/// The DPI of each pre-rendered raster the caller supplied; a run that renders records its own.
-#[cfg(feature = "pdf")]
-fn supplied_raster_dpis(inputs: &PageOcrInputs<'_>) -> super::rendering::PageRasterDpis {
-    if inputs.images.is_some() {
-        inputs
-            .page_ocr_hints
-            .as_ref()
-            .and_then(|hints| hints.raster_dpis.as_deref())
-            .cloned()
-            .unwrap_or_default()
-    } else {
-        super::rendering::PageRasterDpis::new()
-    }
+        tatr_model,
+    })))
 }

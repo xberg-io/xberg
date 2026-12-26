@@ -379,6 +379,22 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_an_amount_above_the_rule_of_a_total_in_small_print() {
+        let spans = vec![
+            span("Heat", 11.0, 80.0, 22.0, 219.0),
+            span("125", 7.0, 300.0, 11.7, 219.0),
+            span("Water", 11.0, 80.0, 28.0, 209.5),
+            span("85", 7.0, 300.0, 11.7, 209.5),
+            span("Total", 11.0, 80.0, 26.0, 200.0),
+            span("550", 7.0, 300.0, 11.7, 200.0),
+        ];
+
+        let joined = join(spans, vec![bar(300.0, 11.7, 207.7)]);
+
+        assert_eq!(texts(joined), ["Heat", "125", "Water", "85", "Total", "550"]);
+    }
+
+    #[test]
     fn should_keep_stacked_numbers_with_no_text_to_compare_their_size_with() {
         let spans = vec![
             span("1,234", 10.0, 300.0, 25.0, 200.0),

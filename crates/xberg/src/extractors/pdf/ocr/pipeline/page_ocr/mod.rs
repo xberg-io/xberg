@@ -6,27 +6,8 @@
 
 mod batches;
 mod finish;
-mod finish_checks;
-mod finish_document;
-mod finish_pages;
-mod page_accept;
-mod page_images;
-mod page_layout;
-mod page_placement;
-mod page_reading;
 mod pages;
 mod raster;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-mod read_collect;
-mod read_hints;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-mod read_parallel;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-mod read_prepare;
-#[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-mod read_sequential;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-mod read_task;
 mod reads;
 mod setup;
 
@@ -61,13 +42,6 @@ use super::stored_scan_retry;
 use super::{DetachedOcrPage, OcrPageNoiseVerdict, OcrReadEvidence, OcrRunResult, PageOcrHints, RunPageParagraphs};
 
 use crate::core::config::ExtractionConfig;
-use page_layout::MarginFilter;
-use pages::PageSlot;
-use read_hints::PageReadHints;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-use read_prepare::PageReadTask;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-use read_task::{FinishedPageRead, read_page};
 
 /// Everything one [`super::extract_with_ocr_for_page`] call returns.
 pub(super) type PageOcrOutput = (
@@ -93,15 +67,10 @@ pub(super) struct PageOcrContext<'a> {
     content: Option<&'a bytes::Bytes>,
     images: Option<&'a [image::DynamicImage]>,
     #[cfg(feature = "layout-detection")]
-    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-wasm")), allow(dead_code))]
     layout_detections: Option<&'a [crate::layout::DetectionResult]>,
     config: &'a ExtractionConfig,
     page_rotation_override: u32,
     skip_document_global_heuristic: bool,
-    #[cfg_attr(
-        all(feature = "layout-detection", not(feature = "ocr"), not(feature = "ocr-wasm")),
-        allow(dead_code)
-    )]
     points_per_pixel_override: Option<f32>,
     page_ocr_hints: Option<PageOcrHints>,
     page_index_offset: usize,
@@ -155,7 +124,6 @@ pub(super) struct PageOcrContext<'a> {
     capture_rasters: bool,
     #[cfg(feature = "pdf")]
     lazy_pdf_render_state: Option<rendering::FullPdfRenderState>,
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
     lazy_pdf_page_count: usize,
     batch_size: usize,
     total_pages: usize,

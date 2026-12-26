@@ -206,7 +206,7 @@ fn assert_recovered_markdown_page(document: &crate::types::internal::InternalDoc
     assert_eq!(document.tables.len(), 1, "the table must be inserted once");
 }
 
-/// #3579: the batched page route (`pipeline/page_ocr/page_images.rs`) adopted the recovered text but not
+/// #3579: the batched page route (`pipeline/page_ocr/pages.rs`) adopted the recovered text but not
 /// its parsed page document, so a VLM Markdown page kept only its tables. The recovered page
 /// document must reach the page builder and keep its headings and lists.
 #[tokio::test]
