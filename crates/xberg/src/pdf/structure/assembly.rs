@@ -1032,7 +1032,7 @@ fn line_is_carried_by_rows(line: &str, rows: &[TokenCounts]) -> bool {
         })
 }
 
-pub(super) fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
+fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
     paragraph
         .block_bbox
         .is_some_and(|rect| rect_is_covered_by_box(rect, bbox))
@@ -7480,7 +7480,7 @@ mod tests {
 
     /// A Course in Machine Learning, page 83: a line of the side column follows the hyphen.
     #[test]
-    fn a_hyphen_does_not_join_a_line_of_the_column_to_the_right() {
+    fn a_hyphen_does_not_join_a_line_of_the_other_column() {
         let single =
             |text: &str, x: f32, baseline: f32| column_line(vec![column_segment(text, x, 200.0, baseline)], baseline);
         let words = paragraph_words(vec![paragraph_from_lines([
@@ -7494,6 +7494,17 @@ mod tests {
             single("they are technical", 280.0, 656.0),
         ])]);
         assert!(!words.iter().any(|word| word.contains("summathey")), "{words:?}");
+        // arXiv 2311.15453, page 4: the caption to the left is five points lower.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("that these profiles are associ-", 315.0, 400.1),
+            single("step restoration. Orange line", 54.0, 395.1),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("associstep")), "{words:?}");
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("that these profiles are associ-", 315.0, 400.1),
+            single("step restoration. Orange line", 54.0, 388.0),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("associstep")), "{words:?}");
         // At the head of the column to the right the word goes on.
         let words = paragraph_words(vec![paragraph_from_lines([
             single("the cleft are summa-", 50.0, 100.0),

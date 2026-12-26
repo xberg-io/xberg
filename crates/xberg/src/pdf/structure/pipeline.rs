@@ -6919,7 +6919,7 @@ fn build_document_structure_with_native(
         retain_page_furniture_safely(page);
     }
     if strip_repeating_text {
-        deduplicate_paragraphs(&mut all_page_paragraphs, &extracted_table_bboxes_by_page);
+        deduplicate_paragraphs(&mut all_page_paragraphs);
     }
     compact_final_heading_hierarchy(&mut all_page_paragraphs);
     promote_repeated_body_size_bold_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
@@ -8153,7 +8153,7 @@ pub(crate) fn strip_repeating_text_from_pages(
     for page in pages.iter_mut() {
         retain_page_furniture_safely(page);
     }
-    deduplicate_paragraphs(pages, &ahash::AHashMap::new());
+    deduplicate_paragraphs(pages);
 }
 
 /// Filter page furniture paragraphs with a safety valve.
@@ -8524,12 +8524,16 @@ pub(crate) fn should_preserve_lexical_hyphen(
 /// farther apart.
 const MAX_RUN_GAP_IN_COLUMN_EM: f32 = 0.75;
 
-/// Whether the word that ends `previous` cannot go on at the start of `next`, because `next` lies wholly to
-/// the right of it, in another column. It holds the rest of the word only at the head of that column, above
-/// `previous`.
+/// Smallest distance between two lines of one column, in line heights.
+const MIN_LINE_STEP_IN_HEIGHTS: f32 = 0.8;
+
+/// Whether the word that ends `previous` cannot go on at the start of `next`, because `next` lies in another
+/// column, wholly beside `previous`.
 ///
-/// A line wholly to the left is no such case: `previous` can be the tail of its line, after a run of another
-/// style, and a short last line ends before that tail starts. ~keep
+/// To the right, `next` holds the rest of the word only at the head of its column, above `previous`. To the
+/// left, `previous` can be the tail of its line, after a run of another style, and `next` a short last line
+/// that ends before that tail starts. A line that starts less than a line lower, or that is about as wide as
+/// the tail, is no such line. ~keep
 pub(super) fn line_end_is_in_another_column(previous: &PdfLine, next: &PdfLine) -> bool {
     fn runs(line: &PdfLine) -> Vec<&SegmentData> {
         line.segments
@@ -8542,15 +8546,19 @@ pub(super) fn line_end_is_in_another_column(previous: &PdfLine, next: &PdfLine) 
         return false;
     };
     let line_height = previous.iter().map(|segment| segment.font_size).fold(0.0, f32::max);
-    if first.upright_baseline() - last.upright_baseline() > line_height {
-        return false;
+    let drop = last.upright_baseline() - first.upright_baseline();
+    let extent = |runs: &[&SegmentData]| {
+        runs.iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), run| {
+                (left.min(run.x), right.max(run.x + run.width))
+            })
+    };
+    let (previous, next) = (extent(&previous), extent(&next));
+    if next.0 - previous.1 > MAX_RUN_GAP_IN_COLUMN_EM * first.font_size {
+        return drop >= -line_height;
     }
-    let right = previous
-        .iter()
-        .map(|run| run.x + run.width)
-        .fold(f32::NEG_INFINITY, f32::max);
-    let left = next.iter().map(|run| run.x).fold(f32::INFINITY, f32::min);
-    left - right > MAX_RUN_GAP_IN_COLUMN_EM * first.font_size
+    next.1 <= previous.0
+        && (drop < MIN_LINE_STEP_IN_HEIGHTS * line_height || (next.1 - next.0) * 2.0 >= previous.1 - previous.0)
 }
 
 /// Rejoin words that a hyphen split across a visual line boundary inside a paragraph.
@@ -8657,31 +8665,15 @@ fn has_font_size_variation(paragraphs: &[PdfParagraph]) -> bool {
     false
 }
 
-/// Deduplicate paragraphs with identical text within each page.
+/// Removes a body paragraph that repeats the one before it at the same known position, which is
+/// the same text drawn twice.
 ///
-/// Two-pass approach:
-/// 1. Consecutive duplicates: remove identical body paragraphs at known,
-///    coincident positions (catches repeated rendering artifacts).
-/// 2. Non-consecutive duplicates: remove a body-text paragraph whose text is
-///    also carried by a table detected on the same page (catches table
-///    content rendered as both table and body text). A paragraph that no
-///    detected table's cells carry is never touched by this pass, even if it
-///    repeats another paragraph verbatim -- GH#1623 found a body sentence
-///    deleted for matching an earlier title's words, with no table involved
-///    at all. The comparison also preserves case, so a title-cased heading
-///    cannot match a body fragment that differs only in case. ~keep
-///
-/// Only deduplicates body text — headings, list items, code blocks,
-/// formulas, and captions are preserved even if duplicated.
-fn deduplicate_paragraphs(
-    all_pages: &mut [Vec<PdfParagraph>],
-    table_coverage_by_page: &ahash::AHashMap<usize, Vec<TableCoverage>>,
-) {
-    for (page_index, page) in all_pages.iter_mut().enumerate() {
-        if page.len() < 2 {
-            continue;
-        }
-
+/// A repeat anywhere else stays, whether or not a table on the page holds the same words: what a
+/// table's box covers is suppressed at assembly, and a copy that no table prints is the page's
+/// own text (#1623, #5101). Headings, list items, code blocks, formulas and captions stay even
+/// when drawn twice. ~keep
+fn deduplicate_paragraphs(all_pages: &mut [Vec<PdfParagraph>]) {
+    for page in all_pages {
         let mut i = 0;
         while i + 1 < page.len() {
             let same_artifact_slot = is_dedup_candidate(&page[i])
@@ -8698,44 +8690,6 @@ fn deduplicate_paragraphs(
             } else {
                 i += 1;
             }
-        }
-
-        let Some(page_tables) = table_coverage_by_page
-            .get(&page_index)
-            .filter(|tables| !tables.is_empty())
-        else {
-            continue;
-        };
-
-        let mut seen = ahash::AHashSet::new();
-        let mut to_remove = Vec::new();
-        for (idx, para) in page.iter().enumerate() {
-            if !is_dedup_candidate(para) {
-                continue;
-            }
-            let text = paragraph_text_whitespace_collapsed(para);
-            if text.len() < 15 {
-                continue;
-            }
-            let glyphs = normalize_for_table_coverage(&text);
-            if glyphs.is_empty() || !page_tables.iter().any(|table| table.cell_text.contains(&glyphs)) {
-                continue;
-            }
-            // A copy a table's box covers is the table's to suppress at assembly: letting it stand
-            // for the page's copies would drop the ones the table does not cover along with it.
-            if page_tables
-                .iter()
-                .any(|table| super::assembly::paragraph_is_covered_by_box(para, table.bbox))
-            {
-                continue;
-            }
-            if !seen.insert((para.layout_region_path, text)) {
-                to_remove.push(idx);
-            }
-        }
-
-        for &idx in to_remove.iter().rev() {
-            page.remove(idx);
         }
     }
 }
@@ -9045,7 +8999,7 @@ fn strip_section_label(text: &str) -> &str {
     }
 }
 
-/// Preserve case when comparing rendering artifacts or table duplicates (GH#1623). ~keep
+/// Preserve case when comparing rendering artifacts (GH#1623). ~keep
 fn paragraph_text_whitespace_collapsed(para: &PdfParagraph) -> String {
     paragraph_text_raw(para)
         .split_whitespace()
