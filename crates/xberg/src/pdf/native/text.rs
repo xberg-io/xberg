@@ -662,21 +662,28 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
     false
 }
 
+/// Fewest turned strings that read as the labels of a map; a stamp in the margin is one or two.
+const MIN_TURNED_LABELS: usize = 3;
+
 /// Whether more of the page's characters are turned than level. The rebuild orders strings by their
 /// page x and y, which is not the reading order of a turned string, so on such a page it mixes the
-/// labels into each other (#5117). The disorder count reads level strings only and says nothing
-/// about the turned ones. ~keep
+/// labels into each other (#5117). The disorder count reads level pieces only: it says nothing about
+/// the turned strings, and a level text block beside several turned labels is no evidence for it. ~keep
 fn is_mostly_turned(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
-    let (mut level, mut turned) = (0, 0);
+    let (mut level, mut level_pieces, mut turned, mut labels) = (0, 0, 0, 0);
     for span in spans {
         let ink = span.text.chars().filter(|c| !c.is_whitespace()).count();
-        if is_unrotated(span) {
-            level += ink;
-        } else {
+        if !is_unrotated(span) {
             turned += ink;
+            labels += usize::from(ink > 0);
+        } else {
+            level += ink;
+            if span.text.chars().count() <= MAX_PIECE_CHARS {
+                level_pieces += ink;
+            }
         }
     }
-    turned > level
+    turned > level || (labels >= MIN_TURNED_LABELS && turned > level_pieces)
 }
 
 /// Whether the strings of a page are words. A producer that places each glyph or letter group on its
@@ -5353,6 +5360,29 @@ mod tests {
 
         spans.push(label("A"));
         assert!(!is_fragmented_span_list(&spans));
+
+        let notice = "The map shows the main roads of the county and the route numbers.";
+        spans.push(span_with_width(notice, 60.0, 100.0, 300.0, 10.0, 10.0));
+        assert!(
+            !is_fragmented_span_list(&spans),
+            "a level text block is not made of pieces"
+        );
+    }
+
+    /// One turned stamp in the margin does not make a page of level pieces and prose a map.
+    #[test]
+    fn fragmentation_detection_ignores_a_single_turned_stamp() {
+        let mut spans = Vec::new();
+        for y in [700.0, 600.0, 500.0] {
+            spans.push(span_with_width("O", 602.0, y + 1.0, 4.0, 5.5, 5.5));
+            spans.push(span_with_width("I60", 375.0, y, 18.0, 12.0, 12.0));
+        }
+        let prose = "A line of the page that the span assembler joined into one string.";
+        spans.push(span_with_width(prose, 60.0, 100.0, 300.0, 10.0, 10.0));
+        let mut stamp = span_with_width("arXiv:2301.00001v1 [cs.CL]", 20.0, 300.0, 200.0, 20.0, 20.0);
+        stamp.rotation_degrees = 90.0;
+        spans.push(stamp);
+        assert!(is_fragmented_span_list(&spans));
     }
 
     #[test]
