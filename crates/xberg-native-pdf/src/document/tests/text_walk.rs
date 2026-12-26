@@ -3,7 +3,7 @@
 use super::super::*;
 use super::common::pdf_from_objects;
 
-/// Text, x, baseline, width, height and MCID of one span.
+/// Text, x, baseline, width, height and MCID of one span, the width to a hundredth of a point.
 type Placed = (String, f32, f32, f32, f32, Option<u32>);
 
 fn stream(dict: &str, data: &str) -> String {
@@ -41,7 +41,8 @@ fn placed_spans(content: &str, xobjects: &str, forms: &[String]) -> Vec<Placed> 
         .into_iter()
         .map(|span| {
             let bbox = span.bbox;
-            (span.text, bbox.x, bbox.y, bbox.width, bbox.height, span.mcid)
+            let width = (bbox.width * 100.0).round() / 100.0;
+            (span.text, bbox.x, bbox.y, width, bbox.height, span.mcid)
         })
         .collect()
 }
