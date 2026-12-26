@@ -256,6 +256,7 @@ impl NativeDocument {
         Self::open_owned_bytes_with_passwords(bytes::Bytes::copy_from_slice(bytes), passwords, Default::default())
     }
 
+    #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
     pub(crate) fn open_owned_bytes_with_passwords(
         bytes: bytes::Bytes,
         passwords: &[String],

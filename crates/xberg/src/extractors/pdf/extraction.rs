@@ -56,7 +56,7 @@ pub(crate) struct AnnotationTextFallback {
     annotation_pages: Vec<Vec<String>>,
 }
 
-#[cfg(all(feature = "pdf", test))]
+#[cfg(all(feature = "pdf", test, any(feature = "ocr", feature = "ocr-pipeline")))]
 impl AnnotationTextFallback {
     pub(super) fn from_annotation_pages(annotation_pages: Vec<Vec<String>>) -> Self {
         Self {

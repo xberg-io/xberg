@@ -10,7 +10,9 @@ use std::sync::Arc;
 use super::formats::OutputFormat;
 use crate::core::config_validation::validate_ocr_backend_in;
 use crate::error::XbergError;
-use crate::plugins::registry::{TESSERACT, backend_is};
+use crate::plugins::registry::TESSERACT;
+#[cfg(all(paddle_ocr, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+use crate::plugins::registry::backend_is;
 use crate::plugins::set::{PluginSet, default_plugin_set};
 use crate::types::OcrElementConfig;
 
@@ -1866,7 +1868,11 @@ impl OcrConfig {
     /// an engine as an empty language string — which Tesseract would otherwise
     /// try to load as a language pack named `""`, surfacing as a confusing
     /// "Failed to download language pack ''" error.
-    #[cfg(any(feature = "ocr", paddle_ocr, all(feature = "liter-llm", not(target_arch = "wasm32")),))]
+    #[cfg(any(
+        all(test, feature = "ocr"),
+        paddle_ocr,
+        all(feature = "liter-llm", not(target_arch = "wasm32"))
+    ))]
     pub(crate) fn effective_languages(&self) -> Vec<String> {
         effective_languages_for(&self.language)
     }

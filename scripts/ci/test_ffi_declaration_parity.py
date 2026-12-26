@@ -125,3 +125,22 @@ class DeclarationParityTests(unittest.TestCase):
                 assert len(result[1]) == 1
                 assert f"xberg_test: {expected}" in result[1][0]
                 assert result[2] == []
+
+    def test_should_read_private_exports_from_the_rust_source(self) -> None:
+        cbindgen = '[export]\nexclude = ["Hidden", "xberg_private", "xberg_gone"]\n'
+        rust = """
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xberg_private(
+    handle: *mut AlefHandle,
+    len: usize,
+    role: i32,
+) -> *mut c_char {
+}
+pub unsafe extern "C" fn xberg_gone() {}
+"""
+        exports = CHECKER.private_exports(cbindgen, rust)
+        assert exports == {"xberg_private": ("c_char *", ["AlefHandle *", "uintptr_t", "int32_t"])}
+        result, _, _ = self.check_surface(
+            {"xberg_private"}, {"xberg_private": ("IntPtr", ["ref ulong", "UIntPtr", "long"])}, exports
+        )
+        assert result == (0, ["[C#] xberg_private: parameter 2 -- header `int32_t` vs C# `long`"], [])
