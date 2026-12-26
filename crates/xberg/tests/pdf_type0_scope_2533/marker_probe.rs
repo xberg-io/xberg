@@ -307,15 +307,13 @@ async fn check_marker_probe() {
         kept.contains(&"X512"),
         "page 2 keeps its marker layer's own words: {kept:?}"
     );
-    for page in 0..2 {
+    assert_eq!(automatic.pages.len(), 2);
+    for (index, page) in automatic.pages.iter().enumerate() {
         assert_eq!(
-            automatic.pages[page]
-                .content
-                .matches(char::REPLACEMENT_CHARACTER)
-                .count(),
+            page.content.matches(char::REPLACEMENT_CHARACTER).count(),
             0,
             "page {} must get no marker coverage layer",
-            page + 1
+            index + 1
         );
     }
     assert!(
