@@ -159,7 +159,8 @@ jobs:
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
 
-      # The reference is the newest live artifact corpus-words from main. Only a nightly run and a rebaseline run
+      # The reference is the newest live artifact corpus-words from main of this repository; the jobs `complete` and
+      # corpus-words (ci-focused-pr.yaml) use the same query. Only a nightly run and a rebaseline run
       # publish it, so a manual check run that published nothing is never the reference. A rebaseline run, or no live
       # artifact, means no reference: the run judges its lists against the floors alone. A download that fails while
       # the artifact is listed fails here, so it never passes in silence. ~keep
@@ -174,7 +175,8 @@ jobs:
             exit 0
           fi
           run_id="$(gh api "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100" --jq \
-            '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main")]
+            '[.artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
+            and .head_repository_id != null and .head_repository_id == .repository_id))]
             | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty')"
           if [ -z "$run_id" ]; then
             echo "No run on main holds a live corpus-words artifact, so there is no reference."
@@ -305,7 +307,8 @@ jobs:
           shopt -s nullglob
           parts=(parts/*)
           run_id="$(gh api "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100" --jq \
-            '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main")]
+            '[.artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
+            and .head_repository_id != null and .head_repository_id == .repository_id))]
             | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty')"
           if [ -z "$run_id" ] || [ "${#parts[@]}" -eq 0 ]; then
             echo "No reference or no lists, so there is nothing to complete."

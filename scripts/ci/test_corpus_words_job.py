@@ -122,12 +122,17 @@ FAILURES: tuple[tuple[str, str], ...] = (
     ("find", RUN_STEP),
     ("baseline", RUN_STEP),
 )
+OWN = {"repository_id": 7, "head_repository_id": 7}
 ARTIFACTS = [
-    {"expired": False, "created_at": "2026-01-01T00:00:00Z", "workflow_run": {"id": 11, "head_branch": "main"}},
-    {"expired": True, "created_at": "2026-01-09T00:00:00Z", "workflow_run": {"id": 12, "head_branch": "main"}},
-    {"expired": False, "created_at": "2026-01-08T00:00:00Z", "workflow_run": {"id": 13, "head_branch": "feature"}},
-    {"expired": False, "created_at": "2026-01-03T00:00:00Z", "workflow_run": {"id": 14, "head_branch": "main"}},
-    {"expired": False, "created_at": "2026-01-02T00:00:00Z", "workflow_run": {"id": 15, "head_branch": "main"}},
+    {"expired": False, "created_at": "2026-01-01T00:00:00Z", "workflow_run": {"id": 11, "head_branch": "main", **OWN}},
+    {"expired": True, "created_at": "2026-01-09T00:00:00Z", "workflow_run": {"id": 12, "head_branch": "main", **OWN}},
+    {
+        "expired": False,
+        "created_at": "2026-01-08T00:00:00Z",
+        "workflow_run": {"id": 13, "head_branch": "feature", **OWN},
+    },
+    {"expired": False, "created_at": "2026-01-03T00:00:00Z", "workflow_run": {"id": 14, "head_branch": "main", **OWN}},
+    {"expired": False, "created_at": "2026-01-02T00:00:00Z", "workflow_run": {"id": 15, "head_branch": "main", **OWN}},
 ]
 REACH_STUB = """import os, pathlib, sys
 if os.environ.get("STUB_FAIL") == "select":

@@ -691,6 +691,45 @@ def nightly_test_violations(workflow: dict, mise_tasks: str) -> list[str]:
     return []
 
 
+# The fake `gh` answers the artifact list from payload.json and applies the step's own `--jq` text with the real jq, so
+# the expression that picks the reference is on the tested path.
+FAKE_GH = (
+    "#!/bin/sh\n"
+    'echo "$1 $2 $3" >> calls\n'
+    'case "$1" in\n'
+    '  run) test -z "$FAKE_DOWNLOAD_FAILS" || exit 1\n'
+    '    mkdir -p "$7"; echo "d.txt" > "$7/manifest.tsv"; echo "run-$3" > "$7/commit.txt" ;;\n'
+    '  api) test -z "$FAKE_API_FAILS" || exit 1\n'
+    '    while [ $# -gt 0 ]; do test "$1" = --jq && expr="$2"; shift; done\n'
+    '    jq -r "$expr" payload.json ;;\n'
+    "esac\n"
+)
+# Every step that reads the reference: (workflow, job, step).
+REFERENCE_READERS = (
+    (CORPUS_BASELINE_WORKFLOW, "check", "Download the reference lists"),
+    (CORPUS_BASELINE_WORKFLOW, COMPLETE_JOB, "Add the lists of this run to a reference that lacks them"),
+    (FOCUSED_PR_WORKFLOW, CORPUS_WORDS_JOB, "Download the reference lists"),
+)
+
+
+def artifact(
+    run: int,
+    created: str,
+    expired: bool = False,
+    branch: str = "main",
+    repository: int | None = 1,
+    head_repository: int | None = 1,
+) -> dict:
+    """An entry of the artifact list, by default from main of the repository 1."""
+    origin = {"repository_id": repository, "head_repository_id": head_repository}
+    return {
+        "name": "corpus-words",
+        "expired": expired,
+        "created_at": created,
+        "workflow_run": {"id": run, "head_branch": branch, **origin},
+    }
+
+
 class CorpusBaselineWorkflowTests(unittest.TestCase):
     def test_the_test_job_runs_the_tests_of_the_report_like_the_mise_task(self) -> None:
         text = (WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text()
@@ -813,30 +852,9 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
 
     def test_corpus_baseline_check_takes_the_newest_live_artifact_of_main_as_the_reference(self) -> None:
         text = self.check_step("Download the reference lists")["run"]
-        # The fake `gh` answers the artifact list from payload.json and applies the step's own `--jq` text with the real
-        # jq, so the expression that picks the reference is on the tested path.
-        gh = (
-            "#!/bin/sh\n"
-            'echo "$1 $2 $3" >> calls\n'
-            'case "$1" in\n'
-            '  run) test -z "$FAKE_DOWNLOAD_FAILS" || exit 1\n'
-            '    mkdir -p "$7"; echo "d.txt" > "$7/manifest.tsv"; echo "run-$3" > "$7/commit.txt" ;;\n'
-            '  api) test -z "$FAKE_API_FAILS" || exit 1\n'
-            '    while [ $# -gt 0 ]; do test "$1" = --jq && expr="$2"; shift; done\n'
-            '    jq -r "$expr" payload.json ;;\n'
-            "esac\n"
-        )
-
-        def artifact(run: int, created: str, expired: bool = False, branch: str = "main") -> dict:
-            return {
-                "name": "corpus-words",
-                "expired": expired,
-                "created_at": created,
-                "workflow_run": {"id": run, "head_branch": branch},
-            }
 
         def run_download(artifacts: list[dict], **env: str) -> tuple[int, str, str | None]:
-            files = {"bin/gh": gh, "payload.json": json.dumps({"artifacts": artifacts})}
+            files = {"bin/gh": FAKE_GH, "payload.json": json.dumps({"artifacts": artifacts})}
             done, root = self.run_script(text, files, env)
             self.addCleanup(shutil.rmtree, root)
             calls = (root / "calls").read_text() if (root / "calls").exists() else ""
@@ -874,6 +892,44 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         # a failed download of a live artifact, or a failed lookup, is no silent pass
         assert run_download([scheduled], FAKE_DOWNLOAD_FAILS="1")[0] != 0
         assert run_download([scheduled], FAKE_API_FAILS="1")[0] != 0
+
+    def test_every_job_that_reads_the_reference_takes_the_newest_live_one_of_main_of_this_repository(self) -> None:
+        own = artifact(7, "2026-12-09T03:20:00Z")
+        later = "2026-12-10T10:00:00Z"
+        refused = {
+            "expired": artifact(9, later, expired=True),
+            "another branch": artifact(9, later, branch="feature"),
+            "another repository": artifact(9, later, head_repository=2),
+            "a repository that is gone": artifact(9, later, head_repository=None),
+            "no repository named": artifact(9, later, repository=None, head_repository=None),
+        }
+        for workflow, job, name in REFERENCE_READERS:
+            steps = yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][job]["steps"]
+            text = next(s["run"] for s in steps if s.get("name") == name)
+
+            def downloaded(artifacts: list[dict], text: str = text) -> list[str]:
+                files = {"bin/gh": FAKE_GH, "bin/python3": "#!/bin/sh\n", "parts/0/findings.json": "{}"}
+                done, root = self.run_script(text, {**files, "payload.json": json.dumps({"artifacts": artifacts})}, {})
+                self.addCleanup(shutil.rmtree, root)
+                assert done.returncode == 0, done.stderr
+                return [line for line in (root / "calls").read_text().splitlines() if line.startswith("run ")]
+
+            with self.subTest(job=job):
+                assert downloaded([own, artifact(8, later)]) == ["run download 8"]
+            for case, other in refused.items():
+                with self.subTest(job=job, newest=case):
+                    assert downloaded([other, own]) == ["run download 7"]
+                    assert downloaded([other]) == []
+
+    def test_no_other_step_reads_the_reference(self) -> None:
+        readers = [
+            (path.name, name, step.get("name"))
+            for path in sorted(WORKFLOWS.glob("*.y*ml"))
+            for name, job in (yaml.safe_load(path.read_text()).get("jobs") or {}).items()
+            for step in job.get("steps", [])
+            if "corpus-words" in step.get("run", "") and "gh run download" in step["run"]
+        ]
+        assert readers == list(REFERENCE_READERS)
 
     def test_corpus_baseline_every_run_reads_each_document_twice_by_the_script_default(self) -> None:
         step = self.check_step("Read the documents")
