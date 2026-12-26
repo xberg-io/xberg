@@ -466,6 +466,10 @@ fn build_docbook_internal_document(
                     _ => {}
                 }
             }
+            // A self-closed cell (`<entry/>`) is an empty cell and still holds its column ~keep
+            Ok(Event::Empty(e)) if in_row && strip_namespace(e.name().as_ref()) == "entry" => {
+                current_row.push(String::new());
+            }
             Ok(Event::End(e)) => {
                 budget.leave();
                 let name = e.name();
@@ -776,6 +780,10 @@ fn parse_docbook_single_pass(content: &str, plain: bool, budget: &mut SecurityBu
 
                     _ => {}
                 }
+            }
+            // A self-closed cell (`<entry/>`) is an empty cell and still holds its column ~keep
+            Ok(Event::Empty(e)) if state.in_row && strip_namespace(e.name().as_ref()) == "entry" => {
+                current_row.push(String::new());
             }
             Ok(Event::End(e)) => {
                 budget.leave();
@@ -1630,6 +1638,24 @@ mod tests {
         assert_eq!(tables.len(), 1);
         assert_eq!(tables[0].cells.len(), 2);
         assert_eq!(tables[0].cells[0], vec!["Col1", "Col2"]);
+    }
+
+    #[test]
+    fn should_keep_the_column_of_a_self_closed_entry() {
+        for prefix in ["", "db:"] {
+            let docbook = r#"<article><informaltable><tgroup cols="3"><thead><row><entry/><entry>B</entry><entry>C</entry></row></thead><tbody><row><entry>1</entry><entry/><entry>3</entry></row><row><entry></entry><entry>5</entry><entry align="left"/></row></tbody></tgroup></informaltable></article>"#
+                .replace("<entry", &format!("<{prefix}entry"))
+                .replace("</entry", &format!("</{prefix}entry"));
+            let expected = [["", "B", "C"], ["1", "", "3"], ["", "5", ""]];
+
+            let mut budget = SecurityBudget::with_defaults();
+            let (_, _, _, _, tables, _, _) = parse_docbook_single_pass(&docbook, false, &mut budget).expect("parse");
+            assert_eq!(tables[0].cells, expected);
+
+            let mut budget = SecurityBudget::with_defaults();
+            let doc = build_docbook_internal_document(&docbook, false, &mut budget).expect("parse");
+            assert_eq!(doc.tables[0].cells, expected);
+        }
     }
 
     #[test]

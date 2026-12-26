@@ -2993,10 +2993,8 @@ mod tests {
             use_cache: false,
             extraction_timeout_secs: Some(5),
             cancel_token: Some(token.clone()),
-            concurrency: Some(crate::core::config::ConcurrencyConfig {
-                max_threads: Some(1),
-                ..Default::default()
-            }),
+            // One document at a time. `max_threads` would also fix the thread budget of every later test.
+            max_concurrent_extractions: Some(1),
             render_admission_hook: Some(RenderAdmissionHook::new(move |_| {
                 if slow.swap(false, Ordering::SeqCst) {
                     std::thread::sleep(std::time::Duration::from_secs(6));

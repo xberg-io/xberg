@@ -328,7 +328,10 @@
 /// Invalidate cached OCR results and PDFs whose transparent pictures with dark and light ink lack the words that only white or black shows (#4937). ~keep
 /// Invalidate cached PDFs that lacked a layout-tagged line number in a page margin (#5021). ~keep
 /// Invalidate cached PDFs that printed only the hidden text layer of a scanned table page (#4994). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 225;
+/// Invalidate cached OCR results of scanned pages with two turned tables that printed noise instead of the tables (#4679). ~keep
+/// Invalidate cached PDFs whose characters after a `TJ` offset in vertical writing were placed with the horizontal scaling applied. ~keep
+/// Invalidate cached JATS, DocBook and FictionBook tables that lost their self-closed empty cells. ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 228;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
