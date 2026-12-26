@@ -77,6 +77,17 @@ pub(crate) fn crosses_visual_line_break(trailing: &SegmentData, leading: &Segmen
         && (trailing_baseline - leading_baseline).abs() > LINE_BREAK_BASELINE_TOLERANCE
 }
 
+/// Letters whose right side leaves room for the next lower-case letter, so fonts kern that pair by up to
+/// [`MAX_KERNED_OVERLAP_EM`].
+const KERNED_LEFT_LETTERS: [char; 7] = ['F', 'P', 'T', 'V', 'W', 'Y', 'f'];
+
+/// Whole words that end in a kerning letter. A text layer placed word by word can overlap `of` and `the`
+/// as deeply as kerning overlaps two letters. ~keep
+const WORDS_ENDING_IN_A_KERNED_LETTER: [&str; 8] = ["of", "if", "off", "half", "self", "itself", "proof", "auf"];
+
+/// Deepest overlap, in ems, that pair kerning sets between two letters of a word.
+const MAX_KERNED_OVERLAP_EM: f32 = 0.12;
+
 /// Returns true when `prev_seg`/`next_seg` are two halves of a single word split across a
 /// mid-word font-resource change (xberg-io/xberg#1566): same rotation frame, same baseline,
 /// same font size, a gap far below a genuine word space, and a word character immediately on
@@ -96,6 +107,21 @@ pub(crate) fn segments_are_touching(
         return false;
     }
     same_line_gap_in_em(prev_seg, next_seg).is_some_and(|gap| gap.abs() < TOUCHING_SPAN_GAP_EM_RATIO)
+        || is_kerned_pair(prev_seg, prev_word, next_seg, next_word)
+}
+
+/// A producer that starts a new run at each kerned pair, `T` + `o` or `Inf` + `ormation`, pulls the two
+/// runs into each other, past the touching gap (#4623). ~keep
+pub(crate) fn is_kerned_pair(prev_seg: &SegmentData, prev_word: &str, next_seg: &SegmentData, next_word: &str) -> bool {
+    let is_whole_word = prev_word.split_whitespace().next_back().is_some_and(|last| {
+        WORDS_ENDING_IN_A_KERNED_LETTER
+            .iter()
+            .any(|word| last.eq_ignore_ascii_case(word))
+    });
+    prev_word.ends_with(KERNED_LEFT_LETTERS)
+        && !is_whole_word
+        && next_word.starts_with(char::is_lowercase)
+        && same_line_gap_in_em(prev_seg, next_seg).is_some_and(|gap| (-MAX_KERNED_OVERLAP_EM..0.0).contains(&gap))
 }
 
 /// Touching geometry across a boundary with punctuation on one side: `CA` set in a monospace
@@ -985,6 +1011,36 @@ mod tests {
             ),
             "table word merging keeps requiring a word character on both sides (GH#2122)"
         );
+    }
+
+    /// Xerox AltaLink user guide: `To` is kerned by 0.104 em on page 239, `Fa` by 0.064 em on page 314.
+    #[test]
+    fn should_read_a_kerned_pair_as_touching() {
+        for (first, next, overlap) in [("T", "o", 1.04), ("F", "ax", 0.64), ("Inf", "ormation", 0.3)] {
+            let prev_seg = segment(first, 100.0, 20.0, 10.0, 700.0);
+            let next_seg = segment(next, 120.0 - overlap, 20.0, 10.0, 700.0);
+            assert!(
+                segments_are_touching(&prev_seg, first, &next_seg, next),
+                "{first}|{next}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_keep_an_overlap_that_no_kerned_pair_explains_apart() {
+        let touching = |first: &str, next: &str, overlap: f32, font_size: f32, baseline: f32| {
+            let prev_seg = segment(first, 100.0, 20.0, 10.0, 700.0);
+            let next_seg = segment(next, 120.0 - overlap, 20.0, font_size, baseline);
+            segments_are_touching(&prev_seg, first.trim_end(), &next_seg, next)
+        };
+        assert!(!touching("T", "o", 2.0, 10.0, 700.0), "deeper than kerning");
+        assert!(!touching("T", "o", -1.0, 10.0, 700.0), "a gap");
+        assert!(!touching("T ", "o", 1.04, 10.0, 700.0), "a drawn space");
+        assert!(!touching("plan", "area", 1.04, 10.0, 700.0), "no kerning letter");
+        assert!(!touching("of", "the", 0.5, 10.0, 700.0), "two whole words");
+        assert!(!touching("PDF", "File", 1.04, 10.0, 700.0), "an upper-case letter next");
+        assert!(!touching("T", "o", 1.04, 7.0, 700.0), "another size");
+        assert!(!touching("T", "o", 1.04, 10.0, 703.0), "another baseline");
     }
 
     #[test]

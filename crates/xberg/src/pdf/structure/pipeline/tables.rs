@@ -1490,7 +1490,10 @@ pub(super) fn carried_where_printed(segments: &[SegmentData], tables: &[TableCov
 /// survived as a prose copy after the table. A pair is carried together when the two runs touch
 /// on one baseline, the seam falls between letters (touching digit runs are a split number, not a
 /// kerning pair), the right run is the rest of one word (a run that goes on to further words is
-/// matched, or kept, as the row text it is), and a covering table carries the joined word. ~keep
+/// matched, or kept, as the row text it is), and a covering table carries the joined word.
+///
+/// The grid itself joins the pairs of [`is_kerned_pair`], so a chain of runs split at them, `T` + `o set
+/// the f` + `ollowing`, is one row text whatever follows the seam. ~keep
 pub(super) fn carried_split_words(segments: &[SegmentData], tables: &[TableCoverage]) -> Vec<bool> {
     const MAX_KERN_OVERLAP_EM: f32 = 0.3;
     const MAX_TOUCH_GAP_EM: f32 = 0.1;
@@ -1520,6 +1523,27 @@ pub(super) fn carried_split_words(segments: &[SegmentData], tables: &[TableCover
         if segment_is_carried(&joined, tables) {
             carried[start..start + 2].fill(true);
         }
+    }
+    let kerned_seam = |index: usize| {
+        let [left, right] = [&segments[index], &segments[index + 1]];
+        left.is_unrotated() && right.is_unrotated() && is_kerned_pair(left, &left.text, right, &right.text)
+    };
+    let mut start = 0;
+    while start < segments.len() {
+        let end = (start..segments.len() - 1)
+            .find(|&index| !kerned_seam(index))
+            .unwrap_or(segments.len() - 1);
+        if end > start {
+            let joined = SegmentData {
+                text: segments[start..=end].iter().map(|seg| seg.text.as_str()).collect(),
+                width: segments[end].x + segments[end].width - segments[start].x,
+                ..segments[start].clone()
+            };
+            if segment_is_carried(&joined, tables) {
+                carried[start..=end].fill(true);
+            }
+        }
+        start = end + 1;
     }
     carried
 }
