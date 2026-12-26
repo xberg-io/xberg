@@ -110,7 +110,7 @@ impl MatchedLayerOccurrences {
                 continue;
             }
             if proof.replace(flat, doc) {
-                trim_certified_prefix(first, &mut ahash::AHashMap::from([(proof.native.as_str(), 1)]));
+                drop_held_rows(first, |row| row == [proof.native.as_str()]);
             }
         }
     }
@@ -128,13 +128,13 @@ impl MatchedLayerOccurrences {
                 continue;
             }
             if replace_identifier_group(group, flat, doc) {
-                trim_certified_prefix(first, &mut ahash::AHashMap::from([(token, group.len())]));
+                drop_held_rows(first, |row| row == [token]);
             }
         }
     }
 
-    /// Both final views must account for every matched OCR occurrence. If a pass drops or
-    /// repeats one, keep the native occurrences of that literal.
+    /// A row put first leaves only when one OCR row holds it, in words that both final views account
+    /// for. If a pass drops or repeats an occurrence of a literal, the rows with that literal stay.
     pub(in crate::extractors::pdf::ocr) fn trim_prepend(
         &self,
         first: &mut LayerFirst,
@@ -158,7 +158,7 @@ impl MatchedLayerOccurrences {
         let structured_text = rendering.text;
         let structured = OutputLiterals::new(&structured_text, &Default::default());
         let prepended_counts = literal_counts(&first.lines);
-        let mut available: ahash::AHashMap<_, _> = self
+        let certified: Certified<'_> = self
             .0
             .iter()
             .filter(|(token, occurrences)| {
@@ -172,9 +172,10 @@ impl MatchedLayerOccurrences {
                             unique_reflowed_owner(token, occurrences, &structured, &positioned, scale)
                         }))
             })
-            .map(|(token, occurrences)| (token.as_str(), occurrences.len()))
+            .map(|(token, occurrences)| (token.as_str(), occurrences.as_slice()))
             .collect();
-        trim_certified_prefix(first, &mut available);
+        let mut spent = ahash::AHashSet::new();
+        drop_held_rows(first, |row| take_held_row(row, &certified, &mut spent));
         for proof in &self.3 {
             let mut line_owners = positioned.clone();
             if let Some(owners) = proof.rendered_line_owners(&projection, &structured_text, &rendering.spans.by_element)
@@ -369,8 +370,49 @@ fn capture_repeated_lines(
         .collect()
 }
 
-fn trim_certified_prefix(first: &mut LayerFirst, available: &mut ahash::AHashMap<&str, usize>) {
-    retain_surviving_misreads(first, trim_rows(&first.lines, available));
+type Certified<'a> = ahash::AHashMap<&'a str, &'a [OutputOccurrence]>;
+
+/// A row put first prints whole or not at all: a cut through it would part its words from each
+/// other. `held` is asked for the words of each row that has any. ~keep
+fn drop_held_rows(first: &mut LayerFirst, mut held: impl FnMut(&[&str]) -> bool) {
+    let kept = first
+        .lines
+        .split('\n')
+        .filter(|line| {
+            let words: Vec<_> = line.split_whitespace().collect();
+            words.is_empty() || !held(&words)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    retain_surviving_misreads(first, kept);
+}
+
+/// Whether one OCR row holds the words of `row` side by side and in their order, in certified
+/// occurrences that no earlier row has spent. Those occurrences are then spent. ~keep
+fn take_held_row(
+    row: &[&str],
+    certified: &Certified<'_>,
+    spent: &mut ahash::AHashSet<*const OutputOccurrence>,
+) -> bool {
+    let Some((head, tail)) = row.split_first() else {
+        return false;
+    };
+    let occurrences = |token: &str| certified.get(token).copied().unwrap_or_default().iter();
+    let run = occurrences(head)
+        .filter(|start| !spent.contains(&std::ptr::from_ref(*start)))
+        .find_map(|start| {
+            let mut run = vec![std::ptr::from_ref(start)];
+            let mut last = start;
+            for token in tail {
+                last = occurrences(token)
+                    .find(|next| last.precedes(next) && !spent.contains(&std::ptr::from_ref(*next)))?;
+                run.push(std::ptr::from_ref(last));
+            }
+            Some(run)
+        });
+    let held = run.is_some();
+    spent.extend(run.into_iter().flatten());
+    held
 }
 
 fn retain_surviving_misreads(first: &mut LayerFirst, trimmed: String) {
@@ -783,28 +825,6 @@ fn iterator_words(
     Some((words, ocr))
 }
 
-fn trim_rows(lines: &str, available: &mut ahash::AHashMap<&str, usize>) -> String {
-    lines
-        .split('\n')
-        .filter_map(|line| {
-            let mut remaining = String::with_capacity(line.len());
-            let mut removed = false;
-            for part in line.split_inclusive(char::is_whitespace) {
-                let token = part.trim_end_matches(char::is_whitespace);
-                if let Some(count) = available.get_mut(token).filter(|count| **count > 0) {
-                    *count -= 1;
-                    removed = true;
-                } else if !token.is_empty() || !removed {
-                    remaining.push_str(part);
-                    removed = false;
-                }
-            }
-            (!remaining.trim().is_empty() || line.trim().is_empty()).then_some(remaining)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn line_box(bbox: crate::types::BoundingBox) -> LineBox {
     LineBox {
         left: bbox.x0 as f32,
@@ -1059,6 +1079,18 @@ struct OutputOccurrence {
     table: Option<TableRowPosition>,
 }
 
+impl OutputOccurrence {
+    /// Whether `next` is the word after this one on the same OCR row. Two rows of one page can read
+    /// the same text, so the boxes must share a line too. ~keep
+    fn precedes(&self, next: &Self) -> bool {
+        self.column + 1 == next.column
+            && self.row == next.row
+            && self.table == next.table
+            && self.bbox.top < next.bbox.bottom
+            && next.bbox.top < self.bbox.bottom
+    }
+}
+
 struct OutputLiterals<'a> {
     original: ahash::AHashMap<&'a str, usize>,
     rows: Vec<OutputRow>,
@@ -1298,6 +1330,13 @@ mod matched_layer_occurrences_tests {
             } else {
                 assert!(first.lines.is_empty());
                 assert_eq!(doc.tables[0].cells[0], ["Label", NATIVE, "Ovf_PMC1"]);
+                let longer_row = format!("Label {NATIVE} Other");
+                first.lines = longer_row.clone();
+                doc.tables[0].cells = cells.clone();
+                flat = crate::rendering::common::render_table_markdown(&cells);
+                proof.replace_split_literals(&mut first, &mut flat, &mut doc);
+                assert_eq!(first.lines, longer_row);
+                assert_eq!(doc.tables[0].cells[0], ["Label", NATIVE, "Ovf_PMC1"]);
             }
             assert_eq!(
                 flat,
@@ -1305,6 +1344,55 @@ mod matched_layer_occurrences_tests {
             );
         }
     }
+    #[test]
+    fn repeated_identifier_replacement_removes_only_the_row_that_is_the_identifier() {
+        const NATIVE: &str = "IABC_REGISTER.[10]";
+        const READ: &str = "1ABC_REGISTER[10]";
+        let bounds = BoundingBox {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 100.0,
+            y1: 100.0,
+        };
+        let group: Vec<_> = [("80AH", "one"), ("80BH", "two")]
+            .map(|(anchor, value)| super::IdentifierRow {
+                native: NATIVE.into(),
+                split: READ.into(),
+                row: format!("{READ} {value}"),
+                anchor: anchor.into(),
+                bounds: at(0.0),
+            })
+            .into();
+        let proof = MatchedLayerOccurrences(Default::default(), Vec::new(), vec![group], Vec::new());
+        let cells: Vec<Vec<String>> = [
+            ["Offset", "Name"],
+            ["80AH", ""],
+            [READ, "one"],
+            ["80BH", ""],
+            [READ, "two"],
+        ]
+        .map(|row| row.map(String::from).to_vec())
+        .to_vec();
+        let mut flat = crate::rendering::common::render_table_markdown(&cells);
+        let mut doc = flat_ocr_page_document("");
+        doc.tables.push(Table {
+            cells,
+            bounding_box: Some(bounds),
+            ..Default::default()
+        });
+        let mut first = LayerFirst {
+            band_rule: false,
+            lines: format!("Bit {NATIVE} set\n{NATIVE}"),
+            lost_glyphs: 0,
+            source_layer: String::new(),
+            misread_ocr_rows: Vec::new(),
+        };
+        proof.replace_repeated_identifiers(&mut first, &mut flat, &mut doc);
+        assert_eq!(first.lines, format!("Bit {NATIVE} set"));
+        assert_eq!(doc.tables[0].cells[2], [NATIVE, "one"]);
+        assert_eq!(doc.tables[0].cells[4], [NATIVE, "two"]);
+    }
+
     #[test]
     fn rendered_continuations_require_a_unique_source_run() {
         let text = "Monitoring Management Facility.";
@@ -1481,8 +1569,8 @@ mod matched_layer_occurrences_tests {
             source_layer: String::new(),
             misread_ocr_rows: vec![row("ocr target", "owned target"), row("ocr noise", "unrelated native")],
         };
-        super::trim_certified_prefix(&mut first, &mut ahash::AHashMap::from([("owned", 1)]));
-        assert_eq!(first.lines, "target\nunrelated native");
+        super::drop_held_rows(&mut first, |row| row == ["owned", "target"]);
+        assert_eq!(first.lines, "unrelated native");
         assert_eq!(first.misread_ocr_rows, [row("ocr noise", "unrelated native")]);
     }
 
@@ -1504,8 +1592,9 @@ mod matched_layer_occurrences_tests {
                 })
                 .collect(),
         };
-        super::trim_certified_prefix(&mut first, &mut ahash::AHashMap::from([("owned", 1)]));
-        assert_eq!(first.lines, "row\nowned row");
+        let mut left = 1;
+        super::drop_held_rows(&mut first, |_| std::mem::take(&mut left) == 1);
+        assert_eq!(first.lines, "owned row");
         assert!(first.misread_ocr_rows.is_empty());
     }
 
@@ -1600,6 +1689,180 @@ mod matched_layer_occurrences_tests {
         assert!(bind_identifier_rows("IABC_REGISTER.[10]", &refs, &[table], &anchors).is_none());
     }
 
+    /// The page text after the layer rows are put above an OCR text of `ocr_rows`, each a visual
+    /// row of its own. A literal is certified when the layer holds it as often as the OCR text does.
+    fn page_text(layer: &str, ocr_rows: &[&str]) -> String {
+        page_text_in(layer, ocr_rows, false)
+    }
+
+    fn right_to_left_page_text(layer: &str, ocr_row: &str) -> String {
+        page_text_in(layer, &[ocr_row], true)
+    }
+
+    fn page_text_in(layer: &str, ocr_rows: &[&str], right_to_left: bool) -> String {
+        let mut words = ahash::AHashMap::<String, Vec<OutputOccurrence>>::new();
+        for (line, row) in ocr_rows.iter().enumerate() {
+            let top = line as f32 * 20.0;
+            let mut visual: Vec<_> = row.split_whitespace().collect();
+            if right_to_left {
+                visual.reverse();
+            }
+            let visual_row = visual.join(" ");
+            for (column, token) in visual.into_iter().enumerate() {
+                let mut word = occurrence(&visual_row, column);
+                word.bbox = LineBox {
+                    top,
+                    bottom: top + 10.0,
+                    ..at(column as f32 * 20.0)
+                };
+                words.entry(token.into()).or_default().push(word);
+            }
+        }
+        let native = super::literal_counts(layer);
+        words.retain(|token, read| native.get(token.as_str()) == Some(&read.len()));
+        let proof = MatchedLayerOccurrences(words, Vec::new(), Vec::new(), Vec::new());
+        let mut flat = ocr_rows.join("\n\n");
+        let mut doc = flat_ocr_page_document(&flat);
+        for element in &mut doc.elements {
+            element.bbox = Some(BoundingBox {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 10_000.0,
+                y1: 10_000.0,
+            });
+        }
+        let mut first = LayerFirst {
+            band_rule: false,
+            lines: layer.into(),
+            lost_glyphs: 0,
+            source_layer: layer.into(),
+            misread_ocr_rows: Vec::new(),
+        };
+        proof.trim_prepend(&mut first, &flat, &doc, 1, None);
+        super::super::finish_mixed_layer_prepend(&mut flat, Some(&mut doc), &first);
+        flat
+    }
+
+    fn assert_row_prints_whole(layer: &str, ocr_rows: &[&str]) {
+        assert_eq!(
+            page_text(layer, ocr_rows),
+            format!("{layer}\n\n{}", ocr_rows.join("\n\n"))
+        );
+    }
+
+    fn assert_row_is_left_to_ocr(layer: &str, ocr_rows: &[&str]) {
+        assert_eq!(page_text(layer, ocr_rows), ocr_rows.join("\n\n"));
+    }
+
+    #[test]
+    fn a_contents_row_with_leader_dots_read_wrongly_prints_whole_or_not_at_all() {
+        let lantern = "23.3.8.6 Lantern Scaling . . . . 23-32";
+        assert_row_prints_whole(lantern, &["23.3.8.6 Lantern Scaling eeee 2332"]);
+        assert_row_prints_whole(lantern, &["23.3.8.6 Lantern Scaling . . . . 23-82"]);
+        assert_row_prints_whole(
+            "23.3.9.1 Meter Tank Scaling (LREC) Packet . . . . 23-33",
+            &["23.3.9.1 Meter Tank Scaling (LREC) Packet cece 2333"],
+        );
+        assert_row_prints_whole(
+            "23.3.8.4 Bridge Buoy Harbour Timing Record . . . . 23-31",
+            &["23.3.8.4 Bridge Buoy Harbour Timing Record ee oo 23-31"],
+        );
+        assert_row_is_left_to_ocr(lantern, &["23.3.8.6 Lantern Scaling eeee 23-32"]);
+        assert_row_is_left_to_ocr(lantern, &["23.3.8.6 Lantern Scaling . . . . 23-32"]);
+    }
+
+    #[test]
+    fn a_row_whose_words_stand_in_two_ocr_blocks_prints_whole() {
+        assert_row_prints_whole(
+            "23.3.9 Harbour Limits . . . . 23-33",
+            &["23.3.9", "Harbour Limits . . . . 23-33"],
+        );
+    }
+
+    #[test]
+    fn a_row_with_another_sign_than_the_ocr_row_prints_whole() {
+        assert_row_prints_whole("Total -100", &["Total 100"]);
+        assert_row_prints_whole("Total 100", &["Total -100"]);
+    }
+
+    #[test]
+    fn a_typed_table_code_that_ocr_misreads_prints_whole() {
+        assert_row_prints_whole(
+            "F3 0F 10 /r\nEVEX.LLIG.F3.0F.W0 11 /r",
+            &[
+                "F3 OF 10 /r A VIV SSE Move scalar single-precision floating-point value from",
+                "EVEX.LLIG.F3.0F.WO 11 /r Cc VIV AVX512F Load scalar single-precision floating-point value from",
+            ],
+        );
+    }
+
+    #[test]
+    fn a_typed_table_code_that_an_ocr_table_row_holds_is_not_printed_again() {
+        let cells: Vec<Vec<String>> = [
+            ["Code", "Unit"],
+            ["F3 0F 10 /r", "SSE"],
+            ["EVEX.LLIG.F3.0F.WO 11 /r", "AVX512F"],
+        ]
+        .map(|row| row.map(String::from).to_vec())
+        .to_vec();
+        let bounds = BoundingBox {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 100.0,
+            y1: 100.0,
+        };
+        let mut words = ahash::AHashMap::<String, Vec<OutputOccurrence>>::new();
+        for (index, row) in cells.iter().enumerate() {
+            let text = super::cell_row_key(row);
+            let top = index as f32 * 20.0;
+            for (column, token) in text.split_whitespace().enumerate() {
+                let mut word = occurrence(&text, column);
+                word.bbox = LineBox {
+                    top,
+                    bottom: top + 10.0,
+                    ..at(column as f32 * 10.0)
+                };
+                word.table = Some(TableRowPosition {
+                    index,
+                    bbox: super::line_box(bounds),
+                });
+                words.entry(token.into()).or_default().push(word);
+            }
+        }
+        let proof = MatchedLayerOccurrences(words, Vec::new(), Vec::new(), Vec::new());
+        let flat = crate::rendering::common::render_table_markdown(&cells);
+        let mut doc = flat_ocr_page_document("");
+        doc.tables.push(Table {
+            cells,
+            bounding_box: Some(bounds),
+            ..Default::default()
+        });
+        let mut first = LayerFirst {
+            band_rule: false,
+            lines: "F3 0F 10 /r\nEVEX.LLIG.F3.0F.W0 11 /r".into(),
+            lost_glyphs: 0,
+            source_layer: String::new(),
+            misread_ocr_rows: Vec::new(),
+        };
+        proof.trim_prepend(&mut first, &flat, &doc, 1, None);
+        assert_eq!(first.lines, "EVEX.LLIG.F3.0F.W0 11 /r");
+    }
+
+    /// The pipeline numbers the words of an OCR row from left to right, so a right-to-left row binds
+    /// in visual order, which its logical-order text does not match: `trim_prepend` certifies nothing
+    /// and the restored-row copy rule decides.
+    #[test]
+    fn a_right_to_left_row_prints_whole_or_not_at_all() {
+        let row = "\u{5e1}\u{5da} \u{5d4}\u{5db}\u{5dc} 100";
+        assert_eq!(right_to_left_page_text(row, row), row);
+        for ocr in [
+            "\u{5e1}\u{5da} \u{5d4}\u{5db}\u{5dc} 700",
+            "100 \u{5d4}\u{5db}\u{5dc} \u{5e1}\u{5da}",
+        ] {
+            assert_eq!(right_to_left_page_text(row, ocr), format!("{row}\n\n{ocr}"));
+        }
+    }
+
     #[test]
     fn repeated_literals_require_distinct_unambiguous_locations() {
         assert!(uniquely_paired(&[at(0.0), at(30.0)], &[at(30.0), at(0.0)]));
@@ -1616,13 +1879,20 @@ mod matched_layer_occurrences_tests {
     }
 
     #[test]
-    fn partial_trimming_preserves_indentation_spacing_and_blank_rows() {
-        let mut available = ahash::AHashMap::from([("769", 2)]);
-        let input = "  \t769 native   row\n\n  left  769  right   ";
-        assert_eq!(
-            super::trim_rows(input, &mut available),
-            "  \tnative   row\n\n  left  right   "
-        );
+    fn dropping_held_rows_preserves_the_bytes_of_every_other_row() {
+        let mut words = [occurrence("769 769 native", 0), occurrence("769 769 native", 1)];
+        words[1].bbox = at(20.0);
+        let certified = super::Certified::from([("769", &words[..])]);
+        let mut first = LayerFirst {
+            band_rule: false,
+            lines: "  \t769 native   row\n\n  769   769  \n  left  769  right   ".into(),
+            lost_glyphs: 0,
+            source_layer: String::new(),
+            misread_ocr_rows: Vec::new(),
+        };
+        let mut spent = ahash::AHashSet::new();
+        super::drop_held_rows(&mut first, |row| super::take_held_row(row, &certified, &mut spent));
+        assert_eq!(first.lines, "  \t769 native   row\n\n  left  769  right   ");
     }
 
     #[test]
@@ -1670,18 +1940,18 @@ mod matched_layer_occurrences_tests {
             crate::rendering::common::render_table_markdown(&doc.tables[0].cells)
         );
         proof.trim_prepend(&mut first, &flat, &doc, 1, None);
-        assert_eq!(first.lines, "native\nchanged Unmatched pand");
+        assert_eq!(first.lines, "PAND   native\nchanged Unmatched pand");
         assert_eq!(doc.tables[0].cells[1], ["PAND", "row2", "OCR-only |"]);
         doc.tables[0].cells.swap(0, 1);
         let mut first = LayerFirst {
             band_rule: false,
-            lines: "PAND PAND".into(),
+            lines: "PAND\nPAND".into(),
             lost_glyphs: 0,
             source_layer: String::new(),
             misread_ocr_rows: Vec::new(),
         };
         proof.trim_prepend(&mut first, &flat, &doc, 1, None);
-        assert_eq!(first.lines, "PAND PAND");
+        assert_eq!(first.lines, "PAND\nPAND");
     }
 
     #[test]
@@ -1743,14 +2013,14 @@ mod matched_layer_occurrences_tests {
         );
         for (structured, positioned, allow_reflow, expected) in [
             ("header register 769 scope footer", true, true, "native"),
-            ("header register 769 scope footer", true, false, "769 native"),
-            ("header register 769 scope footer", false, true, "769 native"),
-            ("header register 769 scope and 769 footer", true, true, "769 native"),
-            ("header other 769 scope footer", true, true, "769 native"),
+            ("header register 769 scope footer", true, false, "769\nnative"),
+            ("header register 769 scope footer", false, true, "769\nnative"),
+            ("header register 769 scope and 769 footer", true, true, "769\nnative"),
+            ("header other 769 scope footer", true, true, "769\nnative"),
         ] {
             let mut first = LayerFirst {
                 band_rule: false,
-                lines: "769 native".into(),
+                lines: "769\nnative".into(),
                 lost_glyphs: 0,
                 source_layer: String::new(),
                 misread_ocr_rows: Vec::new(),
@@ -1783,10 +2053,10 @@ mod matched_layer_occurrences_tests {
             x1: 10.0,
             y1: 10.0,
         });
-        for (media, expected) in [(None, "769 native"), (Some((0.0, 0.0, 10.0, 10.0)), "native")] {
+        for (media, expected) in [(None, "769\nnative"), (Some((0.0, 0.0, 10.0, 10.0)), "native")] {
             let mut first = LayerFirst {
                 band_rule: false,
-                lines: "769 native".into(),
+                lines: "769\nnative".into(),
                 lost_glyphs: 0,
                 source_layer: String::new(),
                 misread_ocr_rows: Vec::new(),
@@ -1839,10 +2109,10 @@ mod matched_layer_occurrences_tests {
             Vec::new(),
         );
         for (prepend, flat, structured) in [
-            ("repeat repeat repeat", "repeat a\nrepeat b", "repeat a\nrepeat b"),
-            ("repeat repeat", "repeat a", "repeat a\nrepeat b"),
-            ("repeat repeat", "repeat a\nrepeat b", "repeat a"),
-            ("repeat repeat", "repeat a\nrepeat b", "repeat a\nrepeat a"),
+            ("repeat\nrepeat\nrepeat", "repeat a\nrepeat b", "repeat a\nrepeat b"),
+            ("repeat\nrepeat", "repeat a", "repeat a\nrepeat b"),
+            ("repeat\nrepeat", "repeat a\nrepeat b", "repeat a"),
+            ("repeat\nrepeat", "repeat a\nrepeat b", "repeat a\nrepeat a"),
         ] {
             let mut first = LayerFirst {
                 band_rule: false,

@@ -7,7 +7,9 @@
 //! two words, and only when it is no word of the native layer. A leader is a dot or a bullet, or a
 //! run of at least two leader signs. One rule sign alone, such as a hyphen, is no leader. A sign
 //! between two words of the row, such as a multiplication sign, never allows it. A row with no such
-//! copy is written whole.
+//! copy is written whole. A number keeps its sign: `.5` is not `5`, and a number with a sign that
+//! stands alone before it is only a copy of a number with that sign. A sign after a number is a
+//! range, not a sign of the number.
 //!
 //! Rows claim their copies longest row first, and one OCR word serves one row. Per page, a word is
 //! spent as often as the OCR text holds it, minus the copies that belong to native rows that are not
@@ -160,7 +162,7 @@ impl<'a> OcrWords<'a> {
         for (place, &(number, text)) in lines.iter().enumerate() {
             line_start.push(words.len());
             line_number.push(number);
-            for exact in text.split_whitespace().filter_map(exact_word) {
+            for exact in signed_words(text) {
                 words.push(Token {
                     folded: exact.to_lowercase(),
                     exact,
@@ -207,7 +209,7 @@ impl<'a> OcrWords<'a> {
     /// first, else a run that differs only in case. Returns `None` and marks nothing when the OCR
     /// text holds neither. ~keep
     fn take(&mut self, row: &str) -> Option<Copy> {
-        let need: Vec<String> = row.split_whitespace().filter_map(exact_word).collect();
+        let need: Vec<String> = signed_words(row).collect();
         if need.is_empty() {
             return None;
         }
@@ -332,7 +334,8 @@ impl<'a> OcrWords<'a> {
         }
         let (a, b) = (&self.words[early], &self.words[late]);
         if late == early + 2 && a.line == b.line {
-            return leader && !self.layer.contains_key(&self.words[early + 1].folded);
+            let between = &self.words[early + 1].folded;
+            return leader && !self.layer.contains_key(between.rsplit(' ').next().unwrap_or(between));
         }
         self.words[early + 1].line != a.line
             && self.words[late - 1].line != b.line
@@ -412,8 +415,44 @@ fn word(token: &str) -> Option<String> {
     exact_word(token).map(|exact| exact.to_lowercase())
 }
 
-/// The token without clause punctuation, with its case. ~keep
+/// The token without clause punctuation, with its case. A single decimal separator before a digit
+/// is part of the number. ~keep
 fn exact_word(token: &str) -> Option<String> {
-    let trimmed = token.trim_matches(CLAUSE_PUNCTUATION);
+    let end = token.trim_end_matches(CLAUSE_PUNCTUATION);
+    let rest = end.trim_start_matches(CLAUSE_PUNCTUATION);
+    let lead = &end[..end.len() - rest.len()];
+    let separator = rest.starts_with(char::is_numeric)
+        && lead
+            .strip_suffix(['.', ','])
+            .is_some_and(|before| !before.ends_with(['.', ',']));
+    let trimmed = &end[end.len() - rest.len() - usize::from(separator)..];
     trimmed.chars().any(char::is_alphanumeric).then(|| trimmed.to_string())
+}
+
+/// The words of one line as `exact_word` gives them. A sign that stands alone before a number stays
+/// with it (`- 100` is `- 100`, not `100`) when the sign opens the line or a cell, or follows a word
+/// that ends in no digit. ~keep
+fn signed_words(line: &str) -> impl Iterator<Item = String> + '_ {
+    let mut opens = true;
+    let mut sign = None;
+    line.split_whitespace().filter_map(move |token| {
+        let Some(word) = exact_word(token) else {
+            sign = match token {
+                "+" if opens => Some('+'),
+                "-" | "\u{2212}" | "\u{2013}" if opens => Some('-'),
+                _ => None,
+            };
+            opens = token == "|";
+            return None;
+        };
+        let number = word.chars().find(|c| c.is_alphanumeric()).is_some_and(char::is_numeric);
+        opens = !word
+            .chars()
+            .rfind(|c| c.is_alphanumeric())
+            .is_some_and(char::is_numeric);
+        Some(match sign.take() {
+            Some(sign) if number => format!("{sign} {word}"),
+            _ => word,
+        })
+    })
 }

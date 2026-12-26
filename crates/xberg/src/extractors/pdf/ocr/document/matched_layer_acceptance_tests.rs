@@ -93,8 +93,16 @@ fn selected_read(pdf: &xberg_native_pdf::PdfDocument) -> ExtractedDocument {
     read
 }
 
-#[test]
-fn mixed_prepend_keeps_769_once_and_preserves_a_standalone_ocr_cell() {
+fn count(text: &str, token: &str) -> usize {
+    text.split_whitespace().filter(|word| *word == token).count()
+}
+
+/// Puts `rows` above the OCR read of the page, whose text also holds `NativeAlternate` as the
+/// misread of the row with `native_key`, and returns the OCR page and the three outputs.
+fn prepend_above_the_ocr_table(
+    rows: &str,
+    native_key: &str,
+) -> (crate::types::internal::InternalDocument, [String; 3]) {
     let pdf = source();
     let read = selected_read(&pdf);
     let mut first = layer_lines_to_put_first(
@@ -106,10 +114,8 @@ fn mixed_prepend_keeps_769_once_and_preserves_a_standalone_ocr_cell() {
         PlainOcrRows::of_page(None, None),
     )
     .expect("the native row is absent from the selected OCR read");
-    first.lines = format!("  {}\n\n  \n\n  Tail", first.lines);
-    let expected_prefix = "  NativeOnly\n\n  \n\n  Tail";
-    let count = |text: &str, token: &str| text.split_whitespace().filter(|word| *word == token).count();
     assert_eq!(count(&text_with_layer_first(&read.content, &first), "769"), 2);
+    first.lines = rows.into();
 
     let proof =
         MatchedLayerOccurrences::capture(&pdf, 0, LAYER, &read).expect("selected OCR geometry proves the match");
@@ -120,31 +126,52 @@ fn mixed_prepend_keeps_769_once_and_preserves_a_standalone_ocr_cell() {
         line: None,
         bbox: None,
         key: "nativealternate".into(),
-        native_key: "769 nativeonly".into(),
+        native_key: native_key.into(),
     });
     structured.tables = crate::types::tables::into_owned_tables(read.tables);
     proof.trim_prepend(&mut first, &flat, &structured, 1, Some((1.0, 1.0)));
     finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
-    assert_eq!(structured.elements[0].text, "NativeOnly");
-    assert_eq!(structured.elements[1].text, "Tail");
-    assert!(flat.starts_with(expected_prefix));
     let mut merged = flat_ocr_page_document("native placeholder");
     merged.elements[0].page = Some(1);
     merge_structured_ocr_pages_into_internal_document(
         &mut merged,
         &ahash::AHashMap::from([(1, flat.clone())]),
-        &ahash::AHashMap::from([(1, structured)]),
+        &ahash::AHashMap::from([(1, structured.clone())]),
     );
-    for output in [
+    assert_eq!(merged.tables[0].cells, [vec!["769"], vec!["OcrOnly"]]);
+    let outputs = [
         flat,
         crate::rendering::render_plain(&merged),
         crate::rendering::render_markdown(&merged),
-    ] {
+    ];
+    (structured, outputs)
+}
+
+#[test]
+fn mixed_prepend_keeps_769_once_and_preserves_a_standalone_ocr_cell() {
+    let (structured, outputs) = prepend_above_the_ocr_table("  769\n  NativeOnly\n\n  \n\n  Tail", "769");
+    assert_eq!(structured.elements[0].text, "NativeOnly");
+    assert_eq!(structured.elements[1].text, "Tail");
+    assert!(outputs[0].starts_with("  NativeOnly\n\n  \n\n  Tail"));
+    for output in outputs {
         for token in ["769", "NativeOnly", "OcrOnly", "NativeAlternate"] {
             assert_eq!(count(&output, token), 1, "{token} in {output:?}");
         }
     }
-    assert_eq!(merged.tables[0].cells, [vec!["769"], vec!["OcrOnly"]]);
+}
+
+#[test]
+fn mixed_prepend_keeps_a_row_whole_when_an_ocr_cell_holds_only_one_of_its_words() {
+    let rows = "  769 NativeOnly\n\n  \n\n  Tail";
+    let (structured, outputs) = prepend_above_the_ocr_table(rows, "769 nativeonly");
+    assert_eq!(structured.elements[0].text, "769 NativeOnly");
+    assert_eq!(structured.elements[1].text, "Tail");
+    assert!(outputs[0].starts_with(rows));
+    for output in outputs {
+        for (token, expected) in [("769", 2), ("NativeOnly", 1), ("OcrOnly", 1), ("NativeAlternate", 0)] {
+            assert_eq!(count(&output, token), expected, "{token} in {output:?}");
+        }
+    }
 }
 
 #[test]

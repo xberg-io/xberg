@@ -90,6 +90,37 @@ fn a_native_row_with_another_sign_is_written_beside_the_ocr_row() {
 }
 
 #[test]
+fn a_native_number_with_a_decimal_point_or_a_detached_sign_is_not_the_plain_number() {
+    for (row, ocr) in [
+        ("Total .5", "Total 5"),
+        ("Total - 100", "Total 100"),
+        ("- 100", "100"),
+        ("- 100", "+ 100"),
+        ("Total 100", "Total - 100"),
+    ] {
+        let first = layer(row);
+        let (flat, _) = restore(ocr, &first);
+        assert_eq!(flat, format!("{row}\n\n{ocr}"));
+        assert_eq!(restore_flat(ocr, &first), flat);
+    }
+}
+
+#[test]
+fn a_native_number_that_the_ocr_text_holds_with_its_sign_writes_nothing() {
+    for (row, ocr) in [
+        ("Total (.5).", "Total .5"),
+        ("Total \u{2212} 100", "Total - 100"),
+        ("- 100", "| - 100 |"),
+        ("pages 10 - 12", "pages 10 12"),
+    ] {
+        let first = layer(row);
+        let (flat, _) = restore(ocr, &first);
+        assert_eq!(flat, ocr, "{row}");
+        assert_eq!(restore_flat(ocr, &first), ocr);
+    }
+}
+
+#[test]
 fn a_native_row_is_written_beside_the_ocr_row_that_misreads_a_word_of_it() {
     let ocr = "The committeex met on Tuesday";
     let first = layer("The committee met on Tuesday");
