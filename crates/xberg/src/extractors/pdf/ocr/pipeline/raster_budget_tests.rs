@@ -182,7 +182,7 @@ async fn read_mixed(
         &bytes::Bytes::copy_from_slice(pdf),
         config,
         AllPagesFailedPolicy::PreserveNative,
-        MixedLayoutInputs::Prepared(Some(prepared)),
+        MixedLayoutInputs::Prepared(Some(prepared), None),
     )
     .await
     .unwrap()
