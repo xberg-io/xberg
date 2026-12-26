@@ -330,7 +330,7 @@
 /// Invalidate cached OCR results of scanned pages with two turned tables that printed noise instead of the tables (#4679). ~keep
 /// Invalidate cached PDFs whose characters after a `TJ` offset in vertical writing were placed with the horizontal scaling applied. ~keep
 /// Invalidate cached JATS, DocBook and FictionBook tables that lost their self-closed empty cells. ~keep
-/// Invalidate cached emails whose inlined attachments were escaped twice, OPML results without outline notes, PDF chunks with a wrong or missing page number, skewed PDF rows with split words, powers on a split decimal base, PDF hierarchies that were turned off, and element-based plain PDF results without headings (#961), or whose words OCR misread were not repaired from the text layer in builds without PaddleOCR (#5145), or whose turned labels mixed into level lines (#5117), or that kept misread source words in structured formats (#5107). ~keep
+/// Invalidate cached emails whose inlined attachments were escaped twice, OPML results without outline notes, PDF chunks with a wrong or missing page number, skewed PDF rows with split words, powers on a split decimal base, PDF hierarchies that were turned off, and element-based plain PDF results without headings (#961), or whose words OCR misread were not repaired from the text layer in builds without PaddleOCR (#5145), or whose turned labels mixed into level lines (#5117), or that kept misread source words in structured formats (#5107), or OCR pages that printed table rows twice, HTML and EPUB results with misplaced or undecoded links, or RST results without link addresses. ~keep
 pub(crate) const CACHE_SCHEMA_VERSION: u32 = 228;
 
 /// Number of hex characters in the cache version tag.

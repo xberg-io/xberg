@@ -416,6 +416,33 @@ async fn should_keep_link_and_emphasis_of_an_attached_epub() {
 }
 
 #[tokio::test]
+async fn should_keep_the_link_of_a_list_item() {
+    let epub = epub_with_body(
+        "<body><ul>\n  <li>\n    See <a href=\"https://example.org/x\">the paper</a>.\n  </li></ul></body>",
+    );
+    let doc = EpubExtractor::new()
+        .extract_content(&epub, "application/epub+zip", &ExtractionConfig::default())
+        .await
+        .unwrap();
+
+    let item = doc
+        .elements
+        .iter()
+        .find(|element| element.text == "See the paper.")
+        .expect("the list item is an element");
+    let [link] = item.annotations.as_slice() else {
+        panic!("{:?}", item.annotations);
+    };
+    assert_eq!(&item.text[link.start as usize..link.end as usize], "the paper");
+    let uris: Vec<_> = doc
+        .uris
+        .iter()
+        .map(|uri| (uri.url.as_str(), uri.label.as_deref()))
+        .collect();
+    assert_eq!(uris, [("https://example.org/x", Some("the paper"))]);
+}
+
+#[tokio::test]
 async fn should_place_emphasis_after_an_accented_letter_in_an_indented_paragraph() {
     let epub = epub_with_body(
         "<body>\n    <p>\n      Caf\u{e9}   noir, <em>tr\u{e8}s fort</em>, <a href=\"#n\">\u{e9}t\u{e9}</a>.\n    </p>\n</body>",

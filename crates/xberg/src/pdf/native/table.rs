@@ -4576,8 +4576,8 @@ fn is_leader_placeholder(word: &str) -> bool {
 
 /// The fixed column lefts of a region whose coefficient lines are monospaced 16-character
 /// Fortran fields. Returns `None` unless at least two rows consist solely of uniform-width
-/// Fortran numbers, one of them with an exponent or a decimal point: rows of whole numbers, such as
-/// the denominators under stacked fractions, keep the detected columns.
+/// Fortran numbers, one of them with an exponent, a decimal point or a sign: rows of bare digits,
+/// such as the denominators under stacked fractions, keep the detected columns.
 fn fixed_width_fortran_columns(region: &[crate::pdf::table_reconstruct::HocrWord]) -> Option<Vec<u32>> {
     use crate::pdf::table_reconstruct::looks_like_fortran_number;
     let row_positions = crate::table_core::detect_rows(region, REGION_ROW_THRESHOLD_RATIO);
@@ -4591,10 +4591,10 @@ fn fixed_width_fortran_columns(region: &[crate::pdf::table_reconstruct::HocrWord
             .iter()
             .filter(|word| crate::table_core::find_row_index(&row_positions, word) == Some(row_index))
             .collect();
-        let is_whole = |text: &str| !text.contains(['.', 'D', 'd', 'E', 'e']);
+        let is_bare_digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
         if words.len() < 2
             || words.iter().any(|word| !looks_like_fortran_number(word.text.trim()))
-            || words.iter().all(|word| is_whole(word.text.trim()))
+            || words.iter().all(|word| is_bare_digits(word.text.trim()))
         {
             continue;
         }

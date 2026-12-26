@@ -41,6 +41,19 @@ fn equal_width_integer_rows_keep_the_label_column() {
     );
 }
 
+/// The lowered `+1` marks of a formula line fix the columns, so its paragraph is no grid.
+#[test]
+fn signed_whole_number_rows_fix_the_columns() {
+    let words = [
+        word("+1", 100, 100, 12),
+        word("+1", 185, 100, 12),
+        word("+1", 100, 120, 12),
+        word("+1", 185, 120, 12),
+    ];
+
+    assert_eq!(fixed_width_fortran_columns(&words), Some(vec![100, 185]));
+}
+
 #[test]
 fn exponent_field_rows_fix_the_columns() {
     let words = [

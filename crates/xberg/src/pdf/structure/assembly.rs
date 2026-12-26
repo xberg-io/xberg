@@ -606,8 +606,10 @@ fn table_coverage_tokens(text: &str) -> Vec<String> {
 ///
 /// A recognizer reads one printed minus as `-` in one place and `~` in another, so both written
 /// against a number yield one token, "this number has a minus". Every other sign, and a sign apart
-/// from a number, is its own token. ~keep
+/// from a number, is its own token. A ruled line or a leader can touch the minus in one of the two
+/// texts only (`|-29,037` against `| -29,037`), so such a mark opens a number as a space does. ~keep
 fn value_sign_tokens(text: &str) -> Vec<String> {
+    let is_leader_or_rule = |c: char| matches!(c, '|' | '=' | '~' | '_' | '.' | '\u{b7}' | '\u{2026}');
     let is_currency = |c: char| matches!(c, '$' | '\u{a3}' | '\u{a5}' | '\u{20ac}');
     let mut signs = Vec::new();
     let mut before: Option<char> = None;
@@ -615,7 +617,7 @@ fn value_sign_tokens(text: &str) -> Vec<String> {
         let following = &text[index + character.len_utf8()..];
         let sign = match character {
             '-' | '\u{2212}' | '\u{2013}' | '\u{2014}' => (before
-                .is_none_or(|c| c.is_whitespace() || c == '(' || is_currency(c))
+                .is_none_or(|c| c.is_whitespace() || c == '(' || is_currency(c) || is_leader_or_rule(c))
                 && following.starts_with(|next: char| next.is_ascii_digit() || is_currency(next)))
             .then_some('-'),
             '~' => (!before.is_some_and(char::is_alphabetic)).then_some('~'),
@@ -8635,6 +8637,10 @@ mod tests {
                 false,
             ),
             ("~40,467 -12,000", &["-40,467", "12,000"][..], false),
+            ("-27,259 | -29,037", &["-27,259 |-29,037"][..], true),
+            ("1,568 = -2,438", &["1,568 =-2,438"][..], true),
+            ("-27,259 | -29,037", &["-27,259 |29,037"][..], false),
+            ("3 -4", &["3-4"][..], false),
         ] {
             let table = cells_table(&[cells]);
             let paragraph = make_paragraph_in_box(paragraph_text, 760.0, 40.0, 560.0);
