@@ -12992,3 +12992,58 @@ fn extracts_text_style_follows_include_document_structure() {
     };
     assert!(extracts_text_style(&structured));
 }
+
+/// The length of the fixture of the next test, and the placed lines its document gave once cancelled.
+#[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
+static STOPPED_READ: std::sync::Mutex<(usize, Option<usize>)> = std::sync::Mutex::new((0, None));
+
+/// Runs on each native document that the extraction opens. For the fixture of the next test, it cancels
+/// the token of the caller and reads the placed text of the document.
+#[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
+pub(super) fn record_stop(
+    document: &xberg_native_pdf::PdfDocument,
+    token: Option<&crate::cancellation::CancellationToken>,
+) {
+    let mut read = STOPPED_READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(token) = token.filter(|_| read.0 == document.source_bytes.len()) {
+        token.cancel();
+        read.1 = Some(document.shown_placed_spans(0).expect("the read must succeed").len());
+    }
+}
+
+/// The token of the caller reaches the read of the placed text: once it is cancelled, that read gives no
+/// line. The page is valid without a cross-reference table, which the reader rebuilds.
+#[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
+#[tokio::test]
+async fn a_cancelled_token_stops_the_read_of_placed_text() {
+    let line = |x: u32, y: u32, text: &str| format!("BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({text}) Tj ET\n");
+    let body: String = (0..12)
+        .map(|row| line(60, 720 - 16 * row, "The river survey records the depth"))
+        .collect();
+    let content = format!(
+        "{body}/PlacedPDF /MC0 BDC\n{}EMC\n",
+        line(300, 750, "Quartz marker north")
+    );
+    let data = format!(
+        "%PDF-1.6\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+         5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n\
+         trailer\n<< /Size 6 /Root 1 0 R >>\n%%EOF\n",
+        content.len()
+    )
+    .into_bytes();
+    STOPPED_READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0 = data.len();
+    let config = ExtractionConfig {
+        cancel_token: Some(crate::cancellation::CancellationToken::new()),
+        ..ExtractionConfig::default()
+    };
+    let result = PdfExtractor::new()
+        .extract_content(&data, "application/pdf", &config)
+        .await;
+    assert!(result.is_err(), "the cancelled extraction returns no document");
+    let read = STOPPED_READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1;
+    assert_eq!(read, Some(0));
+}

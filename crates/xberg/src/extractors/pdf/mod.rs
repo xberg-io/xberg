@@ -847,6 +847,7 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
     {
         source_mapping_tests::record_opened(&native_document.doc.source_bytes);
         style_reading_tests::record_read(&native_document.doc.source_bytes, native_document.doc.reads_styles());
+        tests::record_stop(&native_document.doc, config.cancel_token.as_ref());
     }
     let OutlineAndRevisionData {
         outline_entries,

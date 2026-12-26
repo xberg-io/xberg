@@ -94,6 +94,28 @@ async fn a_shown_placed_label_goes_after_the_unchanged_page_text() {
     }
 }
 
+/// Added text is chosen by what the page shows, so an artifact tag inside its region does not drop it.
+#[tokio::test]
+async fn a_shown_placed_label_with_an_artifact_tag_is_added() {
+    let tagged = format!("/Artifact << /Type /Layout >> BDC\n{}EMC\n", line(300.0, 750.0, LABEL));
+    for (with, without) in with_and_without(&placed(&tagged)).await {
+        assert_eq!(with, format!("{without}\n\n{LABEL}"));
+    }
+}
+
+/// A line of the page on a layer that is off shows nothing, so a placed copy at its place is new text.
+#[tokio::test]
+async fn a_placed_copy_over_a_line_of_an_off_layer_is_added() {
+    let page = format!("{}/OC /Off BDC\n{}EMC\n", body(), line(300.0, 750.0, LABEL));
+    let with = read(
+        &[format!("{page}{}", placed(&line(300.0, 750.0, LABEL)))],
+        OutputFormat::Plain,
+    )
+    .await;
+    let without = read(&[page], OutputFormat::Plain).await;
+    assert_eq!(with, format!("{without}\n\n{LABEL}"));
+}
+
 #[tokio::test]
 async fn the_added_line_stands_between_its_page_and_the_next() {
     let first = format!("{}{}", body(), placed(&line(300.0, 750.0, LABEL)));
@@ -155,6 +177,33 @@ async fn words_drawn_again_at_their_place_are_not_added() {
     let content = placed(&line(80.01, 720.0, "river survey records"));
     for (with, without) in with_and_without(&content).await {
         assert_eq!(with, without);
+    }
+}
+
+/// Words of a line drawn again less than a point above it are that line. Words that stand farther from
+/// it are added. They are part of the line, so no filter for a repeated run takes them first.
+#[tokio::test]
+async fn words_off_the_baseline_of_their_line_by_more_than_a_point_are_added() {
+    let words = "river survey records";
+    for (with, without) in with_and_without(&placed(&line(80.01, 720.8, words))).await {
+        assert_eq!(with, without);
+    }
+    for (with, without) in with_and_without(&placed(&line(80.01, 721.2, words))).await {
+        assert_eq!(with, format!("{without}\n\n{words}"));
+    }
+}
+
+/// A placed word of which half the letters stand at their place on the page adds nothing. One of which
+/// more than half are new is added.
+#[tokio::test]
+async fn a_placed_word_is_added_when_more_than_half_of_its_letters_are_new() {
+    let own = line(300.0, 400.0, "Sa");
+    for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let without = read(&[format!("{}{own}", body())], format.clone()).await;
+        let half = format!("{}{own}{}", body(), placed(&line(300.0, 400.0, "Sand")));
+        assert_eq!(read(&[half], format.clone()).await, without);
+        let most = format!("{}{own}{}", body(), placed(&line(300.0, 400.0, "Sandy")));
+        assert_eq!(read(&[most], format).await, format!("{without}\n\nSandy"));
     }
 }
 
@@ -599,10 +648,19 @@ async fn a_turned_or_spaced_line_drawn_again_at_its_place_adds_nothing() {
     let spaced = "BT /F1 10 Tf 1 0 0 1 80 300 Tm [(L) -300 (I) -300 (G) -300 (H) -300 (T)] TJ ET\n".to_string();
     let turned_30 = turned("0.866 0.5 -0.5 0.866");
     let turned_5 = turned("0.9962 0.0872 -0.0872 0.9962");
+    // Three letters of the second word, far apart, at their places along the turned line. ~keep
+    let turned_letters: String = [('K', 67.79_f32), ('P', 87.80), ('S', 108.36)]
+        .iter()
+        .map(|&(letter, at)| {
+            let (x, y) = (200.0 + at * 0.9962, 300.0 + at * 0.0872);
+            format!("BT /F1 10 Tf 0.9962 0.0872 -0.0872 0.9962 {x} {y} Tm ({letter}) Tj ET\n")
+        })
+        .collect();
     let mut added = Vec::new();
     for (what, page, copy) in [
         ("turned by 30 degrees", turned_30.clone(), turned_30),
-        ("turned by 5 degrees", turned_5.clone(), turned_5),
+        ("turned by 5 degrees", turned_5.clone(), turned_5.clone()),
+        ("turned by 5 degrees, letter by letter", turned_5, turned_letters),
         ("spaced by the array", spaced, letters),
     ] {
         let page = format!("{}{page}", body());
@@ -613,6 +671,56 @@ async fn a_turned_or_spaced_line_drawn_again_at_its_place_adds_nothing() {
         }
     }
     assert!(added.is_empty(), "{added:#?}");
+}
+
+/// A placed copy a little above the start of a page line comes first in the judged read, so the read
+/// for repeated runs drops the run of the page, not the copy. The copy goes too. The page line is drawn
+/// in two shows, so no later comparison of whole runs finds it.
+#[tokio::test]
+async fn a_copy_that_takes_the_place_of_a_page_run_is_not_added() {
+    // "river survey" is 51.67 wide in Helvetica at 10 points.
+    let own = format!(
+        "{}{}",
+        line(60.0, 300.0, "river survey"),
+        line(111.67, 300.0, " records")
+    );
+    let page = format!("{}{own}", body());
+    let with = read(
+        &[format!("{page}{}", placed(&line(60.0, 301.5, "river survey")))],
+        OutputFormat::Plain,
+    )
+    .await;
+    let without = read(&[page], OutputFormat::Plain).await;
+    assert_eq!(with, without);
+}
+
+/// A placed word that touches a word of the page is not joined to it.
+#[tokio::test]
+async fn a_placed_word_that_touches_a_page_word_is_added() {
+    // "Alpha" is 25.57 wide in Helvetica at 10 points.
+    let page = format!("{}{}", body(), line(300.0, 400.0, "Alpha"));
+    let with = read(
+        &[format!("{page}{}", placed(&line(325.57, 400.0, "beta")))],
+        OutputFormat::Plain,
+    )
+    .await;
+    let without = read(&[page], OutputFormat::Plain).await;
+    assert_eq!(with, format!("{without}\n\nbeta"));
+}
+
+/// A short run turned by a quarter and its placed copy under a point further along the line add nothing.
+/// The page run comes second in the judged read, so the copy takes its place there. ~keep
+#[tokio::test]
+async fn a_copy_of_a_quarter_turned_run_adds_nothing() {
+    let turned = |y: f32, word: &str| format!("BT /F1 10 Tf 0 1 -1 0 500 {y} Tm ({word}) Tj ET\n");
+    for word in ["Ho", "Norm"] {
+        for (own, copy) in [(299.6, 300.4), (300.0, 300.8)] {
+            let page = format!("{}{}", body(), turned(own, word));
+            let with = read(&[format!("{page}{}", placed(&turned(copy, word)))], OutputFormat::Plain).await;
+            let without = read(&[page], OutputFormat::Plain).await;
+            assert_eq!(with, without, "{word} {own} {copy}");
+        }
+    }
 }
 
 /// A placed copy of a page word that holds a space has its second part one space further along.

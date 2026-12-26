@@ -53,8 +53,8 @@ struct PaintAudit {
 
 impl PdfDocument {
     /// Give the reader a flag that the caller sets when it no longer waits for the result. From then
-    /// on the reader does not search for fills that cover placed text, and that text stays. The
-    /// first flag given to a document is the one it keeps.
+    /// on the second read of [`PdfDocument::shown_placed_spans`] gives no more spans. The first flag
+    /// given to a document is the one it keeps.
     pub fn set_stop_flag(&self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         let _ = self.stop_flag.set(flag);
     }

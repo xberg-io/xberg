@@ -115,6 +115,8 @@ fn placed_text_under_a_later_paint_is_not_added() {
         "1 G 40 w 0 103 m 600 103 l S",
         "/Wide gs 1 G 0 90 m 600 90 l S",
         "1 G 40 w 0 90 600 1 re S",
+        // A stroke counts by the stroke alpha, not by the fill alpha. ~keep
+        "/Half gs 1 G 40 w 0 103 m 600 103 l S",
         // Only the closing side passes through the line. ~keep
         "1 G 0 103 m 0 400 l 600 400 l 600 103 l h S",
         "1 G 0 103 m 0 400 l 600 400 l 600 103 l s",
@@ -136,7 +138,7 @@ fn placed_text_under_a_later_paint_is_not_added() {
 #[test]
 fn placed_text_that_a_later_paint_does_not_take_out_is_added() {
     let resources = "/ExtGState << /Half << /ca 0.5 >> /Multiply << /BM /Multiply >> \
-                     /Array << /BM [/Multiply] >> >>";
+                     /Array << /BM [/Multiply] >> /Thin << /CA 0.5 >> >>";
     for paint in [
         "/Half gs 1 1 0 rg 0 80 600 40 re f",
         "/Multiply gs 1 1 0 rg 0 80 600 40 re f",
@@ -145,6 +147,7 @@ fn placed_text_that_a_later_paint_does_not_take_out_is_added() {
         "1 g 0 80 600 40 re 15 85 500 30 re f*",
         "q 0.7071 0.7071 -0.7071 0.7071 161 90 cm 1 g 0 0 200 200 re f Q",
         "1 G 0 60 m 0 140 600 140 600 60 c S",
+        "/Thin gs 1 G 40 w 0 103 m 600 103 l S",
     ] {
         let covered = format!("{}{paint}\n", target_at(100));
         let out = page(&placed(&covered), resources);
@@ -188,6 +191,9 @@ fn placed_text_that_no_later_paint_reaches_is_added() {
         "0 80 m 600 80 l 600 120 l 0 120 l h S",
         // A curve far from the line. ~keep
         "1 g 0 400 m 0 500 600 500 600 400 c f",
+        // A picture and a line without area paint nothing. ~keep
+        "q 600 0 0 0 0 103 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \u{80}\nEI Q",
+        "0 w 0 103 m 600 103 l S",
         // A path that only clips or ends paints nothing. ~keep
         "0 80 600 40 re n",
     ] {
@@ -563,6 +569,41 @@ fn a_clip_or_a_bar_inside_a_text_object_applies_in_paint_order() {
     assert_count(&page(&placed(&clipped), ""), HIDDEN, 1);
     let covered = format!("{open}{}ET\n", bar(0, 80, 600, 40));
     assert_count(&page(&placed(&covered), ""), HIDDEN, 0);
+}
+
+/// The four glyphs of the word have their centres at 24, 32, 41 and 49 across, and their left edges at
+/// 20, 28, 37 and 45. A word shows when more than half of its glyphs show. ~keep
+fn four_glyphs() -> String {
+    text_lines_stream(&["MMMM".to_string()], 20, 100)
+}
+
+#[test]
+fn a_word_with_a_bar_over_half_of_its_glyphs_is_not_printed() {
+    for (from, count) in [(37, 0), (45, 1)] {
+        let covered = format!("{}{}", four_glyphs(), bar(from, 80, 60, 40));
+        assert_count(&page(&placed(&covered), ""), "MM", count * 2);
+    }
+}
+
+/// A glyph is inside a clip when its centre is, wherever its left edge stands. ~keep
+#[test]
+fn a_clip_takes_a_glyph_by_its_centre() {
+    for (width, count) in [(38, 0), (42, 1)] {
+        let clipped = format!("q 0 0 {width} 600 re W n\n{}Q\n", four_glyphs());
+        assert_count(&page(&placed(&clipped), ""), "MMMM", count);
+    }
+}
+
+/// An added word that was cut from a longer run has the box of the word. ~keep
+#[test]
+fn an_added_word_cut_from_a_run_has_its_own_box() {
+    let own = text_lines_stream(&["Sand".to_string()], 20, 300);
+    let both = text_lines_stream(&["Sand Quartz".to_string()], 20, 300);
+    let stream = format!("{}{own}{}", body(), placed(&both));
+    let span = only_span(build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", ""));
+    assert_eq!(span.text, "Quartz");
+    // "Sand " is 26.13 wide in Helvetica at 10 points. ~keep
+    assert!((span.bbox.x - 46.13).abs() < 0.1, "{:?}", span.bbox);
 }
 
 /// The page's own text is what the first read gives, so the second read gives none of it.
