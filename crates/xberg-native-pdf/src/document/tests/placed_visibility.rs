@@ -1138,6 +1138,20 @@ fn placed_text_of_an_opened_encrypted_document_is_added() {
     );
 }
 
+/// The second reader reads under the size limits of the caller, not under the default ones.
+#[test]
+fn the_second_reader_takes_the_size_limits() {
+    let pdf = build_pages_pdf(&[("[0 0 600 800]", &placed(&target_at(100)))], &[], "", "");
+    let limits = ResourceLimits {
+        max_operators: 123_456,
+        ..ResourceLimits::default()
+    };
+    let doc = PdfDocument::from_bytes_with_limits(pdf, limits).expect("parse pdf");
+    doc.shown_placed_spans(0).unwrap();
+    let reader = doc.shown_reader.get().and_then(Option::as_ref).expect("second reader");
+    assert_eq!(reader.limits().max_operators, 123_456);
+}
+
 /// The second reader stops with the first: it takes the limits, and so the interrupt.
 #[test]
 fn the_second_reader_takes_the_interrupt() {
