@@ -229,18 +229,6 @@ liter-llm = [
     "tokio-runtime",
 ]
 
-# ~keep Forward to liter-llm's `bedrock` feature (SigV4 request signing for
-# ~keep `bedrock/...` model routing — see BedrockProvider). Weak-optional (`?/`)
-# ~keep so enabling `bedrock` alone never force-activates the optional
-# ~keep `liter-llm` dependency, same pattern as `otel` below (`liter-llm?/otel`).
-# ~keep In practice `bedrock` is also baked directly into liter-llm's declared
-# ~keep features on both native target dependency tables below, so it is always
-# ~keep compiled in wherever `liter-llm` itself compiles on a non-wasm32 target
-# ~keep (the crate is tiny — aws-credential-types + pure-Rust aws-sigv4, no
-# ~keep aws-config/aws-sdk); this named feature exists for discoverability and
-# ~keep explicit minimal builds that enable `liter-llm` some other way.
-bedrock = ["liter-llm?/bedrock"]
-
 # Gate for the centralised image re-encode pass (image_encode module).
 # Enabled by every feature that activates `dep:image` so the module is always
 # available when image processing is possible.  This is the only feature that
@@ -261,7 +249,6 @@ image-encode = ["dep:image"]
 ocr-pipeline = ["dep:image", "image-encode", "dep:fast_image_resize", "dep:strsim", "language-detection"]
 
 tree-sitter = ["dep:tree-sitter-language-pack"]
-tree-sitter-wasm = ["tree-sitter"]
 
 ocr = [
     "ocr-pipeline",
@@ -303,9 +290,6 @@ ocr-wasm = [
 # HEIF / HEIC / AVIF decoding and HEIF output via the pure-Rust `heifer` crate: no system library.
 # Pulls in `nom-exif` so HEIC EXIF blocks are readable even without the full `ocr` feature.
 heic = ["dep:heifer", "dep:image", "dep:nom-exif", "image-encode"]
-# Same as `heic`. It opened libheif on the first HEIF decode (ADR-0019); heifer needs no library,
-# so it is kept only so existing feature lists still build. ~keep
-heic-dynamic = ["heic"]
 # WordPerfect (.wpd) extraction via the vendored libwpd/librevenge shim in
 # xberg-libwpd. Native C++ dependency (vendors boost).
 wordperfect = ["dep:xberg-libwpd"]
@@ -448,12 +432,6 @@ ort-dynamic = ["ort?/load-dynamic", "xberg-gliner?/ort-dynamic"]
 # (the language bindings) searches beside the image that holds xberg, then the system paths,
 # then the platform loader (`ort_discovery::resolve_ort_library`, ADR-0017). ~keep
 ort-strict-discovery = ["ort-dynamic"]
-# CoreML EP opt-in. On macOS the target-specific `ort` dependency table already enables
-# `ort/coreml` unconditionally, and `ort_discovery.rs` gates the CoreML EP code behind
-# `target_os = "macos"`; this feature exists for parity with `cuda`/`tensorrt` below and to
-# let callers request it explicitly. Not included in `default`, `full`, or any binding
-# preset — GPU EP prebuilts are opt-in only.
-coreml = ["ort?/coreml"]
 # CUDA EP opt-in. Requires building against a CUDA-enabled ONNX Runtime (the plain
 # `download-binaries` prebuilt has no CUDA support). `ort_discovery.rs` gates the CUDA EP
 # construction code behind `#[cfg(feature = "cuda")]`; without this feature the explicit
@@ -669,7 +647,6 @@ quality = ["dep:unicode-normalization", "dep:chardetng", "stopwords", "heuristic
 
 # Cloud-upstreamed infrastructure (pure-Rust; see gap-closing plan). Generic overridable
 # defaults only — no domain knowledge.
-enrichment = []
 heuristics = []
 
 keywords-yake = ["stopwords"]
@@ -829,7 +806,6 @@ no-ort-target = [
     "quality",
     "keywords",
     "markdown-footnotes",
-    "enrichment",
     "heuristics",
     "office",
     "iwork",
@@ -873,15 +849,6 @@ no-ort-target = [
 # past ~100 MB, over jsDelivr's 50 MB per-file limit, which broke the live demo
 # (the CDN 403s the oversized .wasm). Code intelligence is therefore unavailable
 # in the WASM build; native targets keep `tree-sitter`. See docs (WASM limitations).
-# NOTE: the `tree-sitter-wasm` feature defined above (`tree-sitter-wasm = ["tree-sitter"]`)
-# is currently ORPHANED — it is not enabled by `wasm-target` or by anything else in this
-# manifest, and as defined it is a plain alias for the full 426-language `tree-sitter`
-# feature (no curated/lite parser subset), so enabling it today would hit the exact
-# jsDelivr size limit and Clang OOM problems described above. It appears to be a stub
-# left over from an abandoned plan to ship a curated "lite" parser set (markdown,
-# javascript, python, rust, json, yaml, html, css, sql, c, etc.) sized for wasm32.
-# Needs a decision: either implement that curated subset and wire this feature into
-# `wasm-target`, or remove the orphaned feature entirely.
 wasm-target = [
     "no-ort-target",
     "excel-wasm",
@@ -1059,10 +1026,6 @@ windows-target = [
     # zero-dep flag). url-ingestion (not just url-config-types) is required so the
     # non-feature-aware Dart FRB dispatch resolves `crate::map_url` on Windows.
     "heuristics",
-    # enrichment = [] — literally no dependencies at all, so there is nothing to verify
-    # (GH#1443). Cloud-upstreamed generic-defaults infrastructure with no domain
-    # knowledge; was simply missing from the original list.
-    "enrichment",
     "xml",
     "svg",
     "chunking-tokenizers",
@@ -1177,8 +1140,6 @@ windows-gnu-target = [
     "structured",
     "quality",
     "heuristics",
-    # enrichment = [] — no dependencies at all (GH#1443 follow-up; see `windows-target`).
-    "enrichment",
     "xml",
     "svg",
     "chunking-tokenizers",
@@ -1199,26 +1160,8 @@ mobile = ["formats", "analysis", "ocr", "tree-sitter", "api-types", "tokio-runti
 # --- Aggregate features ---
 
 # Document format extractors only — no infrastructure or text analysis.
-formats = [
-    "pdf",
-    "excel",
-    "office",
-    "notebook",
-    "hwp",
-    "hwpx",
-    "iwork",
-    "email",
-    "html",
-    "xml",
-    "archives",
-    "sqlite",
-    "mdx",
-    "svg",
-    "heic",
-    "wordperfect",
-]
-# `formats` minus `heic`, for xberg-cli's `formats-no-heic` opt-out and `binstall`
-# profiles. Keep in sync with `formats` (same list, `heic` omitted).
+formats = ["formats-no-heic", "heic"]
+# `formats` without `heic`, for xberg-cli's `formats-no-heic` opt-out and `binstall` profiles.
 formats-no-heic = [
     "pdf",
     "excel",
@@ -1248,54 +1191,13 @@ analysis = [
 # Network services and observability infrastructure.
 services = ["api", "mcp", "otel"]
 # Everything — all formats, analysis, services, OCR, ML, and code intelligence.
-full = [
-    "formats",
-    "analysis",
-    "services",
-    "url-ingestion",
-    "ocr",
-    "paddle-ocr",
-    "sceptre-ocr",
-    "layout-detection",
-    # Candle pure-Rust VLM OCR backends (TrOCR, PaddleOCR-VL, GLM-OCR, DeepSeek-OCR). CPU inference
-    # (candle-core is default-features=false; GPU is opt-in via candle-cuda/metal/mkl/accelerate),
-    # so this links on every native target. Shipped in published packages so `ocr.backend =
-    # "candle-glm-ocr"` (etc.) works out of the box without a source rebuild.
-    "candle-vlm-ocr",
-    "embeddings",
-    "static-embeddings",
-    "reranker",
-    "sparse-embeddings",
-    "late-interaction",
-    "transcription",
-    "chunking-tokenizers",
-    "enrichment",
-    "heuristics",
-    "tree-sitter",
-    "liter-llm",
-    "tokio-runtime",
-    "diff",
-    "ner-llm",
-    "ner-onnx",
-    "presets",
-    "structured",
-    "redaction",
-    "redaction-ml",
-    "redaction-rehydrate",
-    "summarization",
-    "summarization-llm",
-    "translation",
-    "classification",
-    "captioning",
-    "qr-codes",
-    "heic",
-    "wordperfect",
-]
-# `full` minus candle. Keep in sync with `full` (same list, `candle-vlm-ocr` omitted). Candle
-# is intentionally EXCLUDED here: `full-no-candle` feeds the cross-compiled
-# Swift-bundle target, and we keep candle off the Swift binding
-# (and out of that CI cross-build). Candle stays on the native `full` /
-# `windows-target` paths (arm64-macOS, Linux, Windows).
+# Candle pure-Rust VLM OCR backends (TrOCR, PaddleOCR-VL, GLM-OCR, DeepSeek-OCR) run CPU inference
+# (candle-core is default-features=false; GPU is opt-in via candle-cuda/metal/mkl/accelerate), so
+# published packages ship them and `ocr.backend = "candle-glm-ocr"` (etc.) works without a source
+# rebuild.
+full = ["full-no-candle", "candle-vlm-ocr"]
+# `full` without candle: it feeds the cross-compiled Swift-bundle target, and candle stays off the
+# Swift binding (and out of that CI cross-build).
 full-no-candle = [
     "formats",
     "analysis",
@@ -1312,7 +1214,6 @@ full-no-candle = [
     "late-interaction",
     "transcription",
     "chunking-tokenizers",
-    "enrichment",
     "heuristics",
     "tree-sitter",
     "liter-llm",

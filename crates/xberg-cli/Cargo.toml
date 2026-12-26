@@ -86,18 +86,16 @@ formula-recognition = ["layout-detection", "xberg/formula-recognition"]
 formats = ["formats-no-heic", "pdf-surface", "xberg/formats"]
 # `formats` minus `heic`: the same pure-Rust extractor set (pdf, office, excel,
 # email, html, xml, archives, notebook, hwp/hwpx, iwork, wordperfect, svg, mdx)
-# without the HEIC decoder. Backs `legacy-base` and the self-contained `binstall`
+# without the HEIC decoder. Backs `cli-base` and the self-contained `binstall`
 # profile. ~keep
 formats-no-heic = ["pdf-surface", "xberg/formats-no-heic"]
 analysis = ["xberg/analysis"]
 url-surface = []
 core-cli = ["url-surface", "xberg/url-ingestion", "xberg/cli"]
-# Internal compatibility aggregate. Before lean PDF profiles existed, every
-# xberg-cli feature inherited these capabilities from the dependency declaration.
-# Uses `formats-no-heic` (not `formats`); `default`/`all`/`heic` re-add HEIC
-# explicitly. The `binstall` profile builds on it for a fully static binary. ~keep
-legacy-base = ["formats-no-heic", "analysis", "core-cli", "ocr-surface"]
-ort-bundled = ["legacy-base", "xberg/ort-bundled"]
+# What every capability feature of the CLI builds on. It takes `formats-no-heic`, not `formats`, so
+# the static `binstall` profile can stay without HEIC; `default`, `all` and `heic` add it. ~keep
+cli-base = ["formats-no-heic", "analysis", "core-cli", "ocr-surface"]
+ort-bundled = ["cli-base", "xberg/ort-bundled"]
 # Load ONNX Runtime at runtime (dlopen) instead of linking it, so a process that
 # never builds a model session never maps the library. The Linux gnu and macOS
 # release CLIs are built with their normal features PLUS this: ort-sys
@@ -108,44 +106,44 @@ ort-bundled = ["legacy-base", "xberg/ort-bundled"]
 # where the release archives and images ship Microsoft's pinned runtime; only
 # files owned by root or the user and not writable by other users are loaded
 # (`ort-strict-discovery`, `ort_discovery::resolve_ort_library`). ~keep
-ort-dynamic = ["legacy-base", "xberg/ort-dynamic", "xberg/ort-strict-discovery"]
+ort-dynamic = ["cli-base", "xberg/ort-dynamic", "xberg/ort-strict-discovery"]
 
 # Dependency-free marker for OCR-capable CLI flags. Candle/VLM backends enable
 # this without pulling the native Tesseract implementation.
 ocr-surface = []
-ocr = ["legacy-base", "ocr-surface", "xberg/ocr"]
+ocr = ["cli-base", "ocr-surface", "xberg/ocr"]
 
-api = ["legacy-base", "xberg/api"]
+api = ["cli-base", "xberg/api"]
 # The OpenWebUI and docling-serve compatible routes of `serve`. ~keep
 api-compat = ["api", "xberg/api-compat"]
-mcp = ["legacy-base", "xberg/mcp"]
-mcp-http = ["legacy-base", "xberg/mcp-http"]
+mcp = ["cli-base", "xberg/mcp"]
+mcp-http = ["cli-base", "xberg/mcp-http"]
 # Opt-in Prometheus `/metrics` endpoint (#1391). Passthrough only: xberg/prometheus already
 # pulls in xberg/api + xberg/otel.
-prometheus = ["legacy-base", "xberg/prometheus"]
-embeddings = ["legacy-base", "xberg/embeddings"]
-paddle-ocr = ["legacy-base", "ocr-surface", "xberg/paddle-ocr"]
-sceptre-ocr = ["legacy-base", "ocr-surface", "xberg/sceptre-ocr"]
-candle-ocr = ["legacy-base", "ocr-surface", "xberg/candle-ocr"]
-candle-trocr = ["legacy-base", "ocr-surface", "xberg/candle-trocr"]
-candle-paddleocr-vl = ["legacy-base", "ocr-surface", "xberg/candle-paddleocr-vl"]
-candle-glm-ocr = ["legacy-base", "ocr-surface", "layout-detection", "xberg/candle-glm-ocr"]
-candle-deepseek-ocr = ["legacy-base", "ocr-surface", "xberg/candle-deepseek-ocr"]
-candle-vlm-ocr = ["legacy-base", "ocr-surface", "layout-detection", "xberg/candle-vlm-ocr"]
-candle-cuda = ["legacy-base", "xberg/candle-cuda"]
-candle-metal = ["legacy-base", "xberg/candle-metal"]
-candle-accelerate = ["legacy-base", "xberg/candle-accelerate"]
-candle-mkl = ["legacy-base", "xberg/candle-mkl"]
-layout-detection = ["legacy-base", "xberg/layout-detection"]
-chunking-tokenizers = ["legacy-base", "xberg/chunking-tokenizers"]
-html = ["legacy-base", "xberg/html"]
-url-ingestion = ["legacy-base", "url-surface", "xberg/url-ingestion"]
-liter-llm = ["legacy-base", "ocr-surface", "xberg/liter-llm"]
+prometheus = ["cli-base", "xberg/prometheus"]
+embeddings = ["cli-base", "xberg/embeddings"]
+paddle-ocr = ["cli-base", "ocr-surface", "xberg/paddle-ocr"]
+sceptre-ocr = ["cli-base", "ocr-surface", "xberg/sceptre-ocr"]
+candle-ocr = ["cli-base", "ocr-surface", "xberg/candle-ocr"]
+candle-trocr = ["cli-base", "ocr-surface", "xberg/candle-trocr"]
+candle-paddleocr-vl = ["cli-base", "ocr-surface", "xberg/candle-paddleocr-vl"]
+candle-glm-ocr = ["cli-base", "ocr-surface", "layout-detection", "xberg/candle-glm-ocr"]
+candle-deepseek-ocr = ["cli-base", "ocr-surface", "xberg/candle-deepseek-ocr"]
+candle-vlm-ocr = ["cli-base", "ocr-surface", "layout-detection", "xberg/candle-vlm-ocr"]
+candle-cuda = ["cli-base", "xberg/candle-cuda"]
+candle-metal = ["cli-base", "xberg/candle-metal"]
+candle-accelerate = ["cli-base", "xberg/candle-accelerate"]
+candle-mkl = ["cli-base", "xberg/candle-mkl"]
+layout-detection = ["cli-base", "xberg/layout-detection"]
+chunking-tokenizers = ["cli-base", "xberg/chunking-tokenizers"]
+html = ["cli-base", "xberg/html"]
+url-ingestion = ["cli-base", "url-surface", "xberg/url-ingestion"]
+liter-llm = ["cli-base", "ocr-surface", "xberg/liter-llm"]
 # Page classification (issue #1298): pulls only `xberg/classification` (which
 # depends on the already-enabled `liter-llm` HTTP path, no ORT/model deps), so
 # containers built with `--features all` ship it. It stays opt-in at runtime —
 # it runs only when a classification LLM config is supplied.
-classification = ["legacy-base", "xberg/classification"]
+classification = ["cli-base", "xberg/classification"]
 # Experimental local CPU ONNX adapters. Deliberately absent from `default`/`all`: they link ONNX
 # Runtime and load multi-gigabyte, unqualified candidate artifacts only when explicitly selected.
 classification-onnx = ["classification", "xberg/classification-onnx"]
@@ -154,32 +152,29 @@ captioning-onnx = ["captioning", "xberg/captioning-onnx"]
 # enabled `liter-llm` HTTP path (no ORT/model deps). It was silently absent from
 # container builds — `all` never enabled it, so the processor was compiled out and
 # a `captioning` config was dropped without warning. Ship it in `--features all`.
-captioning = ["legacy-base", "xberg/captioning"]
-tree-sitter = ["legacy-base", "xberg/tree-sitter", "dep:tree-sitter-language-pack"]
-ner-onnx = ["legacy-base", "xberg/ner-onnx"]
-reranker = ["legacy-base", "xberg/reranker"]
-sparse-embeddings = ["legacy-base", "xberg/sparse-embeddings"]
-late-interaction = ["legacy-base", "xberg/late-interaction"]
+captioning = ["cli-base", "xberg/captioning"]
+tree-sitter = ["cli-base", "xberg/tree-sitter", "dep:tree-sitter-language-pack"]
+ner-onnx = ["cli-base", "xberg/ner-onnx"]
+reranker = ["cli-base", "xberg/reranker"]
+sparse-embeddings = ["cli-base", "xberg/sparse-embeddings"]
+late-interaction = ["cli-base", "xberg/late-interaction"]
 # NER (default backend: GLiNER via `ner-onnx`) and summarization were silently
 # absent from container builds (#1336): `all` never enabled them, so the
 # processors were compiled out and their config was silently dropped. Ship the
 # default GLiNER/ONNX NER plus the LLM variant, and extractive + LLM
 # summarization, so these stages actually run in `--features all` containers.
-ner-llm = ["legacy-base", "xberg/ner-llm"]
-summarization = ["legacy-base", "xberg/summarization"]
+ner-llm = ["cli-base", "xberg/ner-llm"]
+summarization = ["cli-base", "xberg/summarization"]
 # Redaction was absent from every CLI build, so a `redaction` block in a CLI config was
 # silently dropped, the same failure #1336 describes for NER. Pure Rust, so it also ships
 # in `binstall`. ~keep
-redaction = ["legacy-base", "xberg/redaction"]
-summarization-llm = ["legacy-base", "xberg/summarization-llm"]
+redaction = ["cli-base", "xberg/redaction"]
+summarization-llm = ["cli-base", "xberg/summarization-llm"]
 # Audio transcription is intentionally opt-in because it adds the Whisper/ORT
 # inference stack. The `all` release and container profile enables it so the CLI
 # exposes every capability included by xberg's corresponding full feature set.
-transcription = ["legacy-base", "xberg/transcription"]
-heic = ["legacy-base", "formats", "xberg/heic"]
-# Same as `heic`, kept so existing feature lists still build. It opened a native HEIF library on
-# the first decode (ADR-0019); heifer is compiled in and needs no library. ~keep
-heic-dynamic = ["heic", "xberg/heic-dynamic"]
+transcription = ["cli-base", "xberg/transcription"]
+heic = ["cli-base", "formats", "xberg/heic"]
 # Self-contained static single-file CLI for `cargo binstall xberg-cli`. Every
 # capability here is pure-Rust and statically linkable on musl: document
 # extraction (`formats-no-heic`), analysis, chunking, tree-sitter, URL ingestion,
