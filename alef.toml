@@ -3122,6 +3122,8 @@ e2e = "export PATH=\"$HOME/.rbenv/shims:$HOME/.asdf/shims:$PATH\" && cd e2e/ruby
 [crates.test.php]
 precondition = "command -v composer >/dev/null 2>&1"
 before = "bash scripts/e2e/build-mock-server.sh && cargo build --release -p xberg-php && cd e2e/php && composer install"
+# Hand-written package tests run through the e2e runner, which loads the built extension. ~keep
+command = "cd e2e/php && php run_tests.php \"$PWD/../../packages/php/tests\""
 e2e = "cd e2e/php && php run_tests.php"
 
 [crates.test.java]
@@ -3571,6 +3573,122 @@ raw_c_result_type = "uintptr_t"
 # ~keep The Go binding returns the page count as a plain uint, not a pointer, so the Go e2e
 # recipe must not nil-check or dereference the result.
 result_is_pointer = false
+
+[crates.e2e.calls.doctor]
+function = "doctor"
+module = "xberg"
+async = false
+returns_result = false
+result_fields = ["checks"]
+fields_array = ["checks"]
+args = [
+  { name = "config", field = "config", type = "json_object", go_type = "ExtractionConfig", element_type = "ExtractionConfig" },
+]
+
+[crates.e2e.calls.doctor.overrides.zig]
+result_is_json_struct = true
+
+[crates.e2e.calls.doctor.overrides.swift]
+unnamed_arg_indices = [0]
+
+[crates.e2e.calls.doctor.overrides.node]
+options_type = "ExtractionConfig"
+
+[crates.e2e.calls.doctor.overrides.python]
+options_type = "ExtractionConfig"
+options_via = "from_json"
+from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.map_url]
+function = "map_url"
+module = "xberg"
+async = true
+returns_result = true
+result_fields = ["urls"]
+fields_array = ["urls"]
+args = [
+  { name = "uri", field = "input.url", type = "mock_url" },
+  { name = "config", field = "config", type = "json_object", go_type = "UrlExtractionConfig", element_type = "UrlExtractionConfig" },
+]
+
+[crates.e2e.calls.map_url.overrides.zig]
+result_is_json_struct = true
+
+[crates.e2e.calls.map_url.overrides.swift]
+unnamed_arg_indices = [0, 1]
+
+[crates.e2e.calls.map_url.overrides.node]
+options_type = "UrlExtractionConfig"
+
+[crates.e2e.calls.map_url.overrides.python]
+options_type = "UrlExtractionConfig"
+options_via = "from_json"
+from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.classify_chunks_owned]
+function = "classify_chunks_owned"
+module = "xberg"
+async = true
+returns_result = true
+result_fields = ["content", "chunks"]
+fields_array = ["chunks", "chunks[0].metadata.classifications"]
+args = [
+  { name = "result", field = "input.document", type = "json_object", owned = true, go_type = "ExtractedDocument", element_type = "ExtractedDocument" },
+  { name = "config", field = "input.config", type = "json_object", go_type = "ChunkClassificationConfig", element_type = "ChunkClassificationConfig" },
+]
+
+[crates.e2e.calls.classify_chunks_owned.overrides.zig]
+result_is_json_struct = true
+
+[crates.e2e.calls.classify_chunks_owned.overrides.swift]
+unnamed_arg_indices = [0, 1]
+
+[crates.e2e.calls.classify_chunks_owned.overrides.node]
+options_type = "ChunkClassificationConfig"
+
+[crates.e2e.calls.classify_chunks_owned.overrides.python]
+options_type = "ChunkClassificationConfig"
+options_via = "from_json"
+from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.redact_external]
+function = "redact_external"
+module = "xberg"
+async = true
+returns_result = true
+result_fields = ["content"]
+args = [
+  { name = "document", field = "input.document", type = "json_object", owned = true, go_type = "ExtractedDocument", element_type = "ExtractedDocument" },
+  { name = "config", field = "input.config", type = "json_object", owned = true, go_type = "RedactionConfig", element_type = "RedactionConfig" },
+  { name = "findings_json", field = "input.findings_json", type = "string" },
+  { name = "offset_encoding", field = "input.offset_encoding", type = "string", optional = true },
+  { name = "max_findings", field = "input.max_findings", type = "u32", optional = true },
+]
+
+[crates.e2e.calls.redact_external.overrides.zig]
+result_is_json_struct = true
+
+[crates.e2e.calls.redact_external.overrides.swift]
+unnamed_arg_indices = [0, 1, 2, 3, 4]
+
+[crates.e2e.calls.redact_external.overrides.node]
+options_type = "RedactionConfig"
+
+[crates.e2e.calls.redact_external.overrides.python]
+options_type = "RedactionConfig"
+options_via = "from_json"
+from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.table_to_markdown]
+function = "table_to_markdown"
+module = "xberg"
+async = false
+returns_result = false
+result_is_simple = true
+args = [{ name = "table", field = "input.table", type = "json_object", go_type = "Table", element_type = "Table" }]
+
+[crates.e2e.calls.table_to_markdown.overrides.swift]
+unnamed_arg_indices = [0]
 
 [crates.e2e.calls.extract_batch]
 function = "extract_batch"

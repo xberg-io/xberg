@@ -1,0 +1,49 @@
+{
+	"id": "api_map_url_sitemap",
+	"category": "contract",
+	"description": "map_url returns the addresses a sitemap lists, in order",
+	"docs": {
+		"topic": "contract",
+		"title": "List the URLs of a sitemap",
+		"description": "map_url returns the addresses a sitemap lists, in order",
+		"side_effects": "server"
+	},
+	"tags": [
+		"contract",
+		"api",
+		"url"
+	],
+	"call": "map_url",
+	"input": {
+		"mock_responses": [
+			{
+				"path": "/",
+				"method": "GET",
+				"status_code": 200,
+				"headers": {
+					"content-type": "application/xml"
+				},
+				"body_inline": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><url><loc>https://example.com/alpha</loc></url><url><loc>https://example.com/beta</loc></url></urlset>"
+			}
+		],
+		"url": "$mock_url"
+	},
+	"config": {},
+	"assertions": [
+		{
+			"type": "count_equals",
+			"field": "urls",
+			"value": 2
+		},
+		{
+			"type": "equals",
+			"field": "urls[0].url",
+			"value": "https://example.com/alpha"
+		},
+		{
+			"type": "equals",
+			"field": "urls[1].url",
+			"value": "https://example.com/beta"
+		}
+	]
+}
