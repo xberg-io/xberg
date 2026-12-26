@@ -43,7 +43,7 @@ impl PageRasterPool {
         self.capacity
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "ocr"))]
     pub(super) fn available(&self) -> usize {
         self.semaphore.available_permits()
     }
