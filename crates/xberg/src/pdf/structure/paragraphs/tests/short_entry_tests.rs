@@ -1,7 +1,7 @@
 //! The clauses and constants of the one-line entry rule in the continuation merge (GH#4143):
 //! which paragraphs are entries of a stack that the paragraph after them does not continue.
 
-use super::super::short_entry::{entries_not_continued, wrapped_lines};
+use super::super::short_entry::{entries_not_continued, line_stands_apart, wrapped_lines};
 use super::{PdfParagraph, make_body_paragraph_at, merge_continuation_paragraphs_with_gaps};
 
 /// A one-line paragraph at an exact position and size.
@@ -176,4 +176,69 @@ fn a_stack_of_three_short_entries_is_joined_across_its_gaps() {
 #[test]
 fn lines_that_run_to_a_prose_measure_are_joined_across_gaps() {
     assert_eq!(merged(entries(4, 250.0)).len(), 1);
+}
+
+/// A paragraph of full-width lines at `x`, 12pt apart, whose first baseline is `baseline_y`.
+fn paragraph_below(text: &str, x: f32, right: f32, baseline_y: f32) -> PdfParagraph {
+    let mut paragraph = at(text, x, right - x, 10.0, baseline_y);
+    paragraph.lines.extend(
+        at(
+            "data into five groups, and the best data are those",
+            x,
+            right - x,
+            10.0,
+            baseline_y - 12.0,
+        )
+        .lines,
+    );
+    paragraph
+}
+
+/// #5160: a line set apart above a paragraph was joined with it.
+#[test]
+fn a_short_line_set_apart_above_a_paragraph_stays_apart() {
+    let below = || paragraph_below("In arriving at these formulae, the author put the", 315.0, 515.0, 322.0);
+    for x in [439.0, 375.0, 315.0] {
+        let line = at("Summary of results", x, 76.0, 10.0, 342.0);
+        assert!(line_stands_apart(&line, &below()), "{x}");
+        let mut paragraphs = vec![line, below()];
+        merge_continuation_paragraphs_with_gaps(&mut paragraphs, &[]);
+        assert_eq!(paragraphs.len(), 2, "{x}");
+    }
+}
+
+#[test]
+fn a_line_that_the_paragraph_below_goes_on_with_does_not_stand_apart() {
+    let upper = "Arriving at these formulae, the author put the";
+    let apart = |line: PdfParagraph, below: PdfParagraph| line_stands_apart(&line, &below);
+    let short = |baseline: f32| at("Summary of results", 439.0, 76.0, 10.0, baseline);
+    let full = at(
+        "In the report of the year before that, which",
+        315.0,
+        198.0,
+        10.0,
+        342.0,
+    );
+    let indented = at("In the report of the year before that,", 330.0, 180.0, 10.0, 342.0);
+
+    assert!(
+        !apart(full, paragraph_below(upper, 315.0, 515.0, 322.0)),
+        "no room for the next word"
+    );
+    assert!(
+        !apart(indented, paragraph_below(upper, 315.0, 515.0, 322.0)),
+        "a first-line indent"
+    );
+    assert!(
+        !apart(short(334.0), paragraph_below(upper, 315.0, 515.0, 322.0)),
+        "one line pitch above"
+    );
+    assert!(
+        !apart(short(342.0), paragraph_below("arriving at these", 315.0, 515.0, 322.0)),
+        "goes on in lowercase"
+    );
+    assert!(
+        !apart(short(342.0), at(upper, 315.0, 200.0, 10.0, 322.0)),
+        "one line below shows no pitch"
+    );
 }

@@ -28,11 +28,11 @@ as metadata, so the gold label never comes from the filename, the directory or t
 
 ## Splits
 
-| split | documents | families | known | unknown |
-| --- | --- | --- | --- | --- |
-| training | 135 | 24 | 135 | 0 |
-| calibration | 87 | 12 | 87 | 0 |
-| held_out | 186 | 25 | 138 | 48 |
+| split       | documents | families | known | unknown |
+| ----------- | --------- | -------- | ----- | ------- |
+| training    | 135       | 24       | 135   | 0       |
+| calibration | 87        | 12       | 87    | 0       |
+| held_out    | 186       | 25       | 138   | 48      |
 
 The zero-shot candidate is not trained, so the training split is reserved for a future trained
 head and does not enter the reported run. The calibration split is scored for calibration
@@ -73,7 +73,7 @@ python3 tools/benchmark-harness/onnx_qualification/scripts/acquire_classificatio
   --out /path/to/text-cache --manifest qualification/classification/federal-register-2026/manifest.json
 ```
 
-The command re-fetches current API results, so it reproduces the *procedure*, not this frozen
+The command re-fetches current API results, so it reproduces the _procedure_, not this frozen
 document set. The manifest pins the frozen set.
 
 ## Frozen bytes

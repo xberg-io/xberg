@@ -7,6 +7,7 @@ use ahash::AHashMap;
 use roxmltree::{Document, Node};
 
 use crate::error::{Result, XbergError};
+use crate::extraction::ooxml::rels::{Relationship, parse_relationships};
 use crate::text::utf8_validation;
 
 use super::elements::{
@@ -55,7 +56,7 @@ enum GraphicFrameContent {
     SmartArt(DiagramReference),
 }
 
-pub(super) fn parse_slide_xml(xml_data: &[u8]) -> Result<Vec<SlideElement>> {
+pub(super) fn parse_slide_xml(xml_data: &[u8]) -> Result<ParsedSlide> {
     let xml_str = utf8_validation::from_utf8(xml_data)
         .map_err(|_| XbergError::parsing("Invalid UTF-8 in slide XML".to_string()))?;
     let xml_str = normalize_strict_namespaces(xml_str);
@@ -77,15 +78,73 @@ pub(super) fn parse_slide_xml(xml_data: &[u8]) -> Result<Vec<SlideElement>> {
         .ok_or_else(|| XbergError::parsing("No <p:spTree> tag found".to_string()))?;
 
     let mut elements = Vec::new();
+    let mut nesting_truncated = false;
     for child_node in sp_tree.children().filter(|n| n.is_element()) {
-        elements.extend(parse_group(&child_node)?);
+        elements.extend(parse_group(&child_node, 0, &mut nesting_truncated)?);
     }
 
-    Ok(elements)
+    Ok(ParsedSlide {
+        elements,
+        nesting_truncated,
+        hidden: matches!(root.attribute("show"), Some("0" | "false")),
+    })
+}
+
+/// Deepest group or `mc:AlternateContent` nesting read as shapes, the bound the OMML
+/// converter uses.
+pub(super) const MAX_SHAPE_NESTING: usize = 128;
+
+/// The shapes of one slide, and whether any were nested too deeply to be read as shapes.
+pub(super) struct ParsedSlide {
+    pub(super) elements: Vec<SlideElement>,
+    pub(super) nesting_truncated: bool,
+    /// The slide show skips the slide (`p:sld/@show`).
+    pub(super) hidden: bool,
+}
+
+/// The text of every paragraph under `node`, as one text element, without recursing.
+///
+/// One walk over the subtree: paragraphs may nest here, so reading each paragraph's own
+/// descendants would repeat the inner text once per enclosing paragraph.
+fn flattened_text(node: &Node) -> Option<SlideElement> {
+    let mut runs = Vec::new();
+    let mut text = String::new();
+    for descendant in node.descendants() {
+        if descendant.tag_name().namespace() != Some(DRAWINGML_NAMESPACE) {
+            continue;
+        }
+        match descendant.tag_name().name() {
+            "p" => push_flattened_run(&mut runs, &mut text),
+            "t" => text.push_str(descendant.text().unwrap_or_default()),
+            _ => {}
+        }
+    }
+    push_flattened_run(&mut runs, &mut text);
+    (!runs.is_empty()).then(|| SlideElement::Text(TextElement { runs, is_title: false }, extract_position(node)))
+}
+
+/// Move the text collected so far into `runs` as one line, leaving `text` empty.
+fn push_flattened_run(runs: &mut Vec<Run>, text: &mut String) {
+    if text.is_empty() {
+        return;
+    }
+    let mut text = std::mem::take(text);
+    text.push('\n');
+    runs.push(Run {
+        text,
+        formatting: Formatting::default(),
+        hyperlink_id: None,
+        math_latex: None,
+    });
 }
 
 /// Parse a shape-tree node into zero or more `SlideElement`s.
-fn parse_group(node: &Node) -> Result<Vec<SlideElement>> {
+fn parse_group(node: &Node, depth: usize, nesting_truncated: &mut bool) -> Result<Vec<SlideElement>> {
+    if depth > MAX_SHAPE_NESTING {
+        *nesting_truncated = true;
+        return Ok(flattened_text(node).into_iter().collect());
+    }
+
     let tag_name = node.tag_name().name();
     let namespace = node.tag_name().namespace().unwrap_or("");
 
@@ -93,7 +152,7 @@ fn parse_group(node: &Node) -> Result<Vec<SlideElement>> {
     // connector geometry). Recurse into mc:Choice (preferred) or mc:Fallback
     // rather than dropping the subtree — see #79.
     if namespace == MARKUP_COMPATIBILITY_NAMESPACE && tag_name == "AlternateContent" {
-        return parse_alternate_content_shapes(node);
+        return parse_alternate_content_shapes(node, depth, nesting_truncated);
     }
 
     let mut elements = Vec::new();
@@ -128,7 +187,7 @@ fn parse_group(node: &Node) -> Result<Vec<SlideElement>> {
         },
         "grpSp" => {
             for child in node.children().filter(|n| n.is_element()) {
-                elements.extend(parse_group(&child)?);
+                elements.extend(parse_group(&child, depth + 1, nesting_truncated)?);
             }
         }
         _ => elements.push(SlideElement::Unknown),
@@ -140,7 +199,11 @@ fn parse_group(node: &Node) -> Result<Vec<SlideElement>> {
 /// Resolve an `mc:AlternateContent` shape wrapper: prefer `mc:Choice` content
 /// (the modern representation, e.g. an extension shape or connector), and
 /// fall back to `mc:Fallback` only if `mc:Choice` yielded nothing.
-fn parse_alternate_content_shapes(node: &Node) -> Result<Vec<SlideElement>> {
+fn parse_alternate_content_shapes(
+    node: &Node,
+    depth: usize,
+    nesting_truncated: &mut bool,
+) -> Result<Vec<SlideElement>> {
     let choice = node.children().find(|n| {
         n.is_element()
             && n.tag_name().namespace() == Some(MARKUP_COMPATIBILITY_NAMESPACE)
@@ -155,7 +218,7 @@ fn parse_alternate_content_shapes(node: &Node) -> Result<Vec<SlideElement>> {
     if let Some(choice_node) = choice {
         let mut elements = Vec::new();
         for child in choice_node.children().filter(|n| n.is_element()) {
-            elements.extend(parse_group(&child)?);
+            elements.extend(parse_group(&child, depth + 1, nesting_truncated)?);
         }
         if !elements.is_empty() {
             return Ok(elements);
@@ -165,7 +228,7 @@ fn parse_alternate_content_shapes(node: &Node) -> Result<Vec<SlideElement>> {
     if let Some(fallback_node) = fallback {
         let mut elements = Vec::new();
         for child in fallback_node.children().filter(|n| n.is_element()) {
-            elements.extend(parse_group(&child)?);
+            elements.extend(parse_group(&child, depth + 1, nesting_truncated)?);
         }
         return Ok(elements);
     }
@@ -695,12 +758,6 @@ fn apply_run_properties(r_pr_node: &Node, formatting: &mut Formatting) -> Option
     if let Some(strike_attr) = r_pr_node.attribute("strike") {
         formatting.strikethrough = matches!(strike_attr, "sngStrike" | "dblStrike");
     }
-    if let Some(sz_attr) = r_pr_node.attribute("sz") {
-        formatting.font_size = sz_attr.parse::<u32>().ok();
-    }
-    if let Some(lang_attr) = r_pr_node.attribute("lang") {
-        formatting.lang = lang_attr.to_string();
-    }
 
     r_pr_node
         .children()
@@ -791,46 +848,57 @@ pub(super) struct SlideRels {
     /// of relationship type. Used to resolve chart/SmartArt `graphicData`
     /// references, which are neither images nor hyperlinks.
     pub(super) targets: AHashMap<String, String>,
+    /// The comment parts this slide links, in relationship order.
+    pub(super) comment_parts: Vec<CommentRelationship>,
 }
 
+/// One comment part a slide links.
+pub(super) struct CommentRelationship {
+    pub(super) target: String,
+    /// A threaded ("modern") comment part, as opposed to a `p:cmLst` one.
+    pub(super) modern: bool,
+}
+
+const MODERN_COMMENT_RELATIONSHIP: &str = "http://schemas.microsoft.com/office/2018/10/relationships/comments";
+
 pub(super) fn parse_slide_rels(rels_data: &[u8]) -> Result<SlideRels> {
-    let xml_str = utf8_validation::from_utf8(rels_data)
-        .map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in rels XML: {}", e)))?;
-
-    let doc = Document::parse(xml_str).map_err(|e| XbergError::parsing(format!("Failed to parse rels XML: {}", e)))?;
-
     let mut images = Vec::new();
     let mut hyperlinks = Vec::new();
     let mut targets = AHashMap::new();
     let mut notes_target = None;
+    let mut comment_parts = Vec::new();
 
-    for node in doc.descendants() {
-        if node.has_tag_name("Relationship")
-            && let Some(rel_type) = node.attribute("Type")
-            && let (Some(id), Some(target)) = (node.attribute("Id"), node.attribute("Target"))
+    for rel in parse_part_relationships(rels_data)? {
+        if rel.id.is_empty() || rel.rel_type.is_empty() || rel.target.is_empty() {
+            continue;
+        }
+        targets.insert(rel.id.clone(), rel.target.clone());
+        if matches!(
+            rel.rel_type.as_str(),
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide"
+                | "http://purl.oclc.org/ooxml/officeDocument/relationships/notesSlide"
+        ) && !rel.external
         {
-            targets.insert(id.to_string(), target.to_string());
-            if matches!(
-                rel_type,
-                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide"
-                    | "http://purl.oclc.org/ooxml/officeDocument/relationships/notesSlide"
-            ) && node.attribute("TargetMode").is_none_or(|mode| mode == "Internal")
-            {
-                notes_target = Some(target.to_string());
-            }
+            notes_target = Some(rel.target.clone());
+        }
+        if rel.rel_type.ends_with("/comments") && !rel.external {
+            comment_parts.push(CommentRelationship {
+                target: rel.target.clone(),
+                modern: rel.rel_type == MODERN_COMMENT_RELATIONSHIP,
+            });
+        }
 
-            if rel_type.contains("image") {
-                images.push(ImageReference {
-                    id: id.to_string(),
-                    target: target.to_string(),
-                    description: None,
-                });
-            } else if rel_type.contains("hyperlink") {
-                hyperlinks.push(super::elements::HyperlinkReference {
-                    id: id.to_string(),
-                    url: target.to_string(),
-                });
-            }
+        if rel.rel_type.contains("image") {
+            images.push(ImageReference {
+                id: rel.id,
+                target: rel.target,
+                description: None,
+            });
+        } else if rel.rel_type.contains("hyperlink") {
+            hyperlinks.push(super::elements::HyperlinkReference {
+                id: rel.id,
+                url: rel.target,
+            });
         }
     }
 
@@ -839,94 +907,178 @@ pub(super) fn parse_slide_rels(rels_data: &[u8]) -> Result<SlideRels> {
         images,
         hyperlinks,
         targets,
+        comment_parts,
     })
 }
 
-pub(super) fn parse_presentation_rels(rels_data: &[u8]) -> Result<Vec<String>> {
+/// The targets of the relationships of one part that stay inside the package.
+pub(super) fn parse_internal_targets(rels_data: &[u8]) -> Result<Vec<String>> {
+    Ok(parse_part_relationships(rels_data)?
+        .into_iter()
+        .filter(|relationship| !relationship.external && !relationship.target.is_empty())
+        .map(|relationship| relationship.target)
+        .collect())
+}
+
+/// The relationships of one part. A part that is not well-formed is rejected as a whole.
+fn parse_part_relationships(rels_data: &[u8]) -> Result<Vec<Relationship>> {
     let xml_str = utf8_validation::from_utf8(rels_data)
-        .map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in presentation rels: {}", e)))?;
+        .map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in rels XML: {}", e)))?;
 
-    let doc = Document::parse(xml_str)
-        .map_err(|e| XbergError::parsing(format!("Failed to parse presentation rels: {}", e)))?;
+    let parsed = parse_relationships(xml_str);
+    if let Some(error) = parsed.error {
+        return Err(XbergError::parsing(format!("Failed to parse rels XML: {}", error)));
+    }
+    if !xml_str.trim_start_matches('\u{feff}').trim_start().starts_with('<') {
+        return Err(XbergError::parsing(
+            "Failed to parse rels XML: no root element".to_string(),
+        ));
+    }
+    Ok(parsed.entries)
+}
 
-    let mut slide_paths = Vec::new();
-
-    for node in doc.descendants() {
-        if node.has_tag_name("Relationship")
-            && let Some(rel_type) = node.attribute("Type")
-            && rel_type.contains("slide")
-            && !rel_type.contains("slideMaster")
-            && let Some(target) = node.attribute("Target")
-        {
-            let normalized_target = target.strip_prefix('/').unwrap_or(target);
-            let final_path = if normalized_target.starts_with("ppt/") {
+/// Slide parts listed in `ppt/_rels/presentation.xml.rels`, as `(relationship id, part path)`.
+pub(super) fn parse_presentation_slide_rels(rels_data: &[u8]) -> Result<Vec<(String, String)>> {
+    let slides = parse_part_relationships(rels_data)?
+        .into_iter()
+        .filter(|rel| rel.rel_type.contains("slide") && !rel.rel_type.contains("slideMaster") && !rel.target.is_empty())
+        .map(|rel| {
+            let normalized_target = rel.target.strip_prefix('/').unwrap_or(&rel.target);
+            let path = if normalized_target.starts_with("ppt/") {
                 normalized_target.to_string()
             } else {
                 format!("ppt/{}", normalized_target)
             };
-            slide_paths.push(final_path);
-        }
-    }
+            (rel.id, path)
+        })
+        .collect();
+    Ok(slides)
+}
 
-    slide_paths.sort_by(|a, b| {
-        fn slide_num(s: &str) -> u32 {
-            s.rsplit('/')
-                .next()
-                .unwrap_or("")
-                .strip_prefix("slide")
-                .unwrap_or("")
-                .strip_suffix(".xml")
-                .unwrap_or("")
-                .parse()
-                .unwrap_or(u32::MAX)
-        }
-        slide_num(a).cmp(&slide_num(b))
-    });
+/// One `<p:sldId>` of the presentation's slide list.
+pub(super) struct ListedSlide {
+    /// The slide id that section lists refer to.
+    pub(super) id: Option<u32>,
+    /// The `r:id` of the slide part's relationship; empty when the element has none.
+    pub(super) rel_id: String,
+}
 
-    Ok(slide_paths)
+/// The `<p:sldIdLst>` of `ppt/presentation.xml`, in the order PowerPoint shows the slides.
+pub(super) fn parse_slide_id_list(presentation_data: &[u8]) -> Result<Vec<ListedSlide>> {
+    let xml_str = utf8_validation::from_utf8(presentation_data)
+        .map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in presentation.xml: {}", e)))?;
+    let xml_str = normalize_strict_namespaces(xml_str);
+    let doc = Document::parse(&xml_str)
+        .map_err(|e| XbergError::parsing(format!("Failed to parse presentation.xml: {}", e)))?;
+
+    let Some(list) = doc
+        .descendants()
+        .find(|node| node.has_tag_name((PRESENTATIONML_NAMESPACE, "sldIdLst")))
+    else {
+        return Ok(Vec::new());
+    };
+    let slides = list
+        .children()
+        .filter(|node| node.has_tag_name((PRESENTATIONML_NAMESPACE, "sldId")))
+        .map(|node| ListedSlide {
+            id: node.attribute("id").and_then(|id| id.parse().ok()),
+            rel_id: node
+                .attribute((RELATIONSHIPS_NAMESPACE, "id"))
+                .unwrap_or_default()
+                .to_string(),
+        })
+        .collect();
+    Ok(slides)
 }
 
 #[cfg(test)]
 mod chart_number_tests;
 
 #[cfg(test)]
-mod tests {
+mod nesting_depth_tests {
+    use super::*;
+
     #[test]
-    fn test_slide_paths_sorted_numerically() {
-        let mut paths = vec![
-            "ppt/slides/slide1.xml".to_string(),
-            "ppt/slides/slide10.xml".to_string(),
-            "ppt/slides/slide2.xml".to_string(),
-            "ppt/slides/slide20.xml".to_string(),
-            "ppt/slides/slide3.xml".to_string(),
-            "ppt/slides/slide11.xml".to_string(),
-        ];
-
-        paths.sort_by(|a, b| {
-            fn slide_num(s: &str) -> u32 {
-                s.rsplit('/')
-                    .next()
-                    .unwrap_or("")
-                    .strip_prefix("slide")
-                    .unwrap_or("")
-                    .strip_suffix(".xml")
-                    .unwrap_or("")
-                    .parse()
-                    .unwrap_or(u32::MAX)
-            }
-            slide_num(a).cmp(&slide_num(b))
-        });
-
-        assert_eq!(
-            paths,
-            vec![
-                "ppt/slides/slide1.xml",
-                "ppt/slides/slide2.xml",
-                "ppt/slides/slide3.xml",
-                "ppt/slides/slide10.xml",
-                "ppt/slides/slide11.xml",
-                "ppt/slides/slide20.xml",
-            ]
+    fn should_keep_the_text_of_shapes_past_the_nesting_depth() {
+        let slide = format!(
+            r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>{}<p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:txBody><a:p><a:r><a:t>tw</a:t></a:r><a:r><a:t>o</a:t></a:r></a:p></p:txBody></p:sp>{}</p:spTree></p:cSld></p:sld>"#,
+            "<p:grpSp>".repeat(20_000),
+            "</p:grpSp>".repeat(20_000),
         );
+
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let parsed = parse_slide_xml(slide.as_bytes()).expect("slide parses");
+
+                assert!(parsed.nesting_truncated);
+                let text: String = parsed
+                    .elements
+                    .iter()
+                    .filter_map(|element| match element {
+                        SlideElement::Text(text, _) => Some(text.runs.iter().map(|run| run.text.as_str())),
+                        _ => None,
+                    })
+                    .flatten()
+                    .collect();
+                assert_eq!(text, "one\ntwo\n");
+            })
+            .expect("spawn")
+            .join()
+            .expect("parsing returns");
+    }
+
+    #[test]
+    fn should_read_each_nested_paragraph_once_past_the_nesting_depth() {
+        let paragraphs: String = (0..3_000)
+            .map(|index| format!("<a:p><a:r><a:t>{index}</a:t></a:r>"))
+            .collect();
+        let slide = format!(
+            r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>{}<p:sp><p:txBody>{paragraphs}{}</p:txBody></p:sp>{}</p:spTree></p:cSld></p:sld>"#,
+            "<p:grpSp>".repeat(MAX_SHAPE_NESTING + 1),
+            "</a:p>".repeat(3_000),
+            "</p:grpSp>".repeat(MAX_SHAPE_NESTING + 1),
+        );
+
+        let parsed = parse_slide_xml(slide.as_bytes()).expect("slide parses");
+
+        let text: String = parsed
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                SlideElement::Text(text, _) => Some(text.runs.iter().map(|run| run.text.as_str())),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let expected: String = (0..3_000).map(|index| format!("{index}\n")).collect();
+        assert_eq!(text, expected);
+    }
+}
+
+#[cfg(test)]
+mod relationship_tests {
+    use super::*;
+
+    #[test]
+    fn slide_relationship_targets_are_unescaped() {
+        let rels = parse_slide_rels(
+            br#"<Relationships><Relationship Id="rId1" Type="t/hyperlink" Target="https://example.com/?a=1&amp;b=2" TargetMode="External"/></Relationships>"#,
+        )
+        .unwrap();
+
+        assert_eq!(rels.hyperlinks.len(), 1);
+        assert_eq!(rels.hyperlinks[0].url, "https://example.com/?a=1&b=2");
+    }
+
+    #[test]
+    fn damaged_slide_relationships_are_rejected() {
+        for xml in [
+            &br#"<Relationships><Relationship Id="rId1" Type="t" Target="x"/>"#[..],
+            b"not xml",
+            b"\xff\xfe\x00",
+        ] {
+            assert!(parse_slide_rels(xml).is_err(), "{xml:?}");
+        }
     }
 }

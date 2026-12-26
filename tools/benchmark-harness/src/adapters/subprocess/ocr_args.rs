@@ -21,11 +21,10 @@ pub(super) fn effective_ocr_config_from_args(args: &[String]) -> Option<serde_js
         .rev()
         .find(|pair| pair[0] == "--ocr-backend")
         .map(|pair| pair[1].as_str());
-    let cli_enabled = args.iter().enumerate().rev().find_map(|(index, arg)| {
-        if arg == "--no-ocr" {
-            return Some(false);
-        }
-        (arg == "--ocr").then(|| args.get(index + 1).is_none_or(|value| value != "false"))
+    let cli_enabled = args.iter().rev().find_map(|arg| match arg.as_str() {
+        "--ocr" => Some(true),
+        "--no-ocr" => Some(false),
+        _ => None,
     });
     if cli_enabled == Some(false) {
         return None;
@@ -89,8 +88,8 @@ pub(super) fn ocr_uses_tesseract(ocr_object: &serde_json::Map<String, serde_json
 /// Sets `languages` on a JSON `ocr` object (and any Tesseract stage of a multi-stage
 /// `ocr.pipeline`) without adding OCR fields a default user request lacks.
 ///
-/// A `tesseract_config` that already exists (an explicit PSM preset) has its `language` and
-/// `use_cache` refreshed — its `psm` is left untouched. Nothing is materialized otherwise: in
+/// A `tesseract_config` that already exists (an explicit PSM preset) is left untouched, and
+/// nothing is materialized: in
 /// xberg the mere presence of `ocr.backend_options` or `ocr.tesseract_config` switches off
 /// default-route OCR stages (PDF number recovery, hidden-layer and stored-scan retries, the
 /// recognition orientation retry), so the cold OCR result cache comes from the request-level
@@ -100,10 +99,6 @@ pub(super) fn materialize_tesseract_ocr(
     languages: &[String],
 ) {
     ocr_object.insert("language".to_string(), serde_json::json!(languages));
-
-    if ocr_object.get("backend").and_then(serde_json::Value::as_str) == Some("tesseract") {
-        apply_tesseract_result_cache_control(ocr_object, languages);
-    }
 
     if let Some(stages) = ocr_object
         .get_mut("pipeline")
@@ -118,20 +113,7 @@ pub(super) fn materialize_tesseract_ocr(
                 continue;
             }
             stage_object.insert("language".to_string(), serde_json::json!(languages));
-            apply_tesseract_result_cache_control(stage_object, languages);
         }
-    }
-}
-pub(super) fn apply_tesseract_result_cache_control(
-    object: &mut serde_json::Map<String, serde_json::Value>,
-    languages: &[String],
-) {
-    if let Some(tesseract_config) = object
-        .get_mut("tesseract_config")
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        tesseract_config.insert("language".to_string(), serde_json::json!(languages));
-        tesseract_config.insert("use_cache".to_string(), serde_json::json!(false));
     }
 }
 /// Resolves the effective language list for a Tesseract benchmark call: the fixture's
@@ -177,7 +159,7 @@ pub(super) fn apply_tesseract_ocr_override_to_args(args: &[String], ocr_language
 /// Writes `ocr` into the request's `--config-json` value, replacing any `ocr` key it already
 /// carries so the language settings win, and sets the request-level `use_cache: false`. Since
 /// xberg 3159746f10 that flag disables the OCR result cache for the whole request, whatever a
-/// backend option or `tesseract_config` says, so it is the cold-OCR guarantee. Creates a
+/// backend option says, so it is the cold-OCR guarantee. Creates a
 /// `--config-json` flag when the request has none — the CLI-only OCR-enable path still needs
 /// the cache disabled. Returns `None` (leaving the request untouched) if an existing
 /// `--config-json` value fails to parse as a JSON object, rather than risk clobbering an
@@ -269,24 +251,16 @@ impl SubprocessAdapter {
         if !preserve_configured_xberg_ocr {
             if let Some(index) = args.iter().position(|arg| arg == "--no-ocr") {
                 args[index] = "--ocr".to_string();
-            } else if let Some(index) = args.iter().position(|arg| arg == "--ocr") {
-                if let Some(value) = args.get_mut(index + 1)
-                    && matches!(value.as_str(), "true" | "false")
-                {
-                    *value = "true".to_string();
-                }
-            } else {
+            } else if !args.iter().any(|arg| arg == "--ocr") {
                 args.push("--ocr".to_string());
             }
         }
 
         if is_xberg {
-            if let Some(index) = args.iter().position(|arg| arg == "--force-ocr") {
-                if let Some(value) = args.get_mut(index + 1) {
-                    *value = "true".to_string();
-                }
-            } else {
-                args.extend(["--force-ocr".to_string(), "true".to_string()]);
+            if let Some(index) = args.iter().position(|arg| arg == "--no-force-ocr") {
+                args[index] = "--force-ocr".to_string();
+            } else if !args.iter().any(|arg| arg == "--force-ocr") {
+                args.push("--force-ocr".to_string());
             }
         }
 

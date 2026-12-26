@@ -21,6 +21,18 @@ pub struct TranslationConfig {
     /// `formatted_content` is present.
     #[serde(default)]
     pub preserve_markup: bool,
+    /// Maximum characters of document text in one translation request. Longer text is split at
+    /// paragraph, line or word boundaries and translated piece by piece. Zero is rejected.
+    #[serde(default = "TranslationConfig::default_max_segment_chars")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub max_segment_chars: usize,
     /// LLM configuration used for translation.
     pub llm: super::llm::LlmConfig,
+}
+
+impl TranslationConfig {
+    /// Default [`Self::max_segment_chars`]: 16000.
+    pub fn default_max_segment_chars() -> usize {
+        16_000
+    }
 }

@@ -34,7 +34,7 @@
 
 use std::io::{Cursor, Write};
 
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 use xberg::{ArchiveEntry, ExtractedDocument, FormatMetadata, SecurityLimits};
 
 mod helpers;
@@ -166,12 +166,19 @@ fn msg_with_one_embedded_message() -> Vec<u8> {
     finish(compound)
 }
 
+fn plain_config() -> ExtractionConfig {
+    ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    }
+}
+
 fn extract_msg(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
     extract_bytes_document_blocking(bytes, MSG_MIME, config).expect("MSG extraction should succeed")
 }
 
 fn only_child(document: &ExtractedDocument) -> &ArchiveEntry {
-    let children = document.children.as_ref().expect("embedded message must yield a child");
+    let children = document.children.as_slice();
     assert_eq!(children.len(), 1, "expected exactly one child, got {}", children.len());
     &children[0]
 }
@@ -184,7 +191,7 @@ fn has_exact_line(text: &str, expected: &str) -> bool {
 /// with its own subject, sender and body — not as an opaque attachment stub.
 #[test]
 fn should_recover_embedded_message_subject_sender_and_body_as_child_document() {
-    let document = extract_msg(&msg_with_one_embedded_message(), &ExtractionConfig::default());
+    let document = extract_msg(&msg_with_one_embedded_message(), &plain_config());
     let child = only_child(&document);
 
     assert_eq!(child.path, "embedded_message_0.msg");
@@ -221,7 +228,7 @@ fn should_recover_embedded_message_subject_sender_and_body_as_child_document() {
 /// parent's rendered content.
 #[test]
 fn should_inline_embedded_message_text_into_parent_content() {
-    let document = extract_msg(&msg_with_one_embedded_message(), &ExtractionConfig::default());
+    let document = extract_msg(&msg_with_one_embedded_message(), &plain_config());
 
     assert!(
         has_exact_line(&document.content, "Subject: Outer message subject"),
@@ -265,11 +272,7 @@ fn should_recover_attachments_of_the_embedded_message() {
     let document = extract_msg(&bytes, &ExtractionConfig::default());
     let child = only_child(&document);
 
-    let grandchildren = child
-        .result
-        .children
-        .as_ref()
-        .expect("the embedded message's own attachment must be exposed as a child");
+    let grandchildren = child.result.children.as_slice();
     assert_eq!(grandchildren.len(), 1);
     assert_eq!(grandchildren[0].path, "note.txt");
     // `contains` rather than an exact match: the MIME of a bare text payload is
@@ -393,7 +396,7 @@ fn should_extract_parent_and_warn_when_embedded_message_is_unreadable() {
         document.content
     );
     assert!(
-        document.children.is_none(),
+        document.children.is_empty(),
         "an unreadable embedded message must not produce a child"
     );
 
@@ -407,5 +410,47 @@ fn should_extract_parent_and_warn_when_embedded_message_is_unreadable() {
         messages,
         vec!["Skipped attachment 'attachment_0': no attachment data available"],
         "the unreadable embedded message must be reported, not swallowed"
+    );
+}
+
+/// The inlined text is rendered by the parent, so it is escaped once and keeps its lines, not
+/// the child's Markdown escaped a second time.
+#[test]
+fn should_render_inlined_embedded_message_once_in_default_markdown_output() {
+    let document = extract_msg(&msg_with_one_embedded_message(), &ExtractionConfig::default());
+
+    let inlined = document
+        .content
+        .split_once("## embedded_message_0.msg\n\n")
+        .map(|(_, inlined)| inlined);
+    assert_eq!(
+        inlined,
+        Some(concat!(
+            "**Subject**: Embedded message subject\n\n",
+            "**From**: Inner Sender \\<inner@example.com\\>\n\n",
+            "Embedded message body text.\n",
+        )),
+        "{}",
+        document.content
+    );
+}
+
+#[test]
+fn should_render_inlined_embedded_message_without_escapes_in_plain_output() {
+    let document = extract_msg(&msg_with_one_embedded_message(), &plain_config());
+
+    let inlined = document
+        .content
+        .split_once("embedded_message_0.msg\nSubject:")
+        .map(|(_, inlined)| inlined);
+    assert_eq!(
+        inlined,
+        Some(concat!(
+            " Embedded message subject\n",
+            "From: Inner Sender <inner@example.com>\n\n",
+            "Embedded message body text.",
+        )),
+        "{}",
+        document.content
     );
 }

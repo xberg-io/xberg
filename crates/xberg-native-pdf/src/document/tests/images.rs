@@ -363,3 +363,44 @@ fn test_image_format_debug() {
     assert_eq!(format!("{:?}", ImageFormat::Png), "Png");
     assert_eq!(format!("{:?}", ImageFormat::Jpeg), "Jpeg");
 }
+
+/// Page and Form images are placed by the CTM in effect, through `q`, `Q` and an unmatched `Q`.
+#[test]
+fn image_reads_place_images_by_the_saved_and_restored_ctm() {
+    let stream = |dict: &str, data: &str| format!("<< {dict} /Length {} >>\nstream\n{data}\nendstream", data.len());
+    let doc = PdfDocument::from_bytes(pdf_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+         /Resources << /XObject << /Fm 5 0 R /Im 6 0 R >> >> >>"
+            .to_string(),
+        stream("", "Q q 2 0 0 2 0 0 cm /Fm Do Q 10 0 0 20 5 7 cm /Im Do"),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Matrix [1 0 0 1 3 4] \
+             /Resources << /XObject << /Im 6 0 R >> >>",
+            "q 5 0 0 5 0 0 cm Q Q 4 0 0 4 1 1 cm /Im Do",
+        ),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 8",
+            &"x".repeat(64),
+        ),
+    ]))
+    .expect("open");
+    let expected = vec![[8.0, 0.0, 0.0, 8.0, 8.0, 10.0], [10.0, 0.0, 0.0, 20.0, 5.0, 7.0]];
+
+    let handles: Vec<[f32; 6]> = doc
+        .page_image_handles(0)
+        .expect("handles")
+        .iter()
+        .map(|handle| handle.matrix())
+        .collect();
+    let images: Vec<[f32; 6]> = doc
+        .extract_images(0)
+        .expect("images")
+        .iter()
+        .map(|image| image.matrix())
+        .collect();
+
+    assert_eq!(handles, expected);
+    assert_eq!(images, expected);
+}

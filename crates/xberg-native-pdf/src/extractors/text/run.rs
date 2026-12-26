@@ -115,6 +115,7 @@ impl<'doc> TextExtractor<'doc> {
         self.spans.clear();
         self.span_sequence_counter = 0;
         self.word_spaced_spans.clear();
+        self.stretched_spans.clear();
         self.pen_seam = None;
         self.forget_drawn_end();
         self.pen_continuations.clear();
@@ -211,7 +212,11 @@ impl<'doc> TextExtractor<'doc> {
         self.stamp_span_styles();
 
         self.merge_adjacent_spans();
-        self.spans = span_gaps::split_spans_at_glyph_gaps(std::mem::take(&mut self.spans), &self.word_spaced_spans);
+        self.spans = span_gaps::split_spans_at_glyph_gaps(
+            std::mem::take(&mut self.spans),
+            &self.word_spaced_spans,
+            &self.stretched_spans,
+        );
     }
 
     /// Add each span's `/BaseFont` to its style runs when `read_styles` is set.
@@ -283,6 +288,9 @@ impl<'doc> TextExtractor<'doc> {
     /// a 90°-rotated chart axis: char mode returned 2322 glyphs, all at
     /// rotation 0, where span mode saw 2590 glyphs, 122 at 90°.
     pub(super) fn run_content_stream(&mut self, content_stream: &[u8]) -> Result<()> {
+        let interrupt = self.interrupt();
+        check_interrupt_at(interrupt, 0)?;
+        let mut executed = 0_usize;
         if !self.has_emission_filter() {
             let (document, resources) = (self.document, self.resources.clone());
             let mut gs_selects_font = |dict_name: &str| {
@@ -291,14 +299,21 @@ impl<'doc> TextExtractor<'doc> {
                         .is_some_and(|font| doc.get_or_load_font_for_rendering(&font.reference).is_ok())
                 })
             };
-            parse_and_execute_text_only_with_fonts(content_stream, &mut gs_selects_font, |op| self.execute_operator(op))
+            let max_operators = self.max_operators();
+            parse_and_execute_text_only_with_fonts(content_stream, max_operators, &mut gs_selects_font, |op| {
+                executed += 1;
+                check_interrupt_at(interrupt, executed)?;
+                self.execute_operator(op)
+            })
         } else {
             // Ink filtering needs the color operators (cs, rg, g, k) and layer
             // filtering needs BDC/EMC. The text-only parser does not guarantee
             // either — its >256KB prescan route parses only text regions — so
             // use the full parser. ~keep
-            let operators = parse_content_stream(content_stream)?;
+            let operators = parse_operators(content_stream, self.max_operators(), interrupt)?;
             for op in operators {
+                executed += 1;
+                check_interrupt_at(interrupt, executed)?;
                 self.execute_operator(op)?;
             }
             Ok(())

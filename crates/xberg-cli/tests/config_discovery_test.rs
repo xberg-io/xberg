@@ -5,9 +5,12 @@
 //! matching, explicit --config flag support, and proper error handling.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::tempdir;
+
+mod support;
+use support::skip_if_missing;
 
 /// Get the path to the xberg binary.
 fn get_binary_path() -> String {
@@ -43,8 +46,7 @@ enable_quality_processing = false
     .unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -76,8 +78,7 @@ enable_quality_processing: false
     .unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -109,8 +110,7 @@ enable_quality_processing: false
     .unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -142,8 +142,7 @@ fn test_discover_xberg_json_in_current_directory() {
     .unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -174,8 +173,7 @@ use_cache = false
     .unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -208,8 +206,7 @@ use_cache: false
     .unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -242,8 +239,7 @@ use_cache: false
     .unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -276,8 +272,7 @@ fn test_case_insensitive_json_extension() {
     .unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -311,8 +306,7 @@ enable_quality_processing = false
     .unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -345,8 +339,7 @@ enable_quality_processing: false
     .unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -379,8 +372,7 @@ fn test_explicit_config_path_json() {
     .unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -406,8 +398,7 @@ fn test_invalid_config_extension() {
     fs::write(&config_path, "invalid content").unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -435,8 +426,7 @@ fn test_malformed_toml_config() {
     fs::write(&config_path, "use_cache = [[[[[").unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -458,8 +448,7 @@ fn test_malformed_yaml_config() {
     fs::write(&config_path, "use_cache: [[[[[").unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -481,8 +470,7 @@ fn test_malformed_json_config() {
     fs::write(&config_path, r#"{"use_cache": [[[[[}"#).unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -502,8 +490,7 @@ fn test_nonexistent_config_file() {
     let config_path = dir.path().join("nonexistent.toml");
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -522,8 +509,7 @@ fn test_default_config_when_no_file_found() {
     let dir = tempdir().unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 
@@ -625,8 +611,7 @@ use_cache = "not_a_bool"
     .unwrap();
 
     let test_file = get_test_file("text/simple.txt");
-    if !PathBuf::from(&test_file).exists() {
-        tracing::debug!("Skipping test: {} not found", test_file);
+    if skip_if_missing(Path::new(&test_file)) {
         return;
     }
 

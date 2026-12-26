@@ -1,5 +1,6 @@
 use super::binary::{BinaryValue, binary_value_kind};
 use super::*;
+use crate::types::metadata::format_json;
 
 const TAIL: &[u8] = b"0\nENDSEC\n0\nEOF\n";
 
@@ -443,7 +444,8 @@ async fn the_extractor_renders_text_tables_and_a_summary() {
         ["ATTRIB", "Walls", "PROJECT", "TITLEBLOCK", "Tower 7"]
     );
 
-    let summary = &doc.metadata.additional["dxf_summary"];
+    let summary = &format_json(&doc.metadata);
+    assert_eq!(summary["format_type"], "dxf");
     assert_eq!(summary["version"], "AC1027");
     assert_eq!(summary["units"], 4);
     assert_eq!(summary["bounds"], serde_json::json!([0.0, 0.0, 100.5, 50.25]));

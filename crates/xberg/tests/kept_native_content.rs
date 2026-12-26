@@ -488,7 +488,7 @@ fn a_config_file_and_a_json_override_are_rejected_without_extract_pages() {
     let base = ExtractionConfig::default();
     let error = xberg::core::config::merge::merge_config_json(&base, r#"{"pages": {"keep_native_content": true}}"#)
         .expect_err("the JSON override must be rejected");
-    assert_needs_extract_pages(&error);
+    assert_needs_extract_pages(&error.to_string());
 
     let merged = xberg::core::config::merge::merge_config_json(
         &base,

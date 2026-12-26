@@ -1,6 +1,7 @@
 use super::*;
 use crate::core::mime::SHAPEFILE_ZIP_MIME_TYPE;
 use crate::extractors::security::SecurityLimits;
+use crate::types::metadata::format_json;
 use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 
@@ -123,7 +124,8 @@ async fn point_shapefile_reports_type_count_bounds_and_features() {
     assert_eq!(rows[1], ["1", "Point", "", "1", "13", "52.5", "13", "52.5"]);
     assert_eq!(rows[2], ["2", "Point", "", "1", "14.5", "48", "14.5", "48"]);
 
-    let summary = &doc.metadata.additional["shapefile_summary"]["geometry"];
+    assert_eq!(format_json(&doc.metadata)["format_type"], "shapefile");
+    let summary = &format_json(&doc.metadata)["geometry"];
     assert_eq!(summary["geometry_type"], "Point");
     assert_eq!(summary["feature_count"], 2);
     assert_eq!(summary["point_count"], 2);
@@ -147,7 +149,7 @@ async fn polygon_record_reports_parts_points_and_record_bounds() {
     let rows = &doc.tables[0].cells;
     assert_eq!(rows[1], ["1", "Polygon", "1", "4", "0", "0", "1", "1"]);
     assert_eq!(rows[2], ["2", "Null", "", "", "", "", "", ""]);
-    let summary = &doc.metadata.additional["shapefile_summary"]["geometry"];
+    let summary = &format_json(&doc.metadata)["geometry"];
     assert_eq!(summary["feature_count"], 2);
     assert_eq!(summary["null_feature_count"], 1);
     assert_eq!(summary["point_count"], 4);
@@ -176,10 +178,7 @@ async fn every_feature_is_listed_and_counted() {
     let file = shp_file(1, [0.0; 8], &records);
     let doc = extract_shp(&file).await.unwrap();
     assert_eq!(doc.tables[0].cells.len(), 26);
-    assert_eq!(
-        doc.metadata.additional["shapefile_summary"]["geometry"]["feature_count"],
-        25
-    );
+    assert_eq!(format_json(&doc.metadata)["geometry"]["feature_count"], 25);
 }
 
 #[tokio::test]
@@ -188,10 +187,7 @@ async fn record_length_past_the_file_stops_the_walk_with_a_warning() {
     let second_header = SHP_HEADER_LEN + SHP_RECORD_HEADER_LEN + 20;
     file[second_header + 4..second_header + 8].copy_from_slice(&u32::MAX.to_be_bytes());
     let doc = extract_shp(&file).await.unwrap();
-    assert_eq!(
-        doc.metadata.additional["shapefile_summary"]["geometry"]["feature_count"],
-        1
-    );
+    assert_eq!(format_json(&doc.metadata)["geometry"]["feature_count"], 1);
     assert!(
         doc.processing_warnings
             .iter()
@@ -214,10 +210,7 @@ async fn header_declaring_a_longer_file_warns_and_reads_what_is_present() {
     let mut file = points_shp();
     file[24..28].copy_from_slice(&1_000_000_u32.to_be_bytes());
     let doc = extract_shp(&file).await.unwrap();
-    assert_eq!(
-        doc.metadata.additional["shapefile_summary"]["geometry"]["feature_count"],
-        2
-    );
+    assert_eq!(format_json(&doc.metadata)["geometry"]["feature_count"], 2);
     assert!(
         doc.processing_warnings
             .iter()
@@ -272,7 +265,7 @@ async fn bundle_reports_geometry_fields_and_rows() {
         &[vec!["NAME", "POP"], vec!["Berlin", "3700"], vec!["Paris", "2100"]]
     );
 
-    let layer = &doc.metadata.additional["shapefile_summary"]["layers"][0];
+    let layer = &format_json(&doc.metadata)["layers"][0];
     assert_eq!(layer["geometry"]["feature_count"], 2);
     assert_eq!(layer["attributes"]["record_count"], 2);
     assert_eq!(layer["attributes"]["deleted_record_count"], 1);
@@ -285,7 +278,7 @@ async fn bundle_reports_geometry_fields_and_rows() {
 async fn bundle_without_a_dbf_still_summarises_the_geometry() {
     let archive = bundle(&[("a.shp", &points_shp())]);
     let doc = extract_bundle_doc(&archive).await.unwrap();
-    let layer = &doc.metadata.additional["shapefile_summary"]["layers"][0];
+    let layer = &format_json(&doc.metadata)["layers"][0];
     assert_eq!(layer["geometry"]["feature_count"], 2);
     assert_eq!(layer["dbf"], serde_json::Value::Null);
 }
@@ -299,9 +292,8 @@ async fn bundle_ignores_a_dbf_with_a_different_stem_and_nested_shp() {
         ("other.dbf", &dbf),
     ]);
     let doc = extract_bundle_doc(&archive).await.unwrap();
-    let layers = doc.metadata.additional["shapefile_summary"]["layers"]
-        .as_array()
-        .unwrap();
+    let format = format_json(&doc.metadata);
+    let layers = format["layers"].as_array().unwrap();
     assert_eq!(layers.len(), 1);
     assert_eq!(layers[0]["shp"], "b.shp");
     assert_eq!(layers[0]["dbf"], serde_json::Value::Null);
@@ -425,12 +417,35 @@ async fn zero_width_dbf_fields_stop_listing_at_the_table_cell_limit() {
     let rows = doc.tables.last().unwrap();
     assert_eq!(rows.cells.len(), 4, "header plus the three rows that fit");
     assert_eq!(
-        doc.metadata.additional["shapefile_summary"]["layers"][0]["attributes"]["record_count"],
+        format_json(&doc.metadata)["layers"][0]["attributes"]["record_count"],
         100
     );
     assert_eq!(
         warning_messages(&doc),
         ["Listed 3 of 100 attribute rows; security_limits.max_table_cells reached"]
+    );
+}
+
+#[tokio::test]
+async fn a_bundle_cut_at_the_table_cell_limit_succeeds_through_the_registry() {
+    let records: Vec<(&[&str], bool)> = (0..100).map(|_| (&["x"][..], false)).collect();
+    let dbf = dbf_file(&[("N", b'C', 1)], &records);
+    let archive = bundle(&[("a.shp", &points_shp()), ("a.dbf", &dbf)]);
+    let mut registry = crate::plugins::registry::DocumentExtractorRegistry::new();
+    crate::extractors::register_built_ins(&mut registry).unwrap();
+
+    // The feature table takes 24 cells, which leaves 16 for the header and 15 attribute rows.
+    let doc = registry
+        .get_registered(SHAPEFILE_ZIP_MIME_TYPE)
+        .unwrap()
+        .extract_content(&archive, SHAPEFILE_ZIP_MIME_TYPE, &config_with_cells(40))
+        .await
+        .unwrap();
+
+    assert_eq!(doc.tables.last().unwrap().cells.len(), 16);
+    assert_eq!(
+        warning_messages(&doc),
+        ["Listed 15 of 100 attribute rows; security_limits.max_table_cells reached"]
     );
 }
 
@@ -450,10 +465,7 @@ async fn shp_features_stop_listing_at_the_table_cell_limit() {
         .await
         .unwrap();
     assert_eq!(doc.tables[0].cells.len(), 12);
-    assert_eq!(
-        doc.metadata.additional["shapefile_summary"]["geometry"]["feature_count"],
-        25
-    );
+    assert_eq!(format_json(&doc.metadata)["geometry"]["feature_count"], 25);
     assert_eq!(
         warning_messages(&doc),
         ["Listed 11 of 25 features; security_limits.max_table_cells reached"]
@@ -466,10 +478,7 @@ async fn a_large_ordinary_shapefile_is_summarised_with_a_truncation_warning() {
     let file = shp_file(1, [0.0; 8], &records);
     let doc = extract_shp(&file).await.unwrap();
     assert_eq!(doc.tables[0].cells.len(), 12_500);
-    assert_eq!(
-        doc.metadata.additional["shapefile_summary"]["geometry"]["feature_count"],
-        13_000
-    );
+    assert_eq!(format_json(&doc.metadata)["geometry"]["feature_count"], 13_000);
     assert_eq!(
         warning_messages(&doc),
         ["Listed 12499 of 13000 features; security_limits.max_table_cells reached"]
@@ -480,7 +489,7 @@ async fn a_large_ordinary_shapefile_is_summarised_with_a_truncation_warning() {
 async fn a_corrupt_dbf_keeps_the_layer_geometry() {
     let archive = bundle(&[("a.shp", &points_shp()), ("a.dbf", b"not a dbase file")]);
     let doc = extract_bundle_doc(&archive).await.unwrap();
-    let layer = &doc.metadata.additional["shapefile_summary"]["layers"][0];
+    let layer = &format_json(&doc.metadata)["layers"][0];
     assert_eq!(layer["geometry"]["feature_count"], 2);
     assert_eq!(layer["attributes"], serde_json::Value::Null);
     let messages = warning_messages(&doc);
@@ -503,7 +512,7 @@ async fn bundle_reads_every_root_layer() {
         ("b.dbf", &dbf_b),
     ]);
     let doc = extract_bundle_doc(&archive).await.unwrap();
-    let layers = &doc.metadata.additional["shapefile_summary"]["layers"];
+    let layers = &format_json(&doc.metadata)["layers"];
     assert_eq!(layers[0]["shp"], "a.shp");
     assert_eq!(layers[0]["dbf"], "a.dbf");
     assert_eq!(layers[0]["geometry"]["feature_count"], 1);
@@ -562,7 +571,10 @@ async fn bundle_member_decompression_is_charged_to_the_shared_archive_budget() {
     let note = b"plain sidecar text";
     let archive = bundle(&[("a.shp", &shp), ("readme.txt", note)]);
     let config = ExtractionConfig {
-        archive_budget: Some(std::sync::Arc::clone(&budget)),
+        runtime: crate::core::config::ExtractionRuntime {
+            archive_budget: Some(std::sync::Arc::clone(&budget)),
+            ..Default::default()
+        },
         ..ExtractionConfig::default()
     };
     ShapefileBundleExtractor::new()
@@ -583,9 +595,8 @@ async fn a_layer_whose_shp_cannot_be_read_is_skipped_with_a_warning() {
         .expect("stored shp bytes");
     archive[at + corrupt.len() - 1] ^= 0xFF;
     let doc = extract_bundle_doc(&archive).await.unwrap();
-    let layers = doc.metadata.additional["shapefile_summary"]["layers"]
-        .as_array()
-        .unwrap();
+    let format = format_json(&doc.metadata);
+    let layers = format["layers"].as_array().unwrap();
     assert_eq!(layers.len(), 1);
     assert_eq!(layers[0]["shp"], "b.shp");
     let messages = warning_messages(&doc);
@@ -608,10 +619,7 @@ async fn a_corrupt_sidecar_is_a_warning_not_a_failed_bundle() {
         .expect("stored sidecar bytes");
     archive[at] ^= 0xFF;
     let doc = extract_bundle_doc(&archive).await.unwrap();
-    assert_eq!(
-        doc.metadata.additional["shapefile_summary"]["layers"][0]["geometry"]["feature_count"],
-        2
-    );
+    assert_eq!(format_json(&doc.metadata)["layers"][0]["geometry"]["feature_count"], 2);
     assert!(
         doc.processing_warnings
             .iter()
@@ -696,7 +704,7 @@ async fn bundle_records_each_layer_crs_from_its_prj() {
         ("c.shp", &points_shp()),
     ]);
     let doc = extract_bundle_doc(&archive).await.unwrap();
-    let layers = &doc.metadata.additional["shapefile_summary"]["layers"];
+    let layers = &format_json(&doc.metadata)["layers"];
     assert_eq!(
         layers[0]["crs"],
         serde_json::json!({ "type": "projected", "name": "WGS_1984_UTM_Zone_33N" })
@@ -723,7 +731,7 @@ async fn a_prj_that_is_not_well_known_text_warns_and_keeps_the_layer() {
     for bad in ["not a projection", "GEOGCS[\"unterminated", oversized.as_str()] {
         let archive = bundle(&[("a.shp", &points_shp()), ("a.prj", bad.as_bytes())]);
         let doc = extract_bundle_doc(&archive).await.unwrap();
-        let layer = &doc.metadata.additional["shapefile_summary"]["layers"][0];
+        let layer = &format_json(&doc.metadata)["layers"][0];
         assert_eq!(layer["geometry"]["feature_count"], 2);
         assert_eq!(layer["crs"], serde_json::Value::Null);
         assert!(
@@ -742,7 +750,7 @@ async fn bundle_reads_the_epsg_code_of_a_wkt2_projected_crs() {
     let archive = bundle(&[("a.shp", &points_shp()), ("a.prj", wkt2.as_bytes())]);
     let doc = extract_bundle_doc(&archive).await.unwrap();
     assert_eq!(
-        doc.metadata.additional["shapefile_summary"]["layers"][0]["crs"],
+        format_json(&doc.metadata)["layers"][0]["crs"],
         serde_json::json!({ "type": "projected", "name": "WGS 84 / UTM zone 33N", "epsg": 32633 })
     );
 }
@@ -757,7 +765,7 @@ async fn bundle_pairs_sidecars_that_differ_only_in_case_with_their_own_shp() {
         ("A.prj", ogc.as_bytes()),
     ]);
     let doc = extract_bundle_doc(&archive).await.unwrap();
-    let layers = &doc.metadata.additional["shapefile_summary"]["layers"];
+    let layers = &format_json(&doc.metadata)["layers"];
     assert_eq!(layers[0]["crs"]["name"], "WGS_1984_UTM_Zone_33N");
     assert_eq!(layers[1]["crs"]["name"], "WGS 84");
 }
@@ -767,8 +775,5 @@ async fn bundle_decodes_doubled_quotes_in_a_crs_name() {
     let wkt = "PROJCS[\"Local \"\"grid\"\"\",UNIT[\"Meter\",1.0]]";
     let archive = bundle(&[("a.shp", &points_shp()), ("a.prj", wkt.as_bytes())]);
     let doc = extract_bundle_doc(&archive).await.unwrap();
-    assert_eq!(
-        doc.metadata.additional["shapefile_summary"]["layers"][0]["crs"]["name"],
-        "Local \"grid\""
-    );
+    assert_eq!(format_json(&doc.metadata)["layers"][0]["crs"]["name"], "Local \"grid\"");
 }

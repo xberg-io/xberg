@@ -1,10 +1,12 @@
 use thiserror::Error;
 
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum CandleOcrError {
+    /// A tensor or device operation failed.
     #[cfg(not(target_arch = "wasm32"))]
     #[error("candle error: {0}")]
-    Candle(#[from] candle_core::Error),
+    Candle(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     #[error("tokenizer error: {0}")]
     Tokenizer(String),
@@ -42,6 +44,14 @@ pub enum CandleOcrError {
     Cancelled,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+impl From<candle_core::Error> for CandleOcrError {
+    fn from(error: candle_core::Error) -> Self {
+        Self::Candle(Box::new(error))
+    }
+}
+
 pub type Result<T> = std::result::Result<T, CandleOcrError>;
 
 /// Fails with [`CandleOcrError::Cancelled`] once `should_stop` reports a stop. Called once per
@@ -76,5 +86,18 @@ mod tests {
     fn check_stop_fails_with_cancelled_once_the_predicate_fires() {
         assert!(check_stop(&|| false).is_ok());
         assert!(matches!(check_stop(&|| true), Err(CandleOcrError::Cancelled)));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod conversion_tests {
+    use super::*;
+
+    #[test]
+    fn a_tensor_failure_keeps_its_message_and_source() {
+        let error = CandleOcrError::from(candle_core::Error::Msg("shape".into()));
+        assert_eq!(error.to_string(), "candle error: shape");
+        let source = std::error::Error::source(&error).expect("source");
+        assert!(source.downcast_ref::<candle_core::Error>().is_some());
     }
 }

@@ -18,6 +18,8 @@ pub mod structured;
 #[cfg(feature = "liter-llm")]
 pub mod text_completion;
 #[cfg(feature = "liter-llm")]
+pub(crate) mod transport;
+#[cfg(feature = "liter-llm")]
 pub mod usage;
 #[cfg(feature = "liter-llm")]
 pub mod vlm_embeddings;

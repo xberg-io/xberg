@@ -18,12 +18,12 @@ fn config(cap: usize, directory: &std::path::Path) -> (ExtractionConfig, OcrPipe
     .unwrap();
     let mut ocr: OcrConfig = serde_json::from_value(serde_json::json!({
         "backend":"tesseract", "language":["eng"],
-        "backend_options":{"source_dpi":600,"use_cache":false},
-        "tesseract_config":{"psm":6,"preprocessing":{
-            "target_dpi":300,"auto_rotate":false,"deskew":false,"denoise":false,
+        "backend_options":{"source_dpi":600},
+        "tesseract_config":{"psm":6},"preprocessing":{
+            "target_dpi":300,"deskew":false,"denoise":false,
             "contrast_enhance":true,"binarization_method":"none","invert_colors":false,
             "normalize_shaded_rows":false
-        }}
+        }
     }))
     .unwrap();
     ocr.tessdata_path = Some(directory.to_path_buf());
@@ -48,10 +48,11 @@ async fn qualify(detached: bool) {
     let model = verified_model_directory();
     let fixture = fixture::fixture();
     println!("REAL_ENGLISH_FIXTURE {}", fixture.receipt);
-    let records = observer::install();
+    let (plugins, records) = observer::install();
     for mib in [40, 64] {
         let cap = mib * 1024 * 1024;
         let (config, pipeline) = config(cap, &model);
+        let config = config.with_plugin_set(plugins.clone());
         records.lock().unwrap().clear();
         let text = if detached {
             let images = [fixture::detached_image(&fixture.doc)];

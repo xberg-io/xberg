@@ -47,9 +47,9 @@ pub(crate) fn run_pipeline(
 
     let encoded = encode_v2(text, labels, tokenizer, splitter)?;
 
-    let max_seq = encoder.config.max_position_embeddings;
-    let seq_len = encoded.input_ids.len().min(max_seq);
-    let input_ids = Tensor::from_slice(&encoded.input_ids[..seq_len], (1, seq_len), device)?;
+    let seq_len = encoded.input_ids.len();
+    ensure_input_fits(seq_len, encoder.config.max_position_embeddings)?;
+    let input_ids = Tensor::from_slice(&encoded.input_ids[..], (1, seq_len), device)?;
     let attn_data: Vec<i64> = vec![1_i64; seq_len];
     let attention_mask = Tensor::from_slice(&attn_data[..], (1, seq_len), device)?;
 
@@ -58,18 +58,13 @@ pub(crate) fn run_pipeline(
         .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("[pipeline:2 encoder.forward] {e}")))?;
 
     // 3. Token gather. `text_positions` are already per-word token indices
-    //    from `encode_v2`; filter to the truncated sequence. ~keep
-    let filtered_positions: Vec<u32> = encoded
-        .text_positions
-        .iter()
-        .filter(|&&pos| (pos as usize) < seq_len)
-        .map(|&p| p as u32)
-        .collect();
-    let num_words = filtered_positions.len();
+    //    from `encode_v2`. ~keep
+    let word_positions: Vec<u32> = encoded.text_positions.iter().map(|&p| p as u32).collect();
+    let num_words = word_positions.len();
     if num_words == 0 {
         return Ok((empty_scorer_output(), encoded));
     }
-    let span_rep_out = gather_and_span_rep(&hidden, &filtered_positions, num_words, heads, device)?;
+    let span_rep_out = gather_and_span_rep(&hidden, &word_positions, num_words, heads, device)?;
 
     let struct_proj = compute_struct_proj(&hidden, &encoded.schema_positions, heads, device)?;
 
@@ -79,16 +74,24 @@ pub(crate) fn run_pipeline(
     Ok((ScorerOutput { scores: scores_arr }, encoded))
 }
 
+/// Reject input the encoder cannot read whole: a shortened input would drop entities without notice.
+fn ensure_input_fits(tokens: usize, limit: usize) -> crate::candle::Result<()> {
+    if tokens > limit {
+        return Err(crate::candle::GlinerCandleError::InputTooLong { tokens, limit });
+    }
+    Ok(())
+}
+
 /// Steps 3-4: token gather followed by span representation. Split out of [`run_pipeline`] to
 /// keep that function under the workspace line-count limit. ~keep
 fn gather_and_span_rep(
     hidden: &Tensor,
-    filtered_positions: &[u32],
+    word_positions: &[u32],
     num_words: usize,
     heads: &crate::candle::heads::AllHeads,
     device: &candle_core::Device,
 ) -> crate::candle::Result<Tensor> {
-    let word_indices = Tensor::from_slice(filtered_positions, (num_words,), device)?;
+    let word_indices = Tensor::from_slice(word_positions, (num_words,), device)?;
     let text_emb = TokenGather
         .forward(hidden, &word_indices)
         .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("[pipeline:3 token_gather] {e}")))?;
@@ -177,6 +180,18 @@ mod tests {
             let _ = f;
         }
         _assert_signature(super::run_pipeline);
+    }
+
+    #[test]
+    fn input_over_the_encoder_limit_is_an_error() {
+        assert!(super::ensure_input_fits(512, 512).is_ok());
+        assert!(matches!(
+            super::ensure_input_fits(513, 512),
+            Err(crate::candle::GlinerCandleError::InputTooLong {
+                tokens: 513,
+                limit: 512
+            })
+        ));
     }
 
     // `AllHeads::from_var_builder` does not exist on wasm32. ~keep

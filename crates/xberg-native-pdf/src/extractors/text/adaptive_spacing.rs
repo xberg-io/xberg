@@ -51,6 +51,18 @@ fn scan_step() {
 /// Fewest single-glyph strings followed by an offset that show an array takes back a negative `Tc`.
 const MIN_COMPENSATED_BOUNDARIES: usize = 3;
 
+/// Narrowest positive `Tc`, in thousandths of an em, that can be the word gap of an array.
+const MIN_WORD_GAP_TRACKING: f32 = 200.0;
+
+/// Fewest offsets that take back a positive `Tc` to show that it is the word gap of an array.
+const MIN_TRACKING_OFFSETS: usize = 3;
+
+/// Smallest negative offset, in thousandths of an em, that jumps to another column.
+const COLUMN_JUMP: f32 = 2000.0;
+
+/// How far from the full `Tc`, as a share of it, an offset that takes it back can lie: it also kerns.
+const TRACKING_OFFSET_SLACK: f32 = 0.1;
+
 /// The string drawn just before the element at `index` of `array`, when that element is a nonzero
 /// offset and only zero offsets and empty strings stand between them: the offset is the first to move
 /// the pen after the last glyph of that string.
@@ -115,7 +127,7 @@ pub(super) fn tj_ends_with_glyph(array: &[TextElement]) -> bool {
     )
 }
 
-/// The negative-`Tc` pull, in thousandths of an em, that a `TJ` array takes back.
+/// The `Tc`, in thousandths of an em, that a `TJ` array takes back.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct TjPull {
     /// Taken back by the first nonzero offset after a glyph of the array.
@@ -124,6 +136,9 @@ pub(super) struct TjPull {
     pub(super) lead: f32,
     /// The index of the lead offset in the array.
     pub(super) lead_index: Option<usize>,
+    /// A positive `Tc` as wide as a word gap that the offsets take back between the letters of a
+    /// word ([`TextExtractor::tj_taken_back_tracking`]), or 0.
+    pub(super) tracking: f32,
 }
 
 /// A pull an array took back, with the `Tc` and font size it was taken back under. ~keep
@@ -212,7 +227,10 @@ impl<'doc> TextExtractor<'doc> {
         let pull = -state.char_space * 1000.0 / state.font_size;
         if state.char_space >= 0.0 || state.font_size <= 0.0 || !pull.is_finite() {
             self.tj_pull_carry = None;
-            return TjPull::default();
+            return TjPull {
+                tracking: self.tj_taken_back_tracking(array),
+                ..TjPull::default()
+            };
         }
         let simple_font = state
             .font_name
@@ -229,6 +247,7 @@ impl<'doc> TextExtractor<'doc> {
             glyph: 0.0,
             lead,
             lead_index: lead_offset_index(array),
+            tracking: 0.0,
         };
         if !simple_font {
             self.tj_pull_carry = None;
@@ -249,6 +268,59 @@ impl<'doc> TextExtractor<'doc> {
             result.glyph = pull;
         }
         result
+    }
+
+    /// The positive `Tc`, in thousandths of an em, that `array` uses as its word gap; else 0.
+    ///
+    /// Some producers set `Tc` to the word gap and take it back after each letter that continues a
+    /// word, `0.3071 Tc [(=1)301.2(6)-36.1(c)305.4(o)301.2(m)309(-)] TJ` for `=16 com-`. The word
+    /// gap is then the place with no such offset, and chart ticks `0 10 20` read as `01020`
+    /// (#4623). At least [`MIN_TRACKING_OFFSETS`] offsets, and half of those that follow a glyph,
+    /// must take `Tc` back: ordinary letter spacing has no such offsets. ~keep
+    fn tj_taken_back_tracking(&self, array: &[TextElement]) -> f32 {
+        let state = self.state_stack.current();
+        let tracking = state.char_space * 1000.0 / state.font_size;
+        let simple_font = self
+            .cached_current_font
+            .as_ref()
+            .is_some_and(|font| font.subtype != "Type0");
+        if !simple_font || state.text_wmode != 0 || !tracking.is_finite() || tracking < MIN_WORD_GAP_TRACKING {
+            return 0.0;
+        }
+        let (mut after_glyph, mut taking_back) = (0usize, 0usize);
+        for (index, element) in array.iter().enumerate() {
+            if let TextElement::Offset(offset) = element
+                && glyph_before_offset(array, index).is_some()
+            {
+                after_glyph += 1;
+                taking_back += usize::from((offset - tracking).abs() <= tracking * TRACKING_OFFSET_SLACK);
+            }
+        }
+        if taking_back >= MIN_TRACKING_OFFSETS && taking_back * 2 >= after_glyph {
+            tracking
+        } else {
+            0.0
+        }
+    }
+
+    /// The gap that the `TJ` offset at `index` leaves after a glyph once the array's taken-back
+    /// `tracking` is counted, in thousandths of an em, when it is a word gap. A negative offset that jumps
+    /// to the next column keeps the ordinary path, which ends the span. ~keep
+    pub(super) fn tracked_word_gap(
+        &self,
+        array: &[TextElement],
+        index: usize,
+        offset: f32,
+        tracking: f32,
+    ) -> Option<f32> {
+        if tracking <= 0.0 || glyph_before_offset(array, index).is_none() {
+            return None;
+        }
+        let gap = offset - tracking;
+        (offset > -COLUMN_JUMP
+            && gap < self.calculate_adaptive_tj_threshold()
+            && !self.is_monospace_letter_spacing(array, index, gap))
+        .then_some(gap)
     }
 
     /// The `TJ` offset at `index` of `array` as the word-boundary threshold judges it, in thousandths of

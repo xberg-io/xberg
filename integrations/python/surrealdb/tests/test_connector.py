@@ -173,7 +173,7 @@ async def test_connector_ingest_files_batches_extraction_and_insert(
 
     mock_extract_batch.assert_awaited_once()
     # A single extract_batch call, and a single batched INSERT for all three rows. ~keep
-    mock_client.query.assert_called_once()
+    assert sum(c.args[0].startswith("INSERT") for c in mock_client.query.call_args_list) == 1
     records = mock_client.query.call_args[0][1]["records"]
     assert len(records) == 3
     assert {r["source"] for r in records} == {"/tmp/a.txt", "/tmp/b.txt", "/tmp/c.txt"}

@@ -4,8 +4,8 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::error::XbergError;
 use crate::extractors::iwork::{
-    IwaExpansionBudget, collect_iwa_paths, extract_metadata_from_zip, push_member_parse_warning, read_iwa_file,
-    validate_iwork_zip,
+    IwaExpansionBudget, collect_iwa_paths, extract_metadata_from_zip, open_iwork_zip, push_member_parse_warning,
+    read_iwa_file, validate_iwork_zip,
 };
 use crate::extractors::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
@@ -53,14 +53,6 @@ impl Plugin for NumbersExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Apple Numbers (.numbers) text extraction via IWA container parser"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 /// Parsed Numbers tables and optional metadata.
@@ -92,6 +84,7 @@ const TILE_ARCHIVE_TYPE: u32 = 6002;
 const TABLE_DATA_LIST_TYPES: &[u32] = &[6005, 6201];
 const RICH_TEXT_PAYLOAD_ARCHIVE_TYPE: u32 = 6218;
 const TEXT_STORAGE_ARCHIVE_TYPE: u32 = 2001;
+const COMMENT_STORAGE_ARCHIVE_TYPE: u32 = 3056;
 const CELL_STORAGE_VERSION: u8 = 5;
 const EMPTY_CELL_TYPE: u8 = 0;
 const NUMBER_CELL_TYPE: u8 = 2;
@@ -170,6 +163,7 @@ mod field {
     pub(super) const DATA_LIST_ENTRY_RICH_TEXT: u32 = 9;
     pub(super) const RICH_TEXT_STORAGE: u32 = 1;
     pub(super) const TEXT_STORAGE_TEXT: u32 = 3;
+    pub(super) const COMMENT_STORAGE_TEXT: u32 = 1;
     pub(super) const TILE_STORAGE_TILE: u32 = 1;
     pub(super) const TILE_STORAGE_SIZE: u32 = 2;
     pub(super) const TILE_INDEX: u32 = 1;
@@ -229,41 +223,65 @@ struct IwaMessageInfo {
 
 /// Parse a Numbers ZIP using the small subset of the reverse-engineered schema
 /// needed for sheet/table names, string dictionaries, tiles, rows, and cells.
-fn parse_numbers(content: &[u8], limits: &SecurityLimits) -> Result<NumbersData> {
+fn parse_numbers(
+    content: &[u8],
+    limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<NumbersData> {
     validate_iwork_zip(content, limits)?;
+    let mut warnings = Vec::new();
     let structured = {
-        let mut budget = SecurityBudget::for_iwork(limits);
+        let mut budget = SecurityBudget::for_iwork(limits).with_cancel(cancel);
         let mut expansion = IwaExpansionBudget::from_limits(limits);
-        parse_numbers_structured(content, &mut budget, &mut expansion)
+        parse_numbers_structured(content, limits, &mut budget, &mut expansion, &mut warnings)
     };
-    match structured {
-        Ok(data) if !data.tables.is_empty() => Ok(data),
-        Ok(_) => parse_numbers_legacy_fresh(content, limits),
-        Err(error) if matches!(&error, XbergError::Security { .. }) => Err(error),
-        Err(error) => {
-            tracing::debug!(%error, "structured Numbers table parsing failed; using legacy text fallback");
-            parse_numbers_legacy_fresh(content, limits)
-        }
+    let cause = match structured {
+        Ok(data) if !data.tables.is_empty() => return Ok(NumbersData { warnings, ..data }),
+        Ok(_) => None,
+        Err(error) if matches!(&error, XbergError::Security { .. }) => return Err(error),
+        Err(error) => Some(error),
+    };
+
+    let mut data = parse_numbers_legacy_fresh(content, limits, cancel)?;
+    for warning in std::mem::replace(&mut data.warnings, warnings) {
+        crate::core::diagnostics::push_warning_deduped(&mut data.warnings, warning);
     }
+    if cause.is_some() || !data.tables.is_empty() {
+        let cause = cause.map_or_else(|| "no table was found".to_string(), |error| error.to_string());
+        crate::core::diagnostics::push_warning(
+            &mut data.warnings,
+            crate::extractors::iwork::IWORK_WARNING_SOURCE,
+            format!(
+                "Numbers tables could not be read; the text was recovered without its rows and columns \
+                 (cause: {cause})"
+            ),
+        );
+    }
+    Ok(data)
 }
 
-fn parse_numbers_legacy_fresh(content: &[u8], limits: &SecurityLimits) -> Result<NumbersData> {
+fn parse_numbers_legacy_fresh(
+    content: &[u8],
+    limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<NumbersData> {
     // Fallback is an independent parse attempt; fresh budgets prevent double-accounting the same member. ~keep
-    let mut budget = SecurityBudget::for_iwork(limits);
+    let mut budget = SecurityBudget::for_iwork(limits).with_cancel(cancel);
     let mut expansion = IwaExpansionBudget::from_limits(limits);
-    parse_numbers_legacy(content, &mut budget, &mut expansion)
+    parse_numbers_legacy(content, limits, &mut budget, &mut expansion)
 }
 
 fn parse_numbers_structured(
     content: &[u8],
+    limits: &SecurityLimits,
     budget: &mut SecurityBudget,
     expansion: &mut IwaExpansionBudget,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<NumbersData> {
-    let mut warnings: Vec<ProcessingWarning> = Vec::new();
-    let objects = read_iwa_objects(content, budget, expansion, &mut warnings)?;
-    let metadata = extract_metadata_from_zip(content);
+    let objects = read_iwa_objects(content, limits, budget, expansion, warnings)?;
+    let metadata = extract_metadata_from_zip(content, limits)?;
 
-    let sheets = document_sheets(&objects, budget, &mut warnings)?;
+    let sheets = document_sheets(&objects, budget, warnings)?;
     let mut tables = Vec::new();
     for sheet in sheets {
         // Numbers sheet names are otherwise dropped entirely (#111). Carry the sheet name
@@ -272,7 +290,7 @@ fn parse_numbers_structured(
         // table content rather than folding it into the table's title text.
         let sheet_name = (!sheet.name.is_empty()).then_some(sheet.name);
         for table_id in sheet.table_ids {
-            if let Some((table_name, cells)) = parse_table(table_id, &objects, budget, &mut warnings)? {
+            if let Some((table_name, cells)) = parse_table(table_id, &objects, budget, warnings)? {
                 tables.push((sheet_name.clone(), table_name, cells));
             }
         }
@@ -281,26 +299,26 @@ fn parse_numbers_structured(
     Ok(NumbersData {
         tables,
         metadata,
-        warnings,
+        warnings: Vec::new(),
     })
 }
 
 fn parse_numbers_legacy(
     content: &[u8],
+    limits: &SecurityLimits,
     budget: &mut SecurityBudget,
     expansion: &mut IwaExpansionBudget,
 ) -> Result<NumbersData> {
     let iwa_paths = collect_iwa_paths(content)?;
-    let metadata = extract_metadata_from_zip(content);
+    let metadata = extract_metadata_from_zip(content, limits)?;
     let mut table_cells = Vec::new();
     let mut other_cells = Vec::new();
-    let mut table_seen = std::collections::HashSet::new();
-    let mut other_seen = std::collections::HashSet::new();
     let mut warnings: Vec<ProcessingWarning> = Vec::new();
+    let mut archive = open_iwork_zip(content, limits)?;
 
     for path in iwa_paths {
         budget.step()?;
-        let decompressed = match read_iwa_file(content, &path, expansion) {
+        let decompressed = match read_iwa_file(&mut archive, &path, expansion) {
             Ok(decompressed) => decompressed,
             Err(error) if matches!(&error, XbergError::Security { .. }) => return Err(error),
             Err(error) => {
@@ -311,9 +329,9 @@ fn parse_numbers_legacy(
         };
         let texts = crate::extractors::iwork::extract_text_from_proto(&decompressed, budget)?;
         if path.contains("Table") || path.contains("DataStore") {
-            append_legacy_cells(texts, &mut table_seen, &mut table_cells, budget)?;
+            append_legacy_cells(texts, &mut table_cells, budget)?;
         } else {
-            append_legacy_cells(texts, &mut other_seen, &mut other_cells, budget)?;
+            append_legacy_cells(texts, &mut other_cells, budget)?;
         }
     }
 
@@ -331,21 +349,17 @@ fn parse_numbers_legacy(
     })
 }
 
-fn append_legacy_cells(
-    texts: Vec<String>,
-    seen: &mut std::collections::HashSet<String>,
-    cells: &mut Vec<Vec<String>>,
-    budget: &mut SecurityBudget,
-) -> Result<()> {
+fn append_legacy_cells(texts: Vec<String>, cells: &mut Vec<Vec<String>>, budget: &mut SecurityBudget) -> Result<()> {
     for text in texts {
         // No byte-length floor: a single alphanumeric character can be real content
         // (a numeric answer, a unit label) — dropping it here was #107.
-        if !text.chars().any(char::is_alphanumeric) || seen.contains(&text) {
+        // Only an immediate repeat is an artifact of the wire scan (see `dedup_text`); a value that
+        // comes back later is its own cell. ~keep
+        if !text.chars().any(char::is_alphanumeric) || cells.last().is_some_and(|row| row.first() == Some(&text)) {
             continue;
         }
-        // Charge the cell before HashSet/row allocations so the limit prevents growth. ~keep
+        // Charge the cell before the row allocation so the limit prevents growth. ~keep
         budget.add_cells(1)?;
-        seen.insert(text.clone());
         cells.push(vec![text]);
     }
     Ok(())
@@ -353,14 +367,16 @@ fn append_legacy_cells(
 
 fn read_iwa_objects(
     content: &[u8],
+    limits: &SecurityLimits,
     budget: &mut SecurityBudget,
     expansion: &mut IwaExpansionBudget,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<IwaObjects> {
     let mut objects: IwaObjects = HashMap::new();
+    let mut archive = open_iwork_zip(content, limits)?;
     for path in collect_iwa_paths(content)? {
         budget.step()?;
-        let decompressed = match read_iwa_file(content, &path, expansion) {
+        let decompressed = match read_iwa_file(&mut archive, &path, expansion) {
             Ok(data) => data,
             Err(error) if matches!(&error, XbergError::Security { .. }) => return Err(error),
             Err(error) => {
@@ -387,7 +403,12 @@ fn read_iwa_objects(
 }
 
 fn reject_required_merge_patches(objects: &IwaObjects) -> Result<()> {
-    if objects.values().flatten().any(|object| object.is_merge_patch) {
+    // Comments are no part of a table, so a patched one leaves the tables as read. ~keep
+    if objects
+        .values()
+        .flatten()
+        .any(|object| object.is_merge_patch && object.object_type != COMMENT_STORAGE_ARCHIVE_TYPE)
+    {
         // Applying field-path protobuf diffs without the full schema could return stale tables. ~keep
         return Err(numbers_parse_error(
             "Numbers archive uses a merge patch that requires schema-aware reconstruction",
@@ -404,6 +425,58 @@ fn parse_iwa_segments(data: &[u8], budget: &mut SecurityBudget, objects: &mut Iw
         store_iwa_messages(data, &mut position, identifier, should_merge, &message_infos, objects)?;
     }
     Ok(())
+}
+
+/// The text held by one IWA member's text storages and comments, each in member order.
+#[derive(Default)]
+pub(super) struct StorageTexts {
+    pub(super) body: Vec<String>,
+    pub(super) comments: Vec<String>,
+}
+
+/// Read a member's text by object type, so that names and identifiers held by other objects are not
+/// taken for text. Fails when the member does not read as archive objects.
+pub(super) fn storage_texts(data: &[u8], budget: &mut SecurityBudget) -> Result<StorageTexts> {
+    let mut texts = StorageTexts::default();
+    let mut position = 0usize;
+    while position < data.len() {
+        budget.step()?;
+        let (identifier, should_merge, message_infos) = parse_iwa_segment_header(data, &mut position, budget)?;
+        let mut objects = IwaObjects::new();
+        store_iwa_messages(
+            data,
+            &mut position,
+            identifier,
+            should_merge,
+            &message_infos,
+            &mut objects,
+        )?;
+        for object in objects.into_values().flatten().filter(|object| !object.is_merge_patch) {
+            let (number, found) = match object.object_type {
+                TEXT_STORAGE_ARCHIVE_TYPE => (field::TEXT_STORAGE_TEXT, &mut texts.body),
+                COMMENT_STORAGE_ARCHIVE_TYPE => (field::COMMENT_STORAGE_TEXT, &mut texts.comments),
+                _ => continue,
+            };
+            let fields = parse_proto_fields(&object.payload, budget)?;
+            let value = field_bytes(&fields, number)
+                .filter_map(|bytes| std::str::from_utf8(bytes).ok())
+                .collect::<String>();
+            // Paragraph, page and section breaks separate blocks; the object replacement character
+            // stands for an attachment. ~keep
+            for line in value.split(['\n', '\u{2028}', '\u{2029}', '\u{4}', '\u{5}', '\u{c}']) {
+                let line: String = line
+                    .chars()
+                    .filter(|&c| c != '\u{fffc}' && (c == '\t' || !c.is_control()))
+                    .collect();
+                let line = line.trim();
+                if !line.is_empty() {
+                    budget.account_text(line.len())?;
+                    found.push(line.to_string());
+                }
+            }
+        }
+    }
+    Ok(texts)
 }
 
 fn parse_iwa_segment_header(
@@ -490,6 +563,7 @@ fn is_required_object_type(object_type: u32) -> bool {
             | TILE_ARCHIVE_TYPE
             | RICH_TEXT_PAYLOAD_ARCHIVE_TYPE
             | TEXT_STORAGE_ARCHIVE_TYPE
+            | COMMENT_STORAGE_ARCHIVE_TYPE
     ) || TABLE_DATA_LIST_TYPES.contains(&object_type)
 }
 
@@ -1331,30 +1405,43 @@ impl InternalDocumentExtractor for NumbersExtractor {
         let data = {
             #[cfg(feature = "tokio-runtime")]
             if crate::core::batch_mode::is_batch_mode() {
-                if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+                if config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .map(|t| t.is_cancelled())
+                    .unwrap_or(false)
+                {
                     return Err(crate::error::XbergError::Cancelled);
                 }
                 let content_owned = content.to_vec();
+                let cancel = config.runtime.cancel_token.clone();
                 let limits = config.security_limits.clone().unwrap_or_default();
                 let span = tracing::Span::current();
                 tokio::task::spawn_blocking(move || {
                     let _guard = span.entered();
-                    parse_numbers(&content_owned, &limits)
+                    parse_numbers(&content_owned, &limits, cancel.as_ref())
                 })
                 .await
-                .map_err(|e| crate::error::XbergError::parsing(format!("Numbers extraction task failed: {e}")))??
+                .map_err(crate::core::runtime::join_error)??
             } else {
                 let limits = config.security_limits.clone().unwrap_or_default();
-                parse_numbers(content, &limits)?
+                parse_numbers(content, &limits, config.runtime.cancel_token.as_ref())?
             }
 
             #[cfg(not(feature = "tokio-runtime"))]
             {
-                if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+                if config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .map(|t| t.is_cancelled())
+                    .unwrap_or(false)
+                {
                     return Err(crate::error::XbergError::Cancelled);
                 }
                 let limits = config.security_limits.clone().unwrap_or_default();
-                parse_numbers(content, &limits)?
+                parse_numbers(content, &limits, config.runtime.cancel_token.as_ref())?
             }
         };
 
@@ -1364,6 +1451,10 @@ impl InternalDocumentExtractor for NumbersExtractor {
             crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
         }
         Ok(doc)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -1694,6 +1785,18 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_tables_when_only_a_comment_is_patched() {
+        let comment = |is_merge_patch| IwaObject {
+            object_type: COMMENT_STORAGE_ARCHIVE_TYPE,
+            payload: vec![1],
+            is_merge_patch,
+        };
+        let objects = HashMap::from([(1, vec![comment(false), comment(true)])]);
+
+        assert!(reject_required_merge_patches(&objects).is_ok());
+    }
+
+    #[test]
     fn should_preserve_multiple_message_info_payloads_for_one_identifier() {
         let first = [8, 1];
         let second = [8, 2];
@@ -1721,16 +1824,10 @@ mod tests {
             ..SecurityLimits::default()
         };
         let mut budget = SecurityBudget::for_iwork(&limits);
-        let mut seen = std::collections::HashSet::new();
         let mut cells = Vec::new();
 
         assert!(matches!(
-            append_legacy_cells(
-                vec!["first".to_string(), "second".to_string()],
-                &mut seen,
-                &mut cells,
-                &mut budget
-            ),
+            append_legacy_cells(vec!["first".to_string(), "second".to_string()], &mut cells, &mut budget),
             Err(XbergError::Security { .. })
         ));
         assert_eq!(cells, vec![vec!["first".to_string()]]);
@@ -1740,22 +1837,20 @@ mod tests {
     /// single-character alphanumeric cell instead of discarding it.
     #[test]
     fn append_legacy_cells_keeps_single_character_alphanumeric_text() {
-        let mut seen = std::collections::HashSet::new();
         let mut cells = Vec::new();
         let mut budget = SecurityBudget::for_iwork(&SecurityLimits::default());
 
-        append_legacy_cells(vec!["5".to_string()], &mut seen, &mut cells, &mut budget).unwrap();
+        append_legacy_cells(vec!["5".to_string()], &mut cells, &mut budget).unwrap();
 
         assert_eq!(cells, vec![vec!["5".to_string()]]);
     }
 
     #[test]
     fn append_legacy_cells_drops_non_alphanumeric_noise() {
-        let mut seen = std::collections::HashSet::new();
         let mut cells = Vec::new();
         let mut budget = SecurityBudget::for_iwork(&SecurityLimits::default());
 
-        append_legacy_cells(vec!["--".to_string()], &mut seen, &mut cells, &mut budget).unwrap();
+        append_legacy_cells(vec!["--".to_string()], &mut cells, &mut budget).unwrap();
 
         assert!(cells.is_empty());
     }
@@ -1781,7 +1876,14 @@ mod tests {
         let mut expansion = IwaExpansionBudget::from_limits(&limits);
         let mut warnings = Vec::new();
 
-        let objects = read_iwa_objects(&archive, &mut budget, &mut expansion, &mut warnings).unwrap();
+        let objects = read_iwa_objects(
+            &archive,
+            &SecurityLimits::default(),
+            &mut budget,
+            &mut expansion,
+            &mut warnings,
+        )
+        .unwrap();
 
         assert!(objects.is_empty());
         assert_eq!(warnings.len(), 1);
@@ -1807,12 +1909,32 @@ mod tests {
             ..SecurityLimits::default()
         };
 
-        let data = parse_numbers(&archive, &limits).unwrap();
+        let data = parse_numbers(&archive, &limits, None).unwrap();
 
         assert_eq!(data.tables.len(), 1);
         assert_eq!(data.tables[0].0, None);
         assert_eq!(data.tables[0].1, "Sheet Data");
         assert_eq!(data.tables[0].2, vec![vec!["fresh fallback".to_string()]]);
+    }
+
+    #[test]
+    fn should_report_the_text_fallback_and_keep_repeated_values() {
+        let mut protobuf = Vec::new();
+        for text in ["Yes", "No", "Yes"] {
+            protobuf.extend([0x1a, text.len() as u8]);
+            protobuf.extend_from_slice(text.as_bytes());
+        }
+        let mut iwa = vec![1, protobuf.len() as u8, 0, 0];
+        iwa.extend_from_slice(&protobuf);
+
+        let data = parse_numbers(&numbers_zip_with_table_iwa(&iwa), &SecurityLimits::default(), None).unwrap();
+
+        assert_eq!(data.tables[0].2, [vec!["Yes"], vec!["No"], vec!["Yes"]]);
+        let fallback = &data.warnings.last().expect("a fallback warning").message;
+        assert!(
+            fallback.starts_with("Numbers tables could not be read; the text was recovered"),
+            "{fallback}"
+        );
     }
 
     fn v5_cell(cell_type: u8, flag: u32, value: &[u8]) -> Vec<u8> {

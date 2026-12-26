@@ -1,6 +1,6 @@
 | Distribution of Bounding Boxes per Frame |  | Distribution of Bounding Boxes per Polyp |
 | --- | --- | --- |
-| 2415614 334047 7098 835 of Frames (log scale) 129 | 25 20 15 10 5 0 | Number of Polyps |
+| 2415614 334047 7098 835 129 Number of Frames (log scale) | 25 20 15 10 5 0 | Number of Polyps |
 
 6
 

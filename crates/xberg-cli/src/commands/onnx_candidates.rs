@@ -8,6 +8,8 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 
+use crate::exit::{CliError, CliExit};
+
 /// One pinned artifact as reported by the offline inventory.
 #[derive(Debug, Clone, Serialize)]
 pub struct ArtifactSummary {
@@ -81,35 +83,44 @@ impl CandidateSummary {
 pub fn parse_backend(value: Option<&str>, feature: &str) -> Result<&'static str> {
     match value.unwrap_or("onnx_cpu") {
         "onnx_cpu" => Ok("onnx_cpu"),
-        other => anyhow::bail!("Unsupported --{feature}-backend: {other}. Only onnx_cpu is implemented."),
+        other => Err(CliError::tagged(
+            CliExit::Usage,
+            anyhow::anyhow!("Unsupported --{feature}-backend: {other}. Only onnx_cpu is implemented."),
+        )),
     }
 }
 
 #[cfg(feature = "captioning-onnx")]
-pub fn parse_captioning_precision(value: Option<&str>) -> Result<xberg::local_captioning::LocalCaptioningPrecision> {
-    use xberg::local_captioning::LocalCaptioningPrecision;
+pub fn parse_captioning_precision(value: Option<&str>) -> Result<xberg::captioning::local::LocalCaptioningPrecision> {
+    use xberg::captioning::local::LocalCaptioningPrecision;
     match value.unwrap_or("quantized") {
         "fp32" => Ok(LocalCaptioningPrecision::Fp32),
         "quantized" | "int8" => Ok(LocalCaptioningPrecision::Quantized),
-        other => anyhow::bail!("Unsupported --captioning-precision: {other}. Use quantized or fp32."),
+        other => Err(CliError::tagged(
+            CliExit::Usage,
+            anyhow::anyhow!("Unsupported --captioning-precision: {other}. Use quantized or fp32."),
+        )),
     }
 }
 
 #[cfg(feature = "classification-onnx")]
 pub fn parse_classification_precision(
     value: Option<&str>,
-) -> Result<xberg::local_classification::LocalClassificationPrecision> {
-    use xberg::local_classification::LocalClassificationPrecision;
+) -> Result<xberg::classification::local::LocalClassificationPrecision> {
+    use xberg::classification::local::LocalClassificationPrecision;
     match value.unwrap_or("quantized") {
         "quantized" | "int8" => Ok(LocalClassificationPrecision::Quantized),
         "fp32" => Ok(LocalClassificationPrecision::Fp32),
-        other => anyhow::bail!("Unsupported --classification-precision: {other}. Use quantized."),
+        other => Err(CliError::tagged(
+            CliExit::Usage,
+            anyhow::anyhow!("Unsupported --classification-precision: {other}. Use quantized."),
+        )),
     }
 }
 
 #[cfg(feature = "captioning-onnx")]
-fn captioning_precision_label(precision: xberg::local_captioning::LocalCaptioningPrecision) -> &'static str {
-    use xberg::local_captioning::LocalCaptioningPrecision;
+fn captioning_precision_label(precision: xberg::captioning::local::LocalCaptioningPrecision) -> &'static str {
+    use xberg::captioning::local::LocalCaptioningPrecision;
     match precision {
         LocalCaptioningPrecision::Fp32 => "fp32",
         LocalCaptioningPrecision::Quantized => "quantized",
@@ -118,9 +129,9 @@ fn captioning_precision_label(precision: xberg::local_captioning::LocalCaptionin
 
 #[cfg(feature = "classification-onnx")]
 fn classification_precision_label(
-    precision: xberg::local_classification::LocalClassificationPrecision,
+    precision: xberg::classification::local::LocalClassificationPrecision,
 ) -> &'static str {
-    use xberg::local_classification::LocalClassificationPrecision;
+    use xberg::classification::local::LocalClassificationPrecision;
     match precision {
         LocalClassificationPrecision::Fp32 => "fp32",
         LocalClassificationPrecision::Quantized => "quantized",
@@ -128,8 +139,8 @@ fn classification_precision_label(
 }
 
 #[cfg(feature = "captioning-onnx")]
-fn captioning_format_label(format: xberg::local_captioning::LocalCaptioningFormat) -> &'static str {
-    use xberg::local_captioning::LocalCaptioningFormat;
+fn captioning_format_label(format: xberg::captioning::local::LocalCaptioningFormat) -> &'static str {
+    use xberg::captioning::local::LocalCaptioningFormat;
     match format {
         LocalCaptioningFormat::SmolVlm => "smolvlm",
         LocalCaptioningFormat::Florence2 => "florence2",
@@ -137,24 +148,24 @@ fn captioning_format_label(format: xberg::local_captioning::LocalCaptioningForma
 }
 
 #[cfg(feature = "captioning-onnx")]
-fn captioning_backend_label(backend: xberg::local_captioning::LocalCaptioningBackend) -> &'static str {
-    use xberg::local_captioning::LocalCaptioningBackend;
+fn captioning_backend_label(backend: xberg::captioning::local::LocalCaptioningBackend) -> &'static str {
+    use xberg::captioning::local::LocalCaptioningBackend;
     match backend {
         LocalCaptioningBackend::OnnxCpu => "onnx_cpu",
     }
 }
 
 #[cfg(feature = "classification-onnx")]
-fn classification_backend_label(backend: xberg::local_classification::LocalClassificationBackend) -> &'static str {
-    use xberg::local_classification::LocalClassificationBackend;
+fn classification_backend_label(backend: xberg::classification::local::LocalClassificationBackend) -> &'static str {
+    use xberg::classification::local::LocalClassificationBackend;
     match backend {
         LocalClassificationBackend::OnnxCpu => "onnx_cpu",
     }
 }
 
 #[cfg(feature = "captioning-onnx")]
-fn captioning_state_label(state: xberg::local_captioning::LocalCaptioningArtifactState) -> &'static str {
-    use xberg::local_captioning::LocalCaptioningArtifactState;
+fn captioning_state_label(state: xberg::captioning::local::LocalCaptioningArtifactState) -> &'static str {
+    use xberg::captioning::local::LocalCaptioningArtifactState;
     match state {
         LocalCaptioningArtifactState::Staged => "staged",
         LocalCaptioningArtifactState::Missing => "missing",
@@ -163,8 +174,8 @@ fn captioning_state_label(state: xberg::local_captioning::LocalCaptioningArtifac
 }
 
 #[cfg(feature = "classification-onnx")]
-fn classification_state_label(state: xberg::local_classification::LocalClassificationArtifactState) -> &'static str {
-    use xberg::local_classification::LocalClassificationArtifactState;
+fn classification_state_label(state: xberg::classification::local::LocalClassificationArtifactState) -> &'static str {
+    use xberg::classification::local::LocalClassificationArtifactState;
     match state {
         LocalClassificationArtifactState::Staged => "staged",
         LocalClassificationArtifactState::Missing => "missing",
@@ -173,7 +184,7 @@ fn classification_state_label(state: xberg::local_classification::LocalClassific
 }
 
 #[cfg(feature = "captioning-onnx")]
-fn captioning_artifacts(artifacts: Vec<xberg::local_captioning::LocalCaptioningArtifact>) -> Vec<ArtifactSummary> {
+fn captioning_artifacts(artifacts: Vec<xberg::captioning::local::LocalCaptioningArtifact>) -> Vec<ArtifactSummary> {
     artifacts
         .into_iter()
         .map(|artifact| ArtifactSummary {
@@ -187,7 +198,7 @@ fn captioning_artifacts(artifacts: Vec<xberg::local_captioning::LocalCaptioningA
 
 #[cfg(feature = "classification-onnx")]
 fn classification_artifacts(
-    artifacts: Vec<xberg::local_classification::LocalClassificationArtifact>,
+    artifacts: Vec<xberg::classification::local::LocalClassificationArtifact>,
 ) -> Vec<ArtifactSummary> {
     artifacts
         .into_iter()
@@ -204,10 +215,10 @@ fn classification_artifacts(
 #[cfg(feature = "captioning-onnx")]
 pub fn captioning_report(
     id: &str,
-    precision: xberg::local_captioning::LocalCaptioningPrecision,
+    precision: xberg::captioning::local::LocalCaptioningPrecision,
     cache_dir: Option<&std::path::Path>,
 ) -> Result<CandidateSummary> {
-    use xberg::local_captioning::LocalCaptioningArtifactReport;
+    use xberg::captioning::local::LocalCaptioningArtifactReport;
     let report = LocalCaptioningArtifactReport::for_candidate(id, precision, cache_dir.and_then(|p| p.to_str()))
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     Ok(CandidateSummary {
@@ -230,10 +241,10 @@ pub fn captioning_report(
 #[cfg(feature = "classification-onnx")]
 pub fn classification_report(
     id: &str,
-    precision: xberg::local_classification::LocalClassificationPrecision,
+    precision: xberg::classification::local::LocalClassificationPrecision,
     cache_dir: Option<&std::path::Path>,
 ) -> Result<CandidateSummary> {
-    use xberg::local_classification::LocalClassificationArtifactReport;
+    use xberg::classification::local::LocalClassificationArtifactReport;
     let report = LocalClassificationArtifactReport::for_candidate(id, precision, cache_dir.and_then(|p| p.to_str()))
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     Ok(CandidateSummary {
@@ -368,10 +379,10 @@ pub fn stage_and_prepare(
 #[cfg(feature = "captioning-onnx")]
 async fn prepare_captioning(
     id: &str,
-    precision: xberg::local_captioning::LocalCaptioningPrecision,
+    precision: xberg::captioning::local::LocalCaptioningPrecision,
     cache_dir: Option<&std::path::Path>,
 ) -> Result<CandidateSummary> {
-    use xberg::local_captioning::{LocalCaptioningConfig, LocalCaptioningModel, LocalImageCaptioner};
+    use xberg::captioning::local::{LocalCaptioningConfig, LocalCaptioningModel, LocalImageCaptioner};
     let model = LocalCaptioningModel::staged(id, precision).map_err(|error| anyhow::anyhow!("{error}"))?;
     let config = LocalCaptioningConfig {
         model,
@@ -418,10 +429,10 @@ async fn prepare_captioning(
 #[cfg(feature = "classification-onnx")]
 async fn prepare_classification(
     id: &str,
-    precision: xberg::local_classification::LocalClassificationPrecision,
+    precision: xberg::classification::local::LocalClassificationPrecision,
     cache_dir: Option<&std::path::Path>,
 ) -> Result<CandidateSummary> {
-    use xberg::local_classification::{LocalClassificationConfig, LocalNliModel, LocalTextClassifier};
+    use xberg::classification::local::{LocalClassificationConfig, LocalNliModel, LocalTextClassifier};
     let model = LocalNliModel::staged(id, precision).map_err(|error| anyhow::anyhow!("{error}"))?;
     let config = LocalClassificationConfig {
         model,
@@ -537,14 +548,16 @@ mod tests {
     fn captioning_precision_and_backend_are_validated_explicitly() {
         assert_eq!(
             parse_captioning_precision(None).unwrap(),
-            xberg::local_captioning::LocalCaptioningPrecision::Quantized
+            xberg::captioning::local::LocalCaptioningPrecision::Quantized
         );
         assert_eq!(
             parse_captioning_precision(Some("fp32")).unwrap(),
-            xberg::local_captioning::LocalCaptioningPrecision::Fp32
+            xberg::captioning::local::LocalCaptioningPrecision::Fp32
         );
         let error = parse_captioning_precision(Some("int4")).unwrap_err().to_string();
         assert!(error.contains("Unsupported --captioning-precision"), "{error}");
+        let error = parse_captioning_precision(Some("int4")).unwrap_err();
+        assert_eq!(crate::exit::exit_code(&error), CliExit::Usage);
         assert_eq!(parse_backend(None, "captioning").unwrap(), "onnx_cpu");
         assert_eq!(parse_backend(Some("onnx_cpu"), "captioning").unwrap(), "onnx_cpu");
         let error = parse_backend(Some("cuda"), "captioning").unwrap_err().to_string();
@@ -556,11 +569,11 @@ mod tests {
     fn classification_precision_defaults_to_the_only_usable_graph_set() {
         assert_eq!(
             parse_classification_precision(None).unwrap(),
-            xberg::local_classification::LocalClassificationPrecision::Quantized
+            xberg::classification::local::LocalClassificationPrecision::Quantized
         );
         assert_eq!(
             parse_classification_precision(Some("fp32")).unwrap(),
-            xberg::local_classification::LocalClassificationPrecision::Fp32
+            xberg::classification::local::LocalClassificationPrecision::Fp32
         );
         assert!(parse_classification_precision(Some("int4")).is_err());
     }

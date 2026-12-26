@@ -51,38 +51,6 @@ fn test_bimodal_gap_split_multilevel_footer() {
     );
 }
 
-/// The narrow-gap rescue's math guard: a full subscript glyph occupying the
-/// gap between a variable and the next symbol must be detected (suppress the
-/// split, `λᵢr` stays whole), while a mere descender/ascender edge clipping
-/// the gap band must NOT (so ordinary prose word gaps are still recovered).
-#[test]
-fn test_gap_has_intervening_glyph() {
-    let r = |x, y, w, h| crate::geometry::Rect {
-        x,
-        y,
-        width: w,
-        height: h,
-    };
-    // `left` ends at x=10, `right` starts at x=24: a 14-unit gap on the
-    // baseline band [0, 10]. ~keep
-    let left = r(0.0, 0.0, 10.0, 10.0);
-    let right = r(24.0, 0.0, 10.0, 10.0);
-    // A subscript glyph centred in the gap (x 13..21 = 8 units ≈ 57% of the
-    // 14-unit gap), shifted down but overlapping the band. ~keep
-    let subscript = r(13.0, -3.0, 8.0, 8.0);
-    assert!(
-        gap_has_intervening_glyph(&[left, right, subscript], &left, &right),
-        "a full subscript occupying the gap must be detected"
-    );
-    // A descender edge just clipping the gap (x 9..12 = only ~2 units into
-    // the 14-unit gap, < 35%) must NOT count. ~keep
-    let descender_edge = r(9.0, -4.0, 3.0, 6.0);
-    assert!(
-        !gap_has_intervening_glyph(&[left, right, descender_edge], &left, &right),
-        "a descender edge clipping the gap must not be treated as an intervening glyph"
-    );
-}
-
 /// The writing-axis continuation test, quadrant by quadrant.
 ///
 /// Upright cases must be no stricter than the raw `e`/`f` tests they are

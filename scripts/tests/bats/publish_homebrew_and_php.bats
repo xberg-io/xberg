@@ -5,16 +5,15 @@ setup() {
 	xberg_setup
 	REPOSITORY_ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd -P)"
 	cd "$XBERG_WORK" || return
-	export TAP_DIR="$XBERG_WORK/tap" TAG=v1.4.0 VERSION=1.4.0 GITHUB_WORKSPACE="$XBERG_WORK"
+	export TAP_DIR="$XBERG_WORK/tap" TAG=v1.4.0 VERSION=1.4.0
 	export CHECKOUT_SHA=1111111111111111111111111111111111111111
 	unset DRY_RUN MOVED_TAG CORRUPT_ASSET UPLOAD_STATUS EXISTING_ASSET
-	mkdir -p tap/Formula source packages/php target/release output
+	mkdir -p tap/Formula source
 	printf 'source bytes\n' >source/README
 	tar -czf source.tar.gz -C source README
 	printf 'class Xberg < Formula\n  url "old-url"\n  sha256 "old-sha"\n  depends_on "rust" => :build\n  depends_on "libheif"\n  bottle do\n    root_url "old-bottle"\n  end\nend\n' >tap/Formula/xberg.rb
 	cp tap/Formula/xberg.rb original.rb
-	printf '{"name":"xberg/xberg"}\n' >packages/php/composer.json
-	for name in package.xml README.md LICENSE CHANGELOG.md; do printf '%s fixture\n' "$name" >"packages/php/$name"; done
+	TEMPLATE="$REPOSITORY_ROOT/scripts/publish/xberg.rb.tmpl"
 	xberg_stub git 'printf "git %s\n" "$*" >>"$XBERG_TRACE"; printf "%s\n" "$CHECKOUT_SHA"'
 	xberg_stub curl 'printf "curl %s\n" "$*" >>"$XBERG_TRACE"' 'while [ "$1" != -o ]; do shift; done; cp "$XBERG_WORK/source.tar.gz" "$2"'
 	xberg_stub gh \
@@ -25,24 +24,30 @@ setup() {
 		'"release upload") [ "${UPLOAD_STATUS:-0}" = 0 ] || exit "$UPLOAD_STATUS"; cp "$4" "$XBERG_WORK/published.tar.gz" ;;' \
 		'"release download") while [ "$1" != --dir ]; do shift; done; cp "$XBERG_WORK/published.tar.gz" "$2/xberg-$VERSION.tar.gz"; if [ "${CORRUPT_ASSET:-false}" = true ]; then printf corrupt >"$2/xberg-$VERSION.tar.gz"; fi ;;' \
 		'*) exit 97 ;; esac'
-	xberg_stub date 'printf "2026-10-29T00:00:00Z\n"'
 }
 
-@test "Homebrew update should pin verified published bytes and replace stale bottle metadata" {
+@test "Homebrew update should render the repository template with the url and published sha256" {
 	run "$BASH" "$REPOSITORY_ROOT/scripts/publish/update-homebrew-formula.sh"
 	xberg_assert_status 0
-	python3 - <<'PY'
+	TEMPLATE="$TEMPLATE" python3 - <<'PY'
 from pathlib import Path
-import hashlib
-text=Path('tap/Formula/xberg.rb').read_text()
-assert 'url "https://github.com/xberg-io/xberg/releases/download/v1.4.0/xberg-1.4.0.tar.gz"' in text
-assert f'sha256 "{hashlib.sha256(Path("source.tar.gz").read_bytes()).hexdigest()}"' in text
-assert 'depends_on "libheif"' not in text
-assert 'bottle do' not in text and 'old-bottle' not in text
+import hashlib,os
+template=Path(os.environ['TEMPLATE']).read_text()
+assert template.count('${url}')==1 and template.count('${sha256}')==1
+url='https://github.com/xberg-io/xberg/releases/download/v1.4.0/xberg-1.4.0.tar.gz'
+digest=hashlib.sha256(Path('source.tar.gz').read_bytes()).hexdigest()
+assert Path('tap/Formula/xberg.rb').read_text()==template.replace('${url}',url).replace('${sha256}',digest)
 PY
 	[ "$(grep -c '^gh api ' "$XBERG_TRACE")" -eq 2 ]
 	[ "$(grep -c '^gh release upload ' "$XBERG_TRACE")" -eq 1 ]
 	[ "$(grep -c '^gh release download ' "$XBERG_TRACE")" -eq 1 ]
+}
+
+@test "Homebrew formula should keep a user-set ONNX Runtime path and default to the formula library" {
+	run "$BASH" "$REPOSITORY_ROOT/scripts/publish/update-homebrew-formula.sh"
+	xberg_assert_status 0
+	grep -qxF '      ORT_DYLIB_PATH: "${ORT_DYLIB_PATH:-#{Formula["onnxruntime"].opt_lib}/#{shared_library("libonnxruntime")}}"' \
+		tap/Formula/xberg.rb
 }
 
 @test "Homebrew update should reuse an existing source asset instead of replacing its bytes" {
@@ -94,43 +99,15 @@ PY
 	cmp original.rb tap/Formula/xberg.rb
 }
 
-@test "PHP PIE packaging should archive exact Linux extension bytes and matching metadata and checksum" {
-	printf 'Linux extension bytes\n' >target/release/libxberg_php.so
-	run "$BASH" "$REPOSITORY_ROOT/scripts/publish/php/build-pie-package.sh" linux-x86_64 "$XBERG_WORK/output"
-	xberg_assert_status 0
-	mkdir extracted
-	tar -xzf output/xberg-1.4.0-linux-x86_64.tar.gz -C extracted
-	xberg_assert_file extracted/xberg-1.4.0-linux-x86_64/ext/libxberg_php.so 'Linux extension bytes'
-	cmp "$REPOSITORY_ROOT/LICENSE" extracted/xberg-1.4.0-linux-x86_64/LICENSE
-	cmp "$REPOSITORY_ROOT/THIRD_PARTY_LICENSES.md" extracted/xberg-1.4.0-linux-x86_64/THIRD_PARTY_LICENSES.md
-	[ "$(find extracted -type f | wc -l | tr -d '[:space:]')" -eq 9 ]
-	python3 - <<'PY'
-from pathlib import Path
-import hashlib,json
-metadata=json.loads(Path('extracted/xberg-1.4.0-linux-x86_64/pie.json').read_text())
-assert metadata==dict(name='xberg',version='1.4.0',platform='linux-x86_64',os='linux',arch='x86_64',php_version='>=8.2',extension_file='ext/libxberg_php.so',built_at='2026-10-29T00:00:00Z')
-archive=Path('output/xberg-1.4.0-linux-x86_64.tar.gz')
-assert archive.with_suffix('.gz.sha256').read_text().split()[0]==hashlib.sha256(archive.read_bytes()).hexdigest()
-PY
-	[ ! -e output/xberg-1.4.0-linux-x86_64 ]
-}
-
-@test "PHP PIE packaging should reject another operating system's extension instead of mislabeling it" {
-	printf 'Windows DLL bytes\n' >target/release/xberg_php.dll
-	run "$BASH" "$REPOSITORY_ROOT/scripts/publish/php/build-pie-package.sh" linux-x86_64 "$XBERG_WORK/output"
-	xberg_assert_status 1
-	xberg_assert_output_contains 'Extension file not found'
-	[ -z "$(find output -type f -print -quit)" ]
-}
-
-@test "PHP PIE packaging should reject unsupported platform labels" {
-	run "$BASH" "$REPOSITORY_ROOT/scripts/publish/php/build-pie-package.sh" unknown "$XBERG_WORK/output"
-	xberg_assert_status 1
-	xberg_assert_output_contains 'Unknown platform: unknown'
-}
-
-@test "PHP PIE packaging should reject an empty target directory with a useful missing-extension error" {
-	run "$BASH" "$REPOSITORY_ROOT/scripts/publish/php/build-pie-package.sh" linux-x86_64 "$XBERG_WORK/output"
-	xberg_assert_status 1
-	xberg_assert_output_contains 'Extension file not found'
+@test "Homebrew update should reject a template without a placeholder before publishing anything" {
+	mkdir publish
+	cp "$REPOSITORY_ROOT/scripts/publish/update-homebrew-formula.sh" publish/
+	for missing in url sha256; do
+		grep -vF "\${$missing}" "$TEMPLATE" >publish/xberg.rb.tmpl
+		run "$BASH" publish/update-homebrew-formula.sh
+		xberg_assert_status 1
+		xberg_assert_output_contains "has no \${$missing} placeholder"
+		cmp original.rb tap/Formula/xberg.rb
+		xberg_assert_trace_empty
+	done
 }

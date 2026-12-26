@@ -74,6 +74,13 @@ pub(in crate::extractors::pdf) use document::{apply_ocr_page_replacements, remap
 pub(crate) use pipeline::extract_mixed_ocr_native_with_probe_reads;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(in crate::extractors::pdf) use pipeline::read_rendered_page;
+#[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+mod page_permits;
 mod pipeline;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) use pipeline::render_mixed_plain_pages;
@@ -128,11 +135,7 @@ pub(super) use tall_source::with_document_region_ocr_budget;
 pub(in crate::extractors::pdf) use pipeline::HiddenLayerProbeLayout;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) use pipeline::probe_incomplete_hidden_layers;
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf"
-))]
+#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
 pub(in crate::extractors::pdf) use pipeline::{PreparedLayoutInputs, prepare_layout_inputs_for_pages};
 
 #[cfg(all(
@@ -243,6 +246,8 @@ pub(crate) use vlm_escalation::{region_budget, region_refusal_warning};
 
 #[cfg(all(test, feature = "ocr"))]
 mod cache_policy_tests;
+#[cfg(all(test, feature = "ocr", feature = "pdf", feature = "tokio-runtime"))]
+mod call_budget_tests;
 #[cfg(all(test, feature = "ocr", feature = "pdf"))]
 mod failed_page_record_tests;
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]

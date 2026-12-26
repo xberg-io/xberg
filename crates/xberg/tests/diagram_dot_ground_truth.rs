@@ -17,10 +17,10 @@
 //!   cargo test -p xberg --features "xml,svg,pdf" --test diagram_dot_ground_truth -- --nocapture
 
 #![allow(clippy::print_stdout, clippy::print_stderr)] // ~keep: test binaries print by design
-#![cfg(all(feature = "xml", feature = "svg"))]
+#![cfg(all(feature = "xml", feature = "svg", feature = "pdf"))]
 
 mod helpers;
-use helpers::{extract_uri_document_blocking, get_test_file_path};
+use helpers::{extract_uri_document_blocking, get_test_file_path, skip_if_missing};
 
 use std::collections::BTreeSet;
 use xberg::core::config::{ExtractionConfig, OutputFormat};
@@ -127,15 +127,16 @@ fn recall(expected: usize, matched: usize) -> f64 {
 
 /// Extract a corpus-relative fixture as DOT, or `None` when it is not present.
 fn extract_dot(relative_path: &str) -> Option<String> {
-    let path = get_test_file_path(relative_path);
-    if !path.exists() {
+    if skip_if_missing(relative_path) {
         return None;
     }
+    let path = get_test_file_path(relative_path);
     let config = ExtractionConfig {
         output_format: OutputFormat::Custom("dot".to_string()),
         ..Default::default()
     };
-    let result = extract_uri_document_blocking(&path, None, &config).ok()?;
+    let result = extract_uri_document_blocking(&path, None, &config)
+        .unwrap_or_else(|error| panic!("DOT extraction of {relative_path} failed: {error}"));
     Some(result.content)
 }
 
@@ -192,7 +193,11 @@ fn string_at(entry: &serde_json::Value, key: &str) -> String {
 fn expected_shape(ground_truths: &[String]) -> Option<Shape> {
     let mut want = Shape::default();
     for relative in ground_truths {
-        let text = std::fs::read_to_string(get_test_file_path(relative)).ok()?;
+        if skip_if_missing(relative) {
+            return None;
+        }
+        let text = std::fs::read_to_string(get_test_file_path(relative))
+            .unwrap_or_else(|error| panic!("reading {relative} failed: {error}"));
         want.extend(parse_dot(&text));
     }
     Some(want)
@@ -258,7 +263,7 @@ fn score(dot: &str, want: &Shape) -> Score {
 #[test]
 fn recovers_the_diagram_corpus() {
     let Some(fixtures) = manifest() else {
-        eprintln!("test_documents not populated, skipping diagram ground truth");
+        helpers::require_or_skip("XBERG_REQUIRE_TEST_FIXTURES", "the diagram corpus");
         return;
     };
 
@@ -316,7 +321,7 @@ fn recovers_the_diagram_corpus() {
     }
 
     if scored == 0 {
-        eprintln!("test_documents not populated, skipping diagram ground truth");
+        helpers::require_or_skip("XBERG_REQUIRE_TEST_FIXTURES", "the diagram corpus");
         return;
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -330,7 +335,7 @@ fn recovers_the_diagram_corpus() {
 #[test]
 fn drawings_that_are_not_diagrams_recover_nothing() {
     let Some(fixtures) = manifest() else {
-        eprintln!("test_documents not populated, skipping negative cases");
+        helpers::require_or_skip("XBERG_REQUIRE_TEST_FIXTURES", "the diagram corpus");
         return;
     };
 
@@ -351,7 +356,7 @@ fn drawings_that_are_not_diagrams_recover_nothing() {
     }
 
     if checked == 0 {
-        eprintln!("test_documents not populated, skipping negative cases");
+        helpers::require_or_skip("XBERG_REQUIRE_TEST_FIXTURES", "the diagram corpus");
         return;
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

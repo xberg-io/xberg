@@ -95,6 +95,40 @@ fn paddleocr_vl_source<'a>(repo_id: &str, revision: Option<&'a str>) -> Result<P
     Ok(PaddleOcrVlSource::Unverified { revision })
 }
 
+/// One file of a checksum-pinned release.
+pub(crate) struct PinnedFile {
+    pub repo: &'static str,
+    pub revision: &'static str,
+    pub filename: String,
+    pub sha256: String,
+}
+
+/// Every file of every pinned release compiled into this build.
+pub(crate) fn pinned_files() -> Vec<PinnedFile> {
+    let releases: &[&HfModel] = &[
+        #[cfg(feature = "candle-paddleocr-vl")]
+        &PADDLEOCR_VL_16,
+        #[cfg(feature = "candle-paddleocr-vl")]
+        &PADDLEOCR_VL_18,
+        #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+        &DEEPSEEK_OCR,
+    ];
+    releases
+        .iter()
+        .flat_map(|release| {
+            manifest_files(release.manifest)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(filename, sha256)| PinnedFile {
+                    repo: release.repo,
+                    revision: release.revision,
+                    filename,
+                    sha256,
+                })
+        })
+        .collect()
+}
+
 /// Parse the model manifest into an ordered `(filename, sha256)` list, requiring at
 /// least one entry. Format/validation live in [`parse_sha256_manifest`], shared with
 /// the other checksum-manifest consumers.
@@ -131,6 +165,30 @@ pub(crate) fn ensure_paddleocr_vl(
             ensure_model_unverified(repo_id, revision, cache_dir, PADDLEOCR_VL_FILES)
         }
     }
+}
+
+/// Whether the files [`ensure_paddleocr_vl`] resolves are cached. Reads no network.
+#[cfg(feature = "candle-paddleocr-vl")]
+pub(crate) fn paddleocr_vl_cached(
+    repo_id: &str,
+    revision: Option<&str>,
+    cache_dir: Option<&Path>,
+) -> Result<bool, String> {
+    match paddleocr_vl_source(repo_id, revision)? {
+        PaddleOcrVlSource::Pinned(model) => pinned_files_cached(model, revision, cache_dir),
+        PaddleOcrVlSource::Unverified { revision } => {
+            crate::model_download::hf_files_cached(repo_id, PADDLEOCR_VL_FILES, Some(revision), cache_dir)
+                .map_err(String::from)
+        }
+    }
+}
+
+/// Whether every file of `model`'s manifest is cached.
+fn pinned_files_cached(model: &HfModel, revision: Option<&str>, cache_dir: Option<&Path>) -> Result<bool, String> {
+    let files = manifest_files(model.manifest)?;
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    let revision = revision.unwrap_or(model.revision);
+    crate::model_download::hf_files_cached(model.repo, &names, Some(revision), cache_dir).map_err(String::from)
 }
 
 /// Fetch every file in `files` from `repo_id` via `hf-hub` without checksum
@@ -179,6 +237,32 @@ const DEEPSEEK_OCR: HfModel = HfModel {
     revision: "9f30c71f441d010e5429c532364a86705536c53a",
     manifest: DEEPSEEK_OCR_SHA256_MANIFEST,
 };
+
+/// Whether the files [`ensure_deepseek_ocr`] resolves are cached. For a repository without a
+/// checksum manifest the weight shards are those its safetensors index names. Reads no network.
+#[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+pub(crate) fn deepseek_ocr_cached(
+    repo_id: &str,
+    revision: Option<&str>,
+    cache_dir: Option<&Path>,
+) -> Result<bool, String> {
+    if repo_id == DEEPSEEK_OCR.repo {
+        return pinned_files_cached(&DEEPSEEK_OCR, revision, cache_dir);
+    }
+    let revision = revision.ok_or_else(|| format!("custom DeepSeek-OCR model '{repo_id}' requires `hf_revision`"))?;
+    let Some(index_path) =
+        crate::model_download::hf_cached_file(repo_id, "model.safetensors.index.json", Some(revision), cache_dir)
+            .map_err(String::from)?
+    else {
+        return Ok(false);
+    };
+    let index = std::fs::read_to_string(&index_path)
+        .map_err(|e| format!("Failed to read the cached safetensors index for {repo_id}: {e}"))?;
+    let shards = index_shard_files(&index)?;
+    let mut files = vec!["config.json", "tokenizer.json"];
+    files.extend(shards.iter().map(String::as_str));
+    crate::model_download::hf_files_cached(repo_id, &files, Some(revision), cache_dir).map_err(String::from)
+}
 
 /// Ensure DeepSeek-OCR weights are present locally and return the model directory.
 ///
@@ -284,7 +368,7 @@ fn fetch_pinned(
     if let Some(path) = fake_hub::fetch(repo_id, name, revision, cache_dir, sha256) {
         return path;
     }
-    crate::model_download::hf_resolve_file(repo_id, name, Some(revision), cache_dir, Some(sha256))
+    crate::model_download::hf_resolve_file(repo_id, name, Some(revision), cache_dir, Some(sha256)).map_err(String::from)
 }
 
 /// Stands in for the Hub in tests: a pinned fetch into a registered `cache_dir` is
@@ -576,6 +660,32 @@ mod tests {
             index_shard_files(index).unwrap(),
             vec!["shard-1.safetensors".to_string(), "shard-2.safetensors".to_string()]
         );
+    }
+
+    #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_custom_deepseek_repository_is_cached_only_with_every_indexed_shard() {
+        let cache = tempfile::TempDir::new().unwrap();
+        let revision = "0123456789012345678901234567890123456789";
+        let snapshot = cache
+            .path()
+            .join("models--xberg-test--deepseek/snapshots")
+            .join(revision);
+        std::fs::create_dir_all(&snapshot).unwrap();
+        let cached = || deepseek_ocr_cached("xberg-test/deepseek", Some(revision), Some(cache.path()));
+
+        assert_eq!(cached(), Ok(false));
+        for file in ["config.json", "tokenizer.json", "shard-1.safetensors"] {
+            std::fs::write(snapshot.join(file), "x").unwrap();
+        }
+        std::fs::write(
+            snapshot.join("model.safetensors.index.json"),
+            r#"{"weight_map": {"a": "shard-1.safetensors", "b": "shard-2.safetensors"}}"#,
+        )
+        .unwrap();
+        assert_eq!(cached(), Ok(false));
+        std::fs::write(snapshot.join("shard-2.safetensors"), "x").unwrap();
+        assert_eq!(cached(), Ok(true));
     }
 
     #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]

@@ -1038,7 +1038,7 @@ fn should_skip_truncated_huge_papx_before_charging_its_payload() {
     };
     let mut data = vec![0, 0, 0, 12, 0];
     data.extend_from_slice(ROW_END);
-    let extract = |data: &[u8]| extract_doc_with_limits(&doc_with_huge_papx(data), None, &limits, true);
+    let extract = |data: &[u8]| extract_doc_with_limits(&doc_with_huge_papx(data), None, &limits, true, None);
     let result = extract(&data).expect("truncated record leaves room for the text");
     let cell = Some((true, false));
     assert_eq!(
@@ -1072,7 +1072,7 @@ fn should_charge_each_huge_papx_offset_once_even_when_records_overlap() {
     };
     let extract = |first: &[u8]| {
         let bytes = build_utf16_doc_with_papx("A\rB\r", &[(0..2, first), (2..4, HUGE_PAPX)]);
-        extract_doc_with_limits(&with_data(bytes, &data), None, &limits, true)
+        extract_doc_with_limits(&with_data(bytes, &data), None, &limits, true, None)
     };
     extract(HUGE_PAPX).expect("same offset twice");
     let result = extract(&[0x46, 0x66, 0, 0, 0, 0]);
@@ -1141,4 +1141,37 @@ fn should_leave_a_cell_mark_outside_a_table_as_a_tab() {
     let result = extract_doc_text(&build_utf16_doc_with_papx(text, runs)).expect("DOC extraction should succeed");
 
     assert_eq!(table_marks(&result), [("A\tB", None)]);
+}
+
+#[test]
+fn should_reject_pieces_that_decode_to_more_than_the_content_limit() {
+    const RANGE: u32 = 65_536;
+    const BYTE_OFFSET: u32 = 2_048;
+    const PIECES: u32 = 40;
+    // Control characters, which normalization drops, so only the decoded size can exceed the limit.
+    // Few enough that walking them stays under the iteration limit. ~keep
+    let mut word_doc = build_fib((BYTE_OFFSET + RANGE) as usize, PIECES * RANGE, 0, 0, 0);
+    let pieces: Vec<TestPiece> = (0..PIECES)
+        .map(|index| TestPiece {
+            cp_start: index * RANGE,
+            cp_end: (index + 1) * RANGE,
+            fc_raw: compressed_fc(BYTE_OFFSET),
+        })
+        .collect();
+    let table_stream = build_table_stream(&mut word_doc, &build_plc_pcd(&pieces));
+    let doc_bytes = build_doc_ole(&word_doc, &table_stream);
+    let limits = SecurityLimits {
+        max_content_size: 1024 * 1024,
+        ..Default::default()
+    };
+
+    let error = match extract_doc_with_limits(&doc_bytes, None, &limits, true, None) {
+        Ok(_) => panic!("the decoded pieces exceed the content limit"),
+        Err(error) => error,
+    };
+
+    let crate::error::XbergError::Validation { message, .. } = error else {
+        panic!("expected a validation error, got {error:?}");
+    };
+    assert_eq!(message, "Content too large: 1114112 bytes (max: 1048576 bytes)");
 }

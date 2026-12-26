@@ -574,6 +574,10 @@ mod tests {
             }
             Some(object)
         }
+        fn stored_stream(&self, _id: ObjectId) -> Option<(Dictionary, bytes::Bytes)> {
+            None
+        }
+
         fn object_count(&self) -> usize {
             self.document.object_count()
         }

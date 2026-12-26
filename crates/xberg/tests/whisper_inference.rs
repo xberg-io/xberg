@@ -25,7 +25,7 @@ use xberg::transcription::model::ensure_whisper_model;
 /// so the first cold run fetches from HF Hub.
 fn load_tiny() -> WhisperEngine {
     let paths = ensure_whisper_model(WhisperModel::Tiny, None, true, false).expect("Tiny model download/cache failed");
-    WhisperEngine::load(&paths).expect("WhisperEngine::load failed")
+    WhisperEngine::load(&paths, None).expect("WhisperEngine::load failed")
 }
 
 #[test]
@@ -57,6 +57,38 @@ fn transcribes_hello_world_with_explicit_english() {
         text.to_lowercase().contains("hello"),
         "expected 'hello' in transcript with explicit lang, got: {text:?}"
     );
+}
+
+/// Lowercased words without punctuation, so two model sizes can be compared.
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Small ships a merged decoder, which takes cache-branch inputs that Tiny's split decoders do not.
+#[test]
+#[ignore = "downloads the Whisper Small model (about 1 GB)"]
+fn small_merged_decoder_transcribes_like_tiny() {
+    let path = helpers::get_test_file_path("audio/hello-world.wav");
+    let bytes = std::fs::read(&path).expect("fixture missing: audio/hello-world.wav");
+    let pcm = decode_audio_to_pcm(&bytes, None).expect("decode failed");
+    let paths =
+        ensure_whisper_model(WhisperModel::Small, None, true, false).expect("Small model download/cache failed");
+    let small = WhisperEngine::load(&paths, None).expect("WhisperEngine::load failed");
+
+    let small_text = small.transcribe(&pcm, Some("en"), false).expect("transcribe failed");
+    let tiny_text = load_tiny()
+        .transcribe(&pcm, Some("en"), false)
+        .expect("transcribe failed");
+
+    assert!(
+        small_text.to_lowercase().contains("hello"),
+        "expected 'hello' in the Small transcript, got: {small_text:?}"
+    );
+    assert_eq!(words(&small_text), words(&tiny_text));
 }
 
 #[test]

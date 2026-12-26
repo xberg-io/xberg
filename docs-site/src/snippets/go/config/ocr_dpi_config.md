@@ -12,10 +12,8 @@ func main() {
 	config := xberg.ExtractionConfig{
 		Ocr: &xberg.OcrConfig{
 			Backend: xberg.Ptr("tesseract"),
-			TesseractConfig: &xberg.TesseractConfig{
-				Preprocessing: &xberg.ImagePreprocessingConfig{
-					TargetDpi: &targetDpi,
-				},
+			Preprocessing: &xberg.ImagePreprocessingConfig{
+				TargetDpi: &targetDpi,
 			},
 		},
 	}

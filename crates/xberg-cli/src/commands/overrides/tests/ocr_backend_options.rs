@@ -11,7 +11,7 @@ fn test_ocr_backend_options_parsed_and_applied() {
     let mut config = ExtractionConfig::default();
     let backend_options_json = r#"{"task":"chart","layout_mode":"whole_page"}"#;
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend_options: Some(backend_options_json.to_string()),
         ..default_overrides()
     };
@@ -32,7 +32,7 @@ fn test_ocr_backend_options_parsed_and_applied() {
 #[test]
 fn test_ocr_backend_options_invalid_json_fails_validation() {
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend_options: Some("not-valid-json".to_string()),
         ..default_overrides()
     };
@@ -43,7 +43,7 @@ fn test_ocr_backend_options_invalid_json_fails_validation() {
 #[test]
 fn test_ocr_backend_options_not_object_fails_validation() {
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend_options: Some(r#"["array", "not", "object"]"#.to_string()),
         ..default_overrides()
     };
@@ -55,7 +55,7 @@ fn test_ocr_backend_options_not_object_fails_validation() {
 fn test_ocr_backend_options_threaded_into_config() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend: Some("candle-glm-ocr".to_string()),
         ocr_backend_options: Some(r#"{"layout_mode":"whole_page"}"#.to_string()),
         ..default_overrides()
@@ -100,7 +100,7 @@ fn test_validate_rejects_invalid_json_backend_options() {
 fn test_ocr_backend_options_none_when_absent() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend: Some("candle-glm-ocr".to_string()),
         ..default_overrides()
     };

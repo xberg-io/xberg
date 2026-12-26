@@ -18,7 +18,7 @@ use crate::Result;
 #[cfg(all(feature = "url-ingestion", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use crate::engine::EngineInner;
 #[cfg(all(feature = "url-ingestion", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-use crate::engine::extract_impl::map_crawl_error;
+use crate::error::map_crawl_error;
 
 /// Memoized crawl engine keyed by a stable fingerprint of its [`CrawlConfig`].
 #[cfg(all(feature = "url-ingestion", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -63,11 +63,12 @@ impl EngineInner {
             return Ok(memo.engine.clone());
         }
 
-        config.validate().map_err(map_crawl_error)?;
+        let map_error = |error| map_crawl_error(error, config.request_timeout);
+        config.validate().map_err(map_error)?;
         let engine = CrawlEngine::builder()
             .config(config.clone())
             .build()
-            .map_err(map_crawl_error)?;
+            .map_err(map_error)?;
 
         *guard = Some(CrawlHandleMemo {
             fingerprint,

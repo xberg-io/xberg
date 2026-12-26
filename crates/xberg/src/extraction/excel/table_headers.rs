@@ -9,7 +9,7 @@ use std::io::{BufReader, Read, Seek};
 
 use super::final_view::{
     element_attribute, part_names_match, read_zip_member, resolve_part, sheet_paths, split_part_path,
-    workbook_part_path,
+    well_formed_relationships, workbook_part_path,
 };
 
 /// Table parts read per workbook; a package naming more keeps the first ones.
@@ -114,21 +114,13 @@ pub(crate) fn read_xlsx_table_headers<R: Read + Seek>(reader: R, limit: usize) -
 
 /// The table parts a worksheet's relationships name, resolved against the worksheet's directory.
 fn table_parts(relationships: &[u8], sheet_dir: &str) -> Vec<String> {
-    let Some(relationships) = std::str::from_utf8(relationships)
-        .ok()
-        .and_then(|xml| Document::parse(xml).ok())
-    else {
-        return Vec::new();
-    };
-    relationships
-        .descendants()
-        .filter(|node| node.tag_name().name() == "Relationship")
-        .filter(|node| {
-            node.attribute("Type")
-                .is_some_and(|kind| kind.ends_with("/relationships/table"))
+    well_formed_relationships(relationships)
+        .unwrap_or_default()
+        .iter()
+        .filter(|relationship| {
+            relationship.rel_type.ends_with("/relationships/table") && !relationship.target.is_empty()
         })
-        .filter_map(|node| node.attribute("Target"))
-        .map(|target| resolve_part(sheet_dir, target))
+        .map(|relationship| resolve_part(sheet_dir, &relationship.target))
         .collect()
 }
 

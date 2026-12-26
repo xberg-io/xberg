@@ -47,11 +47,11 @@ fn test_pdf_password_protected_fails_gracefully() {
         Ok(extraction_result) => {
             assert_mime_type(&extraction_result, "application/pdf");
             assert!(
-                extraction_result.chunks.is_none(),
+                extraction_result.chunks.is_empty(),
                 "Chunks should be None without chunking config"
             );
             assert!(
-                extraction_result.detected_languages.is_none(),
+                extraction_result.detected_languages.is_empty(),
                 "Language detection not enabled"
             );
         }
@@ -88,11 +88,11 @@ fn test_pdf_password_protected_succeeds_with_correct_password() {
         Ok(extraction_result) => {
             assert_mime_type(&extraction_result, "application/pdf");
             assert!(
-                extraction_result.chunks.is_none(),
+                extraction_result.chunks.is_empty(),
                 "Chunks should be None without chunking config"
             );
             assert!(
-                extraction_result.detected_languages.is_none(),
+                extraction_result.detected_languages.is_empty(),
                 "Language detection not enabled"
             );
         }

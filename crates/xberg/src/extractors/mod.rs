@@ -6,11 +6,12 @@
 use crate::Result;
 #[cfg(any(feature = "email", feature = "html", feature = "xml",))]
 use crate::core::config::ExtractionConfig;
+#[cfg(test)]
 use crate::plugins::registry::get_document_extractor_registry;
+use crate::plugins::set::{PluginSet, default_plugin_set};
 
 #[cfg(any(feature = "email", feature = "html", feature = "xml",))]
 use crate::types::internal::InternalDocument;
-use once_cell::sync::OnceCell;
 use std::sync::Arc;
 
 /// Trait for extractors that share a blocking parser implementation.
@@ -60,6 +61,8 @@ pub mod code;
 
 pub mod asciidoc;
 pub mod csv;
+pub mod ical_vcard;
+pub mod srt;
 pub mod structured;
 pub mod text;
 pub mod vtt;
@@ -100,6 +103,9 @@ pub mod email;
 
 #[cfg(feature = "email")]
 pub mod pst;
+
+#[cfg(all(feature = "email", feature = "html"))]
+pub mod mhtml;
 
 #[cfg(any(feature = "excel", feature = "excel-wasm"))]
 pub mod excel;
@@ -220,7 +226,9 @@ pub use code::CodeExtractor;
 pub use asciidoc::AsciiDocExtractor;
 pub use csv::CsvExtractor;
 pub use doctags::DocTagsExtractor;
+pub use ical_vcard::IcalVcardExtractor;
 pub use markdown::MarkdownExtractor;
+pub use srt::SrtExtractor;
 pub use structured::StructuredExtractor;
 pub use text::PlainTextExtractor;
 pub use vtt::WebVttExtractor;
@@ -239,6 +247,9 @@ pub use email::EmailExtractor;
 
 #[cfg(feature = "email")]
 pub use pst::PstExtractor;
+
+#[cfg(all(feature = "email", feature = "html"))]
+pub use mhtml::MhtmlExtractor;
 
 #[cfg(any(feature = "excel", feature = "excel-wasm"))]
 pub use excel::ExcelExtractor;
@@ -352,13 +363,6 @@ pub use kmz::KmzExtractor;
 #[cfg(feature = "transcription")]
 pub use transcription::TranscriptionExtractor;
 
-/// One-time initialization guard for the built-in extractor registry.
-///
-/// Set to `()` once registration succeeds. If registration fails the cell remains
-/// empty, so the next call will retry — unlike `Lazy<Result<()>>` which would
-/// permanently cache the error and prevent recovery.
-static EXTRACTORS_INITIALIZED: OnceCell<()> = OnceCell::new();
-
 /// Ensure built-in extractors are registered.
 ///
 /// This function is called automatically on first extraction operation.
@@ -369,145 +373,161 @@ static EXTRACTORS_INITIALIZED: OnceCell<()> = OnceCell::new();
 /// can populate it directly. Without this the only way to trigger registration is to
 /// run a real extraction, which `xberg formats` would otherwise have to fake (#233).
 pub fn ensure_initialized() -> Result<()> {
-    EXTRACTORS_INITIALIZED.get_or_try_init(register_default_extractors)?;
+    ensure_initialized_in(default_plugin_set())
+}
 
-    let registry = get_document_extractor_registry();
+/// [`ensure_initialized`] for the extractors of `set`.
+pub(crate) fn ensure_initialized_in(set: &PluginSet) -> Result<()> {
+    seed_once(set)?;
+
+    let registry = set.extractors();
     let registry_guard = registry.read();
 
     if registry_guard.list().is_empty() {
         drop(registry_guard);
-        register_default_extractors()?;
+        register_built_ins(&mut registry.write())?;
     }
 
     Ok(())
 }
 
+/// Load the built-in extractors once, without refilling a registry the caller emptied.
+///
+/// For registry changes, where [`ensure_initialized`] would undo an earlier clear.
+pub(crate) fn ensure_seeded() -> Result<()> {
+    seed_once(default_plugin_set())
+}
+
+/// Seed the built-in extractors into `set` on its first use. A failed seeding leaves the cell
+/// empty, so the next call retries.
+pub(crate) fn seed_once(set: &PluginSet) -> Result<()> {
+    set.extractors_initialized
+        .get_or_try_init(|| register_built_ins(&mut set.extractors().write()))?;
+    Ok(())
+}
+
 /// Register all built-in extractors with the global registry.
 ///
-/// This function should be called once at application startup to register
-/// the default extractors (PlainText, Markdown, XML, etc.).
-///
-/// **Note:** This is called automatically on first extraction operation.
-/// Explicit calling is optional.
-///
-/// # Example
-///
-/// ```ignore
-/// use xberg::extractors::register_default_extractors;
-///
-/// # fn main() -> xberg::Result<()> {
-/// register_default_extractors()?;
-/// # Ok(())
-/// # }
-/// ```
+/// An extractor the caller registered first stays: a built-in with the same name is skipped,
+/// and a built-in does not take a (MIME type, priority) slot the caller's extractor holds.
+#[cfg(test)]
 pub(crate) fn register_default_extractors() -> Result<()> {
     let registry = get_document_extractor_registry();
     let mut registry = registry.write();
+    register_built_ins(&mut registry)
+}
 
-    register_baseline_extractors(&mut registry)?;
+/// Seed every built-in extractor of this build into `registry`.
+pub(crate) fn register_built_ins(registry: &mut crate::plugins::registry::DocumentExtractorRegistry) -> Result<()> {
+    register_baseline_extractors(registry)?;
 
     #[cfg(feature = "sqlite")]
-    registry.register_internal(Arc::new(SqliteExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(SqliteExtractor::new()))?;
 
     #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
-    registry.register_internal(Arc::new(ImageExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(ImageExtractor::new()))?;
 
     #[cfg(feature = "xml")]
     {
-        registry.register_internal(Arc::new(XmlExtractor::new()))?;
-        registry.register_internal(Arc::new(JatsExtractor::new()))?;
-        registry.register_internal(Arc::new(DocbookExtractor::new()))?;
-        registry.register_internal(Arc::new(GpxExtractor::new()))?;
-        registry.register_internal(Arc::new(GmlExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(XmlExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(JatsExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(DocbookExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(GpxExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(GmlExtractor::new()))?;
     }
 
     #[cfg(all(feature = "xml", feature = "archives"))]
-    registry.register_internal(Arc::new(KmzExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(KmzExtractor::new()))?;
 
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    registry.register_internal_with_layout_pages(Arc::new(PdfExtractor::new()))?;
+    registry.register_internal_with_layout_pages_if_absent(Arc::new(PdfExtractor::new()))?;
     #[cfg(all(feature = "pdf", not(feature = "layout-detection")))]
-    registry.register_internal(Arc::new(PdfExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(PdfExtractor::new()))?;
 
     #[cfg(any(feature = "excel", feature = "excel-wasm"))]
-    registry.register_internal(Arc::new(ExcelExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(ExcelExtractor::new()))?;
 
-    registry.register_internal(Arc::new(DjotExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(DjotExtractor::new()))?;
 
     #[cfg(feature = "notebook")]
-    registry.register_internal(Arc::new(JupyterExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(JupyterExtractor::new()))?;
 
     #[cfg(feature = "office")]
-    register_office_extractors(&mut registry)?;
+    register_office_extractors(registry)?;
 
     #[cfg(any(feature = "hwp", feature = "hwpx", feature = "wordperfect", feature = "iwork"))]
-    register_container_format_extractors(&mut registry)?;
+    register_container_format_extractors(registry)?;
 
     #[cfg(feature = "mdx")]
-    registry.register_internal(Arc::new(MdxExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(MdxExtractor::new()))?;
 
     #[cfg(feature = "email")]
     {
-        registry.register_internal(Arc::new(EmailExtractor::new()))?;
-        registry.register_internal(Arc::new(PstExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(EmailExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(PstExtractor::new()))?;
     }
 
     #[cfg(feature = "html")]
-    registry.register_internal(Arc::new(HtmlExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(HtmlExtractor::new()))?;
+
+    #[cfg(all(feature = "email", feature = "html"))]
+    registry.register_internal_if_absent(Arc::new(MhtmlExtractor::new()))?;
 
     #[cfg(feature = "tree-sitter")]
-    registry.register_internal(Arc::new(CodeExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(CodeExtractor::new()))?;
 
     #[cfg(feature = "archives")]
     {
-        registry.register_internal(Arc::new(ZipExtractor::new()))?;
-        registry.register_internal(Arc::new(TarExtractor::new()))?;
-        registry.register_internal(Arc::new(SevenZExtractor::new()))?;
-        registry.register_internal(Arc::new(GzipExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(ZipExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(TarExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(SevenZExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(GzipExtractor::new()))?;
     }
 
     #[cfg(feature = "transcription")]
-    registry.register_internal(Arc::new(TranscriptionExtractor))?;
+    registry.register_internal_if_absent(Arc::new(TranscriptionExtractor))?;
 
     Ok(())
 }
 
 /// Register the always-on extractors that ship regardless of feature flags.
 fn register_baseline_extractors(registry: &mut crate::plugins::registry::DocumentExtractorRegistry) -> Result<()> {
-    registry.register_internal(Arc::new(PlainTextExtractor::new()))?;
-    registry.register_internal(Arc::new(AsciiDocExtractor::new()))?;
-    registry.register_internal(Arc::new(WebVttExtractor::new()))?;
-    registry.register_internal(Arc::new(MarkdownExtractor::new()))?;
-    registry.register_internal(Arc::new(StructuredExtractor::new()))?;
-    registry.register_internal(Arc::new(CsvExtractor::new()))?;
-    registry.register_internal(Arc::new(DocTagsExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(PlainTextExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(AsciiDocExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(WebVttExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(SrtExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(IcalVcardExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(MarkdownExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(StructuredExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(CsvExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(DocTagsExtractor::new()))?;
     Ok(())
 }
 
 #[cfg(feature = "office")]
 fn register_office_extractors(registry: &mut crate::plugins::registry::DocumentExtractorRegistry) -> Result<()> {
-    registry.register_internal(Arc::new(BibtexExtractor::new()))?;
-    registry.register_internal(Arc::new(CitationExtractor::new()))?;
-    registry.register_internal(Arc::new(EpubExtractor::new()))?;
-    registry.register_internal(Arc::new(FictionBookExtractor::new()))?;
-    registry.register_internal(Arc::new(RtfExtractor::new()))?;
-    registry.register_internal(Arc::new(RstExtractor::new()))?;
-    registry.register_internal(Arc::new(LatexExtractor::new()))?;
-    registry.register_internal(Arc::new(OrgModeExtractor::new()))?;
-    registry.register_internal(Arc::new(OpmlExtractor::new()))?;
-    registry.register_internal(Arc::new(TypstExtractor::new()))?;
-    registry.register_internal(Arc::new(DocExtractor::new()))?;
-    registry.register_internal(Arc::new(DocxExtractor::new()))?;
-    registry.register_internal(Arc::new(PptExtractor::new()))?;
-    registry.register_internal(Arc::new(PptxExtractor::new()))?;
-    registry.register_internal(Arc::new(OdtExtractor::new()))?;
-    registry.register_internal(Arc::new(OdpExtractor::new()))?;
-    registry.register_internal(Arc::new(DbfExtractor::new()))?;
-    registry.register_internal(Arc::new(ShpExtractor::new()))?;
-    registry.register_internal(Arc::new(ShapefileBundleExtractor::new()))?;
-    registry.register_internal(Arc::new(DxfExtractor::new()))?;
-    registry.register_internal(Arc::new(IfcExtractor::new()))?;
-    registry.register_internal(Arc::new(IgesExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(BibtexExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(CitationExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(EpubExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(FictionBookExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(RtfExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(RstExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(LatexExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(OrgModeExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(OpmlExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(TypstExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(DocExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(DocxExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(PptExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(PptxExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(OdtExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(OdpExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(DbfExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(ShpExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(ShapefileBundleExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(DxfExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(IfcExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(IgesExtractor::new()))?;
     Ok(())
 }
 
@@ -516,19 +536,19 @@ fn register_container_format_extractors(
     registry: &mut crate::plugins::registry::DocumentExtractorRegistry,
 ) -> Result<()> {
     #[cfg(feature = "hwp")]
-    registry.register_internal(Arc::new(HwpExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(HwpExtractor::new()))?;
 
     #[cfg(feature = "hwpx")]
-    registry.register_internal(Arc::new(HwpxExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(HwpxExtractor::new()))?;
 
     #[cfg(feature = "wordperfect")]
-    registry.register_internal(Arc::new(WordPerfectExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(WordPerfectExtractor::new()))?;
 
     #[cfg(feature = "iwork")]
     {
-        registry.register_internal(Arc::new(PagesExtractor::new()))?;
-        registry.register_internal(Arc::new(NumbersExtractor::new()))?;
-        registry.register_internal(Arc::new(KeynoteExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(PagesExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(NumbersExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(KeynoteExtractor::new()))?;
     }
 
     Ok(())
@@ -577,6 +597,9 @@ mod tests {
 
         #[cfg(feature = "html")]
         assert_present("html-extractor");
+
+        #[cfg(all(feature = "email", feature = "html"))]
+        assert_present("mhtml-extractor");
 
         #[cfg(feature = "tree-sitter")]
         assert_present("code-extractor");
@@ -662,10 +685,12 @@ mod tests {
         let reg = registry.read();
         let extractor_names = reg.list();
 
-        let mut expected_count = 8;
+        let mut expected_count = 10;
         assert!(extractor_names.contains(&"plain-text-extractor".to_string()));
         assert!(extractor_names.contains(&"asciidoc-extractor".to_string()));
         assert!(extractor_names.contains(&"webvtt-extractor".to_string()));
+        assert!(extractor_names.contains(&"srt-extractor".to_string()));
+        assert!(extractor_names.contains(&"ical-vcard-extractor".to_string()));
         assert!(extractor_names.contains(&"markdown-extractor".to_string()));
         assert!(extractor_names.contains(&"structured-extractor".to_string()));
         assert!(extractor_names.contains(&"djot-extractor".to_string()));

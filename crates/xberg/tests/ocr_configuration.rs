@@ -40,8 +40,11 @@ fn test_ocr_language_english() {
 
     assert_mime_type(&result, "image/png");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -60,25 +63,15 @@ fn test_ocr_language_german() {
         ..Default::default()
     };
 
-    let result = extract_uri_document_blocking(&file_path, None, &config);
+    let result = extract_uri_document_blocking(&file_path, None, &config).expect("German OCR");
 
-    match result {
-        Ok(extraction_result) => {
-            assert_mime_type(&extraction_result, "image/png");
+    assert_mime_type(&result, "image/png");
 
-            assert!(
-                extraction_result.chunks.is_none(),
-                "Chunks should be None without chunking config"
-            );
-            assert!(
-                extraction_result.detected_languages.is_none(),
-                "Language detection not enabled"
-            );
-        }
-        Err(e) => {
-            tracing::debug!("German OCR failed (language pack may not be installed): {}", e);
-        }
-    }
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -97,25 +90,15 @@ fn test_ocr_language_multiple() {
         ..Default::default()
     };
 
-    let result = extract_uri_document_blocking(&file_path, None, &config);
+    let result = extract_uri_document_blocking(&file_path, None, &config).expect("Multi-language OCR");
 
-    match result {
-        Ok(extraction_result) => {
-            assert_mime_type(&extraction_result, "image/png");
+    assert_mime_type(&result, "image/png");
 
-            assert!(
-                extraction_result.chunks.is_none(),
-                "Chunks should be None without chunking config"
-            );
-            assert!(
-                extraction_result.detected_languages.is_none(),
-                "Language detection not enabled"
-            );
-        }
-        Err(e) => {
-            tracing::debug!("Multi-language OCR failed (language pack may not be installed): {}", e);
-        }
-    }
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -142,8 +125,11 @@ fn test_ocr_psm_auto() {
 
     assert_mime_type(&result, "image/jpeg");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -171,8 +157,11 @@ fn test_ocr_psm_single_block() {
 
     assert_mime_type(&result, "image/jpeg");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -200,8 +189,11 @@ fn test_ocr_psm_single_line() {
 
     assert_mime_type(&result, "image/png");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -228,8 +220,11 @@ fn test_force_ocr_on_text_pdf() {
     assert_mime_type(&result, "application/pdf");
     assert_non_empty_content(&result);
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 
     #[cfg(feature = "pdf")]
     assert!(result.metadata.format.is_some(), "PDF should have metadata");
@@ -257,8 +252,11 @@ fn test_force_ocr_disabled() {
     assert_mime_type(&result, "application/pdf");
     assert_non_empty_content(&result);
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 
     #[cfg(feature = "pdf")]
     assert!(result.metadata.format.is_some(), "PDF should have metadata");
@@ -292,8 +290,11 @@ fn test_table_detection_enabled() {
 
     assert_mime_type(&result, "image/png");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -321,8 +322,11 @@ fn test_table_detection_disabled() {
 
     assert_mime_type(&result, "image/png");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -350,8 +354,11 @@ fn test_language_model_ngram_configuration() {
 
     assert_mime_type(&result, "image/jpeg");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -379,8 +386,11 @@ fn test_dictionary_correction_enabled() {
 
     assert_mime_type(&result, "image/jpeg");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -408,8 +418,11 @@ fn test_character_whitelist() {
 
     assert_mime_type(&result, "image/png");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -423,10 +436,7 @@ fn test_ocr_cache_enabled() {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
-            tesseract_config: Some(TesseractConfig {
-                use_cache: true,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
             ..Default::default()
         }),
         use_cache: true,
@@ -441,15 +451,15 @@ fn test_ocr_cache_enabled() {
     assert_mime_type(&result2, "image/jpeg");
 
     assert!(
-        result1.chunks.is_none(),
+        result1.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
-    assert!(result1.detected_languages.is_none(), "Language detection not enabled");
+    assert!(result1.detected_languages.is_empty(), "Language detection not enabled");
     assert!(
-        result2.chunks.is_none(),
+        result2.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
-    assert!(result2.detected_languages.is_none(), "Language detection not enabled");
+    assert!(result2.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -463,10 +473,8 @@ fn test_ocr_cache_disabled() {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
-            tesseract_config: Some(TesseractConfig {
-                use_cache: false,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         use_cache: false,
@@ -477,8 +485,11 @@ fn test_ocr_cache_disabled() {
 
     assert_mime_type(&result, "image/jpeg");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 #[test]
@@ -498,7 +509,6 @@ fn test_complex_configuration_combination() {
                 table_min_confidence: 0.7,
                 language_model_ngram_on: true,
                 tessedit_enable_dict_correction: true,
-                use_cache: true,
                 ..Default::default()
             }),
             ..Default::default()
@@ -513,6 +523,9 @@ fn test_complex_configuration_combination() {
     assert_mime_type(&result, "image/jpeg");
     assert_non_empty_content(&result);
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }

@@ -128,6 +128,7 @@ fn the_record_of_a_table_describes_the_box_that_the_table_keeps() {
         &mut tables,
         Some(&hocr),
         Some(&tsv),
+        &[],
         &Default::default(),
         super::super::ImageOcrPolicy::Default,
         &Default::default(),
@@ -185,6 +186,7 @@ fn assert_lines_outlive_claimed_rows(
         &mut tables,
         Some(&hocr),
         tsv,
+        &[],
         &TesseractConfig::default(),
         policy,
         &SecurityLimits::default(),
@@ -606,7 +608,8 @@ fn fragmented_tables_allow_an_already_complete_sibling_region() {
     assert!(table_retains_region_words(
         &document.elements,
         &ocr_table_bbox(&tables[1]).unwrap(),
-        &tables[1].cells
+        &tables[1].cells,
+        &[]
     ));
     let (reconciled, _) = reconcile_fragmented_hocr_table_rows(
         &hocr,
@@ -1069,6 +1072,7 @@ fn psm3_publication_preserves_both_rows_when_dotted_and_exact_matches_compete() 
             &mut tables,
             Some(&hocr),
             Some(&tsv),
+            &[],
             &TesseractConfig::default(),
             super::super::ImageOcrPolicy::StandaloneAutoTableRows,
             &SecurityLimits::default(),

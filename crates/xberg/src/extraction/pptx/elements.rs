@@ -8,7 +8,7 @@ use ahash::AHashMap;
 use crate::error::Result;
 
 use super::content_builder::ContentBuilder;
-use super::{PptxInternalSlideElement, join_runs_with_spacing, parser};
+use super::{PptxInternalSlideElement, PptxListLine, join_runs_with_spacing, parser};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ElementPosition {
@@ -26,9 +26,6 @@ pub(super) struct Formatting {
     pub(super) italic: bool,
     pub(super) underlined: bool,
     pub(super) strikethrough: bool,
-    /// Font size in hundredths of a point (from `a:rPr sz`).
-    pub(super) font_size: Option<u32>,
-    pub(super) lang: String,
 }
 
 #[derive(Debug, Clone)]
@@ -253,6 +250,10 @@ pub(super) struct Slide {
     /// regardless of relationship type. Used to resolve chart/SmartArt
     /// `graphicData` references, which are not images or hyperlinks.
     pub(super) rel_targets: AHashMap<String, String>,
+    /// Whether shapes were nested too deeply to be read as shapes.
+    pub(super) nesting_truncated: bool,
+    /// The slide show skips the slide.
+    pub(super) hidden: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -284,7 +285,11 @@ pub(super) enum ParsedContent {
 
 impl Slide {
     pub(super) fn from_xml(slide_number: u32, xml_data: &[u8], rels_data: Option<&[u8]>) -> Result<Self> {
-        let elements = parser::parse_slide_xml(xml_data)?;
+        let parser::ParsedSlide {
+            elements,
+            nesting_truncated,
+            hidden,
+        } = parser::parse_slide_xml(xml_data)?;
 
         let (images, hyperlinks, rel_targets) = if let Some(rels) = rels_data {
             let slide_rels = parser::parse_slide_rels(rels)?;
@@ -299,6 +304,8 @@ impl Slide {
             images,
             hyperlinks,
             rel_targets,
+            nesting_truncated,
+            hidden,
         })
     }
 
@@ -341,6 +348,19 @@ impl Slide {
         }
     }
 
+    /// The paragraphs of a list shape. Plain output carries no list markers, so there every one of them is
+    /// an ordinary paragraph.
+    fn list_lines(list: &ListElement, config: &ParserConfig) -> Vec<PptxListLine> {
+        let extract_fn: fn(&Run) -> String = if config.plain { Run::extract } else { Run::render_as_md };
+        list.items
+            .iter()
+            .map(|item| PptxListLine {
+                text: join_runs_with_spacing(&item.runs, extract_fn),
+                ordered: (item.has_bullet && !config.plain).then_some(item.is_ordered),
+            })
+            .collect()
+    }
+
     fn render_image_markdown(
         builder: &mut ContentBuilder,
         img_ref: &ImageReference,
@@ -379,8 +399,7 @@ impl Slide {
 
     /// Find the element index `to_markdown` should render as the slide's
     /// title: the first explicitly-marked title with non-empty text, or
-    /// (failing that) the first short (<100 char) text element, matching the
-    /// same two-pass search `build_slide_structure` does for its heading.
+    /// (failing that) the first short (<100 char) text element.
     fn find_markdown_title_index(elements: &[SlideElement], element_indices: &[usize]) -> Option<usize> {
         element_indices
             .iter()
@@ -485,10 +504,10 @@ impl Slide {
             } else {
                 join_runs_with_spacing(&text.runs, Run::render_as_md)
             };
-            // ~keep Internal title identity must survive plain output; only the final renderer removes its marker.
-            let mut builder = ContentBuilder::new(false);
-            builder.add_title(text_content.replace('\n', " ").trim());
-            internal_elements.push(PptxInternalSlideElement::Markdown(builder.build().0));
+            let title = text_content.replace('\n', " ").trim().to_string();
+            if !title.is_empty() {
+                internal_elements.push(PptxInternalSlideElement::Title(title));
+            }
         }
 
         let mut image_ordinal = 0_usize;
@@ -510,33 +529,28 @@ impl Slide {
                 continue;
             }
 
-            let mut builder = ContentBuilder::new(config.plain);
-            match &self.elements[idx] {
-                SlideElement::Text(text, _) => Self::render_text_markdown(&mut builder, text, config),
+            let text = match &self.elements[idx] {
+                SlideElement::Text(text, _) => {
+                    let extract_fn: fn(&Run) -> String = if config.plain { Run::extract } else { Run::render_as_md };
+                    Some(join_runs_with_spacing(&text.runs, extract_fn))
+                }
                 SlideElement::Table(table, _) => {
-                    // ~keep A Markdown round trip would split literal pipe characters and erase plain-output tables.
                     internal_elements.push(PptxInternalSlideElement::Table {
                         cells: Self::table_cells(table, config),
                         first_row_is_header: table.first_row_is_header,
                     });
-                    continue;
+                    None
                 }
-                SlideElement::List(list, _) => Self::render_list_markdown(&mut builder, list, config),
-                SlideElement::Chart(chart_ref, _) => {
-                    if let Some(text) = chart_ref.resolved_text.as_deref() {
-                        builder.add_text(text);
-                    }
+                SlideElement::List(list, _) => {
+                    internal_elements.push(PptxInternalSlideElement::List(Self::list_lines(list, config)));
+                    None
                 }
-                SlideElement::SmartArt(diagram_ref, _) => {
-                    if let Some(text) = diagram_ref.resolved_text.as_deref() {
-                        builder.add_text(text);
-                    }
-                }
-                SlideElement::Image(_, _) | SlideElement::Unknown => {}
-            }
-            let markdown = builder.build().0;
-            if !markdown.is_empty() {
-                internal_elements.push(PptxInternalSlideElement::Markdown(markdown));
+                SlideElement::Chart(chart_ref, _) => chart_ref.resolved_text.clone(),
+                SlideElement::SmartArt(diagram_ref, _) => diagram_ref.resolved_text.clone(),
+                SlideElement::Image(_, _) | SlideElement::Unknown => None,
+            };
+            if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+                internal_elements.push(PptxInternalSlideElement::Text(text));
             }
         }
 

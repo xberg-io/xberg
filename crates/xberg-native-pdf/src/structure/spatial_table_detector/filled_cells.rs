@@ -164,8 +164,9 @@ fn axis_aligned_fill(path: &PathContent) -> bool {
         return false;
     }
     let drawn = Rect::new(*x, *y, *width, *height);
+    // The bbox is the part of the rectangle left visible by the clip. ~keep
     finite(drawn)
-        && same_bounds(path.bbox, drawn)
+        && contains(drawn, path.bbox)
         && path.fill_color.is_some_and(|color| {
             [color.r, color.g, color.b]
                 .iter()

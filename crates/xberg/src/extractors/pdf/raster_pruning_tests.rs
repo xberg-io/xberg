@@ -144,11 +144,10 @@ async fn ocr_input_sizes(
     gate_decisions: Option<&[PageGateDecision]>,
 ) -> Vec<(u32, u32)> {
     let sizes = Arc::new(Mutex::new(Vec::new()));
-    crate::plugins::register_ocr_backend(Arc::new(SizeRecordingBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(SizeRecordingBackend {
         name,
         sizes: Arc::clone(&sizes),
-    }))
-    .expect("the recording backend registers");
+    })]);
 
     let content = bytes::Bytes::from(one_page_pdf());
     let config = ExtractionConfig {
@@ -159,7 +158,8 @@ async fn ocr_input_sizes(
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let detection = DetectionResult::new(raster.width(), raster.height(), Vec::new());
     let mut images = Some(vec![raster]);
     let mut detections = Some(vec![detection]);
@@ -223,7 +223,6 @@ async fn ocr_input_sizes(
     .await
     .expect("forced OCR must succeed");
 
-    crate::plugins::unregister_ocr_backend(name).expect("the recording backend unregisters");
     sizes.lock().unwrap().clone()
 }
 
@@ -231,7 +230,6 @@ async fn ocr_input_sizes(
 const REUSED_SIZE: (u32, u32) = (300, 400);
 
 #[tokio::test]
-#[serial_test::serial]
 async fn ocr_reuses_the_layout_raster_of_a_page_that_kept_it() {
     let raster = Arc::new(image::RgbImage::new(REUSED_SIZE.0, REUSED_SIZE.1));
 
@@ -241,7 +239,6 @@ async fn ocr_reuses_the_layout_raster_of_a_page_that_kept_it() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn ocr_renders_its_own_page_when_the_layout_raster_was_pruned() {
     let sizes = ocr_input_sizes("raster-reuse-pruned", pruned_raster(), None).await;
 
@@ -254,7 +251,6 @@ async fn ocr_renders_its_own_page_when_the_layout_raster_was_pruned() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn ocr_renders_its_own_page_when_the_gate_skipped_it() {
     let raster = Arc::new(image::RgbImage::new(REUSED_SIZE.0, REUSED_SIZE.1));
     let skipped = [PageGateDecision {

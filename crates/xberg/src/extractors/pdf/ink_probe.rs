@@ -259,7 +259,7 @@ pub(super) async fn contradicted_pages(
     let (Some(boundaries), false) = (layer.boundaries, candidates.is_empty()) else {
         return Ok(outcome);
     };
-    let document = match super::pdf_reopen(config).open(content.clone()) {
+    let document = match super::pdf_reopen(config).open_shared(content) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "script evidence skipped the ink probe: the PDF could not be opened");
@@ -343,7 +343,12 @@ async fn read_through_page_route(
     super::ensure_pdf_not_cancelled(probe.config)?;
     Ok(match run {
         Ok(run) => {
-            judge_reads(probe, pages, (&run.output.1, &run.output.7), outcome);
+            judge_reads(
+                probe,
+                pages,
+                (&run.pages.results_map, &run.pages.confidence_by_page),
+                outcome,
+            );
             true
         }
         Err(error) => {
@@ -413,6 +418,7 @@ fn reference_reader(probe: &Probe<'_>) -> ExtractionConfig {
         backend: latin.backend.clone(),
         priority: 100,
         language: Some(latin.language.clone()),
+        preprocessing: None,
         tesseract_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
@@ -638,10 +644,7 @@ mod tests {
             ocr: Some(crate::OcrConfig {
                 backend: "paddleocr".to_string(),
                 language: vec!["khm".to_string()],
-                tesseract_config: Some(crate::types::TesseractConfig {
-                    language: vec!["khm".to_string()],
-                    ..Default::default()
-                }),
+                tesseract_config: Some(crate::types::TesseractConfig::default()),
                 tessdata_path: Some("/models".into()),
                 ..Default::default()
             }),
@@ -657,7 +660,7 @@ mod tests {
         let reader = reference_reader(&probe);
         let ocr = reader.ocr.as_ref().unwrap();
         assert_eq!(ocr.backend, "tesseract");
-        assert_eq!(ocr.effective_tesseract_language(), ["eng"]);
+        assert_eq!(ocr.tesseract_languages(), ["eng"]);
         assert_eq!(ocr.tessdata_path.as_deref(), Some(std::path::Path::new("/models")));
         assert!(ocr.effective_thresholds().discard_suspected_ocr_noise);
         let pipeline = ocr.effective_pipeline().expect("one fixed stage");

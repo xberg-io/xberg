@@ -4,15 +4,21 @@
 //! the semantic conventions defined in [`super::conventions`].
 
 use super::conventions;
+use crate::core::config::remote_errors::public_error_message;
 
 /// Record an error on the current span using semantic conventions.
 ///
-/// Sets `otel.status_code = "ERROR"`, `xberg.error.type`, and `error.message`.
+/// Sets `otel.status_code = "ERROR"`, `xberg.error.type`, and `error.message`. The type is
+/// [`crate::XbergError::error_type`]; the message is the one the REST API reports, without
+/// server filesystem paths.
 pub(crate) fn record_error_on_current_span(error: &crate::XbergError) {
     let span = tracing::Span::current();
     span.record(conventions::OTEL_STATUS_CODE, "ERROR");
-    span.record(conventions::ERROR_TYPE, format!("{:?}", error));
-    span.record(conventions::ERROR_MESSAGE, error.to_string());
+    span.record(conventions::ERROR_TYPE, error.error_type());
+    span.record(
+        conventions::ERROR_MESSAGE,
+        public_error_message(error, &error.to_string()),
+    );
 }
 
 /// Record extraction success on the current span.
@@ -114,4 +120,72 @@ pub(crate) fn model_inference_span(model_name: &str) -> tracing::Span {
         { conventions::MODEL_NAME } = model_name,
         { conventions::MODEL_INFERENCE_MS } = tracing::field::Empty,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+    use tracing::field::Empty;
+    use tracing_subscriber::layer::{Context, SubscriberExt};
+
+    #[derive(Clone, Default)]
+    struct Recorded(Arc<Mutex<BTreeMap<&'static str, String>>>);
+
+    impl tracing::field::Visit for Recorded {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.lock().unwrap().insert(field.name(), value.to_owned());
+        }
+
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.lock().unwrap().insert(field.name(), format!("{value:?}"));
+        }
+    }
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Recorded {
+        fn on_record(&self, _: &tracing::span::Id, values: &tracing::span::Record<'_>, _: Context<'_, S>) {
+            values.record(&mut self.clone());
+        }
+    }
+
+    fn error_fields(error: &crate::XbergError) -> BTreeMap<&'static str, String> {
+        let recorded = Recorded::default();
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(recorded.clone()));
+        let span = tracing::info_span!(
+            "error_fields",
+            { conventions::OTEL_STATUS_CODE } = Empty,
+            { conventions::ERROR_TYPE } = Empty,
+            { conventions::ERROR_MESSAGE } = Empty,
+        );
+        span.in_scope(|| record_error_on_current_span(error));
+        recorded.0.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn should_record_the_error_type_and_a_message_without_server_paths() {
+        let fields = error_fields(&crate::XbergError::parsing(
+            "cannot open /srv/data/report.pdf: truncated",
+        ));
+
+        assert_eq!(fields[conventions::OTEL_STATUS_CODE], "ERROR");
+        assert_eq!(fields[conventions::ERROR_TYPE], "parsing");
+        assert_eq!(
+            fields[conventions::ERROR_MESSAGE],
+            "Parsing error: cannot open <path>: truncated"
+        );
+    }
+
+    #[test]
+    fn should_record_the_fixed_message_for_a_filesystem_error() {
+        let error = crate::XbergError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no such file: /srv/my data/report.pdf",
+        ));
+
+        let fields = error_fields(&error);
+
+        assert_eq!(fields[conventions::ERROR_TYPE], "io");
+        assert_eq!(fields[conventions::ERROR_MESSAGE], "IO error: file not found");
+    }
 }

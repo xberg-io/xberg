@@ -44,7 +44,7 @@ class XbergDocumentReaderMetadataTest {
 					    "abstract_text": "A test document abstract",
 					    "output_format": "plain"
 					  },
-					  "tables": [{"cells": [["A","B"]], "markdown": "| A | B |", "page_number": 0}],
+					  "tables": [{"cells": [["A","B"]], "page_number": 0}],
 					  "detected_languages": ["en", "de"],
 					  "quality_score": 0.95,
 					  "chunks": [],
@@ -198,7 +198,7 @@ class XbergDocumentReaderMetadataTest {
 					  "content": "Text",
 					  "mime_type": "application/pdf",
 					  "metadata": {},
-					  "tables": [{"cells": [["A","B"]], "markdown": "| A | B |", "page_number": 0}],
+					  "tables": [{"cells": [["A","B"]], "page_number": 0}],
 					  "detected_languages": [],
 					  "chunks": [],
 					  "images": [],
@@ -216,7 +216,7 @@ class XbergDocumentReaderMetadataTest {
         assertThat(metadata.get("table_count")).isEqualTo(1);
         assertThat(metadata.get("tables")).isInstanceOf(String.class);
         String tablesJson = (String)metadata.get("tables");
-        assertThat(tablesJson).contains("| A | B |");
+        assertThat(tablesJson).contains("\"cells\":[[\"A\",\"B\"]]");
       }
     }
 

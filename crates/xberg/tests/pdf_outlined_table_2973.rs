@@ -66,10 +66,8 @@ async fn read(pdf: &[u8], output_format: OutputFormat, force_ocr: bool, disable_
                 backend: "tesseract".into(),
                 language: vec!["eng".into()],
                 tessdata_path: Some(tessdata.path().to_owned()),
-                tesseract_config: Some(TesseractConfig {
-                    use_cache: false,
-                    ..Default::default()
-                }),
+                tesseract_config: Some(TesseractConfig::default()),
+                backend_options: Some(serde_json::json!({ "use_cache": false })),
                 ..Default::default()
             }),
             ..Default::default()
@@ -164,12 +162,14 @@ async fn outlined_table_controls_preserve_route_and_multiplicity() {
             actual.sort_unstable();
             expected.sort_unstable();
             assert_eq!(actual, expected, "{format:?} {label}");
-            let method = if label == "short heading" && format == OutputFormat::Markdown {
-                ExtractionMethod::Ocr
-            } else {
-                method
-            };
             assert_eq!(document.extraction_method, Some(method), "{format:?} {label}");
+            if label == "short heading" {
+                assert_eq!(
+                    tokens(&document.content),
+                    tokens(transcript),
+                    "{format:?} {label} order"
+                );
+            }
         }
     }
 }

@@ -63,7 +63,7 @@ fn document_structure_config() -> ExtractionConfig {
 }
 
 #[tokio::test]
-async fn should_extract_speaker_notes_as_a_distinct_raw_block_issue_95() {
+async fn should_extract_speaker_notes_as_a_marked_paragraph_issue_95() {
     let notes_page = concat!(
         r#"<draw:page draw:name="Intro">"#,
         r#"<draw:frame><draw:text-box><text:p>Slide body text</text:p></draw:text-box></draw:frame>"#,
@@ -78,36 +78,23 @@ async fn should_extract_speaker_notes_as_a_distinct_raw_block_issue_95() {
         .expect("ODP extraction should succeed");
     let structure = result.document.expect("document structure should be present");
 
-    let notes_block = structure.nodes.iter().find(|n| {
-        matches!(
-            &n.content,
-            NodeContent::RawBlock { format, .. } if format == "odp-speaker-notes"
-        )
-    });
-    let Some(notes_block) = notes_block else {
-        panic!("expected an odp-speaker-notes raw block; nodes: {:?}", structure.nodes);
-    };
-    let NodeContent::RawBlock { content, .. } = &notes_block.content else {
-        unreachable!()
-    };
-    assert_eq!(content.as_str(), "Remember to smile");
-
-    let has_slide_body = structure
+    let paragraphs: Vec<(&str, Option<&str>)> = structure
         .nodes
         .iter()
-        .any(|n| matches!(&n.content, NodeContent::Paragraph { text } if text == "Slide body text"));
-    assert!(
-        has_slide_body,
-        "speaker notes must not replace or merge into the slide's own body text"
-    );
-
-    let notes_leaked_into_body = structure
-        .nodes
-        .iter()
-        .any(|n| matches!(&n.content, NodeContent::Paragraph { text } if text == "Remember to smile"));
-    assert!(
-        !notes_leaked_into_body,
-        "speaker notes must stay a distinct raw block, not a slide-body paragraph"
+        .filter_map(|n| match &n.content {
+            NodeContent::Paragraph { text } => Some((
+                text.as_str(),
+                n.attributes
+                    .as_ref()
+                    .and_then(|attributes| attributes.get("role"))
+                    .map(String::as_str),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        paragraphs,
+        [("Slide body text", None), ("Remember to smile", Some("speaker-notes")),]
     );
 }
 

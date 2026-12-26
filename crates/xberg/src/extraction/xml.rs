@@ -19,7 +19,7 @@
 //! # fn example() -> xberg::Result<()> {
 //! let xml = b"<root><item>Hello</item><item>World</item></root>";
 //! let limits = SecurityLimits::default();
-//! let result = parse_xml(xml, false, &limits)?; // false = trim whitespace
+//! let result = parse_xml(xml, false, &limits, None)?; // false = trim whitespace
 //!
 //! // Content preserves element hierarchy through indentation
 //! assert!(result.content.contains("item\n  Hello"));
@@ -51,16 +51,18 @@ pub(crate) fn parse_xml_svg(
     xml_bytes: &[u8],
     preserve_whitespace: bool,
     limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<XmlExtractionResult> {
-    parse_xml_inner(xml_bytes, preserve_whitespace, true, limits)
+    parse_xml_inner(xml_bytes, preserve_whitespace, true, limits, cancel)
 }
 
 pub(crate) fn parse_xml(
     xml_bytes: &[u8],
     preserve_whitespace: bool,
     limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<XmlExtractionResult> {
-    parse_xml_inner(xml_bytes, preserve_whitespace, false, limits)
+    parse_xml_inner(xml_bytes, preserve_whitespace, false, limits, cancel)
 }
 
 fn parse_xml_inner(
@@ -68,6 +70,7 @@ fn parse_xml_inner(
     preserve_whitespace: bool,
     svg_mode: bool,
     limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<XmlExtractionResult> {
     let effective_bytes = normalize_to_utf8(xml_bytes)?;
 
@@ -77,7 +80,7 @@ fn parse_xml_inner(
     let mut reader = EntityReader::from_bytes(&effective_bytes);
     reader.config_mut().check_end_names = false;
 
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = SecurityBudget::from_limits(limits).with_cancel(cancel);
     let mut state = XmlParseState {
         content: String::new(),
         element_count: 0,
@@ -363,7 +366,7 @@ mod tests {
     #[test]
     fn test_simple_xml() {
         let xml = b"<root><item>Hello</item><item>World</item></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("item\n  Hello"));
         assert!(result.content.contains("item\n  World"));
         assert_eq!(result.element_count, 3);
@@ -375,7 +378,7 @@ mod tests {
     #[test]
     fn test_xml_with_cdata() {
         let xml = b"<root><![CDATA[Special <characters> & data]]></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("Special <characters> & data"));
         assert_eq!(result.element_count, 1);
     }
@@ -383,7 +386,7 @@ mod tests {
     #[test]
     fn test_malformed_xml_lenient() {
         let xml = b"<root><item>Unclosed<item2>Content</root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(!result.content.is_empty());
         assert!(result.content.contains("Content"));
     }
@@ -391,7 +394,7 @@ mod tests {
     #[test]
     fn test_empty_xml() {
         let xml = b"<root></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert_eq!(result.content, "root");
         assert_eq!(result.element_count, 1);
         assert_eq!(result.unique_elements.len(), 1);
@@ -400,15 +403,15 @@ mod tests {
     #[test]
     fn test_whitespace_handling() {
         let xml = b"<root>  <item>  Text  </item>  </root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("item\n  Text"));
     }
 
     #[test]
     fn test_preserve_whitespace() {
         let xml = b"<root>  Text with   spaces  </root>";
-        let result_trimmed = parse_xml(xml, false, &default_limits()).unwrap();
-        let result_preserved = parse_xml(xml, true, &default_limits()).unwrap();
+        let result_trimmed = parse_xml(xml, false, &default_limits(), None).unwrap();
+        let result_preserved = parse_xml(xml, true, &default_limits(), None).unwrap();
         assert!(result_trimmed.content.contains("Text with   spaces"));
         assert!(result_preserved.content.len() >= result_trimmed.content.len());
     }
@@ -416,7 +419,7 @@ mod tests {
     #[test]
     fn test_element_counting() {
         let xml = b"<root><a/><b/><c/><b/><d/></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert_eq!(result.element_count, 6);
         assert_eq!(result.unique_elements.len(), 5);
         assert!(result.unique_elements.contains(&"b".to_string()));
@@ -425,7 +428,7 @@ mod tests {
     #[test]
     fn test_xml_with_attributes() {
         let xml = br#"<root id="1"><item type="test">Content</item></root>"#;
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("item (type: test)\n  Content"));
         assert_eq!(result.element_count, 2);
     }
@@ -433,7 +436,7 @@ mod tests {
     #[test]
     fn test_xml_with_namespaces() {
         let xml = b"<ns:root xmlns:ns=\"http://example.com\"><ns:item>Text</ns:item></ns:root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("Text"));
         assert!(result.element_count >= 2);
     }
@@ -441,7 +444,7 @@ mod tests {
     #[test]
     fn test_xml_with_comments() {
         let xml = b"<root><!-- Comment --><item>Text</item></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("item\n  Text"));
         assert_eq!(result.element_count, 2);
     }
@@ -449,7 +452,7 @@ mod tests {
     #[test]
     fn test_xml_with_processing_instructions() {
         let xml = b"<?xml version=\"1.0\"?><root><item>Text</item></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("item\n  Text"));
         assert_eq!(result.element_count, 2);
     }
@@ -457,7 +460,7 @@ mod tests {
     #[test]
     fn test_xml_with_mixed_content() {
         let xml = b"<root>Text before<item>nested</item>Text after</root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("Text before"));
         assert!(result.content.contains("item\n  nested"));
         assert!(result.content.contains("Text after"));
@@ -466,7 +469,7 @@ mod tests {
     #[test]
     fn test_xml_empty_bytes() {
         let xml = b"";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert_eq!(result.content, "");
         assert_eq!(result.element_count, 0);
         assert!(result.unique_elements.is_empty());
@@ -475,7 +478,7 @@ mod tests {
     #[test]
     fn test_xml_only_whitespace() {
         let xml = b"   \n\t  ";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert_eq!(result.content, "");
         assert_eq!(result.element_count, 0);
     }
@@ -483,7 +486,7 @@ mod tests {
     #[test]
     fn test_xml_with_nested_elements() {
         let xml = b"<root><parent><child><grandchild>Deep</grandchild></child></parent></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("    grandchild\n      Deep"));
         assert_eq!(result.element_count, 4);
         assert_eq!(result.unique_elements.len(), 4);
@@ -492,14 +495,14 @@ mod tests {
     #[test]
     fn test_xml_with_special_characters() {
         let xml = b"<root>&lt;&gt;&amp;&quot;&apos;</root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.element_count >= 1);
     }
 
     #[test]
     fn test_xml_self_closing_tags() {
         let xml = b"<root><item1/><item2/><item3/></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert_eq!(result.element_count, 4);
         assert_eq!(result.unique_elements.len(), 4);
     }
@@ -507,7 +510,7 @@ mod tests {
     #[test]
     fn test_xml_multiple_text_nodes() {
         let xml = b"<root>First<a/>Second<b/>Third</root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("First"));
         assert!(result.content.contains("Second"));
         assert!(result.content.contains("Third"));
@@ -516,7 +519,7 @@ mod tests {
     #[test]
     fn test_xml_with_newlines() {
         let xml = b"<root>\n  <item>\n    Text\n  </item>\n</root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("item\n  Text"));
     }
 
@@ -524,14 +527,14 @@ mod tests {
     fn test_xml_large_cdata() {
         let large_text = "A".repeat(10000);
         let xml = format!("<root><![CDATA[{}]]></root>", large_text);
-        let result = parse_xml(xml.as_bytes(), false, &default_limits()).unwrap();
+        let result = parse_xml(xml.as_bytes(), false, &default_limits(), None).unwrap();
         assert!(result.content.contains(&large_text));
     }
 
     #[test]
     fn test_xml_unique_elements_sorted() {
         let xml = b"<root><z/><a/><m/><b/></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         let expected = vec!["a", "b", "m", "root", "z"];
         assert_eq!(result.unique_elements, expected);
     }
@@ -539,7 +542,7 @@ mod tests {
     #[test]
     fn test_xml_result_structure() {
         let xml = b"<root><item>Test</item></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
 
         assert!(!result.content.is_empty());
         assert!(result.element_count > 0);
@@ -549,7 +552,7 @@ mod tests {
     #[test]
     fn test_xml_with_multiple_cdata_sections() {
         let xml = b"<root><![CDATA[First]]>Text<![CDATA[Second]]></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("First"));
         assert!(result.content.contains("Text"));
         assert!(result.content.contains("Second"));
@@ -558,8 +561,8 @@ mod tests {
     #[test]
     fn test_xml_preserve_whitespace_flag() {
         let xml = b"<root>  A  B  </root>";
-        let without_preserve = parse_xml(xml, false, &default_limits()).unwrap();
-        let with_preserve = parse_xml(xml, true, &default_limits()).unwrap();
+        let without_preserve = parse_xml(xml, false, &default_limits(), None).unwrap();
+        let with_preserve = parse_xml(xml, true, &default_limits(), None).unwrap();
 
         assert!(!without_preserve.content.starts_with(' '));
 
@@ -569,14 +572,14 @@ mod tests {
     #[test]
     fn test_xml_element_count_accuracy() {
         let xml = b"<root><a><b><c/></b></a><d/></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert_eq!(result.element_count, 5);
     }
 
     #[test]
     fn test_xml_with_invalid_utf8() {
         let xml = b"<root><item>Valid text \xFF invalid</item></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("Valid text"));
         assert_eq!(result.element_count, 2);
     }
@@ -584,7 +587,7 @@ mod tests {
     #[test]
     fn test_xml_cdata_with_invalid_utf8() {
         let xml = b"<root><![CDATA[Text \xFF more text]]></root>";
-        let result = parse_xml(xml, false, &default_limits()).unwrap();
+        let result = parse_xml(xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("Text"));
         assert!(result.content.contains("more text"));
         assert_eq!(result.element_count, 1);
@@ -593,7 +596,7 @@ mod tests {
     #[test]
     fn test_xml_element_name_with_invalid_utf8() {
         let xml = b"<root><item\xFF>Content</item\xFF></root>";
-        let result = parse_xml(xml, false, &default_limits());
+        let result = parse_xml(xml, false, &default_limits(), None);
         let _ = result;
     }
 
@@ -603,7 +606,7 @@ mod tests {
         for c in "<r>A</r>".encode_utf16() {
             xml.extend_from_slice(&c.to_le_bytes());
         }
-        let result = parse_xml(&xml, false, &default_limits()).unwrap();
+        let result = parse_xml(&xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("A"));
     }
 
@@ -613,7 +616,7 @@ mod tests {
         for c in "<r>B</r>".encode_utf16() {
             xml.extend_from_slice(&c.to_be_bytes());
         }
-        let result = parse_xml(&xml, false, &default_limits()).unwrap();
+        let result = parse_xml(&xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("B"));
     }
 
@@ -624,7 +627,7 @@ mod tests {
             xml.extend_from_slice(&c.to_le_bytes());
         }
         xml.push(0x0A);
-        let result = parse_xml(&xml, false, &default_limits()).unwrap();
+        let result = parse_xml(&xml, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("X"));
     }
 
@@ -635,7 +638,7 @@ mod tests {
             <text>Hello</text>
             <title>My Title</title>
         </svg>"#;
-        let result = parse_xml_svg(svg, false, &default_limits()).unwrap();
+        let result = parse_xml_svg(svg, false, &default_limits(), None).unwrap();
         assert!(
             !result.content.contains("var x"),
             "script CDATA should not appear in SVG output"
@@ -660,7 +663,7 @@ mod tests {
             <style type="text/css"><![CDATA[ .cls { fill: red; } ]]></style>
             <text>Visible</text>
         </svg>"#;
-        let result = parse_xml_svg(svg, false, &default_limits()).unwrap();
+        let result = parse_xml_svg(svg, false, &default_limits(), None).unwrap();
         assert!(
             !result.content.contains("fill"),
             "style CDATA should not appear in SVG output"
@@ -684,7 +687,7 @@ mod tests {
             <text><tspan>Span text</tspan></text>
             <rect width="100" height="50"/>
         </svg>"#;
-        let result = parse_xml_svg(svg, false, &default_limits()).unwrap();
+        let result = parse_xml_svg(svg, false, &default_limits(), None).unwrap();
         assert!(result.content.contains("Chart Title"), "title text should be included");
         assert!(result.content.contains("A description"), "desc text should be included");
         assert!(
@@ -699,7 +702,7 @@ mod tests {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg">
             <text><![CDATA[CDATA in text]]></text>
         </svg>"#;
-        let result = parse_xml_svg(svg, false, &default_limits()).unwrap();
+        let result = parse_xml_svg(svg, false, &default_limits(), None).unwrap();
         assert!(
             result.content.contains("CDATA in text"),
             "CDATA inside text element should be included"
@@ -712,7 +715,7 @@ mod tests {
             .join("../../test_documents/vendored/unstructured/xml/factbook-utf-16.xml");
         if path.exists() {
             let xml = std::fs::read(&path).unwrap();
-            let result = parse_xml(&xml, false, &default_limits()).unwrap();
+            let result = parse_xml(&xml, false, &default_limits(), None).unwrap();
             assert!(
                 !result.content.is_empty(),
                 "factbook-utf-16.xml should produce non-empty content"

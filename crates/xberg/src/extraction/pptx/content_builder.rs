@@ -83,14 +83,14 @@ impl ContentBuilder {
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes,
                 section_name,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             });
         }
     }
@@ -143,30 +143,23 @@ impl ContentBuilder {
             let owned: Vec<Vec<String>> = rows.to_vec();
             self.content.push_str(&crate::extraction::cells_to_text(&owned));
         } else {
-            let mut col_widths = vec![3usize; num_cols];
-            for row in rows {
-                for (i, cell) in row.iter().enumerate() {
-                    col_widths[i] = col_widths[i].max(cell.len());
-                }
-            }
-
+            // Cells are not padded to a column width: that would cost rows times the longest cell. ~keep
             for (row_idx, row) in rows.iter().enumerate() {
                 self.content.push('|');
-                for (i, cell) in row.iter().enumerate() {
-                    let width = col_widths.get(i).copied().unwrap_or(3);
-                    self.content.push_str(&format!(" {:width$} |", cell, width = width));
+                for cell in row {
+                    self.content.push(' ');
+                    push_table_cell(&mut self.content, cell);
+                    self.content.push_str(" |");
                 }
-                for i in row.len()..num_cols {
-                    let width = col_widths.get(i).copied().unwrap_or(3);
-                    self.content.push_str(&format!(" {:width$} |", "", width = width));
+                for _ in row.len()..num_cols {
+                    self.content.push_str("  |");
                 }
                 self.content.push('\n');
 
                 if row_idx == 0 {
                     self.content.push('|');
-                    for i in 0..num_cols {
-                        let width = col_widths.get(i).copied().unwrap_or(3);
-                        self.content.push_str(&format!(" {} |", "-".repeat(width)));
+                    for _ in 0..num_cols {
+                        self.content.push_str(" --- |");
                     }
                     self.content.push('\n');
                 }
@@ -237,5 +230,46 @@ impl ContentBuilder {
             None
         };
         (content, boundaries, pages)
+    }
+}
+
+/// Append `cell` as the text of one Markdown table cell: a pipe is escaped and a line break
+/// becomes a space, so the cell stays one cell of one row.
+fn push_table_cell(out: &mut String, cell: &str) {
+    for character in cell.chars() {
+        match character {
+            '|' => out.push_str("\\|"),
+            '\n' | '\r' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn markdown_table(rows: &[Vec<String>]) -> String {
+        let mut builder = ContentBuilder::with_page_config(0, None, false);
+        builder.add_table(rows);
+        builder.build().0
+    }
+
+    #[test]
+    fn should_write_table_cells_unpadded_and_escaped() {
+        let rows = vec![vec!["a|b".to_string(), "two\nlines".to_string()], vec!["x".to_string()]];
+
+        assert_eq!(
+            markdown_table(&rows).trim(),
+            "| a\\|b | two lines |\n| --- | --- |\n| x |  |"
+        );
+    }
+
+    #[test]
+    fn should_not_widen_every_row_to_the_longest_cell() {
+        let mut rows = vec![vec!["y".repeat(100_000), String::new()]];
+        rows.extend((0..1_000).map(|_| vec![String::new(), String::new()]));
+
+        assert!(markdown_table(&rows).len() < 150_000);
     }
 }

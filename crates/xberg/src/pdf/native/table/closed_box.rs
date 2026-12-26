@@ -1,21 +1,25 @@
 //! The closed-box flag of native tables, carried from the detector to document assembly.
 
+use std::collections::HashMap;
+
 use crate::types::{BoundingBox, Table};
 
 /// For each emitted table, whether it lies on a native table that holds a closed box: both share a page and their
 /// boxes overlap by at least half of the smaller box. Stitching and splitting change the native tables before
 /// assembly, so the flag follows the page area and not the table's index. ~keep
 pub(crate) fn mask(emitted: &[Table], native: &[Table], closed_box: &[bool]) -> Vec<bool> {
+    let mut boxed: HashMap<u32, Vec<Option<BoundingBox>>> = HashMap::new();
+    for (source, _) in native.iter().zip(closed_box).filter(|&(_, &boxed)| boxed) {
+        boxed.entry(source.page_number).or_default().push(source.bounding_box);
+    }
     emitted
         .iter()
         .map(|table| {
-            native
-                .iter()
-                .zip(closed_box)
-                .filter(|&(_, &boxed)| boxed)
-                .any(|(source, _)| {
-                    source.page_number == table.page_number && overlaps_by_half(source.bounding_box, table.bounding_box)
-                })
+            boxed.get(&table.page_number).is_some_and(|sources| {
+                sources
+                    .iter()
+                    .any(|&source| overlaps_by_half(source, table.bounding_box))
+            })
         })
         .collect()
 }

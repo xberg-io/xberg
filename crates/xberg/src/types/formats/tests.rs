@@ -38,19 +38,12 @@ fn should_describe_binding_dtos_as_named_object_schemas() {
 
 #[test]
 fn should_serialize_presentation_hyperlink_as_named_object() {
-    let legacy = json!(["https://xberg.io", "Xberg"]);
     let named_json = json!({"url": "https://xberg.io", "label": "Xberg"});
-    let hyperlink: PresentationHyperlink = serde_json::from_value(legacy).expect("legacy hyperlink must deserialize");
     let named: PresentationHyperlink =
         serde_json::from_value(named_json.clone()).expect("named hyperlink must deserialize");
 
-    assert_eq!(hyperlink.url, "https://xberg.io");
-    assert_eq!(hyperlink.label.as_deref(), Some("Xberg"));
-    assert_eq!(named, hyperlink);
-    assert_eq!(
-        serde_json::to_value(hyperlink).expect("hyperlink must serialize"),
-        named_json
-    );
+    assert_eq!(named.url, "https://xberg.io");
+    assert_eq!(named.label.as_deref(), Some("Xberg"));
     assert_eq!(
         serde_json::to_value(named).expect("named hyperlink must serialize"),
         named_json
@@ -59,21 +52,51 @@ fn should_serialize_presentation_hyperlink_as_named_object() {
 
 #[test]
 fn should_serialize_missing_hyperlink_label_as_named_null() {
-    let legacy = json!(["https://xberg.io", null]);
-    let named_json = json!({"url": "https://xberg.io", "label": null});
-    let positional: PresentationHyperlink = serde_json::from_value(legacy).expect("legacy null label must deserialize");
     let named: PresentationHyperlink =
         serde_json::from_value(json!({"url": "https://xberg.io"})).expect("omitted named label must deserialize");
 
-    assert_eq!(named, positional);
-    assert_eq!(
-        serde_json::to_value(positional).expect("hyperlink must serialize"),
-        named_json
-    );
+    assert_eq!(named.label, None);
     assert_eq!(
         serde_json::to_value(named).expect("named hyperlink must serialize"),
-        named_json
+        json!({"url": "https://xberg.io", "label": null})
     );
+}
+
+#[test]
+fn should_reject_positional_array_for_presentation_hyperlink() {
+    let error = serde_json::from_value::<PresentationHyperlink>(json!(["https://xberg.io", "Xberg"]))
+        .expect_err("an array is not a hyperlink");
+
+    assert_eq!(
+        error.to_string(),
+        "invalid type: sequence, expected an object with named fields"
+    );
+}
+
+#[test]
+fn should_reject_cleaned_text_key_for_email_content() {
+    let email = EmailExtractionResult {
+        subject: None,
+        from_email: None,
+        to_emails: Vec::new(),
+        cc_emails: Vec::new(),
+        bcc_emails: Vec::new(),
+        date: None,
+        message_id: None,
+        plain_text: None,
+        html_content: None,
+        content: "body".to_string(),
+        attachments: Vec::new(),
+        metadata: Default::default(),
+    };
+    let mut json = serde_json::to_value(email).expect("email result serializes");
+    let object = json.as_object_mut().expect("email result is an object");
+    let content = object.remove("content").expect("content is serialized");
+    object.insert("cleaned_text".to_string(), content);
+
+    let error = serde_json::from_value::<EmailExtractionResult>(json).expect_err("cleaned_text is not read");
+
+    assert_eq!(error.to_string(), "missing field `content`");
 }
 
 #[test]
@@ -222,4 +245,25 @@ fn should_deserialize_integer_thresholding_method_and_default_when_omitted() {
     }
     let omitted: TesseractConfig = serde_json::from_value(json!({})).expect("empty object must deserialize");
     assert_eq!(omitted.thresholding_method, 0);
+}
+
+#[test]
+fn should_keep_every_tesseract_output_format_spelling() {
+    for (name, format) in [
+        ("text", TesseractOutputFormat::Text),
+        ("markdown", TesseractOutputFormat::Markdown),
+        ("hocr", TesseractOutputFormat::Hocr),
+        ("tsv", TesseractOutputFormat::Tsv),
+    ] {
+        let config: TesseractConfig = serde_json::from_value(serde_json::json!({ "output_format": name })).expect(name);
+        assert_eq!(config.output_format, format);
+        assert_eq!(format.as_str(), name);
+        assert_eq!(serde_json::to_value(format).expect(name), name);
+    }
+    assert!(serde_json::from_str::<TesseractConfig>(r#"{"output_format":"alto"}"#).is_err());
+    assert!(serde_json::from_str::<TesseractConfig>(r#"{"output_format":"Markdown"}"#).is_err());
+    assert_eq!(
+        TesseractConfig::default().output_format,
+        TesseractOutputFormat::Markdown
+    );
 }

@@ -1,0 +1,40 @@
+{
+  "id": "error_translation_max_segment_chars_zero",
+  "category": "error",
+  "description": "Error when the translation segment size is zero",
+  "docs": {
+    "topic": "error",
+    "title": "Error when the translation segment size is zero",
+    "description": "Error when the translation segment size is zero",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "error",
+    "validation",
+    "translation"
+  ],
+  "call": "extract",
+  "input": {
+    "kind": "bytes",
+    "bytes": [
+      81, 117, 97, 114, 116, 101, 114, 108, 121, 32, 114, 101, 112, 111, 114, 116, 46, 10
+    ],
+    "mime_type": "text/plain",
+    "filename": "report.txt"
+  },
+  "assertions": [
+    {
+      "type": "error",
+      "value": "translation.max_segment_chars must be greater than zero"
+    }
+  ],
+  "config": {
+    "translation": {
+      "target_lang": "de",
+      "llm": {
+        "model": "openai/gpt-4o"
+      },
+      "max_segment_chars": 0
+    }
+  }
+}

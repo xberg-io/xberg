@@ -176,9 +176,7 @@ pub(in crate::extractors::pdf::ocr) fn plan(
     ocr: &OcrConfig,
     work: &mut usize,
 ) -> Option<PlannedPaint> {
-    if ocr.effective_tesseract_language().as_slice() != ["eng"]
-        || !page_is_dominated_by_noise_lines(read.content.lines())
-    {
+    if ocr.tesseract_languages().as_slice() != ["eng"] || !page_is_dominated_by_noise_lines(read.content.lines()) {
         return None;
     }
     let raster = super::super::document::processed_ocr_layout_dimensions(&read.metadata)?;
@@ -225,10 +223,20 @@ impl PlannedPaint {
         pdf: std::sync::Arc<PdfDocument>,
         config: &ExtractionConfig,
         ocr: &OcrConfig,
+        warnings: &mut Vec<crate::types::ProcessingWarning>,
     ) -> Option<Retention> {
-        let cancel = config.cancel_token.clone();
+        let cancel = config.runtime.cancel_token.clone();
         let ocr = ocr.clone();
-        tokio::task::spawn_blocking(crate::core::extractor::cacheability::blocking(move || {
+        let permit = super::super::page_permits::admit_proof_read(cancel.as_ref())
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(%error, "Noise paint proof was not admitted");
+                // A result without the proof must not serve later calls. ~keep
+                crate::core::extractor::cacheability::invalidate_current();
+            })
+            .ok()?;
+        let proof = tokio::task::spawn_blocking(crate::core::extractor::cacheability::blocking(move || {
+            let _permit = permit;
             let probe = PaintProbe {
                 pdf: &pdf,
                 page: self.page,
@@ -237,16 +245,37 @@ impl PlannedPaint {
                 bytes: self.bytes,
                 cancel: cancel.as_ref(),
             };
-            let isolated = probe.crop(&self.geometry, Some(true))?;
-            let without = probe.crop(&self.geometry, Some(false))?;
-            let drawn = probe.crop(&self.geometry, None)?;
-            let visible = visible_ink(&isolated, &drawn, &without)?;
+            let Some(isolated) = probe.crop(&self.geometry, Some(true)) else {
+                return Ok(None);
+            };
+            let Some(without) = probe.crop(&self.geometry, Some(false)) else {
+                return Ok(None);
+            };
+            let Some(drawn) = probe.crop(&self.geometry, None) else {
+                return Ok(None);
+            };
+            let Some(visible) = visible_ink(&isolated, &drawn, &without) else {
+                return Ok(None);
+            };
             recognition_matches(&isolated, &without, Some(&visible), &self.retention.word, &ocr)
-                .then_some(self.retention)
+                .map(|matches| matches.then_some(self.retention))
         }))
         .await
-        .ok()?
+        .ok()?;
+        settle_proof(proof, warnings)
     }
+}
+
+/// A proof whose read failed proves nothing, and the page says so.
+fn settle_proof(
+    proof: crate::Result<Option<Retention>>,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
+) -> Option<Retention> {
+    proof.unwrap_or_else(|error| {
+        tracing::warn!(error = %error.pdf_ocr_trace_category(), "Noise paint proof read failed");
+        crate::extractors::image::optional_read_failed(warnings, "noise proof", &error);
+        None
+    })
 }
 
 fn visible_ink(isolated: &GrayImage, drawn: &GrayImage, without: &GrayImage) -> Option<GrayImage> {
@@ -271,10 +300,9 @@ fn recognition_matches(
     visible: Option<&GrayImage>,
     word: &str,
     ocr: &OcrConfig,
-) -> bool {
-    let Ok(processor) = OcrProcessor::new(None) else {
-        return false;
-    };
+) -> crate::Result<bool> {
+    let failed = |error: &dyn std::fmt::Display| crate::XbergError::ocr(error.to_string());
+    let processor = OcrProcessor::new(None).map_err(|error| failed(&error))?;
     let recognition = crate::ocr::types::TesseractConfig {
         language: "eng".into(),
         tessdata_path: ocr.tessdata_path.clone(),
@@ -286,7 +314,7 @@ fn recognition_matches(
         source_dpi: Some(PROBE_DPI as f64),
         ..Default::default()
     };
-    let recognize = |image: &GrayImage| {
+    let recognize = |image: &GrayImage| -> crate::Result<String> {
         let mut png = Vec::new();
         image::codecs::png::PngEncoder::new(&mut png)
             .write_image(
@@ -295,20 +323,130 @@ fn recognition_matches(
                 image.height(),
                 image::ExtendedColorType::L8,
             )
-            .ok()?;
+            .map_err(|error| failed(&error))?;
         processor
             .process_image_with_policy(&png, &recognition, None, ImageOcrPolicy::ProvisionedModelsOnly)
-            .ok()
             .map(|read| read.content)
+            .map_err(|error| failed(&error))
     };
-    recognize(isolated).is_some_and(|text| text.trim() == word)
-        && recognize(without).is_some_and(|text| text.trim() != word)
-        && visible.is_none_or(|visible| recognize(visible).is_some_and(|text| text.trim() == word))
+    Ok(recognize(isolated)?.trim() == word
+        && recognize(without)?.trim() != word
+        && match visible {
+            Some(visible) => recognize(visible)?.trim() == word,
+            None => true,
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_retry_failure_of_a_noise_proof_read_is_reported() {
+        let empty = GrayImage::new(0, 0);
+        let proof = recognition_matches(&empty, &empty, None, "CAS", &OcrConfig::default()).map(|_| None::<Retention>);
+        let mut warnings = Vec::new();
+
+        assert!(settle_proof(proof, &mut warnings).is_none());
+
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].message,
+            "Optional OCR retry (noise proof) failed (ocr); kept the first read."
+        );
+    }
+
+    #[test]
+    fn verify_waits_for_a_recognition_permit() {
+        super::super::super::page_permits::run_in_own_process(
+            module_path!(),
+            "verify_waits_for_a_recognition_permit_child",
+        );
+    }
+
+    /// A proof planned on a page that paints nothing.
+    fn planned_on_a_blank_page() -> (std::sync::Arc<PdfDocument>, PlannedPaint) {
+        use lopdf::dictionary;
+
+        let mut document = lopdf::Document::with_version("1.7");
+        let pages = document.new_object_id();
+        let page = document.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        });
+        document.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+        );
+        let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        document.trailer.set("Root", catalog);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).unwrap();
+        let pdf = std::sync::Arc::new(PdfDocument::from_bytes(bytes).unwrap());
+        let planned = PlannedPaint {
+            page: 0,
+            raster: (2550, 3300),
+            image: ObjectRef::new(9, 0),
+            bytes: MAX_WORKING_BYTES,
+            geometry: OcrBoundingGeometry::Rectangle {
+                left: 281,
+                top: 1201,
+                width: 130,
+                height: 64,
+            },
+            retention: Retention {
+                transcript: blake3::hash(b"CAS"),
+                word: "CAS".to_owned(),
+            },
+        };
+        (pdf, planned)
+    }
+
+    #[tokio::test]
+    #[ignore = "run in an isolated subprocess by verify_waits_for_a_recognition_permit"]
+    async fn verify_waits_for_a_recognition_permit_child() {
+        let (pdf, planned) = planned_on_a_blank_page();
+
+        let retention = super::super::super::page_permits::assert_waits_for_a_recognition_permit(planned.verify(
+            pdf,
+            &ExtractionConfig::default(),
+            &OcrConfig::default(),
+            &mut Vec::new(),
+        ))
+        .await;
+
+        assert!(retention.is_none(), "the page holds no paint to prove");
+    }
+
+    #[test]
+    fn an_unadmitted_proof_is_not_cached() {
+        super::super::super::page_permits::run_in_own_process(
+            module_path!(),
+            "an_unadmitted_proof_is_not_cached_child",
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "run in an isolated subprocess by an_unadmitted_proof_is_not_cached"]
+    async fn an_unadmitted_proof_is_not_cached_child() {
+        let _held = super::super::super::page_permits::hold_every_recognition_permit().await;
+        let (pdf, planned) = planned_on_a_blank_page();
+        let cancel = crate::cancellation::CancellationToken::new();
+        cancel.set_deadline(web_time::Instant::now());
+        let mut config = ExtractionConfig::default();
+        config.runtime.cancel_token = Some(cancel);
+
+        crate::core::extractor::cacheability::scope(async {
+            assert!(
+                planned
+                    .verify(pdf, &config, &OcrConfig::default(), &mut Vec::new())
+                    .await
+                    .is_none()
+            );
+            assert!(!crate::core::extractor::cacheability::is_cacheable());
+        })
+        .await;
+    }
 
     #[tokio::test]
     #[ignore = "requires the qualified CAS PDF and English model in XBERG_2943_PAINT and XBERG_2943_TESSDATA"]
@@ -376,7 +514,10 @@ mod tests {
                 },
             };
             assert_eq!(
-                planned.verify(pdf, &ExtractionConfig::default(), &ocr).await.is_some(),
+                planned
+                    .verify(pdf, &ExtractionConfig::default(), &ocr, &mut Vec::new())
+                    .await
+                    .is_some(),
                 expected,
                 "annotation at ({x}, {y})"
             );
@@ -446,9 +587,12 @@ mod tests {
             tessdata_path: Some(std::env::var_os("XBERG_2943_TESSDATA").unwrap().into()),
             ..Default::default()
         };
-        assert!(recognition_matches(&isolated, &without, None, "CAS", &ocr));
+        assert!(recognition_matches(&isolated, &without, None, "CAS", &ocr).unwrap());
         assert!(
-            planned.verify(pdf, &ExtractionConfig::default(), &ocr).await.is_none(),
+            planned
+                .verify(pdf, &ExtractionConfig::default(), &ocr, &mut Vec::new())
+                .await
+                .is_none(),
             "an exposed stripe must not authorize retention of covered letters"
         );
     }

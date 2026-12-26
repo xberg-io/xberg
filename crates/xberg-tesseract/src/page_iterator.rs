@@ -1,4 +1,3 @@
-use crate::TesseractError;
 use crate::api::TesseractAPI;
 use crate::enums::{
     TessOrientation, TessPageIteratorLevel, TessParagraphJustification, TessPolyBlockType, TessTextlineOrder,
@@ -54,7 +53,9 @@ pub struct ParagraphExtractionOutcome {
 /// The iterator borrows the [`TesseractAPI`](crate::TesseractAPI) that produced it, so it cannot
 /// outlive the engine. It also reads one recognition result: once the engine runs Init, SetImage,
 /// Recognize, Clear, End, DetectOS, layout analysis or any other operation that replaces the
-/// result, every query returns [`TesseractError::StaleIterator`] instead of reading freed data.
+/// result, every query returns
+/// [`TesseractError::StaleIterator`](crate::TesseractError::StaleIterator) instead of reading
+/// freed data.
 ///
 /// ```compile_fail,E0515
 /// use xberg_tesseract::{PageIterator, TesseractAPI};
@@ -117,66 +118,6 @@ impl<'api> PageIterator<'api> {
         Ok(unsafe { TessPageIteratorNext(*handle, level as c_int) != 0 })
     }
 
-    /// Checks if the current iterator is at the beginning of the specified level.
-    ///
-    /// # Arguments
-    ///
-    /// * `level` - Level of the iterator.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Result<bool>` - `Ok(true)` if at the beginning, `Ok(false)` otherwise.
-    pub fn is_at_beginning_of(&self, level: TessPageIteratorLevel) -> Result<bool> {
-        let handle = self.inner.lock()?;
-        // SAFETY: The guard serializes the position query and the level is a native enum value.
-        // The lock guard proves the handle is live and its recognition result current. ~keep
-        Ok(unsafe { TessPageIteratorIsAtBeginningOf(*handle, level as c_int) != 0 })
-    }
-
-    /// Checks if the current iterator is at the final element of the specified level.
-    ///
-    /// # Arguments
-    ///
-    /// * `level` - Level of the iterator.
-    /// * `element` - Element of the iterator.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Result<bool>` - `Ok(true)` if at the final element, `Ok(false)` otherwise.
-    pub fn is_at_final_element(&self, level: TessPageIteratorLevel, element: TessPageIteratorLevel) -> Result<bool> {
-        let handle = self.inner.lock()?;
-        // SAFETY: The guard serializes the query. The two levels use the native enum values.
-        // The lock guard proves the handle is live and its recognition result current. ~keep
-        Ok(unsafe { TessPageIteratorIsAtFinalElement(*handle, level as c_int, element as c_int) != 0 })
-    }
-
-    /// Gets the bounding box of the current iterator.
-    ///
-    /// # Arguments
-    ///
-    /// * `level` - Level of the bounding box.
-    ///
-    /// # Returns
-    ///
-    /// Returns the bounding box as a tuple if successful, otherwise returns an error.
-    pub fn bounding_box(&self, level: TessPageIteratorLevel) -> Result<(i32, i32, i32, i32)> {
-        let mut left = 0;
-        let mut top = 0;
-        let mut right = 0;
-        let mut bottom = 0;
-        let handle = self.inner.lock()?;
-        // SAFETY: The locked iterator is queried with four writable C int outputs on the stack.
-        // The lock guard proves the handle is live and its recognition result current. ~keep
-        let result = unsafe {
-            TessPageIteratorBoundingBox(*handle, level as c_int, &mut left, &mut top, &mut right, &mut bottom)
-        };
-        if result == 0 {
-            Err(TesseractError::InvalidParameterError)
-        } else {
-            Ok((left, top, right, bottom))
-        }
-    }
-
     /// Gets the block type of the current iterator.
     ///
     /// # Returns
@@ -188,31 +129,6 @@ impl<'api> PageIterator<'api> {
         // The lock guard proves the handle is live and its recognition result current. ~keep
         let block_type = unsafe { TessPageIteratorBlockType(*handle) };
         Ok(TessPolyBlockType::from_int(block_type))
-    }
-
-    /// Gets the baseline of the current iterator.
-    ///
-    /// # Arguments
-    ///
-    /// * `level` - Level of the baseline.
-    ///
-    /// # Returns
-    ///
-    /// Returns the baseline as a tuple if successful, otherwise returns an error.
-    pub fn baseline(&self, level: i32) -> Result<(i32, i32, i32, i32)> {
-        let mut x1 = 0;
-        let mut y1 = 0;
-        let mut x2 = 0;
-        let mut y2 = 0;
-        let handle = self.inner.lock()?;
-        // SAFETY: The locked iterator has four writable C int outputs. The raw level is passed as a C int.
-        // The lock guard proves the handle is live and its recognition result current. ~keep
-        let result = unsafe { TessPageIteratorBaseline(*handle, level, &mut x1, &mut y1, &mut x2, &mut y2) };
-        if result == 0 {
-            Err(TesseractError::InvalidParameterError)
-        } else {
-            Ok((x1, y1, x2, y2))
-        }
     }
 
     /// Gets the orientation of the current iterator.
@@ -364,16 +280,6 @@ impl<'api> PageIterator<'api> {
             skipped_no_bbox,
         })
     }
-
-    /// Gets the paragraph information of the current iterator.
-    ///
-    /// # Returns
-    ///
-    /// Returns the paragraph information as a tuple if successful, otherwise returns an error.
-    pub fn paragraph_info(&self) -> Result<(TessParagraphJustification, bool, bool, i32)> {
-        let handle = self.inner.lock()?;
-        read_paragraph_info(*handle).ok_or(TesseractError::InvalidParameterError)
-    }
 }
 
 /// Sentinel preloaded into `first_line_indent`. A paragraph with a model always overwrites it
@@ -437,8 +343,6 @@ ffi_extern! {
     pub fn TessPageIteratorDelete(handle: *mut c_void);
     pub fn TessPageIteratorBegin(handle: *mut c_void);
     pub fn TessPageIteratorNext(handle: *mut c_void, level: c_int) -> c_int;
-    pub fn TessPageIteratorIsAtBeginningOf(handle: *mut c_void, level: c_int) -> c_int;
-    pub fn TessPageIteratorIsAtFinalElement(handle: *mut c_void, level: c_int, element: c_int) -> c_int;
     pub fn TessPageIteratorBoundingBox(
         handle: *mut c_void,
         level: c_int,
@@ -448,14 +352,6 @@ ffi_extern! {
         bottom: *mut c_int,
     ) -> c_int;
     pub fn TessPageIteratorBlockType(handle: *mut c_void) -> c_int;
-    pub fn TessPageIteratorBaseline(
-        handle: *mut c_void,
-        level: c_int,
-        x1: *mut c_int,
-        y1: *mut c_int,
-        x2: *mut c_int,
-        y2: *mut c_int,
-    ) -> c_int;
     pub fn TessPageIteratorOrientation(
         handle: *mut c_void,
         orientation: *mut c_int,
@@ -464,6 +360,12 @@ ffi_extern! {
         deskew_angle: *mut c_float,
     );
     pub fn TessBaseAPIGetIterator(handle: *mut c_void) -> *mut c_void;
+    #[cfg(all(
+        test,
+        feature = "bundle-tessdata-eng",
+        any(feature = "build-tesseract", feature = "build-tesseract-wasm")
+    ))]
+    fn TessBaseAPIAnalyseLayout(handle: *mut c_void) -> *mut c_void;
     pub fn TessPageIteratorParagraphInfo(
         handle: *mut c_void,
         justification: *mut c_int,
@@ -516,5 +418,109 @@ mod paragraph_decoding_tests {
         assert!(is_list_item);
         assert!(!is_crown);
         assert_eq!(indent, -12);
+    }
+}
+
+/// Layout-only results, where paragraphs may have no model. No public method produces one, so
+/// these tests call the native layout analysis themselves. They load the bundled English model.
+#[cfg(all(
+    test,
+    feature = "bundle-tessdata-eng",
+    any(feature = "build-tesseract", feature = "build-tesseract-wasm")
+))]
+mod layout_paragraph_tests {
+    use super::*;
+
+    /// An engine that has `name` from `test_documents/images` set as its image.
+    fn engine_with_image(name: &str) -> TesseractAPI {
+        let models = tempfile::tempdir().expect("temporary model directory");
+        std::fs::write(
+            models.path().join("eng.traineddata"),
+            crate::bundled_eng_traineddata().expect("the bundled English model"),
+        )
+        .expect("write the English model");
+        let api = TesseractAPI::new().expect("create engine");
+        api.init(models.path(), "eng").expect("initialize engine");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test_documents/images")
+            .join(name);
+        let image = image::open(path).expect("open image").to_rgb8();
+        let (width, height) = (image.width() as i32, image.height() as i32);
+        api.set_image(image.as_raw(), width, height, 3, 3 * width)
+            .expect("set image");
+        api
+    }
+
+    fn analyse_layout(api: &TesseractAPI) -> PageIterator<'_> {
+        let handle = api.handle.lock().expect("engine lock");
+        // SAFETY: the held lock keeps the engine live; a non-null result is a new iterator.
+        let raw = unsafe { TessBaseAPIAnalyseLayout(*handle) };
+        assert!(!raw.is_null(), "layout analysis found nothing");
+        // SAFETY: `raw` was just created by this engine under its lock and nothing else owns it.
+        unsafe { PageIterator::from_raw(api, api.results_epoch(), raw) }
+    }
+
+    fn current_paragraph(layout: &PageIterator<'_>) -> Option<(TessParagraphJustification, bool, bool, i32)> {
+        read_paragraph_info(*layout.inner.lock().expect("iterator lock"))
+    }
+
+    /// `simple_table.png` has no paragraph model. Tesseract 5.5.0 left the list-item and crown outputs
+    /// uninitialised for such a paragraph, so the wrapper skipped it through a sentinel; 5.5.5 defines
+    /// every output instead and the paragraph is reported with those defaults. Either way the result
+    /// must be one fixed paragraph or one fixed skip, never a value that changes between reads.
+    #[test]
+    fn paragraphs_without_a_model_report_defaults_or_are_skipped() {
+        let api = engine_with_image("simple_table.png");
+        let layout = analyse_layout(&api);
+
+        // A leaked stack value is random, so a single pass could match by luck; repeating makes it show. ~keep
+        for _ in 0..50 {
+            let outcome = layout.extract_all_paragraphs().expect("paragraphs");
+            assert_eq!(
+                outcome.paragraphs.len() + outcome.skipped_no_para_info,
+                1,
+                "{outcome:?}"
+            );
+            assert_eq!(outcome.skipped_no_bbox, 0);
+            for paragraph in &outcome.paragraphs {
+                assert_eq!(
+                    paragraph.justification,
+                    TessParagraphJustification::JUSTIFICATION_UNKNOWN
+                );
+                assert!(!paragraph.is_list_item && !paragraph.is_crown, "{paragraph:?}");
+                assert_eq!(paragraph.first_line_indent, 0);
+            }
+            layout.begin().expect("rewind");
+            match current_paragraph(&layout) {
+                Some((justification, is_list_item, is_crown, indent)) => {
+                    assert_eq!(outcome.skipped_no_para_info, 0);
+                    assert_eq!(justification, TessParagraphJustification::JUSTIFICATION_UNKNOWN);
+                    assert!(!is_list_item && !is_crown);
+                    assert_eq!(indent, 0);
+                }
+                None => assert_eq!(outcome.skipped_no_para_info, 1),
+            }
+        }
+    }
+
+    #[test]
+    fn paragraph_metadata_is_read_from_the_native_outputs() {
+        let api = engine_with_image("invoice_image.png");
+        api.recognize().expect("recognize");
+        let page = analyse_layout(&api);
+
+        let outcome = page.extract_all_paragraphs().expect("paragraphs");
+        assert_eq!(outcome.skipped_no_para_info, 0);
+        assert_eq!(outcome.skipped_no_bbox, 0);
+        assert_eq!(outcome.paragraphs.len(), 3);
+        for paragraph in &outcome.paragraphs {
+            assert_eq!(paragraph.justification, TessParagraphJustification::JUSTIFICATION_LEFT);
+            assert!(paragraph.right > paragraph.left && paragraph.bottom > paragraph.top);
+        }
+
+        page.begin().expect("rewind");
+        let (justification, _is_list_item, _is_crown, indent) = current_paragraph(&page).expect("paragraph info");
+        assert_eq!(justification, TessParagraphJustification::JUSTIFICATION_LEFT);
+        assert_eq!(indent, outcome.paragraphs[0].first_line_indent);
     }
 }

@@ -128,10 +128,8 @@ fn config() -> ExtractionConfig {
             ..Default::default()
         }),
         ocr: Some(OcrConfig {
-            tesseract_config: Some(TesseractConfig {
-                use_cache: false,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ..Default::default()

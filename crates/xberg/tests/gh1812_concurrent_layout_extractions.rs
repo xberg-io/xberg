@@ -16,7 +16,7 @@
 #![recursion_limit = "256"]
 
 mod helpers;
-use helpers::{UriBatchInput, extract_bytes_document, extract_uri_documents};
+use helpers::{UriBatchInput, batch_error, extract_bytes_document, extract_uri_documents};
 
 use std::time::{Duration, Instant};
 use xberg::core::config::{ExtractionConfig, OcrConfig, layout::LayoutDetectionConfig};
@@ -36,7 +36,7 @@ fn layout_only_config() -> ExtractionConfig {
     ExtractionConfig {
         ocr: None,
         layout: Some(LayoutDetectionConfig::default()),
-        extraction_timeout_secs: Some(EXTRACTION_TIMEOUT_SECS),
+        extraction_timeout_secs: EXTRACTION_TIMEOUT_SECS,
         ..Default::default()
     }
 }
@@ -45,7 +45,7 @@ fn layout_ocr_config() -> ExtractionConfig {
     ExtractionConfig {
         ocr: Some(OcrConfig::default()),
         layout: Some(LayoutDetectionConfig::default()),
-        extraction_timeout_secs: Some(EXTRACTION_TIMEOUT_SECS),
+        extraction_timeout_secs: EXTRACTION_TIMEOUT_SECS,
         ..Default::default()
     }
 }
@@ -154,7 +154,7 @@ async fn the_reporters_document_finishes_sequentially_and_concurrently() {
     let config = ExtractionConfig {
         ocr: Some(OcrConfig::default()),
         layout: Some(LayoutDetectionConfig::default()),
-        extraction_timeout_secs: Some(REPORTER_EXTRACTION_TIMEOUT_SECS),
+        extraction_timeout_secs: REPORTER_EXTRACTION_TIMEOUT_SECS,
         ..Default::default()
     };
 
@@ -263,16 +263,11 @@ fn report(label: &str, result: std::result::Result<Vec<xberg::types::ExtractedDo
         Ok(documents) => {
             // ~keep The batch test helper turns a per-item error into a synthetic document whose
             // content is `Error: <message>`, so a timed-out item arrives here as an `Ok` document
-            // of about 56 characters. Read `metadata.error` first: mistaking that string for a
+            // of about 56 characters. Read `batch_error` first: mistaking that string for a
             // truncated extraction reads as silent data loss when the timeout was in fact
             // reported correctly.
-            if let Some(error) = documents.first().and_then(|d| d.metadata.error.as_ref()) {
-                println!(
-                    "{label}: ITEM ERROR {} {}, {:?}",
-                    error.error_type,
-                    error.message,
-                    started.elapsed()
-                );
+            if let Some((error_type, message)) = documents.first().and_then(batch_error) {
+                println!("{label}: ITEM ERROR {error_type} {message}, {:?}", started.elapsed());
                 return;
             }
             let content = documents.first().map(|d| d.content.clone()).unwrap_or_default();

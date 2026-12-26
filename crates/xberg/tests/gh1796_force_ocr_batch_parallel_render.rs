@@ -20,12 +20,12 @@ use helpers::extract_bytes_document_blocking;
 
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
-use xberg::core::config::{ConcurrencyConfig, ExtractionConfig, OcrConfig, PageConfig};
+use xberg::core::config::{ExtractionConfig, OcrConfig, PageConfig};
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 use xberg::types::{ExtractedDocument, PageContent};
 
 /// Small enough to render fast, large enough that a single OCR batch spans every page
-/// (`ConcurrencyConfig::max_threads` below is set to this count).
+/// (the process is sized to this thread count below).
 const PAGE_COUNT: usize = 6;
 /// Fixed page height (pt); each page's WIDTH varies instead, so the rendered raster's own
 /// aspect ratio uniquely identifies which page it came from.
@@ -174,6 +174,11 @@ fn pages_digest(pages: &[PageContent]) -> String {
 }
 
 fn base_config(backend_name: &str) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(PAGE_COUNT),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: backend_name.to_string(),
@@ -182,10 +187,6 @@ fn base_config(backend_name: &str) -> ExtractionConfig {
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
-        }),
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(PAGE_COUNT),
-            max_concurrent_ocr: None,
         }),
         use_cache: false,
         ..Default::default()

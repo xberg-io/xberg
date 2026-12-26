@@ -13,6 +13,7 @@
 //! [`crate::ExtractionConfig`], so this MCP-transport-only setting never appears in the
 //! alef-generated binding surface.
 
+use crate::core::mcp_config::McpConfig;
 use crate::{Result, XbergError};
 use serde::Deserialize;
 use std::path::Path;
@@ -20,7 +21,7 @@ use std::path::Path;
 /// Environment variable providing a comma-separated list of additional allowed hosts for
 /// the MCP HTTP transport.
 #[cfg_attr(alef, alef(skip))]
-pub const MCP_ALLOWED_HOSTS_ENV: &str = "XBERG_MCP_ALLOWED_HOSTS";
+pub const MCP_ALLOWED_HOSTS_ENV: &str = crate::core::server_config::env::MCP_ALLOWED_HOSTS;
 
 /// Resolve the extra allowed hosts for the MCP HTTP transport using the precedence
 /// cascade: `cli_hosts` > `env_value` > `config_hosts` > default (empty).
@@ -70,16 +71,23 @@ fn clean_hosts<'a>(hosts: impl Iterator<Item = &'a str>) -> Vec<String> {
 /// extension, or contains invalid syntax for its detected format.
 #[cfg_attr(alef, alef(skip))]
 pub fn read_mcp_allowed_hosts_from_file(path: impl AsRef<Path>) -> Result<Vec<String>> {
-    #[derive(Debug, Default, Deserialize)]
-    struct McpSection {
-        #[serde(default)]
-        allowed_hosts: Vec<String>,
-    }
+    Ok(read_mcp_config_from_file(path)?.allowed_hosts)
+}
 
+/// Read the `[mcp]` table of a TOML, YAML, or JSON config file.
+///
+/// Returns the default settings if the file has no `[mcp]` table.
+///
+/// # Errors
+///
+/// Returns `XbergError::Validation` if the file cannot be read, has an unsupported
+/// extension, or contains invalid syntax for its detected format.
+#[cfg_attr(alef, alef(skip))]
+pub fn read_mcp_config_from_file(path: impl AsRef<Path>) -> Result<McpConfig> {
     #[derive(Debug, Default, Deserialize)]
     struct ConfigFile {
         #[serde(default)]
-        mcp: McpSection,
+        mcp: McpConfig,
     }
 
     let path = path.as_ref();
@@ -106,7 +114,7 @@ pub fn read_mcp_allowed_hosts_from_file(path: impl AsRef<Path>) -> Result<Vec<St
         }
     };
 
-    Ok(parsed.mcp.allowed_hosts)
+    Ok(parsed.mcp)
 }
 
 #[cfg(test)]
@@ -181,6 +189,17 @@ mod tests {
 
         let hosts = read_mcp_allowed_hosts_from_file(&path).expect("parse toml");
         assert_eq!(hosts, vec!["a.com".to_string(), "b.com".to_string()]);
+    }
+
+    #[test]
+    fn read_mcp_config_from_file_reads_roots() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("xberg.toml");
+        std::fs::write(&path, "[mcp]\nroots = [\"/srv/documents\"]\n").expect("write");
+
+        let settings = read_mcp_config_from_file(&path).expect("parse toml");
+        assert_eq!(settings.roots, [std::path::PathBuf::from("/srv/documents")]);
+        assert_eq!(settings.allowed_hosts, Vec::<String>::new());
     }
 
     #[test]

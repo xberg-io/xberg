@@ -8,7 +8,7 @@ use xberg_native_pdf::{fonts::MappingProvenance, layout::TextSpan, structure::Mc
 
 pub(in crate::pdf::native::hierarchy) struct LiteralPrimeWitness([TextSpan; 3]);
 
-fn unique_sequences(spans: &[TextSpan]) -> HashMap<usize, Option<usize>> {
+pub(super) fn unique_sequences(spans: &[TextSpan]) -> HashMap<usize, Option<usize>> {
     let mut sequences = HashMap::with_capacity(spans.len());
     for (index, span) in spans.iter().enumerate() {
         sequences

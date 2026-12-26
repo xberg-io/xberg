@@ -248,7 +248,7 @@ fn tagged_catalogs_and_link_annotations_keep_their_existing_paragraphs() {
             document.content
         );
         if !tagged {
-            assert_eq!(document.annotations.as_ref().unwrap().len(), 1);
+            assert_eq!(document.annotations.as_slice().len(), 1);
         }
     }
 }

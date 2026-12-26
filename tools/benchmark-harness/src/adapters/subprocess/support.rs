@@ -81,13 +81,34 @@ fn indicates_missing_dependency(msg_lower: &str) -> bool {
     module_missing || missing_native_library || missing_model_or_library
 }
 
+/// The error for an extractor that ran and failed: its own fault unless the message shows a
+/// missing dependency, which stays a setup error.
+pub(crate) fn extractor_failure(message: String) -> Error {
+    if indicates_missing_dependency(&message.to_lowercase()) {
+        Error::Benchmark(message)
+    } else {
+        Error::FrameworkError(message)
+    }
+}
+
+/// Classify a spawned extractor's non-zero exit. 124 is the `timeout(1)` convention; 64 (usage),
+/// 125 (start barrier) and 126/127 (not executable or not found) mean the harness never got an
+/// extraction started. A signal (no exit code) is the extractor crashing.
+pub(super) fn nonzero_exit_error(code: Option<i32>, message: String) -> Error {
+    match code {
+        Some(124) => Error::Timeout(message),
+        Some(64 | 125..=127) => Error::Benchmark(message),
+        _ => extractor_failure(message),
+    }
+}
+
 /// Map a harness `Error` to the appropriate `ErrorKind`.
 ///
 /// Detects config/setup errors (missing dependencies, environment issues) vs
 /// actual harness infrastructure failures vs framework-side crashes.
 ///
-/// Subprocess non-zero exits are wrapped as `Error::Benchmark` regardless of
-/// *why* the subprocess died, so the message text (which embeds captured
+/// A non-zero exit arrives already classified by [`nonzero_exit_error`]. For the remaining
+/// `Error::Benchmark` and `Error::Config` values the message text (which embeds captured
 /// stderr — see `execute_subprocess`/`execute_subprocess_batch`) is inspected
 /// here to distinguish three cases:
 /// 1. The framework crashed while extracting (our extraction scripts print
@@ -96,7 +117,7 @@ fn indicates_missing_dependency(msg_lower: &str) -> bool {
 /// 2. A missing dependency/model/library (config/setup issue) → `ConfigSetupError`.
 /// 3. Anything else (spawn failure, our own panics, unexpected subprocess death)
 ///    → `HarnessError`, potentially our fault.
-pub(super) fn error_to_error_kind(e: &Error) -> ErrorKind {
+pub(crate) fn error_to_error_kind(e: &Error) -> ErrorKind {
     match e {
         Error::Timeout(_) => ErrorKind::Timeout,
         Error::FrameworkError(_) => ErrorKind::FrameworkError,
@@ -193,7 +214,8 @@ pub(super) fn duration_from_ms(value: &serde_json::Value, field: &str) -> Result
         .as_f64()
         .filter(|milliseconds| milliseconds.is_finite() && *milliseconds >= 0.0)
         .ok_or_else(|| Error::Benchmark(format!("batch output field '{field}' must be a non-negative number")))?;
-    Ok(Duration::from_secs_f64(milliseconds / 1000.0))
+    Duration::try_from_secs_f64(milliseconds / 1000.0)
+        .map_err(|error| Error::Benchmark(format!("batch output field '{field}' is out of range: {error}")))
 }
 
 pub(super) fn parse_batch_output(stdout: &str) -> Result<ParsedBatchOutput> {

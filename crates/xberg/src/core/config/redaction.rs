@@ -1,10 +1,10 @@
 //! Redaction & anonymisation configuration.
 //!
 //! When `ExtractionConfig::redaction` is `Some`, the redaction post-processor runs
-//! as the Late stage of the pipeline and rewrites `content`, `formatted_content`,
-//! every chunk's text, and the textual fields of `entities` / `summary` /
-//! `translation` / `page_classifications` using the configured strategy. The
-//! original text never appears in the returned `ExtractedDocument`.
+//! as the Late stage of the pipeline and rewrites the text fields of the returned
+//! `ExtractedDocument` using the configured strategy. Image bytes and map keys are
+//! left as they are, and some stages that call a model run before it; see
+//! [`RedactionConfig`].
 
 use crate::Result;
 use crate::types::redaction::{PiiCategory, RedactionStrategy};
@@ -15,6 +15,15 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 /// Configuration for the redaction post-processor.
+///
+/// Redaction governs the returned result, not the traffic to a model provider. A
+/// hosted LLM, VLM or embedding provider configured for the same extraction receives
+/// unredacted text or images from VLM OCR, PDF region and formula reads, captioning,
+/// NER (including [`ner`](Self::ner) with the LLM backend), summarisation,
+/// translation, classification and the semantic chunker's embeddings. If that
+/// matters, use local models, or redact in a first extraction and run the text
+/// enrichment over the redacted result in a second step. Image bytes and map keys in
+/// the result are not rewritten, so image steps still see the original pictures.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
@@ -22,7 +31,8 @@ use std::str::FromStr;
 pub struct RedactionConfig {
     /// Categories to redact. Empty selects the default pattern categories, plus
     /// person, organization and location when `ner` is set. The national
-    /// identifier categories are never defaults: select them explicitly.
+    /// identifier categories are never defaults: select them explicitly. Selecting
+    /// person, organization or location without `ner` is a validation error.
     #[serde(default)]
     #[cfg_attr(feature = "api", schema(value_type = Vec<PiiCategory>))]
     pub categories: HashSet<PiiCategory>,
@@ -31,6 +41,7 @@ pub struct RedactionConfig {
     pub strategy: RedactionStrategy,
     /// Optional NER backend — required to redact PERSON / ORGANIZATION / LOCATION
     /// categories (the pure-Rust pattern engine only covers regex-detectable PII).
+    /// Setting it in a build without the `ner` feature is a validation error.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ner: Option<super::ner::NerConfig>,
     /// When `true`, chunk byte ranges are kept consistent with the rewritten content by
@@ -43,7 +54,9 @@ pub struct RedactionConfig {
     ///
     /// Each term is treated as a regex hit against the document, surfacing as
     /// `PiiCategory::Custom(label)` in [`RedactionFinding`](crate::types::redaction::RedactionFinding)
-    /// where `label` is the per-term label (defaulting to the literal value itself).
+    /// where `label` is the per-term label. A label that contains the term's value, as
+    /// [`RedactionTerm::literal`] sets it, is reported as `custom` so that the value is not
+    /// written into the report or a replacement token.
     /// Case-insensitive by default; set [`RedactionTerm::case_sensitive`] for exact match.
     ///
     /// Use this when you need to redact tenant-specific tokens (employee IDs,
@@ -296,14 +309,11 @@ impl FromStr for RedactionOffsetEncoding {
     type Err = crate::XbergError;
 
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
-        match value {
-            "utf8_bytes" => Ok(Self::Utf8Bytes),
-            "unicode_code_points" => Ok(Self::UnicodeCodePoints),
-            "utf16_code_units" => Ok(Self::Utf16CodeUnits),
-            _ => Err(crate::XbergError::validation(format!(
+        crate::core::config::formats::parse_serde_name(value, || {
+            format!(
                 "unsupported redaction offset encoding `{value}`; expected utf8_bytes, unicode_code_points, or utf16_code_units"
-            ))),
-        }
+            )
+        })
     }
 }
 
@@ -334,7 +344,9 @@ pub struct RedactionTerm {
 }
 
 impl RedactionTerm {
-    /// Build a term whose label is the literal value itself (case-insensitive).
+    /// Build a term without a label of its own (case-insensitive).
+    ///
+    /// Its findings are reported under the category `custom`.
     pub fn literal(value: impl Into<String>) -> Self {
         let v = value.into();
         Self {
@@ -350,6 +362,16 @@ impl RedactionTerm {
             label: label.into(),
             value: value.into(),
             case_sensitive: false,
+        }
+    }
+
+    /// The category name findings carry: `label`, or `custom` when `label` contains the value.
+    #[cfg(feature = "redaction")]
+    pub(crate) fn category_label(&self) -> &str {
+        if !self.value.is_empty() && self.label.to_lowercase().contains(&self.value.to_lowercase()) {
+            "custom"
+        } else {
+            &self.label
         }
     }
 }
@@ -410,6 +432,10 @@ impl RedactionConfig {
     /// Pure terms (regex-escaped) cannot fail to compile, but the function
     /// still rejects empty values to avoid degenerate zero-length matches.
     pub fn validate(&self) -> Result<()> {
+        #[cfg(not(feature = "ner"))]
+        if self.ner.is_some() {
+            return Err(ner_feature_missing_error());
+        }
         if let Some(min_score) = self.min_score
             && !(min_score.is_finite() && (0.0..=1.0).contains(&min_score))
         {
@@ -417,19 +443,18 @@ impl RedactionConfig {
                 "RedactionConfig.min_score must be between 0.0 and 1.0, got {min_score}"
             )));
         }
-        for term in &self.custom_terms {
+        // Errors name an entry by its index: labels and patterns can hold the text to redact. ~keep
+        for (index, term) in self.custom_terms.iter().enumerate() {
             if term.value.is_empty() {
                 return Err(crate::XbergError::validation(format!(
-                    "RedactionConfig.custom_terms[{}]: value is empty",
-                    term.label
+                    "RedactionConfig.custom_terms[{index}]: value is empty"
                 )));
             }
         }
-        for pattern in &self.custom_patterns {
+        for (index, pattern) in self.custom_patterns.iter().enumerate() {
             if pattern.pattern.is_empty() {
                 return Err(crate::XbergError::validation(format!(
-                    "RedactionConfig.custom_patterns[{}]: pattern is empty",
-                    pattern.label
+                    "RedactionConfig.custom_patterns[{index}]: pattern is empty"
                 )));
             }
             let compiled = if pattern.case_sensitive {
@@ -437,10 +462,14 @@ impl RedactionConfig {
             } else {
                 regex::Regex::new(&format!("(?i){}", pattern.pattern))
             };
-            if let Err(err) = compiled {
+            if let Err(error) = compiled {
+                // A syntax error quotes the pattern, so only the size limit message is passed on. ~keep
+                let reason = match error {
+                    regex::Error::CompiledTooBig(_) => format!(": {error}"),
+                    _ => String::new(),
+                };
                 return Err(crate::XbergError::validation(format!(
-                    "RedactionConfig.custom_patterns[{}]: invalid regex: {err}",
-                    pattern.label
+                    "RedactionConfig.custom_patterns[{index}]: invalid regex{reason}"
                 )));
             }
         }
@@ -456,6 +485,31 @@ impl RedactionConfig {
         }
         Ok(())
     }
+
+    /// Reject name categories that no configured backend can detect. Separate from [`Self::validate`]
+    /// because `redact_with_entities` takes the entities from the caller. ~keep
+    pub(crate) fn require_ner_for_name_categories(&self) -> Result<()> {
+        let names_selected = [PiiCategory::Person, PiiCategory::Organization, PiiCategory::Location]
+            .iter()
+            .any(|category| self.categories.contains(category));
+        if self.ner.is_none() && names_selected {
+            return Err(crate::XbergError::validation(
+                "RedactionConfig.categories: person, organization and location need RedactionConfig.ner",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// For the pipeline entry points that do not run [`super::ExtractionConfig::validate`].
+#[cfg(not(feature = "redaction"))]
+pub(crate) fn redaction_feature_missing_error() -> crate::XbergError {
+    crate::XbergError::validation("`redaction` requires a build with the `redaction` feature")
+}
+
+#[cfg(not(feature = "ner"))]
+pub(crate) fn ner_feature_missing_error() -> crate::XbergError {
+    crate::XbergError::validation("RedactionConfig.ner requires a build with the `ner` feature")
 }
 
 /// Countries that have country-specific detectors or tables in this build.
@@ -526,6 +580,15 @@ pub(crate) fn normalize_countries(countries: &[String]) -> Result<Vec<String>> {
 mod tests {
     use super::ExternalRedactionFinding;
     use super::RedactionConfig;
+    use super::{RedactionPattern, RedactionTerm};
+
+    #[test]
+    fn offset_encoding_parses_exactly_the_names_it_deserializes() {
+        crate::core::config::formats::assert_parse_matches_serde::<super::RedactionOffsetEncoding>(
+            &["utf8_bytes", "unicode_code_points", "utf16_code_units"],
+            &["UTF8_BYTES", "utf8-bytes", "bytes"],
+        );
+    }
 
     fn with_countries(countries: &[&str]) -> RedactionConfig {
         RedactionConfig {
@@ -540,6 +603,46 @@ mod tests {
         let config = with_countries(&["de", " DE ", "De"]);
         config.validate().expect("German detectors exist");
         assert_eq!(config.normalized_countries().expect("valid"), vec!["DE".to_string()]);
+    }
+
+    #[cfg(not(feature = "ner"))]
+    #[test]
+    fn ner_without_the_ner_feature_is_a_validation_error() {
+        let config = RedactionConfig {
+            ner: Some(crate::core::config::ner::NerConfig::default()),
+            ..RedactionConfig::default()
+        };
+
+        match config.validate() {
+            Err(crate::XbergError::Validation { message, .. }) => {
+                assert_eq!(message, "RedactionConfig.ner requires a build with the `ner` feature");
+            }
+            other => panic!("expected a validation error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn name_categories_need_a_ner_backend() {
+        use crate::types::redaction::PiiCategory;
+
+        for category in [PiiCategory::Person, PiiCategory::Organization, PiiCategory::Location] {
+            let config = RedactionConfig {
+                categories: [PiiCategory::Email, category.clone()].into_iter().collect(),
+                ..RedactionConfig::default()
+            };
+            config.validate().expect("a caller can supply the entities");
+
+            match config.require_ner_for_name_categories() {
+                Err(crate::XbergError::Validation { message, .. }) => assert_eq!(
+                    message,
+                    "RedactionConfig.categories: person, organization and location need RedactionConfig.ner"
+                ),
+                other => panic!("{category:?}: expected a validation error, got {other:?}"),
+            }
+        }
+        RedactionConfig::default()
+            .require_ner_for_name_categories()
+            .expect("the default categories need no backend");
     }
 
     #[test]
@@ -716,5 +819,47 @@ mod tests {
                 .contains("offset + length exceeds the supported u32 range"),
             "unexpected error: {error}"
         );
+    }
+
+    #[test]
+    fn custom_entry_errors_name_the_index_and_never_the_label_or_pattern() {
+        let valid_pattern = RedactionPattern::labeled("ok", "a+");
+        let cases = [
+            (
+                vec![RedactionTerm::literal("Quillon"), RedactionTerm::labeled("Zarnak", "")],
+                Vec::new(),
+                "RedactionConfig.custom_terms[1]: value is empty",
+            ),
+            (
+                Vec::new(),
+                vec![valid_pattern.clone(), RedactionPattern::labeled("Zarnak", "")],
+                "RedactionConfig.custom_patterns[1]: pattern is empty",
+            ),
+            (
+                Vec::new(),
+                vec![valid_pattern.clone(), RedactionPattern::labeled("Zarnak", "(quillon")],
+                "RedactionConfig.custom_patterns[1]: invalid regex",
+            ),
+            (
+                Vec::new(),
+                vec![valid_pattern, RedactionPattern::labeled("Zarnak", "a{1000}{1000}{100}")],
+                "RedactionConfig.custom_patterns[1]: invalid regex: Compiled regex exceeds size limit of 10485760 bytes.",
+            ),
+        ];
+
+        for (custom_terms, custom_patterns, expected) in cases {
+            let config = RedactionConfig {
+                custom_terms,
+                custom_patterns,
+                ..Default::default()
+            };
+
+            let error = config.validate().expect_err("the entry must be rejected");
+
+            assert!(
+                matches!(&error, crate::XbergError::Validation { message, .. } if message == expected),
+                "{error:?}"
+            );
+        }
     }
 }

@@ -30,14 +30,8 @@ pub(in crate::extractors::pdf::ocr) fn certified_raster(
     (ocr, backend): (&OcrConfig, &Arc<dyn crate::plugins::OcrBackend>),
     correction: u32,
 ) -> Option<(u32, u32, usize)> {
-    let builtin = crate::plugins::registry::get_ocr_backend_registry()
-        .read()
-        .is_builtin_tesseract(backend);
-    let deskew_disabled = ocr
-        .tesseract_config
-        .as_ref()
-        .and_then(|tess| tess.preprocessing.as_ref())
-        .is_some_and(|settings| !settings.deskew);
+    let builtin = config.plugins().ocr().read().is_builtin_tesseract(backend);
+    let deskew_disabled = ocr.preprocessing.as_ref().is_some_and(|settings| !settings.deskew);
     tracing::trace!(
         %config.output_format, builtin, deskew_disabled,
         correction, raster = ?(*width, *height), processed = ?read.dimensions,

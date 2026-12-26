@@ -1,9 +1,13 @@
 use super::super::PdfDocument;
 use super::pdf_fixtures::build_catalog_test_pdf;
 
-const FORM_COUNT: usize = 11;
 const ANCESTOR_TEXT: &str = "AncestorSentinel";
 const PARTIAL_TEXT: &str = "PartialSentinel";
+
+/// Forms read inside one another by default: a chain from form 0 ends one short of the leaf.
+fn depth_limit() -> usize {
+    crate::ResourceLimits::default().max_form_depth as usize
+}
 
 fn stream(dictionary: &str, content: &str) -> Vec<u8> {
     format!(
@@ -43,17 +47,18 @@ fn nested_form_pdf_with_leaf(roots: &[usize], leaf: &str) -> Vec<u8> {
         ));
         objects.push((content, stream("", "/Root Do")));
     }
-    for index in 0..FORM_COUNT {
+    let leaf_index = depth_limit();
+    for index in 0..=leaf_index {
         let next = form_start + index as u32 + 1;
         let mut resources = format!("/Font << /F1 {font} 0 R >>");
-        if index + 1 < FORM_COUNT {
+        if index < leaf_index {
             resources.push_str(&format!(" /XObject << /Next {next} 0 R >>"));
         }
         let dictionary = format!("/Type /XObject /Subtype /Form /BBox [0 0 600 800] /Resources << {resources} >>");
         let content = match index {
             0 => format!("BT /F1 12 Tf 40 760 Td ({ANCESTOR_TEXT}) Tj ET /Next Do"),
-            9 => format!("BT /F1 12 Tf 40 700 Td ({PARTIAL_TEXT}) Tj ET /Next Do"),
-            10 => leaf.to_string(),
+            _ if index + 1 == leaf_index => format!("BT /F1 12 Tf 40 700 Td ({PARTIAL_TEXT}) Tj ET /Next Do"),
+            _ if index == leaf_index => leaf.to_string(),
             _ => "/Next Do".to_string(),
         };
         objects.push((form_start + index as u32, stream(&dictionary, &content)));
@@ -125,7 +130,7 @@ fn complete_text() -> String {
 
 #[test]
 fn depth_truncated_forms_preserve_partial_text_without_caching_ancestors() {
-    let pdf = nested_form_pdf(&[0, 9, 8]);
+    let pdf = nested_form_pdf(&[0, depth_limit() - 1, depth_limit() - 2]);
     let document = PdfDocument::from_bytes(pdf.clone()).expect("open depth truncation regression");
     assert_eq!(document.page_count().unwrap(), 3);
     assert_eq!(raw_span_text(&document, 0), format!("{ANCESTOR_TEXT}{PARTIAL_TEXT}"));
@@ -146,7 +151,7 @@ fn depth_truncated_forms_preserve_partial_text_without_caching_ancestors() {
 
 #[test]
 fn complete_cached_forms_cannot_bypass_a_deeper_callers_depth_limit() {
-    let pdf = nested_form_pdf(&[0, 9, 8]);
+    let pdf = nested_form_pdf(&[0, depth_limit() - 1, depth_limit() - 2]);
     for order in [[1, 0, 2], [1, 2, 0], [2, 1, 0], [0, 2, 1]] {
         let document = PdfDocument::from_bytes(pdf.clone()).expect("open cache order regression");
         for page in order.into_iter().chain(order) {
@@ -163,7 +168,8 @@ fn complete_cached_forms_cannot_bypass_a_deeper_callers_depth_limit() {
 
 #[test]
 fn complete_nested_form_cache_reuses_spans_at_compatible_depths() {
-    let document = PdfDocument::from_bytes(nested_form_pdf(&[9, 8])).expect("open nested reuse control");
+    let document = PdfDocument::from_bytes(nested_form_pdf(&[depth_limit() - 1, depth_limit() - 2]))
+        .expect("open nested reuse control");
     assert_eq!(raw_span_text(&document, 0), complete_text());
     assert_eq!(document.xobject_spans_cache.lock().unwrap().len(), 2);
     document.xobject_stream_cache.lock().unwrap().clear();
@@ -181,7 +187,7 @@ fn complete_nested_form_cache_reuses_spans_at_compatible_depths() {
 /// read decodes them again and must find the text a document that kept them finds.
 #[test]
 fn released_form_streams_decode_again_to_the_same_text() {
-    let pdf = nested_form_pdf(&[9, 8]);
+    let pdf = nested_form_pdf(&[depth_limit() - 1, depth_limit() - 2]);
     let control = PdfDocument::from_bytes(pdf.clone()).expect("open control");
     let expected: Vec<String> = (0..2).map(|page| raw_span_text(&control, page)).collect();
     assert_eq!(expected[1], complete_text());
@@ -209,7 +215,7 @@ fn released_form_streams_decode_again_to_the_same_text() {
 
 #[test]
 fn complete_empty_nested_form_results_remain_cacheable() {
-    let pdf = nested_form_pdf_with_leaf(&[10, 9], "BT /F1 12 Tf 40 600 Td () Tj ET");
+    let pdf = nested_form_pdf_with_leaf(&[depth_limit(), depth_limit() - 1], "BT /F1 12 Tf 40 600 Td () Tj ET");
     let document = PdfDocument::from_bytes(pdf).expect("open complete empty form control");
     assert_eq!(raw_span_text(&document, 0), "");
     assert_eq!(document.xobject_spans_cache.lock().unwrap().len(), 1);
@@ -228,9 +234,9 @@ fn complete_empty_nested_form_results_remain_cacheable() {
 fn exact_depth_limit_forms_are_cacheable_but_one_extra_ancestor_still_truncates() {
     let document = PdfDocument::from_bytes(nested_form_pdf(&[1, 0])).expect("open depth boundary control");
     assert_eq!(raw_span_text(&document, 0), complete_text());
-    assert_eq!(document.xobject_spans_cache.lock().unwrap().len(), 10);
+    assert_eq!(document.xobject_spans_cache.lock().unwrap().len(), depth_limit());
     assert_eq!(raw_span_text(&document, 1), format!("{ANCESTOR_TEXT}{PARTIAL_TEXT}"));
-    assert_eq!(document.xobject_spans_cache.lock().unwrap().len(), 10);
+    assert_eq!(document.xobject_spans_cache.lock().unwrap().len(), depth_limit());
     document.xobject_stream_cache.lock().unwrap().clear();
     assert_eq!(raw_span_text(&document, 0), complete_text());
     assert_eq!(document.xobject_stream_cache.lock().unwrap().len(), 0);
@@ -238,7 +244,7 @@ fn exact_depth_limit_forms_are_cacheable_but_one_extra_ancestor_still_truncates(
 
 #[test]
 fn text_config_and_word_reads_cannot_cache_depth_truncated_form_spans() {
-    let pdf = nested_form_pdf(&[0, 9]);
+    let pdf = nested_form_pdf(&[0, depth_limit() - 1]);
     for mode in ["spans", "text", "config", "words"] {
         let document = PdfDocument::from_bytes(pdf.clone()).expect("open alternate API regression");
         let expected = [format!("{ANCESTOR_TEXT}{PARTIAL_TEXT}"), complete_text()];
@@ -300,12 +306,15 @@ fn warm_form_spans_keep_script_sequence_gaps_without_spending_decode_budget() {
             .expect("extract script geometry")
             .spans
     };
-    let cold = PdfDocument::from_bytes(pdf.clone()).expect("open cold control");
+    // Each walk is charged 4 KiB, so the 500 placements spend the whole content budget. ~keep
+    let limits = crate::ResourceLimits::default().with_max_form_content_bytes(500 * 4_096);
+    let open = |pdf: Vec<u8>| PdfDocument::from_bytes_with_limits(pdf, limits.clone());
+    let cold = open(pdf.clone()).expect("open cold control");
     let cold_spans = extract(&cold);
     assert!(cold_spans.iter().any(|span| span.text == "C"));
     assert!(!cold_spans.iter().any(|span| span.text == "BudgetTail"));
 
-    let warm = PdfDocument::from_bytes(pdf).expect("open cache replay regression");
+    let warm = open(pdf).expect("open cache replay regression");
     assert!(!raw_span_text(&warm, 0).is_empty());
     assert_eq!(warm.xobject_spans_cache.lock().unwrap().len(), 500);
     warm.xobject_stream_cache.lock().unwrap().clear();

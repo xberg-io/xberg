@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,8 +25,10 @@ ROOT = Path(__file__).resolve().parents[2]
 CI_DOCKER = ROOT / ".github" / "workflows" / "ci-docker.yaml"
 PUBLISH_DOCKER = ROOT / ".github" / "workflows" / "publish-docker.yaml"
 CI_LINT = ROOT / ".github" / "workflows" / "ci-lint.yaml"
+PUBLISH_HELM = ROOT / ".github" / "workflows" / "publish-helm.yaml"
 CORE_DOCKERFILE = ROOT / "docker" / "Dockerfile.core"
 FULL_DOCKERFILE = ROOT / "docker" / "Dockerfile.full"
+CLI_DOCKERFILE = ROOT / "docker" / "Dockerfile.cli"
 VERIFIER = "scripts/ci/docker/verify_image_notices.py"
 NOTICE_SOURCES = ("LICENSE", "THIRD_PARTY_LICENSES.md")
 NOTICE_COPY = "COPY LICENSE THIRD_PARTY_LICENSES.md /usr/local/share/licenses/xberg/"
@@ -98,6 +102,32 @@ def assert_ci_docker_paths_cover_notices(text: str) -> None:
     paths = push_paths(text)
     for entry in (*NOTICE_SOURCES, "scripts/ci/docker/**", ".github/workflows/ci-docker.yaml"):
         assert entry in paths, f"ci-docker.yaml path filters omit {entry}"
+
+
+def image_inputs() -> set[str]:
+    """Return one path per build-context source the images copy; crates count by their manifest."""
+    inputs = set()
+    for dockerfile in (CORE_DOCKERFILE, FULL_DOCKERFILE, CLI_DOCKERFILE):
+        for lines in dockerfile_stages(dockerfile.read_text()).values():
+            for line in lines:
+                words = line.split()
+                if words[0] != "COPY" or any(word.startswith("--from=") for word in words):
+                    continue
+                for source in (word for word in words[1:-1] if not word.startswith("--")):
+                    if source.startswith("crates/"):
+                        inputs.add(f"{source.rstrip('/')}/Cargo.toml")
+                    else:
+                        inputs.add(f"{source}probe" if source.endswith("/") else source)
+    return inputs
+
+
+def assert_ci_docker_paths_cover_image_inputs(text: str) -> None:
+    """Editing a file the images copy from the build context must trigger the image build."""
+    paths = push_paths(text)
+    inputs = image_inputs()
+    assert "Cargo.lock" in inputs, "the COPY scan found no lockfile"
+    missed = sorted(path for path in inputs if not any(fnmatch.fnmatch(path, pattern) for pattern in paths))
+    assert not missed, f"ci-docker.yaml path filters omit {missed}"
 
 
 def assert_publish_docker_verifies_before_push(text: str) -> None:
@@ -216,6 +246,33 @@ def assert_full_extends_the_core_layers(core_text: str, full_text: str) -> None:
     assert any(line.startswith("RUN ") for line in mine[len(shared) :]), "full adds no layer of its own"
 
 
+def assert_image_runs_as_the_shared_identity(text: str) -> None:
+    """Every image creates and runs as UID and GID 10001, matching the Helm chart."""
+    stages = dockerfile_stages(text)
+    instructions = [line for lines in stages.values() for line in lines]
+    created = [line for line in instructions if "useradd " in line or "adduser " in line]
+    assert len(created) == 1, f"expected one user creation, found {len(created)}"
+    assert re.search(r"(useradd|adduser) [^&]*-u 10001 ", created[0]), created[0]
+    assert re.search(r"(groupadd|addgroup) [^&]*-g 10001 ", created[0]), created[0]
+    users = [line for line in instructions if line.startswith("USER ") and line != "USER root"]
+    assert users, "no non-root USER instruction"
+    assert set(users) == {"USER 10001:10001"}, users
+
+
+def assert_musl_build_uses_the_pinned_alpine_release(text: str) -> None:
+    """Packages come from the base image's own Alpine release, never from the rolling edge branch."""
+    stages = dockerfile_stages(text)
+    instructions = [line for lines in stages.values() for line in lines]
+    assert any("apk add" in line and "onnxruntime-dev" in line for line in instructions), "no ONNX Runtime install"
+    edge = [line for line in instructions if "alpine/edge" in line or "--repository" in line]
+    assert not edge, f"packages are taken from outside the pinned release: {edge[0][:120]}"
+
+
+def assert_smoke_script_uses_the_image_release(text: str) -> None:
+    """A newer runtime in the gate would let an artifact that cannot load on stable Alpine pass."""
+    assert "alpine/edge" not in text and "--repository" not in text, "packages are taken from outside the image release"
+
+
 def assert_publish_docker_verifies_best_before_push(text: str) -> None:
     """The tessdata_best twin is tested and notice-checked before its digest can be pushed."""
     steps = load_workflow(text)["jobs"]["build-docker"]["steps"]
@@ -279,11 +336,114 @@ def assert_merge_patterns_select_one_variant(text: str) -> None:
     assert len(artifacts) == 10, artifacts
 
 
+def test_floating_tags_move_only_for_the_highest_stable_release() -> None:
+    steps = load_workflow(PUBLISH_DOCKER.read_text())["jobs"]["merge-docker"]["steps"]
+    names = [step.get("name") for step in steps]
+    check = named_step(steps, "Check whether this version moves the floating tags")
+    assert check["run"] == "scripts/publish/check-highest-stable.sh"
+    assert names.index(check["name"]) < names.index("Extract Docker metadata")
+    tags = named_step(steps, "Extract Docker metadata")["with"]["tags"].splitlines()
+    floating = [tag for tag in tags if "matrix.extra_tag" in tag]
+    assert len(floating) == 1
+    assert f"steps.{check['id']}.outputs.highest == 'true'" in floating[0]
+
+
+def cosign_release(steps: Sequence[dict[str, object]]) -> str:
+    """Return the cosign version the job's installer step pins."""
+    return named_step(steps, "Install cosign")["with"]["cosign-release"]
+
+
+def assert_publish_docker_signs_every_manifest_by_digest(text: str) -> None:
+    """Each published manifest family is signed by the digest merge-docker recorded, never by tag."""
+    jobs = load_workflow(text)["jobs"]
+    assert "sign-docker" in jobs, "no image signing job"
+    sign = jobs["sign-docker"]
+    merge = jobs["merge-docker"]
+
+    def families(job: dict[str, object]) -> list[tuple[str, str, str]]:
+        return sorted((e["variant"], e["image"], e["tag_suffix"]) for e in job["strategy"]["matrix"]["include"])
+
+    assert families(sign) == families(merge)
+    assert [variant for variant, _, _ in families(sign)] == ["cli", "core", "core-best", "full", "full-best"]
+    assert "merge-docker" in sign["needs"]
+
+    record = named_step(merge["steps"], "Record manifest digest")
+    assert "{{.Manifest.Digest}}" in record["run"]
+    assert "^sha256:[0-9a-f]{64}$" in record["run"]
+    upload = named_step(merge["steps"], "Upload manifest digest")["with"]
+    download = named_step(sign["steps"], "Download manifest digest")
+    assert upload["name"] == download["with"]["name"] == "manifest-digest-${{ matrix.variant }}"
+    assert "continue-on-error" not in download
+
+    step = named_step(sign["steps"], "Sign image (cosign keyless)")
+    commands = [line.strip() for line in step["run"].splitlines() if line.strip().startswith("cosign sign")]
+    assert commands == ['cosign sign "${IMAGE}@${digest}"'], commands
+    assert 'digest="$(cat /tmp/manifest-digest/digest)"' in step["run"]
+    assert step["env"]["IMAGE"] == "${{ matrix.image }}"
+    assert step["env"]["COSIGN_YES"] == "true"
+
+    helm_steps = load_workflow(PUBLISH_HELM.read_text())["jobs"]
+    helm_releases = [
+        cosign_release(job["steps"])
+        for job in helm_steps.values()
+        if "Install cosign" in step_names(job.get("steps", []))
+    ]
+    assert helm_releases == [cosign_release(sign["steps"])]
+
+
+def assert_only_signing_jobs_mint_oidc_tokens(text: str) -> None:
+    """`id-token: write` is granted to the image signing job and the chart publish call alone."""
+    workflow = load_workflow(text)
+    assert "id-token" not in workflow["permissions"]
+    holders = sorted(
+        name for name, job in workflow["jobs"].items() if job.get("permissions", {}).get("id-token") == "write"
+    )
+    assert holders == ["publish-helm", "sign-docker"], holders
+
+
+def test_publish_docker_signs_every_manifest_by_digest() -> None:
+    assert_publish_docker_signs_every_manifest_by_digest(PUBLISH_DOCKER.read_text())
+
+
+def test_publish_docker_grants_oidc_to_the_signing_jobs_only() -> None:
+    assert_only_signing_jobs_mint_oidc_tokens(PUBLISH_DOCKER.read_text())
+
+
+def test_signing_contract_rejects_a_removed_sign_step() -> None:
+    broken = remove_step(PUBLISH_DOCKER.read_text(), "Sign image (cosign keyless)")
+    assert broken != PUBLISH_DOCKER.read_text(), "negative control did not remove the sign step"
+
+    assert_rejected(assert_publish_docker_signs_every_manifest_by_digest, broken, "no sign step")
+
+
+def test_signing_contract_rejects_a_tag_keyed_signature() -> None:
+    broken = PUBLISH_DOCKER.read_text().replace('cosign sign "${IMAGE}@${digest}"', 'cosign sign "${IMAGE}:${TAG}"')
+    assert broken != PUBLISH_DOCKER.read_text(), "negative control did not mutate the sign command"
+
+    assert_rejected(assert_publish_docker_signs_every_manifest_by_digest, broken, "a tag-keyed signature")
+
+
+def test_signing_contract_rejects_a_missing_matrix_entry() -> None:
+    entry = '          - { variant: cli, image: ghcr.io/xberg-io/xberg-cli, tag_suffix: "" }\n'
+    broken = PUBLISH_DOCKER.read_text().replace(entry, "")
+    assert broken != PUBLISH_DOCKER.read_text(), "negative control did not remove the cli entry"
+
+    assert_rejected(assert_publish_docker_signs_every_manifest_by_digest, broken, "no cli signature")
+
+
 def assert_ci_lint_paths_cover_notices(text: str) -> None:
     """The workflow that runs these contracts must run when a notice source changes."""
     paths = push_paths(text)
     for entry in NOTICE_SOURCES:
         assert entry in paths, f"ci-lint.yaml path filters omit {entry}"
+
+
+def assert_ci_lint_paths_cover_image_definitions(text: str) -> None:
+    """These contracts read the Dockerfiles, so a change to one must run the workflow that runs them."""
+    paths = push_paths(text)
+    definitions = [".dockerignore", *(path.relative_to(ROOT).as_posix() for path in (ROOT / "docker").iterdir())]
+    missed = sorted(path for path in definitions if not any(fnmatch.fnmatch(path, pattern) for pattern in paths))
+    assert not missed, f"ci-lint.yaml path filters miss {missed}"
 
 
 def remove_step(text: str, name: str) -> str:
@@ -333,6 +493,17 @@ def test_ci_docker_path_filters_cover_the_notice_sources() -> None:
     assert_ci_docker_paths_cover_notices(CI_DOCKER.read_text())
 
 
+def test_ci_docker_path_filters_cover_what_the_images_copy() -> None:
+    assert_ci_docker_paths_cover_image_inputs(CI_DOCKER.read_text())
+
+
+def test_ci_docker_contract_rejects_an_omitted_image_input() -> None:
+    broken = CI_DOCKER.read_text().replace('      - "scripts/ci/verify_no_gpl_codecs.py"\n', "")
+    assert broken != CI_DOCKER.read_text(), "negative control did not remove the path filter"
+
+    assert_rejected(assert_ci_docker_paths_cover_image_inputs, broken, "no codec verifier path filter")
+
+
 def test_publish_docker_verifies_notice_bytes_before_pushing_a_digest() -> None:
     assert_publish_docker_verifies_before_push(PUBLISH_DOCKER.read_text())
 
@@ -370,6 +541,100 @@ def test_layer_contract_rejects_a_package_added_to_the_shared_install() -> None:
     )
 
 
+def test_every_image_runs_as_the_shared_identity() -> None:
+    for dockerfile in (CORE_DOCKERFILE, FULL_DOCKERFILE, CLI_DOCKERFILE):
+        assert_image_runs_as_the_shared_identity(dockerfile.read_text())
+
+
+def test_identity_contract_rejects_an_unpinned_system_user() -> None:
+    broken = CORE_DOCKERFILE.read_text().replace("useradd -u 10001 ", "useradd -r ")
+    assert broken != CORE_DOCKERFILE.read_text(), "negative control did not mutate the core image"
+
+    assert_rejected(assert_image_runs_as_the_shared_identity, broken, "an unpinned system user")
+
+
+MUSL_DOCKERFILES = tuple(
+    ROOT / "docker" / f"Dockerfile.musl-{name}" for name in ("build", "ffi", "node", "python", "rustler")
+)
+
+
+def test_musl_builds_use_the_pinned_alpine_release() -> None:
+    assert sorted(ROOT.glob("docker/Dockerfile.musl-*")) == sorted(MUSL_DOCKERFILES)
+    for dockerfile in MUSL_DOCKERFILES:
+        assert_musl_build_uses_the_pinned_alpine_release(dockerfile.read_text())
+
+
+def test_musl_contract_rejects_a_rolling_repository() -> None:
+    original = MUSL_DOCKERFILES[0].read_text()
+    broken = original.replace(
+        "onnxruntime-dev\n",
+        "onnxruntime-dev --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community\n",
+    )
+    assert broken != original, "negative control did not mutate the musl build"
+
+    assert_rejected(assert_musl_build_uses_the_pinned_alpine_release, broken, "a rolling package repository")
+
+
+def test_smoke_containers_use_their_own_alpine_release() -> None:
+    scripts = [path for path in sorted(ROOT.glob("scripts/ci/smoke*.sh")) if "apk add" in path.read_text()]
+    assert {path.name for path in scripts} >= {
+        "smoke-test-ffi.sh",
+        "smoke-test-musl-elixir-nif.sh",
+        "smoke-test-musl-java-ffi.sh",
+        "smoke-test-musl-node-binding.sh",
+    }
+    for script in scripts:
+        assert_smoke_script_uses_the_image_release(script.read_text())
+
+
+def test_smoke_contract_rejects_a_rolling_repository() -> None:
+    original = (ROOT / "scripts" / "ci" / "smoke-test-ffi.sh").read_text()
+    broken = original.replace(
+        "libstdc++ >/dev/null",
+        "libstdc++ --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main >/dev/null",
+    )
+    assert broken != original, "negative control did not mutate the smoke script"
+
+    assert_rejected(assert_smoke_script_uses_the_image_release, broken, "a rolling package repository")
+
+
+def run_musl_launcher_through_a_symlink(dockerfile: str) -> tuple[str, str]:
+    """Render the launcher the musl build writes and run it through a symlink in another directory.
+
+    Returns the binary path the launcher handed to the loader and the one it must hand over.
+    """
+    match = re.search(r"printf '(#!/bin/sh.*?)' \\\n", dockerfile)
+    assert match, "the musl build no longer writes its launcher with printf"
+    interpreter = "ld-musl-test.so.1"
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp).resolve() / "stage"
+        links = Path(tmp).resolve() / "links"
+        (stage / "lib").mkdir(parents=True)
+        links.mkdir()
+        rendered = subprocess.run(
+            ["/bin/sh", "-c", 'printf "$1" "$2"', "sh", match[1], interpreter],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        loader = stage / "lib" / interpreter
+        loader.write_text('#!/bin/sh\nprintf "%s" "$3"\n')
+        launcher = stage / "xberg"
+        launcher.write_text(rendered)
+        loader.chmod(0o755)
+        launcher.chmod(0o755)
+        (links / "xberg").symlink_to(launcher)
+        result = subprocess.run([str(links / "xberg")], check=False, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        return result.stdout, str(stage / "xberg.bin")
+
+
+def test_musl_launcher_finds_its_bundle_through_a_symlink() -> None:
+    actual, expected = run_musl_launcher_through_a_symlink((ROOT / "docker" / "Dockerfile.musl-build").read_text())
+
+    assert actual == expected
+
+
 def test_each_manifest_downloads_only_its_own_digests() -> None:
     assert_merge_patterns_select_one_variant(PUBLISH_DOCKER.read_text())
 
@@ -405,6 +670,18 @@ def test_merge_contract_rejects_a_pattern_that_also_matches_best_digests() -> No
 
 def test_ci_lint_path_filters_cover_the_notice_sources() -> None:
     assert_ci_lint_paths_cover_notices(CI_LINT.read_text())
+
+
+def test_ci_lint_path_filters_cover_the_image_definitions() -> None:
+    assert_ci_lint_paths_cover_image_definitions(CI_LINT.read_text())
+
+
+def test_ci_lint_contract_rejects_omitted_image_definitions() -> None:
+    for entry in ('      - "docker/**"\n', '      - ".dockerignore"\n'):
+        broken = CI_LINT.read_text().replace(entry, "")
+        assert broken != CI_LINT.read_text(), f"negative control did not remove {entry.strip()}"
+
+        assert_rejected(assert_ci_lint_paths_cover_image_definitions, broken, f"no {entry.strip()} path filter")
 
 
 def test_ci_contract_rejects_a_workflow_without_the_verifier() -> None:

@@ -1,12 +1,10 @@
-# -- Number of replicas.
-# WARNING: When cache.enabled=true and cache.accessModes=[ReadWriteOnce], only one
-# replica can mount the PVC at a time. Keep replicaCount: 1 with RWO storage, or
-# switch to ReadWriteMany storage before increasing replicas. With RWO + multiple
-# replicas the deployment strategy must be Recreate (not RollingUpdate).
+# -- Number of replicas. More than one needs cache.accessModes to include ReadWriteMany, or
+# cache.enabled=false; the chart refuses to render otherwise (the same holds for autoscaling).
 replicaCount: 1
 
 # -- Deployment strategy. When cache is enabled with ReadWriteOnce storage,
-# set to Recreate to avoid Multi-Attach errors during rolling updates.
+# set to Recreate to avoid Multi-Attach errors during rolling updates. Autoscaling
+# requires RollingUpdate.
 strategy:
   type: Recreate
 
@@ -22,6 +20,20 @@ image:
   tag: ""
   # -- Image pull policy
   pullPolicy: IfNotPresent
+
+# -- Image of the init container that sets the cache ownership (cache.initChown)
+initImage:
+  repository: busybox
+  tag: "1.37-glibc"
+  # -- Image digest ("sha256:..."). When set, it decides which image is pulled.
+  digest: ""
+
+# -- Image of the `helm test` connection pod
+testImage:
+  repository: busybox
+  tag: "1.37-glibc"
+  # -- Image digest ("sha256:..."). When set, it decides which image is pulled.
+  digest: ""
 
 # -- Image pull secrets for private registries
 imagePullSecrets: []
@@ -45,9 +57,10 @@ podAnnotations: {}
 # -- Pod-level security context
 podSecurityContext:
   runAsNonRoot: true
-  runAsUser: 1000
-  runAsGroup: 1000
-  fsGroup: 1000
+  # The UID/GID every xberg image is built with. The init container's chown follows these values.
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
   # OnRootMismatch skips the recursive chown on later pod starts; the default (Always) adds group write
   # bits that make the saved ORT graph cache under XBERG_CACHE_DIR be refused and rebuilt each restart.
   fsGroupChangePolicy: OnRootMismatch
@@ -60,6 +73,10 @@ securityContext:
   readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
+
+# -- Seconds Kubernetes waits after SIGTERM before it kills the pod. Keep it above the server's
+# 30 second shutdown drain.
+terminationGracePeriodSeconds: 45
 
 service:
   # -- Service type
@@ -124,8 +141,24 @@ affinity: {}
 extraEnv: []
 #  - name: XBERG_CORS_ORIGINS
 #    value: "https://app.example.com"
-#  - name: XBERG_MAX_UPLOAD_SIZE_MB
-#    value: "500"
+#  - name: XBERG_MAX_REQUEST_BODY_BYTES
+#    value: "524288000"
+
+# -- ConfigMap and Secret references loaded as environment variables. A non-empty list satisfies
+# the chart's authentication check, so one of them must provide XBERG_API_TOKEN or
+# XBERG_ALLOW_UNAUTHENTICATED; the server exits at startup otherwise.
+envFrom: []
+#  - secretRef:
+#      name: xberg-env
+
+# -- Extra arguments appended to `xberg serve`
+extraArgs: []
+
+# -- Extra pod volumes
+extraVolumes: []
+
+# -- Extra volume mounts on the server container
+extraVolumeMounts: []
 
 # -- Xberg-specific configuration
 xberg:
@@ -135,12 +168,24 @@ xberg:
   # tessdata itself. A set prefix is used as given for every model set, so it must stay empty
   # with ocr.tesseractModelSet=best.
   tessdataPrefix: ""
-  # -- Default OCR language
+  # -- OCR language (XBERG_OCR_LANGUAGE). Applies only when the config below has an [ocr] table,
+  # whose language it replaces; without one it is ignored and OCR reads English. Without that table,
+  # images embedded in documents are not OCR'd either, and the PDF OCR fallback runs only for a PDF
+  # with no native text at all.
   ocrLanguage: "eng"
   # -- Secret holding the API bearer token (XBERG_API_TOKEN). The pod binds 0.0.0.0, so the
-  # server refuses to start unless a token is provided or allowUnauthenticated is true.
+  # server refuses to start unless a token is provided or allowUnauthenticated is true, and the
+  # chart refuses to render without one of the two.
   apiTokenSecret:
-    # -- Name of an existing Secret; leave empty to run without a token
+    # -- Name of an existing Secret; leave empty only with allowUnauthenticated or a token from extraEnv or envFrom
+    name: ""
+    # -- Key in the Secret that holds the token
+    key: "token"
+  # -- Secret holding the admin bearer token (XBERG_ADMIN_TOKEN), which the /admin cache and
+  # metrics routes and the MCP cache_clear and cache_warm tools require. Without one they are
+  # refused. Use a token other than the API token.
+  adminTokenSecret:
+    # -- Name of an existing Secret; empty leaves the admin routes refused
     name: ""
     # -- Key in the Secret that holds the token
     key: "token"
@@ -149,6 +194,29 @@ xberg:
   # -- Model families to build before the pod reports ready (XBERG_WARM), comma-separated:
   # "layout", "embeddings". Empty skips warming. The readiness probe (/ready) returns 503 until done.
   warm: ""
+  # -- Server limits. Each key that is set renders its XBERG_* variable; an unset key leaves the
+  # server's own default. A variable of the same name in extraEnv replaces the value here.
+  limits: {}
+  #  requestTimeoutSecs: 300       # XBERG_REQUEST_TIMEOUT_SECS, default 300, 0 removes the limit
+  #  maxInputsPerRequest: 64       # XBERG_MAX_INPUTS_PER_REQUEST, default 64, 0 removes the limit
+  #  maxConcurrentRequests: 8      # XBERG_MAX_CONCURRENT_REQUESTS, 0 removes the limit
+  #  maxQueuedJobBytes: 1073741824 # XBERG_MAX_QUEUED_JOB_BYTES, 0 removes the limit
+  #  maxRequestBodyBytes: 104857600     # XBERG_MAX_REQUEST_BODY_BYTES
+  #  maxMultipartFieldBytes: 104857600  # XBERG_MAX_MULTIPART_FIELD_BYTES
+  #  jobTimeoutSecs: 600           # XBERG_JOB_TIMEOUT_SECS
+  # -- Config file contents in TOML. Rendered into a ConfigMap, mounted at /etc/xberg and passed to
+  # `xberg serve --config`. XBERG_* variables override values in the sections it has and never add
+  # one. Server settings go under [server]; XBERG_* variables in extraEnv override them. The
+  # Tesseract model set in the file has no effect (use ocr.tesseractModelSet), and ocrLanguage
+  # above replaces the language of an [ocr] table.
+  config: ""
+  # -- Alternative to config: an existing ConfigMap holding the file. Changing its contents does not
+  # restart the pods.
+  existingConfigMap:
+    # -- Name of the ConfigMap; empty leaves it unused
+    name: ""
+    # -- Key holding the file; must end in .toml, .yaml, .yml or .json
+    key: "xberg.toml"
 
 ocr:
   # -- Tesseract model set (XBERG_OCR_TESSDATA_MODEL): "fast" (tessdata_fast) or "best"
@@ -173,7 +241,8 @@ cache:
   # -- Access modes for the cache PVC
   accessModes:
     - ReadWriteOnce
-  # -- Run an init container to chown the cache directory to UID 1000.
+  # -- Run an init container to chown the cache directory to podSecurityContext.runAsUser and
+  # runAsGroup.
   # Most block-backed storage classes (EBS, GKE PD, Azure Disk) handle
   # ownership automatically via the pod's fsGroup, so you can set this
   # to false there. Set to true for NFS or other storage that does not
@@ -186,6 +255,19 @@ cache:
 # injects XBERG_PORT which the binary parses as a u16 and panics.
 # CoreDNS makes these variables unnecessary in all modern clusters.
 enableServiceLinks: false
+
+networkPolicy:
+  # -- Create a NetworkPolicy that admits traffic to the server's HTTP port only. It needs a
+  # network plugin that enforces policies.
+  enabled: false
+  # -- Allowed sources, as the `from` list of an ingress rule. Empty admits any source.
+  ingressFrom: []
+  #  - namespaceSelector:
+  #      matchLabels:
+  #        kubernetes.io/metadata.name: ingress-nginx
+  # -- Egress rules. Empty leaves egress unrestricted; a list allows only what it names, so include
+  # DNS and any host the server must reach.
+  egress: []
 
 podDisruptionBudget:
   # -- Enable PodDisruptionBudget

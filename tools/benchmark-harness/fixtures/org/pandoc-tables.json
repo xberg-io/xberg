@@ -6,7 +6,8 @@
 	"metadata": {
 		"description": "org test: pandoc-tables",
 		"source": "pandoc-generated",
-		"size_category": "small"
+		"size_category": "small",
+		"role": "eval"
 	},
 	"ground_truth": {
 		"markdown_file": "../../../../test_documents/ground_truth/org/pandoc-tables.md",

@@ -617,6 +617,43 @@ fn declined_mixed_plain_keeps_element_lines_the_transcript_lacks_above_their_tab
     );
 }
 
+/// A line that recognition read in the middle of a table and no cell holds is not a caption. ~keep
+#[test]
+fn declined_mixed_plain_puts_a_lost_line_of_the_table_body_after_the_rows() {
+    use crate::types::BoundingBox;
+    use crate::types::Table;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let mut document = InternalDocument::new("pdf");
+    let table_index = document.push_table(Table {
+        cells: vec![vec!["Name".into(), "Count".into()], vec!["North".into(), "2".into()]],
+        page_number: 1,
+        bounding_box: Some(BoundingBox {
+            x0: 10.0,
+            y0: 10.0,
+            x1: 100.0,
+            y1: 200.0,
+        }),
+        ..Default::default()
+    });
+    for (text, y1) in [("Revenues", 198.0), ("6 G67", 100.0)] {
+        let mut line = InternalElement::text(ElementKind::Paragraph, text, 0).with_page(1);
+        line.bbox = Some(BoundingBox {
+            x0: 12.0,
+            y0: y1 - 8.0,
+            x1: 50.0,
+            y1,
+        });
+        document.push_element(line);
+    }
+    document.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(1));
+    let accepted = "| Name | Count |\n| --- | --- |\n| North | 2 |\n\nClosing line";
+    assert_eq!(
+        render_transcript_tables_as_plain(accepted, &document, 1).as_deref(),
+        Some("Revenues\nName Count\nNorth 2\n\n6 G67\n\nClosing line")
+    );
+}
+
 #[test]
 fn declined_mixed_plain_matches_formatted_markdown_captions_as_plain_words() {
     use crate::types::BoundingBox;

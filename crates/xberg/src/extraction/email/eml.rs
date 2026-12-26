@@ -463,7 +463,11 @@ pub(super) fn extract_email_bodies(
         return (None, None);
     }
     let has_genuine_text_part = has_genuine_text_body(message);
-    let plain_text = if has_genuine_text_part || should_treat_as_html {
+    let has_genuine_html_part = has_genuine_html_body(message);
+    // A message that only forwards others has no body part of its own: theirs are its body.
+    let only_forwards = !(has_genuine_text_part || has_genuine_html_part || should_treat_as_html);
+    let forwards_html = only_forwards && forwards_genuine_html(message);
+    let plain_text = if has_genuine_text_part || should_treat_as_html || (only_forwards && !forwards_html) {
         let mut all_text = Vec::new();
         for part in message.text_body() {
             if let Some(text) = recover_base64_text(&part).or_else(|| body_part_text(part).map(Cow::into_owned)) {
@@ -480,8 +484,7 @@ pub(super) fn extract_email_bodies(
         None
     };
 
-    let has_genuine_html_part = has_genuine_html_body(message);
-    let html_content = if has_genuine_html_part || should_treat_as_html {
+    let html_content = if has_genuine_html_part || should_treat_as_html || forwards_html {
         let mut all_html = Vec::new();
         all_html.extend(message.html_bodies().map(Cow::into_owned));
         collect_nested_message_html(message, &mut all_html);
@@ -684,6 +687,14 @@ pub(super) fn has_genuine_html_body(message: &mail_parser::MessageRef<'_>) -> bo
     message
         .html_body()
         .any(|part| matches!(part.kind(), mail_parser::PartKind::Html))
+}
+
+/// Whether any nested `message/rfc822` sub-message has a genuine `text/html` body part.
+fn forwards_genuine_html(message: &mail_parser::MessageRef<'_>) -> bool {
+    message.parts().any(|part| match part.kind() {
+        mail_parser::PartKind::Message(sub_msg) => has_genuine_html_body(&sub_msg) || forwards_genuine_html(&sub_msg),
+        _ => false,
+    })
 }
 
 /// Recursively collect plain text from nested `message/rfc822` sub-messages.

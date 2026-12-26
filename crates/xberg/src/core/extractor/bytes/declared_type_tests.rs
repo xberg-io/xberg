@@ -56,37 +56,32 @@ async fn should_preserve_explicit_validation_in_extract_bytes() {
     assert!(extract_bytes(TEXT, "application/pdf", &config()).await.is_err());
 }
 
-#[cfg(feature = "tower-service")]
-async fn service_extract(declared: &str) -> crate::Result<ExtractedDocument> {
-    use crate::service::{ExtractionRequest, ExtractionService};
-    use tower::ServiceExt;
-    ExtractionService::new()
-        .oneshot(ExtractionRequest::bytes(TEXT, declared, config()))
-        .await
+async fn engine_extract(declared: &str) -> crate::Result<ExtractedDocument> {
+    let input = crate::ExtractInput::from_bytes(TEXT.to_vec(), declared, None);
+    let mut output = crate::extract(input, &config()).await?;
+    Ok(output.results.remove(0))
 }
 
-#[cfg(feature = "tower-service")]
 #[tokio::test]
-async fn should_detect_generic_declarations_in_tower_bytes_service() {
+async fn should_detect_generic_declarations_in_engine_bytes_input() {
     for declared in GENERIC {
-        assert_text(&service_extract(declared).await.unwrap());
+        assert_text(&engine_extract(declared).await.unwrap());
     }
 }
 
-#[cfg(feature = "tower-service")]
 #[tokio::test]
-async fn should_preserve_explicit_validation_in_tower_bytes_service() {
-    assert_text(&service_extract("Text/Plain; charset=utf-8").await.unwrap());
+async fn should_preserve_explicit_validation_in_engine_bytes_input() {
+    assert_text(&engine_extract("Text/Plain; charset=utf-8").await.unwrap());
     for declared in REJECTED {
         assert!(
             matches!(
-                service_extract(declared).await,
+                engine_extract(declared).await,
                 Err(crate::XbergError::UnsupportedFormat(_))
             ),
             "accepted {declared:?}"
         );
     }
-    assert!(service_extract("application/pdf").await.is_err());
+    assert!(engine_extract("application/pdf").await.is_err());
 }
 
 #[tokio::test]

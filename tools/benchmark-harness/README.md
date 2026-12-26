@@ -33,28 +33,28 @@ CLI (clap)
 
 ### Module Structure
 
-| Module                              | Purpose                                                                                                                    |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`                           | CLI entry point (clap subcommands)                                                                                         |
-| `adapter.rs`                        | `FrameworkAdapter` trait definition                                                                                        |
-| `adapters/`                         | Fresh-process subprocess adapters, opt-in in-process Xberg adapter, and Xberg CLI factories                         |
-| `runner.rs`                         | Benchmark orchestration, iteration control, resource monitoring                                                            |
-| `quality.rs`                        | Combined TF1/SF1 quality scoring                                                                                           |
-| `markdown_quality.rs`               | Markdown block parsing and reading-order helpers                                                                           |
-| `structural_sidecar.rs`             | Canonical SF1 typed structural scoring                                                                                      |
-| `comparison.rs`                     | Multi-pipeline extraction with quality guardrails                                                                          |
-| `pipeline_benchmark.rs`             | 6-path extraction matrix benchmark                                                                                         |
-| `corpus.rs`, `fixture.rs`           | Fixture loading, filtering, validation                                                                                     |
-| `aggregate.rs`, `consolidate.rs`    | Multi-job result merging and percentile aggregation                                                                        |
-| `bench_matrix.rs`, `validate_artifacts.rs` | Pinned cohort matrices and release-contract validation                                                           |
-| `output.rs`, `stats.rs`             | Result serialization and statistical analysis                                                                              |
-| `validate_gt.rs`                    | Ground truth integrity checks and HTML-to-GFM cleanup                                                                      |
-| `monitoring.rs`                     | CPU and memory sampling during benchmarks                                                                                  |
-| `profiling.rs`, `profile_report.rs` | Flamegraph generation (requires `profiling` feature)                                                                       |
-| `survey.rs`                         | Corpus-wide extraction statistics                                                                                          |
-| `model_benchmark.rs`                | Layout model A/B comparison                                                                                                |
-| `embed_benchmark.rs`                | Embedding throughput benchmarks                                                                                            |
-| `sizes.rs`                          | Framework installation footprint measurement                                                                               |
+| Module                                     | Purpose                                                                                     |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `main.rs`                                  | CLI entry point (clap subcommands)                                                          |
+| `adapter.rs`                               | `FrameworkAdapter` trait definition                                                         |
+| `adapters/`                                | Fresh-process subprocess adapters, opt-in in-process Xberg adapter, and Xberg CLI factories |
+| `runner.rs`                                | Benchmark orchestration, iteration control, resource monitoring                             |
+| `quality.rs`                               | Combined TF1/SF1 quality scoring                                                            |
+| `markdown_quality.rs`                      | Markdown block parsing and reading-order helpers                                            |
+| `structural_sidecar.rs`                    | Canonical SF1 typed structural scoring                                                      |
+| `comparison.rs`                            | Multi-pipeline extraction with quality guardrails                                           |
+| `pipeline_benchmark.rs`                    | 6-path extraction matrix benchmark                                                          |
+| `corpus.rs`, `fixture.rs`                  | Fixture loading, filtering, validation                                                      |
+| `aggregate.rs`, `consolidate.rs`           | Multi-job result merging and percentile aggregation                                         |
+| `bench_matrix.rs`, `validate_artifacts.rs` | Pinned cohort matrices and release-contract validation                                      |
+| `output.rs`, `stats.rs`                    | Result serialization and statistical analysis                                               |
+| `validate_gt.rs`                           | Ground truth integrity checks and HTML-to-GFM cleanup                                       |
+| `monitoring.rs`                            | CPU and memory sampling during benchmarks                                                   |
+| `profiling.rs`, `profile_report.rs`        | Flamegraph generation (requires `profiling` feature)                                        |
+| `survey.rs`                                | Corpus-wide extraction statistics                                                           |
+| `model_benchmark.rs`                       | Layout model A/B comparison                                                                 |
+| `embed_benchmark.rs`                       | Embedding throughput benchmarks                                                             |
+| `sizes.rs`                                 | Framework installation footprint measurement                                                |
 
 ## Detector evaluation ground truth
 
@@ -283,25 +283,25 @@ cohorts must be homogeneous: either every fixture requires forced OCR or none do
 
 The `compare` and `pipeline-benchmark` commands support these extraction paths:
 
-| Pipeline           | Description                                    |
-| ------------------ | ---------------------------------------------- |
-| `baseline`         | Native PDF text extraction (no OCR, no layout) |
-| `layout`           | Native PDF with layout detection               |
-| `tesseract`        | Tesseract OCR with force_ocr (automatic PSM)    |
-| `tesseract+layout` | Tesseract OCR with layout detection             |
-| `tesseract-vertical-block` | Tesseract PSM 5 (vertical block)          |
-| `tesseract-single-block` | Tesseract PSM 6 (single uniform block)       |
-| `tesseract-sparse-text` | Tesseract PSM 11 (sparse text)                |
-| `paddle-v6-medium` | PP-OCRv6 medium tier with force_ocr            |
-| `paddle-v6-medium+layout` | PP-OCRv6 medium tier with layout detection |
-| `paddle-v6-small[+layout]` | PP-OCRv6 small tier, optionally with layout |
-| `paddle-v6-tiny[+layout]` | PP-OCRv6 tiny tier, optionally with layout |
-| `paddle-v5-server[+layout]` | Explicit legacy PP-OCRv5 server tier       |
-| `sceptre-ort[+layout]` | Sceptre OCR pinned to the ONNX Runtime inference engine |
-| `sceptre-ort-autorotate` | Sceptre OCR (ONNX Runtime) with auto_rotate enabled |
-| `docling`          | Vendored Docling reference extraction          |
-| `paddleocr-python` | Vendored PaddleOCR Python extraction           |
-| `rapidocr`         | Vendored RapidOCR extraction                   |
+| Pipeline                    | Description                                             |
+| --------------------------- | ------------------------------------------------------- |
+| `baseline`                  | Native PDF text extraction (no OCR, no layout)          |
+| `layout`                    | Native PDF with layout detection                        |
+| `tesseract`                 | Tesseract OCR with force_ocr (automatic PSM)            |
+| `tesseract+layout`          | Tesseract OCR with layout detection                     |
+| `tesseract-vertical-block`  | Tesseract PSM 5 (vertical block)                        |
+| `tesseract-single-block`    | Tesseract PSM 6 (single uniform block)                  |
+| `tesseract-sparse-text`     | Tesseract PSM 11 (sparse text)                          |
+| `paddle-v6-medium`          | PP-OCRv6 medium tier with force_ocr                     |
+| `paddle-v6-medium+layout`   | PP-OCRv6 medium tier with layout detection              |
+| `paddle-v6-small[+layout]`  | PP-OCRv6 small tier, optionally with layout             |
+| `paddle-v6-tiny[+layout]`   | PP-OCRv6 tiny tier, optionally with layout              |
+| `paddle-v5-server[+layout]` | Explicit legacy PP-OCRv5 server tier                    |
+| `sceptre-ort[+layout]`      | Sceptre OCR pinned to the ONNX Runtime inference engine |
+| `sceptre-ort-autorotate`    | Sceptre OCR (ONNX Runtime) with auto_rotate enabled     |
+| `docling`                   | Vendored Docling reference extraction                   |
+| `paddleocr-python`          | Vendored PaddleOCR Python extraction                    |
+| `rapidocr`                  | Vendored RapidOCR extraction                            |
 
 Paddle quality experiments are opt-in and keep a stable result identity in the pipeline name while fully pinning the
 detector/recognition configuration passed to Xberg. The control is `paddle-v6-small+layout+det-side-1024`. Compare it
@@ -385,7 +385,7 @@ Latency and throughput remain valid. In single-file steady-state mode, the separ
 is attached to exactly one result, avoiding duplicate cold-start samples. The batch lane does not
 construct or report that non-equivalent probe.
 Every requested input still produces exactly one result row. Xberg batch envelopes are joined by
-`metadata.additional.source_index`; indexed failures fill their original slot, while missing,
+`metadata.source.index`; indexed failures fill their original slot, while missing,
 conflicting, out-of-range, or multi-result inputs fail the performance run. Multi-result envelopes
 do not expose enough child-level timing and metadata to collapse them honestly. Repeated
 measurements retain their raw invocation metrics and batch sample IDs in `iterations`; summary
@@ -407,26 +407,26 @@ benchmark-harness run \
   -i 3 -w 1
 ```
 
-| Flag                   | Description                                    | Default       |
-| ---------------------- | ---------------------------------------------- | ------------- |
-| `-f, --fixtures`       | Fixture directory or file                      | required      |
-| `--cohort`             | Exact ordered cohort manifest                  | none          |
-| `--batch-size`         | Set the maximum native batch size               | cohort value  |
-| `-F, --frameworks`     | Comma-separated framework names                | all available |
-| `-o, --output`         | Output directory                               | `results`     |
-| `-m, --mode`           | `single-file` or `batch`                       | `batch`       |
-| `-i, --iterations`     | Benchmark iterations                           | `3`           |
-| `-w, --warmup`         | Warmup iterations (discarded)                  | `1`           |
-| `-c, --max-concurrent` | Native batch worker limit where supported       | CPU count     |
-| `--xberg-max-threads`  | Xberg thread budget in both modes; other frameworks ignore it | automatic / `--max-concurrent` |
-| `-t, --timeout`        | Timeout in seconds                             | `1800`        |
-| `--ocr`                | Enable OCR                                     | `false`       |
-| `--measure-quality`    | Enable quality assessment                      | `false`       |
-| `--output-format`      | `markdown` or `plaintext`                        | `markdown`    |
-| `--shard`              | Run fixture subset (`INDEX/TOTAL`, e.g. `1/3`) | none          |
-| `--model-id`           | `FRAMEWORK=OWNER/REPOSITORY@REVISION#DIGEST`; repeatable | none       |
-| `--min-success-rate`   | Minimum success fraction for supported attempts | `1.0`       |
-| `--require-rusage-max-rss` | Fail the run (after writing artifacts) when any row's `memory_method` is not `rusage_max_rss` | `false` |
+| Flag                       | Description                                                                                   | Default                        |
+| -------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------ |
+| `-f, --fixtures`           | Fixture directory or file                                                                     | required                       |
+| `--cohort`                 | Exact ordered cohort manifest                                                                 | none                           |
+| `--batch-size`             | Set the maximum native batch size                                                             | cohort value                   |
+| `-F, --frameworks`         | Comma-separated framework names                                                               | all available                  |
+| `-o, --output`             | Output directory                                                                              | `results`                      |
+| `-m, --mode`               | `single-file` or `batch`                                                                      | `batch`                        |
+| `-i, --iterations`         | Benchmark iterations                                                                          | `3`                            |
+| `-w, --warmup`             | Warmup iterations (discarded)                                                                 | `1`                            |
+| `-c, --max-concurrent`     | Native batch worker limit where supported                                                     | CPU count                      |
+| `--xberg-max-threads`      | Xberg thread budget in both modes; other frameworks ignore it                                 | automatic / `--max-concurrent` |
+| `-t, --timeout`            | Seconds per invocation, for every framework                                                   | `1800`                         |
+| `--ocr`                    | Enable OCR                                                                                    | `false`                        |
+| `--measure-quality`        | Enable quality assessment                                                                     | `false`                        |
+| `--output-format`          | `markdown` or `plaintext`                                                                     | `markdown`                     |
+| `--shard`                  | Run fixture subset (`INDEX/TOTAL`, e.g. `1/3`)                                                | none                           |
+| `--model-id`               | `FRAMEWORK=OWNER/REPOSITORY@REVISION#DIGEST`; repeatable                                      | none                           |
+| `--min-success-rate`       | Minimum success fraction for supported attempts                                               | `1.0`                          |
+| `--require-rusage-max-rss` | Fail the run (after writing artifacts) when any row's `memory_method` is not `rusage_max_rss` | `false`                        |
 
 An exact cohort preserves manifest order and rejects duplicates, parent paths, missing
 fixtures, and a manifest fixture count that is not divisible by its batch size. Each adapter first
@@ -596,12 +596,12 @@ benchmark-harness compare \
   --guardrails
 ```
 
-| Flag             | Description                                           |
-| ---------------- | ----------------------------------------------------- |
-| `--pipelines`    | Comma-separated pipeline names                        |
-| `--dump-outputs` | Write extraction outputs to `/tmp/xberg_compare/` |
-| `--guardrails`   | Fail on quality regressions (non-zero exit)           |
-| `--filter`       | Only run documents matching this substring            |
+| Flag             | Description                                            |
+| ---------------- | ------------------------------------------------------ |
+| `--pipelines`    | Comma-separated pipeline names                         |
+| `--dump-outputs` | Write extraction outputs to `/tmp/xberg_compare/`      |
+| `--guardrails`   | Fail on quality regressions (non-zero exit)            |
+| `--filter`       | Only run documents matching this substring             |
 | `--category`     | Only run documents with this exact `metadata.category` |
 
 For example, run the maintained real-ground-truth image OCR corpus in one process:
@@ -631,17 +631,17 @@ benchmark-harness pipeline-benchmark \
   --triage-blocks
 ```
 
-| Flag              | Description                                                                                  | Default             |
-| ----------------- | -------------------------------------------------------------------------------------------- | ------------------- |
-| `--paths`         | Comma-separated pipeline names                                                               | all 6 default paths |
-| `--doc`           | Filter by document name substrings                                                           | none                |
-| `--group`         | Named benchmark group (see below)                                                            | none                |
-| `--sort-by`       | Sort metric: `sf1`, `tf1`, `time`                                                            | `sf1`               |
-| `--bottom-n`      | Show only the N worst-performing documents                                                   | none                |
-| `--triage-blocks` | Print per-block-type F1 breakdown                                                            | `false`             |
-| `--dump-outputs`  | Write outputs to `/tmp/xberg_pipeline/`                                                  | `false`             |
-| `--json-output`   | Write JSON results to file                                                                   | none                |
-| `--profile-dir`   | Generate per-pipeline flamegraph SVGs                                                        | none                |
+| Flag              | Description                                | Default             |
+| ----------------- | ------------------------------------------ | ------------------- |
+| `--paths`         | Comma-separated pipeline names             | all 6 default paths |
+| `--doc`           | Filter by document name substrings         | none                |
+| `--group`         | Named benchmark group (see below)          | none                |
+| `--sort-by`       | Sort metric: `sf1`, `tf1`, `time`          | `sf1`               |
+| `--bottom-n`      | Show only the N worst-performing documents | none                |
+| `--triage-blocks` | Print per-block-type F1 breakdown          | `false`             |
+| `--dump-outputs`  | Write outputs to `/tmp/xberg_pipeline/`    | `false`             |
+| `--json-output`   | Write JSON results to file                 | none                |
+| `--profile-dir`   | Generate per-pipeline flamegraph SVGs      | none                |
 
 Groups (`src/groups.rs`): `hotspot` and `pdf-regressions` are exact PDF lists, `smoke` and
 `promotion` are the fast PDF gates (both exclude `metadata.role=eval`), and `tables`, `structure`
@@ -900,7 +900,6 @@ The harness uses `tracing` with `RUST_LOG` env-filter support. For quality scori
 ```bash
 RUST_LOG=benchmark_harness::markdown_quality=debug cargo run -p benchmark-harness -- compare ...
 ```
-
 
 ## Detector A/B foundation
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,12 +11,15 @@ import {
   bundledPackageNames,
   glibcTooOld,
   hostGnuUsable,
+  install,
+  isInstalled,
   isMusl,
   isNonCliArtifact,
   preferMusl,
   resolveBundledBinary,
   safeExtract,
   selectArchiveName,
+  targetTriple,
 } from "./install.js";
 
 const TRIPLE = "aarch64-apple-darwin";
@@ -182,6 +186,76 @@ test(
   },
 );
 
+function packZip(sourceDir, archive) {
+  if (process.platform !== "win32") {
+    return spawnSync("zip", ["-qr", archive, path.basename(sourceDir)], { cwd: path.dirname(sourceDir) });
+  }
+  const script =
+    "$ErrorActionPreference='Stop';Compress-Archive -LiteralPath $env:SOURCE -DestinationPath $env:ARCHIVE";
+  return spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    env: { ...process.env, SOURCE: sourceDir, ARCHIVE: archive },
+  });
+}
+
+test("safeExtract installs a zip payload from and into paths containing spaces", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "xberg zip extract "));
+  try {
+    const binName = process.platform === "win32" ? "xberg.exe" : "xberg";
+    const stage = path.join(root, "src", "xberg-cli-x86_64-pc-windows-msvc");
+    fs.mkdirSync(stage, { recursive: true });
+    fs.writeFileSync(path.join(stage, binName), "binary");
+    fs.writeFileSync(path.join(stage, "onnxruntime.dll"), "runtime");
+    const archive = path.join(root, "cli archive.zip");
+    assert.equal(packZip(stage, archive).status, 0);
+    const dest = path.join(root, "bin dir");
+    fs.mkdirSync(dest);
+
+    assert.equal(safeExtract(archive, "cli archive.zip", dest), path.join(dest, binName));
+
+    assert.equal(fs.readFileSync(path.join(dest, binName), "utf8"), "binary");
+    assert.equal(fs.readFileSync(path.join(dest, "onnxruntime.dll"), "utf8"), "runtime");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A stand-in `powershell` that rejects anything after the -Command text and reads the paths from the
+// environment, so the Windows zip path is checked on hosts without PowerShell.
+const FAKE_POWERSHELL = `#!/bin/sh
+[ "$#" -eq 4 ] || exit 3
+case "$4" in
+  *OpenRead*) exec unzip -Z1 "$XBERG_ARCHIVE" ;;
+  *Expand-Archive*) exec unzip -oq "$XBERG_ARCHIVE" -d "$XBERG_DEST" ;;
+esac
+exit 4
+`;
+
+test("safeExtract hands PowerShell its paths through the environment", { skip: process.platform === "win32" }, (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "xberg zip powershell "));
+  const originalPath = process.env.PATH;
+  try {
+    const stage = path.join(root, "src", "xberg-cli-x86_64-pc-windows-msvc");
+    fs.mkdirSync(stage, { recursive: true });
+    fs.writeFileSync(path.join(stage, "xberg.exe"), "binary");
+    const archive = path.join(root, "cli archive.zip");
+    assert.equal(packZip(stage, archive).status, 0);
+    const dest = path.join(root, "bin dir");
+    fs.mkdirSync(dest);
+    const tools = path.join(root, "tools");
+    fs.mkdirSync(tools);
+    fs.writeFileSync(path.join(tools, "powershell"), FAKE_POWERSHELL, { mode: 0o755 });
+    process.env.PATH = `${tools}${path.delimiter}${originalPath}`;
+    t.mock.method(os, "type", () => "Windows_NT");
+
+    assert.equal(safeExtract(archive, "cli archive.zip", dest), path.join(dest, "xberg.exe"));
+
+    assert.equal(fs.readFileSync(path.join(dest, "xberg.exe"), "utf8"), "binary");
+  } finally {
+    process.env.PATH = originalPath;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("selectArchiveName prefers the bundled musl archive over the single-binary binstall archive", () => {
   const triple = "x86_64-unknown-linux-musl";
   const names = [`xberg-cli-binstall-${triple}.tar.gz`, `xberg-cli-${triple}.tar.gz`];
@@ -295,4 +369,102 @@ test(
       fs.rmSync(root, { recursive: true, force: true });
     }
   },
+);
+
+const TAG = "v9.8.7";
+
+// A package directory, a release archive for this host and a `fetch` serving it, all offline.
+function fakeRelease(root, { digest, checksums = true } = {}) {
+  const name = `xberg-cli-${targetTriple()}.tar.gz`;
+  const stage = path.join(root, "src", "xberg-cli");
+  fs.mkdirSync(stage, { recursive: true });
+  fs.writeFileSync(path.join(stage, "xberg"), "#!/bin/sh\n");
+  fs.writeFileSync(path.join(stage, "libonnxruntime.so"), "runtime");
+  fs.symlinkSync("libonnxruntime.so", path.join(stage, "libonnxruntime.so.1"));
+  const archive = path.join(root, name);
+  assert.equal(spawnSync("tar", ["-czf", archive, "-C", path.join(root, "src"), "xberg-cli"]).status, 0);
+  const bytes = fs.readFileSync(archive);
+
+  const packageDir = path.join(root, "package");
+  const binDir = path.join(packageDir, "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.writeFileSync(path.join(packageDir, "package.json"), JSON.stringify({ version: "9.8.7" }));
+  fs.writeFileSync(path.join(binDir, "xberg.js"), "launcher");
+  if (checksums) {
+    const sha = digest ?? crypto.createHash("sha256").update(bytes).digest("hex");
+    fs.writeFileSync(
+      path.join(packageDir, "cli-checksums.json"),
+      JSON.stringify({ tag: TAG, assets: { [name]: sha } }),
+    );
+  }
+
+  const urls = [];
+  const download = `https://example.invalid/${name}`;
+  const release = Buffer.from(JSON.stringify({ tag_name: TAG, assets: [{ name, browser_download_url: download }] }));
+  const fetch = (url) => {
+    urls.push(url);
+    return Promise.resolve(url === download ? bytes : release);
+  };
+  return { options: { binDir, packageDir, fetch, env: {} }, urls, download };
+}
+
+async function withTempDir(run) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "xberg-install-"));
+  try {
+    await run(root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("install downloads its own release and installs the whole payload", { skip: process.platform === "win32" }, () =>
+  withTempDir(async (root) => {
+    const { options, urls, download } = fakeRelease(root);
+    fs.writeFileSync(path.join(options.binDir, "xberg"), "old single-file install");
+    fs.chmodSync(path.join(options.binDir, "xberg"), 0o755);
+    assert.equal(isInstalled(options), false);
+
+    await install(options);
+
+    assert.deepEqual(urls, [`https://api.github.com/repos/xberg-io/xberg/releases/tags/${TAG}`, download]);
+    assert.equal(fs.readFileSync(path.join(options.binDir, "xberg"), "utf8"), "#!/bin/sh\n");
+    assert.equal(fs.readFileSync(path.join(options.binDir, "libonnxruntime.so"), "utf8"), "runtime");
+    assert.equal(fs.readFileSync(path.join(options.binDir, "libonnxruntime.so.1"), "utf8"), "runtime");
+    assert.equal(fs.readFileSync(path.join(options.binDir, "xberg.js"), "utf8"), "launcher");
+    assert.equal(isInstalled(options), true);
+    assert.equal(isInstalled({ ...options, env: { XBERG_CLI_VERSION: "v1.0.0" } }), false);
+  }),
+);
+
+test("install refuses a download whose digest differs", { skip: process.platform === "win32" }, () =>
+  withTempDir(async (root) => {
+    const { options } = fakeRelease(root, { digest: "0".repeat(64) });
+    await assert.rejects(install(options), /checksum mismatch/);
+    assert.equal(fs.existsSync(path.join(options.binDir, "xberg")), false);
+  }),
+);
+
+test("install refuses an archive that has no shipped digest", { skip: process.platform === "win32" }, () =>
+  withTempDir(async (root) => {
+    const { options, urls } = fakeRelease(root);
+    fs.writeFileSync(path.join(options.packageDir, "cli-checksums.json"), JSON.stringify({ tag: TAG, assets: {} }));
+    await assert.rejects(install(options), /no checksum for /);
+    assert.equal(urls.length, 1);
+  }),
+);
+
+test("install refuses to download without a checksum file", { skip: process.platform === "win32" }, () =>
+  withTempDir(async (root) => {
+    const { options, urls } = fakeRelease(root, { checksums: false });
+    await assert.rejects(install(options), /refusing to download an unverified v9\.8\.7 binary/);
+    assert.deepEqual(urls, []);
+  }),
+);
+
+test("install refuses a version override naming another release", { skip: process.platform === "win32" }, () =>
+  withTempDir(async (root) => {
+    const { options, urls } = fakeRelease(root);
+    await assert.rejects(install({ ...options, env: { XBERG_CLI_VERSION: "v1.0.0" } }), /is refused/);
+    assert.deepEqual(urls, []);
+  }),
 );

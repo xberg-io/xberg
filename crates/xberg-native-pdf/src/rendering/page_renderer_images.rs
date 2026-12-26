@@ -101,7 +101,8 @@ impl PageRenderer {
                                 render_gs,
                                 (mask_transform, resources),
                             ) {
-                                tracing::warn!(
+                                crate::diagnostics::diag_warn!(
+                                    operation = "render_image",
                                     error_code = error.telemetry_code(),
                                     error_offset = ?error.telemetry_offset(),
                                     "skipping unrenderable ImageMask XObject"
@@ -113,7 +114,8 @@ impl PageRenderer {
                             if let Err(error) =
                                 self.render_image(pixmap, xobj, xobj_ref, transform, doc, clip_mask, smask, mask, gs)
                             {
-                                tracing::warn!(
+                                crate::diagnostics::diag_warn!(
+                                    operation = "render_image",
                                     error_code = error.telemetry_code(),
                                     error_offset = ?error.telemetry_offset(),
                                     "skipping unrenderable image XObject"
@@ -126,7 +128,7 @@ impl PageRenderer {
                         let stream_data = if let Some(r) = xobj_ref {
                             doc.decode_stream_with_encryption(xobj, r)?
                         } else {
-                            xobj.decode_stream_data()?
+                            doc.decode_stream(xobj)?
                         };
 
                         let form_resources = dict.get("Resources").unwrap_or(resources);
@@ -152,7 +154,10 @@ impl PageRenderer {
                             }),
                             true,
                         ) {
-                            tracing::warn!(
+                            if matches!(error, Error::Cancelled) {
+                                return Err(error);
+                            }
+                            crate::diagnostics::diag_warn!(
                                 error_code = error.telemetry_code(),
                                 error_offset = ?error.telemetry_offset(),
                                 "skipping malformed Form XObject"
@@ -392,7 +397,7 @@ impl PageRenderer {
                                 if !applied {
                                     // No mask sample to test: leave the base
                                     // image fully opaque rather than guessing. ~keep
-                                    tracing::warn!(
+                                    crate::diagnostics::diag_warn!(
                                         "Ignoring image Mask: it is {mw}x{mh} and carries \
                                          no sample to test"
                                     );
@@ -450,7 +455,7 @@ impl PageRenderer {
                                                     .unwrap_or(0);
                                                 if k == -1 {
                                                     let ccitt_result =
-                                                        crate::extractors::ccitt_bilevel::decompress_ccitt(
+                                                        crate::extractors::ccitt_bilevel::decompress_ccitt_capped(
                                                             &raw_mask_data,
                                                             &crate::decoders::CcittParams {
                                                                 columns: mw,
@@ -458,7 +463,9 @@ impl PageRenderer {
                                                                 k: -1,
                                                                 ..Default::default()
                                                             },
-                                                        );
+                                                            doc.limits().max_decompressed_size,
+                                                        )
+                                                        .map(|(packed, _)| packed);
                                                     match ccitt_result {
                                                         Ok(mut decompressed) => {
                                                             tracing::trace!(
@@ -544,13 +551,16 @@ impl PageRenderer {
                             apply_color_key_mask_to_indices(indices, &ranges, &mut rgba_image);
                         }
                         (None, _) => {
-                            tracing::warn!(
+                            crate::diagnostics::diag_warn!(
                                 "Skipping colour-key /Mask: no raw index plane recorded for this \
                                  Indexed image (JPX-coded Indexed images are not yet covered)"
                             );
                         }
                         (_, None) => {
-                            tracing::warn!("Ignoring malformed color-key /Mask array (ncomp={})", ncomp);
+                            crate::diagnostics::diag_warn!(
+                                "Ignoring malformed color-key /Mask array (ncomp={})",
+                                ncomp
+                            );
                         }
                     }
                 } else if pdf_image.color_key_samples().is_none() && !pdf_image.samples_are_raw() {
@@ -559,7 +569,7 @@ impl PageRenderer {
                     // /Mask ranges are expressed in. Masking them here would
                     // hide the wrong pixels; skip and say so rather than
                     // silently inverting the transparent region. ~keep
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         "Skipping colour-key /Mask: the stored samples are no longer in the \
                          raw sample space the mask ranges are expressed in"
                     );
@@ -569,7 +579,10 @@ impl PageRenderer {
                             apply_color_key_mask(&pdf_image, &dynamic_image, &ranges, &mut rgba_image);
                         }
                         None => {
-                            tracing::warn!("Ignoring malformed color-key /Mask array (ncomp={})", ncomp);
+                            crate::diagnostics::diag_warn!(
+                                "Ignoring malformed color-key /Mask array (ncomp={})",
+                                ncomp
+                            );
                         }
                     }
                 }
@@ -607,7 +620,7 @@ impl PageRenderer {
                         let applied = fold_mask_into_alpha(&mut rgba_image, &smask_gray, false, room);
                         self.charge_widening(before, &rgba_image, (smask_gray.width(), smask_gray.height()), room);
                         if !applied {
-                            tracing::warn!(
+                            crate::diagnostics::diag_warn!(
                                 "Ignoring image SMask: it is {}x{} and carries no sample to test",
                                 smask_gray.width(),
                                 smask_gray.height()
@@ -629,7 +642,9 @@ impl PageRenderer {
             if fold_opacity_into_alpha(&mut rgba_image, opacity, plane, soft_mask.is_premultiplied()) {
                 color_is_premultiplied = soft_mask.is_premultiplied();
             } else {
-                tracing::warn!("Ignoring /SMaskInData: the opacity channel does not match the image size");
+                crate::diagnostics::diag_warn!(
+                    "Ignoring /SMaskInData: the opacity channel does not match the image size"
+                );
             }
         }
         // Only the mask admissions above read the source raster. The image budget charges the
@@ -779,7 +794,7 @@ impl PageRenderer {
         let mut raw = if let Some(r) = obj_ref {
             doc.decode_stream_with_encryption(xobject, r)?
         } else {
-            xobject.decode_stream_data()?
+            doc.decode_stream(xobject)?
         };
         if Self::image_mask_is_jbig2(dict) {
             // JBIG2 is a compressed bitstream, so `raw` here is an order of magnitude
@@ -794,7 +809,11 @@ impl PageRenderer {
                 height,
             )?;
         } else if let Some(params) = Self::image_mask_ccitt_params(dict, width, height, doc)? {
-            let (decoded, rows_valid) = crate::extractors::ccitt_bilevel::decompress_ccitt_reporting(&raw, &params)?;
+            let (decoded, rows_valid) = crate::extractors::ccitt_bilevel::decompress_ccitt_capped(
+                &raw,
+                &params,
+                doc.limits().max_decompressed_size,
+            )?;
             raw = decoded;
 
             // The shared CCITT image decoder normalises packed rows to

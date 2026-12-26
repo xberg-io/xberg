@@ -94,7 +94,7 @@ fn the_element_output_prints_the_table_once() {
         result_format: xberg::types::ResultFormat::ElementBased,
         ..config(OutputFormat::Plain)
     };
-    let elements = read(CREW, &by_element).elements.expect("the elements must be there");
+    let elements = read(CREW, &by_element).elements;
     let texts: Vec<&str> = elements.iter().map(|element| element.text.as_str()).collect();
     for name in ["Lindqvist", "Granite", "Osprey"] {
         let times: usize = texts.iter().map(|text| text.matches(name).count()).sum();

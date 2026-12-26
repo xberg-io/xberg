@@ -17,9 +17,7 @@ RUN apk add --no-cache \
     apk add --no-cache \
         gcc g++ libstdc++ libstdc++-dev \
         nodejs npm libssl3 libcrypto3 \
-        onnxruntime-dev \
-    --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community \
-    --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main
+        onnxruntime-dev
 
 COPY docker/install-rustup-musl.sh /tmp/install-rustup-musl.sh
 RUN sh /tmp/install-rustup-musl.sh "${RUST_TOOLCHAIN}" && \

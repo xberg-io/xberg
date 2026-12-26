@@ -1,5 +1,6 @@
 //! Marks the line that ends its paragraph: it ends in an end mark, and the room left on it held the next
-//! line's first word with half a font size to spare.
+//! line's first word with half a font size to spare. A row of a grid also ends at its line, and so does
+//! each entry of a list: a run of short lines that all end in an end mark.
 //! The paragraph keeps its lines. The paragraph line join prints the break where it prints a space.
 
 use crate::pdf::hierarchy::SegmentData;
@@ -25,6 +26,20 @@ const REGION_REACH_LINES: usize = 500;
 /// Room, in font sizes, that must stay free after the next line's first word. Ragged prose breaks a line
 /// that would have held one more word by less than this; past it, such lines are rare.
 const SPARE_ROOM_FONT_FACTOR: f32 = 0.5;
+
+/// Gap, in font sizes, that sets one cell of a row apart from the next. Word spaces, even stretched ones,
+/// stay under it.
+const CELL_GAP_FONT_FACTOR: f32 = 2.0;
+
+/// Cells that make a line a grid row. Two are a label and its value, which may wrap.
+const MIN_GRID_CELLS: usize = 3;
+
+/// Consecutive short lines ending in an end mark that make a list. Prose rarely ends a sentence at the end
+/// of this many lines in a row.
+const LIST_RUN_LINES: usize = 4;
+
+/// Widest line, in font sizes, that counts as an entry of a list.
+const LIST_LINE_MAX_FONT_FACTOR: f32 = 20.0;
 
 /// Where a line lies, in its upright frame.
 #[derive(Clone, Copy)]
@@ -132,11 +147,11 @@ fn region_edge(flat: &[Flat<'_>], at: usize, prev: &Row<'_>, side: Side) -> f32 
     before.max(after)
 }
 
-/// Whether the room left on `prev` held the first word of `next`, one space and the spare room.
+/// Whether the room left on `prev` held the first word of `next`, one space and `spare` font sizes more.
 /// The word and the space come from the glyph advances when the segment holds them, else from the
 /// segment's mean character width.
-fn room_left(prev: &Row<'_>, next: &Row<'_>, edge: f32) -> bool {
-    let room = edge - prev.right - SPARE_ROOM_FONT_FACTOR * prev.size;
+fn room_left(prev: &Row<'_>, next: &Row<'_>, edge: f32, spare: f32) -> bool {
+    let room = edge - prev.right - spare * prev.size;
     match next.first.leading_word_advance() {
         Some((word, space)) => room >= word + space,
         None => estimated_leading_word_width(next.first)
@@ -164,8 +179,33 @@ fn ends_with_end_mark(line: &PdfLine) -> bool {
     line_last_word(line).is_some_and(|(word, _)| text_ends_sentence(word.trim_end().trim_end_matches(CLOSERS)))
 }
 
-/// Whether the line `at` of the page ends hard before the line after it. A line that was printed up to a
-/// hyphen inside a word never does: its last word, and any end mark on it, come from the next line.
+/// The left edge of each run of `line` that a cell gap sets apart from the run before it.
+fn cell_starts(line: &PdfLine) -> Vec<f32> {
+    let mut starts = Vec::new();
+    let mut end = f32::NEG_INFINITY;
+    for segment in line.segments.iter().filter(|segment| !segment.text.trim().is_empty()) {
+        let (left, right) = segment.upright_advance_extent();
+        if left - end > segment.font_size * CELL_GAP_FONT_FACTOR {
+            starts.push(left);
+        }
+        end = end.max(right);
+    }
+    starts
+}
+
+/// Whether two lines are rows of one grid: the same number of cells, each starting at the same place.
+/// The rows of a table without rules read as one sentence when the paragraph join puts a space between them.
+fn are_grid_rows(line: &PdfLine, following: &PdfLine) -> bool {
+    let starts = cell_starts(line);
+    if starts.len() < MIN_GRID_CELLS {
+        return false;
+    }
+    let next_starts = cell_starts(following);
+    let reach = line.dominant_font_size * ALIGNED_LEFT_EDGE_FONT_FACTOR;
+    starts.len() == next_starts.len() && starts.iter().zip(&next_starts).all(|(a, b)| (a - b).abs() <= reach)
+}
+
+/// Whether the line `at` of the page ends hard before the line after it.
 fn ends_hard(flat: &[Flat<'_>], at: usize, line: &PdfLine, following: &PdfLine) -> bool {
     let (Some(prev), Some(next)) = (&flat[at].row, &flat[at + 1].row) else {
         return false;
@@ -174,13 +214,68 @@ fn ends_hard(flat: &[Flat<'_>], at: usize, line: &PdfLine, following: &PdfLine) 
     if side == Side::Across || side != flat[at + 1].side || !aligned(prev, next) {
         return false;
     }
-    line.end != LineEnd::InsideWord
-        && ends_with_end_mark(line)
+    ends_with_end_mark(line)
         && !starts_with_closing_mark(following)
-        && room_left(prev, next, region_edge(flat, at, prev, side))
+        && room_left(prev, next, region_edge(flat, at, prev, side), SPARE_ROOM_FONT_FACTOR)
 }
 
-/// Marks each line of a plain paragraph that ends hard before the next line of the same paragraph.
+/// Whether `line` can be an entry of a list: short, and printed up to an end mark. The end mark of a line
+/// that was printed up to a hyphen inside a word comes from the next line.
+fn is_list_entry(flat: &Flat<'_>, line: &PdfLine) -> bool {
+    flat.row
+        .is_some_and(|row| row.right - row.left <= row.size * LIST_LINE_MAX_FONT_FACTOR)
+        && line.end != LineEnd::InsideWord
+        && ends_with_end_mark(line)
+}
+
+/// Whether two neighbouring lines are entries of one list in one column.
+fn are_list_neighbours(flat: &[Flat<'_>], at: usize, line: &PdfLine, following: &PdfLine) -> bool {
+    let (Some(prev), Some(next)) = (&flat[at].row, &flat[at + 1].row) else {
+        return false;
+    };
+    let side = flat[at].side;
+    side != Side::Across
+        && side == flat[at + 1].side
+        && aligned(prev, next)
+        && !starts_with_closing_mark(following)
+        && is_list_entry(&flat[at], line)
+        && is_list_entry(&flat[at + 1], following)
+}
+
+/// The lines of a paragraph that end hard as entries of a list. `flat[offset]` is its first line.
+///
+/// A list set alone has no wider line to show free room, so the half font size that `ends_hard` asks for
+/// is not there. A run of `LIST_RUN_LINES` entries stands in for it: one line of the run that held the next
+/// word at all shows the lines were not filled. Each break follows an end mark, which can still be the stop
+/// of an abbreviation or a semicolon inside a sentence.
+/// Commas and unmarked ends are left alone: by layout such a list equals a sentence that wraps.
+fn list_ends(flat: &[Flat<'_>], offset: usize, lines: &[PdfLine]) -> Vec<usize> {
+    let held_next_word = |at: usize| {
+        let (Some(prev), Some(next)) = (&flat[offset + at].row, &flat[offset + at + 1].row) else {
+            return false;
+        };
+        let side = flat[offset + at].side;
+        room_left(prev, next, region_edge(flat, offset + at, prev, side), 0.0)
+    };
+    let mut ends = Vec::new();
+    let mut start = 0;
+    while start + 1 < lines.len() {
+        let mut last = start;
+        while last + 1 < lines.len() && are_list_neighbours(flat, offset + last, &lines[last], &lines[last + 1]) {
+            last += 1;
+        }
+        if last - start + 1 >= LIST_RUN_LINES && (start..last).any(held_next_word) {
+            ends.extend(start..last);
+        }
+        start = last + 1;
+    }
+    ends
+}
+
+/// Marks each line of a plain paragraph that ends hard before the next line of the same paragraph, and each
+/// entry of a list in it. A line
+/// that was printed up to a hyphen inside a word never does: its last word, and any end mark on it, come
+/// from the next line.
 pub(super) fn mark_hard_ends(paragraphs: &mut [PdfParagraph]) {
     let corridor = corridor_of(paragraphs);
     let flat: Vec<Flat<'_>> = paragraphs
@@ -200,10 +295,18 @@ pub(super) fn mark_hard_ends(paragraphs: &mut [PdfParagraph]) {
     for (index, paragraph) in paragraphs.iter().enumerate() {
         if is_plain(paragraph) {
             for at in 0..paragraph.lines.len().saturating_sub(1) {
-                if ends_hard(&flat, offset + at, &paragraph.lines[at], &paragraph.lines[at + 1]) {
+                let (line, following) = (&paragraph.lines[at], &paragraph.lines[at + 1]);
+                if line.end != LineEnd::InsideWord
+                    && (are_grid_rows(line, following) || ends_hard(&flat, offset + at, line, following))
+                {
                     marks.push((index, at));
                 }
             }
+            marks.extend(
+                list_ends(&flat, offset, &paragraph.lines)
+                    .into_iter()
+                    .map(|at| (index, at)),
+            );
         }
         offset += paragraph.lines.len();
     }

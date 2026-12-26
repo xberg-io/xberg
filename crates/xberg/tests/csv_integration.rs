@@ -17,21 +17,17 @@ async fn test_csv_basic_extraction() {
 
     let csv_content = b"Name,Age,City\nAlice,30,NYC\nBob,25,LA";
 
-    let extraction = match extract_bytes_document(csv_content, "text/csv", &config).await {
-        Ok(result) => result,
-        Err(_) => {
-            println!("Skipping test: CSV extraction not available");
-            return;
-        }
-    };
+    let extraction = extract_bytes_document(csv_content, "text/csv", &config)
+        .await
+        .expect("CSV extraction");
 
     assert_eq!(extraction.mime_type, "text/csv");
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -62,20 +58,16 @@ async fn test_csv_with_headers() {
 
     let csv_content = b"Product,Price,Quantity\nApple,1.50,100\nBanana,0.75,200\nOrange,2.00,150";
 
-    let extraction = match extract_bytes_document(csv_content, "text/csv", &config).await {
-        Ok(result) => result,
-        Err(_) => {
-            println!("Skipping test: CSV extraction not available");
-            return;
-        }
-    };
+    let extraction = extract_bytes_document(csv_content, "text/csv", &config)
+        .await
+        .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -117,20 +109,16 @@ async fn test_csv_custom_delimiter() {
 
     let csv_content = b"Name;Age;City\nAlice;30;NYC\nBob;25;LA";
 
-    let extraction = match extract_bytes_document(csv_content, "text/csv", &config).await {
-        Ok(result) => result,
-        Err(_) => {
-            println!("Skipping test: CSV extraction not available");
-            return;
-        }
-    };
+    let extraction = extract_bytes_document(csv_content, "text/csv", &config)
+        .await
+        .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -155,21 +143,17 @@ async fn test_tsv_file() {
 
     let tsv_content = b"Name\tAge\tCity\nAlice\t30\tNYC\nBob\t25\tLA";
 
-    let extraction = match extract_bytes_document(tsv_content, "text/tab-separated-values", &config).await {
-        Ok(result) => result,
-        Err(_) => {
-            println!("Skipping test: TSV extraction not available");
-            return;
-        }
-    };
+    let extraction = extract_bytes_document(tsv_content, "text/tab-separated-values", &config)
+        .await
+        .expect("TSV extraction");
 
     assert_eq!(extraction.mime_type, "text/tab-separated-values");
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -197,20 +181,16 @@ async fn test_csv_quoted_fields() {
     let csv_content =
         b"Name,Description,Price\n\"Smith, John\",\"Product A, premium\",100\n\"Doe, Jane\",\"Product B, standard\",50";
 
-    let extraction = match extract_bytes_document(csv_content, "text/csv", &config).await {
-        Ok(result) => result,
-        Err(_) => {
-            println!("Skipping test: CSV extraction not available");
-            return;
-        }
-    };
+    let extraction = extract_bytes_document(csv_content, "text/csv", &config)
+        .await
+        .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -239,20 +219,16 @@ async fn test_csv_special_characters() {
 
     let csv_content = "Name,City,Emoji\nAlice,Tokyo 東京,🎉\nBob,París,✅\nCarlos,Москва,🌍".as_bytes();
 
-    let extraction = match extract_bytes_document(csv_content, "text/csv", &config).await {
-        Ok(result) => result,
-        Err(_) => {
-            println!("Skipping test: CSV extraction not available");
-            return;
-        }
-    };
+    let extraction = extract_bytes_document(csv_content, "text/csv", &config)
+        .await
+        .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -283,20 +259,16 @@ async fn test_csv_large_file() {
         csv_content.push_str(&format!("{},Item{},{}.00\n", i, i, i * 10));
     }
 
-    let extraction = match extract_bytes_document(csv_content.as_bytes(), "text/csv", &config).await {
-        Ok(result) => result,
-        Err(_) => {
-            println!("Skipping test: CSV extraction not available");
-            return;
-        }
-    };
+    let extraction = extract_bytes_document(csv_content.as_bytes(), "text/csv", &config)
+        .await
+        .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -386,20 +358,16 @@ async fn test_csv_headers_only() {
 
     let csv_content = b"Name,Age,City";
 
-    let extraction = match extract_bytes_document(csv_content, "text/csv", &config).await {
-        Ok(result) => result,
-        Err(_) => {
-            println!("Skipping test: CSV extraction not available");
-            return;
-        }
-    };
+    let extraction = extract_bytes_document(csv_content, "text/csv", &config)
+        .await
+        .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -423,20 +391,16 @@ async fn test_csv_blank_lines() {
 
     let csv_content = b"Name,Age\nAlice,30\n\nBob,25\n\nCarlos,35";
 
-    let extraction = match extract_bytes_document(csv_content, "text/csv", &config).await {
-        Ok(result) => result,
-        Err(_) => {
-            println!("Skipping test: CSV extraction not available");
-            return;
-        }
-    };
+    let extraction = extract_bytes_document(csv_content, "text/csv", &config)
+        .await
+        .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -457,20 +421,16 @@ async fn test_csv_numeric_data() {
 
     let csv_content = b"ID,Price,Quantity,Discount\n1,19.99,100,0.15\n2,29.99,50,0.20\n3,9.99,200,0.10";
 
-    let extraction = match extract_bytes_document(csv_content, "text/csv", &config).await {
-        Ok(result) => result,
-        Err(_) => {
-            println!("Skipping test: CSV extraction not available");
-            return;
-        }
-    };
+    let extraction = extract_bytes_document(csv_content, "text/csv", &config)
+        .await
+        .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");

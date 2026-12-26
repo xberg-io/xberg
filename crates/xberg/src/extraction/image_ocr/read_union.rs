@@ -4,7 +4,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::ocr_metadata_keys::{
     OCR_AUTO_ROTATED_METADATA_KEY, OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY,
-    OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
 };
 use crate::types::{ExtractedDocument, Metadata, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 
@@ -491,14 +490,9 @@ fn scale_between(from: &Metadata, to: &Metadata) -> Option<(f64, f64)> {
 }
 
 pub(super) fn raster_size(metadata: &Metadata) -> Option<(f64, f64)> {
-    let side = |key: &str| {
-        let value = metadata.additional.get(key).and_then(serde_json::Value::as_f64);
-        value.filter(|side| *side > 0.0)
-    };
-    Some((
-        side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)?,
-        side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)?,
-    ))
+    let side = |value: Option<&serde_json::Value>| value?.as_f64().filter(|side| *side > 0.0);
+    let (width, height) = crate::ocr_receipt::processed_size_values(metadata);
+    Some((side(width)?, side(height)?))
 }
 
 /// The turn, in degrees, that the boxes of a read still carry.
@@ -514,6 +508,7 @@ pub(super) fn applied_turn(metadata: &Metadata) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
     use crate::types::OcrConfidence;
 
     fn word(text: &str, recognition: f64) -> OcrElement {

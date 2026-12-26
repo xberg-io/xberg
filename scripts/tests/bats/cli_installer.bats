@@ -209,7 +209,7 @@ SH
 	xberg_assert_status 0
 	xberg_assert_file "$CLI_AUTH_TRACE" 'https://api.github.com/repos/xberg-io/xberg/releases/tags/v1.4.0'
 	[[ "$output" != *"$GITHUB_TOKEN"* ]]
-	! grep -Fq "$GITHUB_TOKEN" "$XBERG_TRACE"
+	! grep -Fq "$GITHUB_TOKEN" "$XBERG_TRACE" || return 1
 	grep -Fq -- '-fsSL --proto =https --proto-redir =https' "$XBERG_TRACE"
 }
 

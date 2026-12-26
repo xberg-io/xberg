@@ -32,7 +32,7 @@ pub struct FinalizedOutput {
     /// Citation-wrapped merged JSON output, or the plain merged value when
     /// `emit_citations` is `false`.
     pub structured_output: Value,
-    /// Values-only flattened view of `structured_output`.
+    /// The merged value without citation envelopes.
     pub structured_output_flat: Value,
     /// Aggregate validate-and-merge outcome, including `PartialSuccess` when
     /// some batches failed or blank null object members were retained.
@@ -68,12 +68,10 @@ pub struct FinalizationRecovery {
 pub struct CitationInputs<'a> {
     /// Extracted OCR elements used for citation fusion.
     pub ocr_elements: &'a [Value],
-    /// Extracted element metadata used for citation fusion.
-    pub element_metadata: &'a [Value],
     /// Whether to wrap fields in citation envelopes.
     pub emit_citations: bool,
-    /// Minimum text-similarity score (`0.0`-`1.0`) for an OCR element to be
-    /// accepted as the source of a field value.
+    /// Minimum share (`0.0`-`1.0`, inclusive) of a value's words that an OCR element
+    /// must hold contiguously to be accepted as its source, see [`citations::fuse`].
     pub match_threshold: f64,
     /// Confidence recorded on a successfully fused field.
     pub fused_confidence: f64,
@@ -110,13 +108,14 @@ pub fn merge_and_cite(
 /// and other schema violations are not relaxed, and failed fields are not
 /// declared independently valid. The candidate is never passed to citation fusion.
 ///
-/// Candidate merging follows the existing merge modes: object merge considers
-/// object batches, array concatenation considers array batches, and take-first
-/// selects the first parseable response. JSON strings are normalized as in strict
-/// validation. Malformed strings remain in `batches` with parsing errors, but do
-/// not enter the candidate. Instance pointers remain relative to each original
-/// parsed batch; array offsets and overwritten object fields are not remapped to
-/// the merged candidate. Offline schema-reference restrictions remain enforced.
+/// Candidate merging follows [`MergeMode`]: object merge and array concatenation
+/// report a response of the wrong JSON type on its batch and leave it out, and
+/// take-first selects the first non-empty parseable response. JSON strings are
+/// normalized as in strict validation. Malformed strings remain in `batches` with
+/// parsing errors, but do not enter the candidate. Instance pointers remain
+/// relative to each original parsed batch; array offsets and merged object fields
+/// are not remapped to the merged candidate. Offline schema-reference
+/// restrictions remain enforced.
 pub fn finalize_with_recovery(
     raw_responses: Vec<Value>,
     schema_value: &Value,
@@ -140,7 +139,6 @@ fn cite_validated(merged: schema::MergedOutput, citation_inputs: CitationInputs<
     } = citations::fuse(
         merged.merged,
         citation_inputs.ocr_elements,
-        citation_inputs.element_metadata,
         citation_inputs.emit_citations,
         citation_inputs.match_threshold,
         citation_inputs.fused_confidence,
@@ -193,7 +191,6 @@ mod tests {
             MergeMode::ObjectMerge,
             CitationInputs {
                 ocr_elements: &[ocr],
-                element_metadata: &[],
                 emit_citations: true,
                 match_threshold: MATCH_THRESHOLD,
                 fused_confidence: FUSED_CONFIDENCE,
@@ -240,7 +237,6 @@ mod tests {
             MergeMode::ObjectMerge,
             CitationInputs {
                 ocr_elements: &[],
-                element_metadata: &[],
                 emit_citations: false,
                 match_threshold: MATCH_THRESHOLD,
                 fused_confidence: FUSED_CONFIDENCE,
@@ -279,7 +275,6 @@ mod tests {
             MergeMode::ObjectMerge,
             CitationInputs {
                 ocr_elements: &[],
-                element_metadata: &[],
                 emit_citations: true,
                 match_threshold: MATCH_THRESHOLD,
                 fused_confidence: FUSED_CONFIDENCE,

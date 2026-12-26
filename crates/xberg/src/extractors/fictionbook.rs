@@ -28,6 +28,24 @@ use quick_xml::events::Event;
 
 use crate::utils::xml_utils::EntityReader;
 
+#[cfg(feature = "xml")]
+use super::jats::push_collapsed;
+// The JATS module needs the `xml` feature, which `office` does not turn on. ~keep
+#[cfg(not(feature = "xml"))]
+#[path = "jats/inline_text.rs"]
+mod inline_text;
+#[cfg(not(feature = "xml"))]
+use inline_text::push_collapsed;
+
+/// FB2 elements that sit inside a line of text, so their text joins the text around them as
+/// written. The text of any other element is set apart.
+fn is_inline(tag: &str) -> bool {
+    matches!(
+        tag,
+        "emphasis" | "strong" | "strikethrough" | "code" | "sub" | "sup" | "a" | "style" | "image"
+    )
+}
+
 /// `ProcessingWarning::source` used for every degradation reported by this extractor.
 const FICTIONBOOK_WARNING_SOURCE: &str = "fictionbook";
 
@@ -58,16 +76,13 @@ impl FictionBookExtractor {
             match reader.read_event() {
                 Ok(Event::Start(e)) => {
                     budget.enter()?;
-                    let name = e.name();
-                    let tag = crate::utils::xml_tag_name(name.as_ref());
-                    match tag.as_ref() {
-                        "emphasis" | "strong" | "strikethrough" | "code" | "sub" | "sup" => {}
-                        "empty-line" => {
-                            text.push('\n');
-                        }
-                        _ => {}
+                    if e.name().as_ref() == "empty-line" {
+                        text.push('\n');
                     }
                     depth += 1;
+                }
+                Ok(Event::Empty(e)) if !is_inline(e.name().as_ref()) => {
+                    push_collapsed(&mut text, " ");
                 }
                 Ok(Event::End(e)) => {
                     budget.leave();
@@ -79,25 +94,15 @@ impl FictionBookExtractor {
                     depth -= 1;
                     if (tag == "p" || tag == "cite" || tag == "section") && !text.is_empty() && !text.ends_with('\n') {
                         text.push('\n');
+                    } else if !is_inline(&tag) {
+                        push_collapsed(&mut text, " ");
                     }
                 }
                 Ok(Event::Text(t)) => {
                     let decoded = t.as_ref().to_string();
                     budget.check_entity(&decoded)?;
                     budget.account_text(decoded.len())?;
-                    let had_trailing_space = decoded.ends_with(char::is_whitespace);
-                    let normalized = crate::utils::normalize_whitespace(&decoded);
-                    let trimmed: &str = normalized.as_ref();
-                    if !trimmed.is_empty() {
-                        let starts_with_punct = trimmed.starts_with(['.', ',', ';', ':', '!', '?', ')', ']', '[']);
-                        if !text.is_empty() && !text.ends_with(' ') && !text.ends_with('\n') && !starts_with_punct {
-                            text.push(' ');
-                        }
-                        text.push_str(trimmed);
-                        if had_trailing_space {
-                            text.push(' ');
-                        }
-                    }
+                    push_collapsed(&mut text, &decoded);
                 }
                 Ok(Event::CData(t)) => {
                     let decoded = t.as_ref().to_string();
@@ -231,9 +236,7 @@ impl FictionBookExtractor {
                         "date" if in_title_info => {
                             if let Ok(Event::Text(t)) = reader.read_event() {
                                 let date = std::borrow::Cow::Borrowed(t.as_ref());
-                                if !date.trim().is_empty() {
-                                    metadata.created_at = Some(date.trim().to_string());
-                                }
+                                crate::extractors::frontmatter_utils::set_created_date(&mut metadata, &date);
                             }
                         }
                         "lang" if in_title_info => {
@@ -316,6 +319,7 @@ impl FictionBookExtractor {
                         "annotation" if in_annotation => {
                             in_annotation = false;
                         }
+                        other if in_annotation && !is_inline(other) => push_collapsed(&mut annotation_text, " "),
                         _ => {}
                     }
                 }
@@ -323,13 +327,7 @@ impl FictionBookExtractor {
                     let decoded = std::borrow::Cow::Borrowed(t.as_ref());
                     budget.check_entity(&decoded)?;
                     budget.account_text(decoded.len())?;
-                    let trimmed = decoded.trim();
-                    if !trimmed.is_empty() {
-                        if !annotation_text.is_empty() {
-                            annotation_text.push(' ');
-                        }
-                        annotation_text.push_str(trimmed);
-                    }
+                    push_collapsed(&mut annotation_text, &decoded);
                 }
                 Ok(Event::Empty(e)) => {
                     let name = e.name();
@@ -382,7 +380,7 @@ impl FictionBookExtractor {
         };
         metadata.format = Some(crate::types::metadata::FormatMetadata::FictionBook(fb_metadata));
 
-        metadata.additional = additional;
+        metadata.additional.extend(additional);
 
         Ok(metadata)
     }
@@ -520,18 +518,6 @@ impl FictionBookExtractor {
 
                             let description = if id.is_empty() { None } else { Some(id) };
 
-                            let (image_kind, kind_confidence) = crate::extraction::image_kind::classify(
-                                crate::extraction::image_kind::ImageClassifyInput {
-                                    bytes: &decoded,
-                                    format: &format,
-                                    width: None,
-                                    height: None,
-                                    colorspace: None,
-                                    bits_per_component: None,
-                                    is_mask: false,
-                                },
-                            );
-
                             images.push(ExtractedImage {
                                 data: Bytes::from(decoded),
                                 format,
@@ -546,11 +532,11 @@ impl FictionBookExtractor {
                                 ocr_result: None,
                                 bounding_box: None,
                                 source_path: None,
-                                image_kind: Some(image_kind),
-                                kind_confidence: Some(kind_confidence),
+                                image_kind: None,
+                                kind_confidence: None,
                                 cluster_id: None,
                                 caption: None,
-                                qr_codes: None,
+                                qr_codes: Vec::new(),
                             });
                             image_index += 1;
                         }
@@ -624,13 +610,7 @@ impl FictionBookExtractor {
                                     let decoded = std::borrow::Cow::Borrowed(t.as_ref());
                                     budget.check_entity(&decoded)?;
                                     budget.account_text(decoded.len())?;
-                                    let trimmed = decoded.trim();
-                                    if !trimmed.is_empty() {
-                                        if !label_text.is_empty() {
-                                            label_text.push(' ');
-                                        }
-                                        label_text.push_str(trimmed);
-                                    }
+                                    push_collapsed(&mut label_text, &decoded);
                                 }
                                 Ok(Event::Eof) => break,
                                 Err(_) => break,
@@ -638,7 +618,8 @@ impl FictionBookExtractor {
                             }
                         }
 
-                        let label = if label_text.is_empty() { None } else { Some(label_text) };
+                        let label_text = label_text.trim();
+                        let label = (!label_text.is_empty()).then(|| label_text.to_string());
 
                         uris.push(ExtractedUri::hyperlink(&href, label));
                     }
@@ -729,6 +710,7 @@ impl FictionBookExtractor {
                                 };
                                 builder.push_heading(level, &text, None, None);
                             }
+                            Err(error @ crate::error::XbergError::Security { .. }) => return Err(error),
                             _ => {}
                         }
                     } else if (tag == "p" || tag == "v") && in_body && !is_notes_body {
@@ -748,6 +730,7 @@ impl FictionBookExtractor {
                                 let level: u8 = std::cmp::min(section_depth.saturating_add(2), 6);
                                 builder.push_heading(level, &text, None, None);
                             }
+                            Err(error @ crate::error::XbergError::Security { .. }) => return Err(error),
                             _ => {}
                         }
                     } else if (tag == "text-author" || tag == "date") && in_body && !is_notes_body {
@@ -755,6 +738,7 @@ impl FictionBookExtractor {
                             Ok(text) if !text.is_empty() => {
                                 builder.push_paragraph(&text, vec![], None, None);
                             }
+                            Err(error @ crate::error::XbergError::Security { .. }) => return Err(error),
                             _ => {}
                         }
                     } else if tag == "cite" && in_body {
@@ -764,6 +748,7 @@ impl FictionBookExtractor {
                                 builder.push_paragraph(&text, vec![], None, None);
                                 builder.push_quote_end();
                             }
+                            Err(error @ crate::error::XbergError::Security { .. }) => return Err(error),
                             _ => {}
                         }
                     } else if (tag == "programlisting" || tag == "code") && in_body {
@@ -771,6 +756,7 @@ impl FictionBookExtractor {
                             Ok(text) if !text.is_empty() => {
                                 builder.push_code(&text, None, None, None);
                             }
+                            Err(error @ crate::error::XbergError::Security { .. }) => return Err(error),
                             _ => {}
                         }
                     } else if tag == "section" && is_notes_body {
@@ -807,6 +793,7 @@ impl FictionBookExtractor {
                                 };
                                 builder.push_footnote_definition(&text, &key, None);
                             }
+                            Err(error @ crate::error::XbergError::Security { .. }) => return Err(error),
                             _ => {}
                         }
                     }
@@ -926,7 +913,10 @@ impl FictionBookExtractor {
                     match tag.as_ref() {
                         "emphasis" | "strong" | "strikethrough" | "code" => {
                             if let Some((fmt_tag, start)) = format_stack.pop() {
-                                let end = text.len() as u32;
+                                // The span without the whitespace around it ~keep
+                                let span = &text[start as usize..];
+                                let end = start + span.trim_end().len() as u32;
+                                let start = start + (span.len() - span.trim_start().len()) as u32;
                                 if end > start
                                     && let Some(kind) = match fmt_tag.as_str() {
                                         "emphasis" => Some(AnnotationKind::Italic),
@@ -950,28 +940,7 @@ impl FictionBookExtractor {
                     let decoded = t.as_ref().to_string();
                     budget.check_entity(&decoded)?;
                     budget.account_text(decoded.len())?;
-                    let normalized = crate::utils::normalize_whitespace(&decoded);
-                    let trimmed: &str = normalized.as_ref();
-                    if !trimmed.is_empty() {
-                        if !text.is_empty() && !text.ends_with(' ') {
-                            // `normalize_whitespace` trims trailing whitespace off the
-                            // preceding text run (it rebuilds via `split_whitespace`), so the
-                            // joining space inserted here lands exactly at the byte offset any
-                            // still-open `format_stack` entry recorded as its annotation start.
-                            // Left unbumped, that entry's span swallows this space -- e.g.
-                            // `<code>` right after "Some " records start=4 for "Some", then this
-                            // push moves the real "code" text to byte 5, so the emitted Code
-                            // annotation covers " code" instead of "code" (#859).
-                            let join_pos = text.len() as u32;
-                            text.push(' ');
-                            for (_, start) in format_stack.iter_mut() {
-                                if *start == join_pos {
-                                    *start += 1;
-                                }
-                            }
-                        }
-                        text.push_str(trimmed);
-                    }
+                    push_collapsed(&mut text, &decoded);
                 }
                 Ok(Event::Eof) => break,
                 Err(e) => {
@@ -1018,13 +987,7 @@ impl FictionBookExtractor {
                     let decoded = std::borrow::Cow::Borrowed(t.as_ref());
                     budget.check_entity(&decoded)?;
                     budget.account_text(decoded.len())?;
-                    let trimmed = decoded.trim();
-                    if !trimmed.is_empty() {
-                        if !label.is_empty() {
-                            label.push(' ');
-                        }
-                        label.push_str(trimmed);
-                    }
+                    push_collapsed(&mut label, &decoded);
                 }
                 Ok(Event::Eof) => break,
                 Err(e) => {
@@ -1066,6 +1029,14 @@ impl FictionBookExtractor {
                     let name = e.name();
                     let tag = crate::utils::xml_tag_name(name.as_ref());
                     depth = depth.saturating_sub(1);
+                    if !is_inline(&tag) {
+                        let target = if own_title_depth.is_some() {
+                            &mut title
+                        } else {
+                            &mut text
+                        };
+                        push_collapsed(target, " ");
+                    }
                     if tag == "section" {
                         section_depth -= 1;
                         if section_depth == 0 {
@@ -1079,18 +1050,12 @@ impl FictionBookExtractor {
                     let decoded = std::borrow::Cow::Borrowed(t.as_ref());
                     budget.check_entity(&decoded)?;
                     budget.account_text(decoded.len())?;
-                    let trimmed = decoded.trim();
-                    if !trimmed.is_empty() {
-                        let target = if own_title_depth.is_some() {
-                            &mut title
-                        } else {
-                            &mut text
-                        };
-                        if !target.is_empty() {
-                            target.push(' ');
-                        }
-                        target.push_str(trimmed);
-                    }
+                    let target = if own_title_depth.is_some() {
+                        &mut title
+                    } else {
+                        &mut text
+                    };
+                    push_collapsed(target, &decoded);
                 }
                 Ok(Event::Eof) => break,
                 Err(_) => break,
@@ -1118,14 +1083,6 @@ impl Plugin for FictionBookExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts content and metadata from FictionBook documents (FB2 format)"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -1152,6 +1109,7 @@ impl InternalDocumentExtractor for FictionBookExtractor {
         let links = Self::extract_links(content, &mut budget)?;
 
         let mut doc = Self::build_internal_document(content, images, &mut budget)?;
+        crate::extractors::markdown_utils::classify_images(&mut doc.images, config);
         if decoded_lossily {
             crate::core::diagnostics::push_lossy_decode_warning(
                 &mut doc.processing_warnings,
@@ -1178,12 +1136,12 @@ impl InternalDocumentExtractor for FictionBookExtractor {
         Ok(doc)
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &[
-            "application/x-fictionbook+xml",
-            "text/x-fictionbook",
-            "application/x-fictionbook",
-        ]
+        &["application/x-fictionbook+xml"]
     }
 
     fn priority(&self) -> i32 {
@@ -1212,9 +1170,7 @@ mod tests {
     #[test]
     fn test_fictionbook_extractor_supported_mime_types() {
         let extractor = FictionBookExtractor::new();
-        let supported = extractor.supported_mime_types();
-        assert!(supported.contains(&"application/x-fictionbook+xml"));
-        assert!(supported.contains(&"text/x-fictionbook"));
+        assert_eq!(extractor.supported_mime_types(), &["application/x-fictionbook+xml"]);
     }
 
     #[tokio::test]
@@ -1268,6 +1224,26 @@ mod tests {
         assert_eq!(arr[0]["middle_name"], "Nikolaevich");
         assert_eq!(arr[0]["last_name"], "Tolstoy");
         assert_eq!(arr[0]["nickname"], "LNT");
+    }
+
+    #[test]
+    fn should_report_the_title_info_date_as_rfc3339_or_keep_its_text() {
+        for (date, created_at, source_date) in [
+            ("2005-03-07", Some("2005-03-07T00:00:00Z"), None),
+            ("2005", None, Some("2005")),
+        ] {
+            let fb2 = format!(
+                "<FictionBook><description><title-info><date>{date}</date></title-info></description></FictionBook>"
+            );
+            let metadata = FictionBookExtractor::extract_metadata(fb2.as_bytes(), &mut SecurityBudget::with_defaults())
+                .expect("Metadata extraction failed");
+            assert_eq!(metadata.created_at.as_deref(), created_at, "{date}");
+            assert_eq!(
+                metadata.additional.get("source_date").and_then(|value| value.as_str()),
+                source_date,
+                "{date}"
+            );
+        }
     }
 
     #[test]
@@ -1678,6 +1654,46 @@ mod tests {
         );
     }
 
+    /// Text or a table over a limit must fail the extraction, not disappear from it.
+    #[tokio::test]
+    async fn should_reject_every_fictionbook_block_exceeding_security_limits() {
+        let limits = crate::extractors::security::SecurityLimits {
+            max_entity_length: 8,
+            max_table_cells: 2,
+            ..Default::default()
+        };
+        let config = ExtractionConfig {
+            security_limits: Some(limits),
+            ..Default::default()
+        };
+        let long = "text that is longer than the entity limit";
+        for (block, fits) in [
+            ("<table><tr><td>B</td><td>C</td></tr></table>".to_string(), true),
+            (
+                "<table><tr><td>B</td><td>C</td><td>D</td></tr></table>".to_string(),
+                false,
+            ),
+            (format!("<title>{long}</title>"), false),
+            (format!("<subtitle>{long}</subtitle>"), false),
+            (format!("<text-author>{long}</text-author>"), false),
+            (format!("<cite>{long}</cite>"), false),
+            (format!("<code>{long}</code>"), false),
+        ] {
+            let fb2 = format!("<FictionBook><body><section>{block}</section></body></FictionBook>");
+            let result = FictionBookExtractor::new()
+                .extract_content(fb2.as_bytes(), "application/x-fictionbook+xml", &config)
+                .await;
+            if fits {
+                assert_eq!(result.expect("within the limits").tables[0].cells, [["B", "C"]]);
+            } else {
+                assert!(
+                    matches!(result, Err(crate::error::XbergError::Security { .. })),
+                    "{block} must surface the security error"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn should_keep_the_column_of_a_self_closed_cell() {
         let fb2 = r#"<FictionBook><body><section><table><tr><th/><th>B</th><th>C</th></tr><tr><td>1</td><td/><td>3</td></tr><tr><td></td><td>5</td><td align="left"/></tr></table></section></body></FictionBook>"#;
@@ -1754,5 +1770,48 @@ mod tests {
             result.is_err(),
             "an over-limit paragraph must surface the security error"
         );
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[tokio::test]
+    async fn should_classify_images_under_the_configured_limits() {
+        use crate::extractors::markdown_utils::classification_fixture;
+        use crate::types::ImageKind;
+
+        let content = format!(
+            r#"<?xml version="1.0"?><FictionBook><body><section><p>a</p></section></body><binary id="x" content-type="image/png">{}</binary></FictionBook>"#,
+            classification_fixture::png_base64()
+        );
+
+        for (config, expected) in [
+            (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+            (
+                classification_fixture::limits_refusing_the_image(),
+                (ImageKind::Unknown, 0.0),
+            ),
+        ] {
+            let document = FictionBookExtractor::new()
+                .extract_content(content.as_bytes(), "application/x-fictionbook+xml", &config)
+                .await
+                .expect("extraction should succeed");
+
+            let image = &document.images[0];
+            assert_eq!(
+                (image.image_kind, image.kind_confidence),
+                (Some(expected.0), Some(expected.1))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_not_put_spaces_around_inline_elements() {
+        let fb2 = b"<FictionBook><body><section><p>H<sub>2</sub>O is <emphasis>un</emphasis>wet \
+                    (<code>x</code>).</p></section></body></FictionBook>";
+        let document = FictionBookExtractor::new()
+            .extract_content(fb2, "application/x-fictionbook+xml", &ExtractionConfig::default())
+            .await
+            .expect("extraction should succeed");
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert!(texts.contains(&"H2O is unwet (x)."), "got: {texts:?}");
     }
 }

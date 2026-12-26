@@ -19,27 +19,9 @@ mod native_table_metadata_tests;
 mod image_anchor_tests;
 
 #[cfg(feature = "pdf")]
-use crate::types::Table;
-
+use super::page_model::NativeExtraction;
 #[cfg(feature = "pdf")]
-pub(crate) type PdfExtractionPhaseResult = (
-    crate::pdf::metadata::PdfExtractionMetadata,
-    String,
-    Vec<Table>,
-    Option<Vec<PageContent>>,
-    Option<Vec<PageBoundary>>,
-    Option<crate::types::internal::InternalDocument>,
-    bool,
-    Option<AnnotationTextFallback>,
-    Option<Vec<PdfAnnotation>>,
-    Option<Vec<crate::types::ExtractedImage>>,
-    Vec<crate::types::PdfFormField>,
-    Vec<crate::types::ProcessingWarning>,
-    Option<Vec<String>>,
-    Vec<crate::types::PdfPageCoordinateFrame>,
-    OutlinedPages,
-    std::collections::HashSet<usize>,
-);
+use crate::types::Table;
 
 /// Pages the outline detector flagged, split by how OCR reads them.
 #[cfg(feature = "pdf")]
@@ -72,6 +54,16 @@ impl OutlinedPages {
 pub(crate) struct AnnotationTextFallback {
     native_pages: Vec<String>,
     annotation_pages: Vec<Vec<String>>,
+}
+
+#[cfg(all(feature = "pdf", test))]
+impl AnnotationTextFallback {
+    pub(super) fn from_annotation_pages(annotation_pages: Vec<Vec<String>>) -> Self {
+        Self {
+            native_pages: Vec::new(),
+            annotation_pages,
+        }
+    }
 }
 
 #[cfg(feature = "pdf")]
@@ -154,7 +146,7 @@ fn attach_native_table_grids(
         .collect();
     crate::pdf::structure::table_grid::attach_ruled_table_grids(document, &sidecars)
         .map_err(|error| crate::XbergError::parsing(format!("Failed to retain native table geometry: {error}")))?;
-    for element in &mut document.elements {
+    for element in &document.elements {
         let crate::types::internal::ElementKind::Table { table_index } = element.kind else {
             continue;
         };
@@ -164,17 +156,10 @@ fn attach_native_table_grids(
         };
         if let Some(scripts) = &metadata.scripts
             && scripts.cells == table.cells
-            && document
-                .tables
-                .get(index)
-                .is_some_and(|current| current.cells == scripts.cells)
+            && let Some(current) = document.tables.get_mut(index)
+            && current.cells == scripts.cells
         {
-            let encoded = serde_json::to_string(&scripts.annotations)
-                .map_err(|error| crate::XbergError::parsing(format!("Failed to retain PDF table scripts: {error}")))?;
-            element.attributes.get_or_insert_with(Default::default).insert(
-                crate::rendering::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE.to_string(),
-                encoded,
-            );
+            current.cell_annotations.clone_from(&scripts.annotations);
         }
     }
     Ok(())
@@ -204,6 +189,7 @@ fn retain_headerless_financial_tables(
             && financial_rows.get(&table.page_number) == Some(&table.cells)
             && table.columns.is_none()
             && !metadata.complete_leading_header
+            && !crate::pdf::table_reconstruct::first_row_heads_the_values_below(&table.cells)
             && metadata
                 .grid
                 .as_ref()
@@ -250,8 +236,9 @@ fn effective_layout_acceleration<'a>(
 /// value as structure-hungry ran the full hierarchy pass — `extract_all_segments`
 /// plus `extract_document_structure_from_segments`, including k-means heading
 /// clustering — for a typo'd or unregistered format, only to discard the result
-/// and fall back to plain text during derivation
-/// (`core/pipeline/format.rs`'s `custom_fallback_to_plain`). `DocTags` is a real,
+/// and fall back to plain text. The engine now rejects such a name before extraction, so that
+/// fallback (`core/pipeline/format.rs`'s `renderer_fallback_to_plain`) is left for a renderer
+/// that is unregistered after the check, or a direct derivation call. `DocTags` is a real,
 /// always-registered built-in renderer that needs the same geometry and headings
 /// as Markdown/Djot/HTML, so it gets its own explicit arm instead. So do the
 /// built-in binary formats, DOCX and PDF, which are built from the Markdown rendering.
@@ -266,20 +253,28 @@ fn effective_layout_acceleration<'a>(
 /// its own tables while the structure asking for them came back flat.
 fn needs_structured_extraction(
     hierarchy_enabled: bool,
-    include_document_structure: bool,
+    exposes_document_elements: bool,
+    plugins: &crate::plugins::set::PluginSet,
     output_format: &OutputFormat,
     ocr_inline_images: bool,
     content_filter_configured: bool,
 ) -> bool {
     hierarchy_enabled
-        || include_document_structure
+        || exposes_document_elements
         || matches!(
             output_format,
             OutputFormat::Markdown | OutputFormat::Djot | OutputFormat::Html | OutputFormat::DocTags
         )
-        || matches!(output_format, OutputFormat::Custom(name) if crate::plugins::registry::renders_structure(name))
+        || matches!(output_format, OutputFormat::Custom(name) if crate::plugins::registry::renders_structure(plugins, name))
         || ocr_inline_images
         || content_filter_configured
+}
+
+/// Whether the result exposes the document's elements, as the structure tree or as the
+/// element-based result. A flat document holds paragraphs only, so either one needs the
+/// structured pass whatever the output format.
+fn exposes_document_elements(config: &ExtractionConfig) -> bool {
+    config.include_document_structure || config.result_format == crate::types::ResultFormat::ElementBased
 }
 
 fn hierarchy_cluster_count(config: &ExtractionConfig) -> usize {
@@ -300,15 +295,9 @@ fn hierarchy_cluster_count(config: &ExtractionConfig) -> usize {
 /// `drop_ocr_only_images` (same file) will then drop it from the result, unread. Mirrors
 /// `should_retain_images_after_ocr` (same file) -- `wants_own_bytes_in_result`,
 /// `ocr_inline_images`, `pdf_options.extract_images` and `images.include_page_rasters` are exactly
-/// the ways that function's WRITE gate can keep an image alive after OCR -- plus one more
-/// consumer that reads `ExtractedImage.data` unconditionally, before OCR or `drop_ocr_only_images`
-/// ever run: `StyledHtmlRenderer::render_image`
-/// (`rendering/html_styled.rs`) base64-encodes `image.data` unconditionally whenever HTML output
-/// uses `html_output`, as part of a pre-render pass that runs before OCR and before
-/// `drop_ocr_only_images`. It must also block this fast path. ~keep
+/// the ways that function's WRITE gate can keep an image alive after OCR. ~keep
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn only_reason_images_were_requested_is_ocr(config: &ExtractionConfig, ocr_inline_images: bool) -> bool {
-    let html_reads_image_data = config.output_format == OutputFormat::Html && config.html_output.is_some();
     config.runs_ocr_on_embedded_images()
         && !config.wants_own_bytes_in_result()
         && !ocr_inline_images
@@ -317,7 +306,6 @@ fn only_reason_images_were_requested_is_ocr(config: &ExtractionConfig, ocr_inlin
             .pdf_options
             .as_ref()
             .is_some_and(|options| options.extract_images)
-        && !html_reads_image_data
 }
 
 /// What an image element of a PDF document stands for.
@@ -406,7 +394,7 @@ fn extract_annotations_with_empty_body_fallback(
     Option<AnnotationTextFallback>,
     Vec<crate::types::ProcessingWarning>,
 ) {
-    let _span = tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::annotations", requested).entered();
+    let _span = tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.annotations", requested).entered();
     if requested {
         let (annotations, warnings) = crate::pdf::native::annotations::extract_annotations(doc);
         return ((!annotations.is_empty()).then_some(annotations), None, warnings);
@@ -732,7 +720,12 @@ pub(crate) fn apply_annotation_text_fallback(
         for page in pages.iter_mut() {
             if let Some(content) = native_pages.get(page.page_number.saturating_sub(1) as usize) {
                 page.content.clone_from(content);
-                page.is_blank = Some(crate::extraction::blank_detection::is_page_text_blank(content));
+                // The native copy keeps its lost-glyph markers so the document text can count them;
+                // a U+FFFD in an OCR read is that read's own character.
+                if !full_ocr && !ocr_results.is_some_and(|results| results.contains_key(&page.page_number)) {
+                    super::unmapped_glyphs::strip_text(&mut page.content, None, &[]);
+                }
+                page.is_blank = Some(crate::extraction::blank_detection::is_page_text_blank(&page.content));
             }
         }
     }
@@ -803,6 +796,15 @@ fn retain_segments_inside_page_margins(
 }
 
 #[cfg(feature = "pdf")]
+fn cut_short_by_time_limit(config: &ExtractionConfig) -> bool {
+    config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .is_some_and(crate::cancellation::CancellationToken::cut_short_by_time_limit)
+}
+
+#[cfg(feature = "pdf")]
 fn map_native_text_error(error: crate::pdf::error::PdfError) -> crate::XbergError {
     match error {
         crate::pdf::error::PdfError::Cancelled => crate::XbergError::Cancelled,
@@ -827,7 +829,7 @@ pub(super) struct NativeLayoutInput<'a> {
 /// Extract text, metadata, tables, and annotations from a PDF document using the xberg_native_pdf backend.
 ///
 /// Accepts an authenticated `NativeDocument`, then delegates to each native extraction module.
-/// The return type is `PdfExtractionPhaseResult` so callers can switch transparently between
+/// The return type is [`NativeExtraction`] so callers can switch transparently between
 /// backends.
 ///
 /// # Notes
@@ -837,7 +839,6 @@ pub(super) struct NativeLayoutInput<'a> {
 ///   into `SegmentStructureConfig`; layout hints additionally drive reading-order reordering.
 /// - When output format is Markdown/Djot/HTML, the native hierarchy module extracts font
 ///   metrics and feeds them into the backend-agnostic structure pipeline for heading detection.
-/// - Font encoding issue detection is not available; the flag is always `false`.
 #[cfg(feature = "pdf")]
 pub(crate) fn extract_all_from_native_document(
     doc: &mut crate::pdf::native::NativeDocument,
@@ -852,13 +853,13 @@ pub(crate) fn extract_all_from_native_document(
     ))]
     gap: &mut crate::extraction::image_ocr::pdf_gap::Published,
     #[cfg(feature = "layout-detection")] layout: NativeLayoutInput<'_>,
-) -> Result<PdfExtractionPhaseResult> {
+) -> Result<NativeExtraction> {
     #[cfg(feature = "layout-detection")]
     let layout_hints = layout.hints;
     #[cfg(not(feature = "layout-detection"))]
     let layout_hints = None::<&[Vec<crate::pdf::structure::types::LayoutHint>]>;
     let _span = tracing::debug_span!("extract_xberg_native_pdf").entered();
-    let _reading_orders = crate::pdf::native::hierarchy::ReadingOrderMemoScope::begin(doc.doc.source_bytes.len());
+    let _reading_orders = crate::pdf::native::hierarchy::ReadingOrderMemoScope::begin(doc.doc.source_bytes().len());
     let margins = crate::pdf::native::text::PageMarginFractions::from_extraction_config(Some(config));
     let artifacts =
         crate::pdf::native::hierarchy::ArtifactRetention::from_content_filter(config.content_filter.as_ref());
@@ -927,7 +928,8 @@ pub(crate) fn extract_all_from_native_document(
     let ocr_inline_images = super::inline_image_ocr_enabled(config);
     let needs_structured = needs_structured_extraction(
         hierarchy_enabled,
-        config.include_document_structure,
+        exposes_document_elements(config),
+        config.plugins(),
         &config.output_format,
         ocr_inline_images,
         config.content_filter.is_some(),
@@ -939,17 +941,14 @@ pub(crate) fn extract_all_from_native_document(
     }
 
     #[cfg_attr(not(feature = "layout-detection"), allow(unused_mut))]
-    let (mut native_text, mut boundaries, mut page_contents, mut pdf_metadata, financial_rows) =
+    let (mut native_text, mut boundaries, mut page_contents, mut pdf_metadata, text_evidence) =
         crate::pdf::native::text::extract_text_and_metadata(doc, Some(text_config)).map_err(map_native_text_error)?;
 
     // The time limit cut the text loop short: what the limit leaves is the grace period to return the
     // pages already read, which the stages below (each re-reads every page) would outlast. They only
     // decorate those pages, so they are skipped. ~keep
-    let cut_short = config
-        .cancel_token
-        .as_ref()
-        .is_some_and(crate::cancellation::CancellationToken::cut_short_by_time_limit);
-    let mut extraction_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
+    let cut_short = cut_short_by_time_limit(config);
+    let mut extraction_warnings: Vec<crate::types::ProcessingWarning> = text_evidence.warnings;
     // Only the stages this run asked for are named in the warning.
     let mut skipped_stages: Vec<&'static str> = Vec::new();
     if cut_short {
@@ -993,6 +992,12 @@ pub(crate) fn extract_all_from_native_document(
                     error = %e,
                     "reading-order reordering failed; using native text extraction order"
                 );
+                extraction_warnings.push(crate::types::ProcessingWarning {
+                    source: std::borrow::Cow::Borrowed("pdf_reading_order"),
+                    message: std::borrow::Cow::Owned(format!(
+                        "reading-order reordering failed: {e}; the native text extraction order was kept"
+                    )),
+                });
             }
         }
     }
@@ -1018,12 +1023,15 @@ pub(crate) fn extract_all_from_native_document(
         .pdf_options
         .as_ref()
         .is_some_and(|o| o.allow_single_column_tables);
+    let mut tables_cut = false;
     let (mut tables, native_table_grids, mut extracted_hierarchy_segments, table_warnings) = if extract_tables_flag {
         crate::pdf::native::guard_native_panic(
             || -> Result<TableExtractionResult> {
+                let cancel = config.runtime.cancel_token.as_ref();
                 let mut page_paths = crate::pdf::native::table::TablePagePaths::default();
-                let ruled =
-                    crate::pdf::native::table::extract_ruled_tables(doc, &mut page_paths).unwrap_or_else(|error| {
+                let ruled = crate::pdf::native::table::extract_ruled_tables(doc, &mut page_paths, config)
+                    .unwrap_or_else(|error| {
+                        // A cancelled run fails as a whole at the check after the image pass. ~keep
                         tracing::warn!("xberg_native_pdf ruled table extraction failed: {error}");
                         crate::pdf::native::table::RuledTableExtraction {
                             tables: Vec::new(),
@@ -1042,7 +1050,10 @@ pub(crate) fn extract_all_from_native_document(
                     &covered_pages,
                     artifacts,
                     &mut page_paths,
+                    cancel,
                 );
+                // Read before the segment read below, so only a table loop can have left a page unread. ~keep
+                tables_cut = cut_short_by_time_limit(config);
                 let hierarchy_segments = hierarchy_segments.map(|mut extraction| {
                     let keep: Vec<bool> = extraction
                         .tables
@@ -1117,13 +1128,16 @@ pub(crate) fn extract_all_from_native_document(
                             extraction.hierarchy_segments.pages,
                             extraction.hierarchy_segments.used_structure_tree,
                         ));
-                        if retain_hierarchy_segments {
+                        if retain_hierarchy_segments && !cut_short_by_time_limit(config) {
                             let (pages, used_structure_tree) =
                                 crate::pdf::native::hierarchy::script_evidence::extract_all_segment_carriers(
-                                    doc, artifacts,
+                                    doc, artifacts, cancel,
                                 )
-                                .map_err(|error| {
-                                    crate::XbergError::parsing(format!("PDF hierarchy extraction failed: {error}"))
+                                .map_err(|error| match error {
+                                    crate::pdf::error::PdfError::Cancelled => crate::XbergError::Cancelled,
+                                    error => {
+                                        crate::XbergError::parsing(format!("PDF hierarchy extraction failed: {error}"))
+                                    }
                                 })?;
                             Some(NativeHierarchySegments {
                                 pages,
@@ -1191,6 +1205,22 @@ pub(crate) fn extract_all_from_native_document(
     // The table and structure passes are done with their per-page buffers; give the OS the pages
     // before annotations, images and the output assembly allocate on top. ~keep
     xberg_native_pdf::release_memory::return_freed_memory_to_os();
+
+    // A table or segment loop the time limit stopped leaves pages unread, so the stages after it give
+    // way too. ~keep
+    let cut_in_tables = !cut_short && cut_short_by_time_limit(config);
+    if cut_in_tables {
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        skipped_stages.push("scan grading");
+        if tables_cut {
+            skipped_stages.push("tables");
+        }
+        if needs_structured {
+            skipped_stages.push("document structure");
+        }
+    }
+    let cut_short = cut_short || cut_in_tables;
+    let needs_structured = needs_structured && !cut_in_tables;
 
     let (annotations, annotation_text_fallback, annotation_warnings) = extract_annotations_with_empty_body_fallback(
         doc,
@@ -1268,9 +1298,10 @@ pub(crate) fn extract_all_from_native_document(
             doc,
             truncated,
             max_images,
-            config.cancel_token.as_ref(),
+            config.runtime.cancel_token.as_ref(),
             &ocr_skip_candidate_pages,
             &text_layer_image_actions,
+            crate::pdf::native::images::image_byte_budget(config.security_limits.as_ref()),
         )
         .map_err(|e| crate::error::XbergError::Parsing {
             message: format!("xberg_native_pdf image extraction failed: {e}"),
@@ -1324,7 +1355,7 @@ pub(crate) fn extract_all_from_native_document(
         (None, Vec::new())
     };
 
-    if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
+    if config.runtime.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
         return Err(crate::error::XbergError::Cancelled);
     }
 
@@ -1354,7 +1385,33 @@ pub(crate) fn extract_all_from_native_document(
         .collect();
     let closed_box_mask: Vec<bool> = native_table_grids.iter().map(|metadata| metadata.closed_box).collect();
     let verified_schemas = repeated_schema_header::verify(&doc.doc, &tables, ruled_count);
-    let mut pre_rendered_doc = if needs_structured && !config.ocr_mode.forces_all() {
+    let mut structure_segments = if needs_structured && !config.ocr_mode.forces_all() {
+        Some(match extracted_hierarchy_segments.take() {
+            Some(segments) => (segments.pages, segments.used_structure_tree),
+            None => crate::pdf::native::hierarchy::script_evidence::extract_all_segment_carriers(
+                doc,
+                artifacts,
+                config.runtime.cancel_token.as_ref(),
+            )
+            .map_err(|error| match error {
+                crate::pdf::error::PdfError::Cancelled => crate::XbergError::Cancelled,
+                error => crate::XbergError::Parsing {
+                    message: format!("xberg_native_pdf hierarchy extraction failed: {error}"),
+                    source: None,
+                },
+            })?,
+        })
+    } else {
+        None
+    };
+    // Unread pages have no segments, and a structure built without them would drop their text. ~keep
+    let cut_in_segments = !cut_short && cut_short_by_time_limit(config);
+    if cut_in_segments {
+        skipped_stages.push("document structure");
+        structure_segments = None;
+    }
+    let cut_short = cut_short || cut_in_segments;
+    let mut pre_rendered_doc = if let Some((mut native_pages, used_structure_tree)) = structure_segments {
         let k = hierarchy_cluster_count(config);
 
         // `HierarchyConfig::include_bbox` (default `true`): when explicitly disabled,
@@ -1382,21 +1439,13 @@ pub(crate) fn extract_all_from_native_document(
             })
             .unwrap_or((true, false, false, false, false));
 
-        let (mut native_pages, used_structure_tree) = match extracted_hierarchy_segments.take() {
-            Some(segments) => (segments.pages, segments.used_structure_tree),
-            None => crate::pdf::native::hierarchy::script_evidence::extract_all_segment_carriers(doc, artifacts)
-                .map_err(|e| crate::error::XbergError::Parsing {
-                    message: format!("xberg_native_pdf hierarchy extraction failed: {e}"),
-                    source: None,
-                })?,
-        };
-
         if config.pdf_options.as_ref().is_some_and(|options| options.reading_order) {
             for page in &mut native_pages {
                 page.clear_prose_rows();
             }
         }
 
+        let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_layers(&doc.doc);
         for (page_index, page) in native_pages.iter_mut().enumerate() {
             let (_, lower_y, _, upper_y) =
                 doc.doc
@@ -1421,7 +1470,7 @@ pub(crate) fn extract_all_from_native_document(
                 page_index,
                 bounds,
                 margins,
-                &Default::default(),
+                &excluded_layers,
                 read,
             );
             if !page.captions.is_empty() {
@@ -1486,7 +1535,7 @@ pub(crate) fn extract_all_from_native_document(
                 inject_placeholders,
                 layout_hints,
                 allow_single_column,
-                cancel_token: config.cancel_token.as_ref(),
+                cancel_token: config.runtime.cancel_token.as_ref(),
                 #[cfg(feature = "layout-detection")]
                 layout_images: layout.images,
                 #[cfg(feature = "layout-detection")]
@@ -1502,9 +1551,7 @@ pub(crate) fn extract_all_from_native_document(
                 #[cfg(feature = "layout-detection")]
                 acceleration: effective_layout_acceleration(config, layout.acceleration),
                 #[cfg(feature = "layout-detection")]
-                session_thread_budget: crate::core::config::concurrency::resolve_thread_budget(
-                    config.concurrency.as_ref(),
-                ),
+                session_thread_budget: config.thread_budget(),
                 #[cfg(feature = "layout-detection")]
                 split_at_formula_regions: super::formula_model_configured(config),
             },
@@ -1564,7 +1611,7 @@ pub(crate) fn extract_all_from_native_document(
     retain_headerless_financial_tables(
         &mut tables,
         &native_table_grids,
-        &financial_rows,
+        &text_evidence.financial_rows,
         pre_rendered_doc.as_mut(),
     );
 
@@ -1581,8 +1628,6 @@ pub(crate) fn extract_all_from_native_document(
     };
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
     let outlined_ocr_pages = OutlinedPages::default();
-
-    let has_font_encoding_issues = false;
 
     let form_fields_requested = config.pdf_options.as_ref().is_none_or(|opts| opts.extract_form_fields);
     if cut_short && form_fields_requested {
@@ -1639,24 +1684,23 @@ pub(crate) fn extract_all_from_native_document(
         });
     }
 
-    Ok((
-        pdf_metadata,
-        native_text,
+    Ok(NativeExtraction {
+        metadata: pdf_metadata,
+        text: native_text,
         tables,
         page_contents,
         boundaries,
-        pre_rendered_doc,
-        has_font_encoding_issues,
+        document: pre_rendered_doc,
         annotation_text_fallback,
         annotations,
         images,
         form_fields,
-        extraction_warnings,
+        warnings: extraction_warnings,
         page_labels,
-        pdf_page_coordinate_frames,
+        coordinate_frames: pdf_page_coordinate_frames,
         outlined_ocr_pages,
         hidden_form_fields,
-    ))
+    })
 }
 
 /// Apply reading-order reordering using layout-detected regions.
@@ -1685,7 +1729,10 @@ fn apply_reading_order_reordering(
     config: Option<&ExtractionConfig>,
 ) -> Result<(String, Vec<crate::types::PageBoundary>, Vec<String>)> {
     use crate::extractors::pdf::{reading_order, rotation::page_has_rotated_spans};
-    use crate::pdf::native::text::{assemble_upright_layout_text, extract_spans_from_page, rotation_span};
+    use crate::pdf::native::text::{
+        LayoutOrder, assemble_upright_layout_text, extract_layout_ordered_page_text, rotation_span,
+    };
+    use xberg_native_pdf::layout::TextSpan as NativeSpan;
 
     let page_count = doc.doc.page_count().map_err(|e| crate::error::XbergError::Parsing {
         message: format!("reading-order reordering: failed to get page count: {e}"),
@@ -1703,44 +1750,47 @@ fn apply_reading_order_reordering(
         });
     }
 
+    let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_layers(&doc.doc);
     let mut reordered_pages = Vec::with_capacity(page_count);
-    let mut region_evidence = Vec::new();
+    let region_evidence = std::cell::RefCell::new(Vec::new());
+    let native = &doc.doc;
 
     for (page_idx, hints) in layout_hints_per_page.iter().enumerate().take(page_count) {
-        let (native_spans, reordered_sparse_columns) = extract_spans_from_page(&mut doc.doc, page_idx, margins)
+        let assemble = |native_spans: &[NativeSpan], columns_reordered: bool| {
+            let spans: Vec<_> = native_spans.iter().map(rotation_span).collect();
+            let span_order: Vec<usize> = if columns_reordered && hints.len() == 1 {
+                (0..spans.len()).collect()
+            } else {
+                reading_order::reorder_spans_by_layout(&spans, hints)
+            };
+
+            let text = if page_has_rotated_spans(&spans) {
+                reading_order::assemble_reading_order_text(&spans, &span_order)
+            } else if let Some(layout) = region_text_layout.filter(|layout| layout.selection.contains_index(page_idx))
+                && let Some(classes) = layout
+                    .detector_classes
+                    .get(page_idx)
+                    .filter(|classes| classes.len() == hints.len())
+            {
+                let (text, pending) =
+                    layout_region_text::assemble(native, page_idx, native_spans, &spans, &span_order, hints, classes);
+                region_evidence
+                    .borrow_mut()
+                    .extend(pending.map(|pending| (text.len(), pending)));
+                text
+            } else {
+                assemble_upright_layout_text(native, page_idx, native_spans, &span_order)
+            };
+            let read: Vec<_> = span_order.iter().map(|&index| native_spans[index].clone()).collect();
+            (text, read)
+        };
+        // A page without detections keeps the order of the ordinary read.
+        let layout_order: Option<&LayoutOrder<'_>> = (!hints.is_empty()).then_some(&assemble as &LayoutOrder<'_>);
+        let text = extract_layout_ordered_page_text(native, page_idx, &excluded_layers, config, margins, layout_order)
             .map_err(|e| crate::error::XbergError::Parsing {
-                message: format!(
-                    "reading-order reordering: failed to extract spans from page {}: {e}",
-                    page_idx + 1
-                ),
+                message: format!("reading-order reordering: failed to read page {}: {e}", page_idx + 1),
                 source: None,
             })?;
-
-        let spans: Vec<_> = native_spans.iter().map(rotation_span).collect();
-        let span_order: Vec<usize> = if hints.is_empty() || (reordered_sparse_columns && hints.len() == 1) {
-            (0..spans.len()).collect()
-        } else {
-            reading_order::reorder_spans_by_layout(&spans, hints)
-        };
-
-        let mut text = if page_has_rotated_spans(&spans) {
-            reading_order::assemble_reading_order_text(&spans, &span_order)
-        } else if let Some(layout) = region_text_layout.filter(|layout| layout.selection.contains_index(page_idx))
-            && let Some(classes) = layout
-                .detector_classes
-                .get(page_idx)
-                .filter(|classes| classes.len() == hints.len())
-        {
-            let (text, pending) =
-                layout_region_text::assemble(&doc.doc, page_idx, &native_spans, &spans, &span_order, hints, classes);
-            region_evidence.extend(pending);
-            text
-        } else {
-            assemble_upright_layout_text(&doc.doc, page_idx, &native_spans, &span_order)
-        };
-        let read: Vec<_> = span_order.iter().map(|&index| native_spans[index].clone()).collect();
-        let captions = crate::pdf::native::captions::page_captions_of(&doc.doc, page_idx, margins, &read)?;
-        crate::pdf::native::captions::insert_into_text(&mut text, &captions, &read, config);
         reordered_pages.push(text);
     }
 
@@ -1749,7 +1799,22 @@ fn apply_reading_order_reordering(
     }
 
     if let Some(collector) = region_text_layout.and_then(|layout| layout.selection.region_text.as_ref()) {
-        collector.lock().extend(region_evidence);
+        // Form values are appended after the ordered text, which leaves the region ranges valid. ~keep
+        collector
+            .lock()
+            .extend(region_evidence.into_inner().into_iter().map(|(length, mut pending)| {
+                let page = usize::try_from(pending.page_number)
+                    .ok()
+                    .and_then(|number| reordered_pages.get(number.checked_sub(1)?));
+                if let Some(page) = page
+                    && page
+                        .get(..length)
+                        .is_some_and(|ordered| blake3::hash(ordered.as_bytes()) == pending.fingerprint)
+                {
+                    pending.fingerprint = blake3::hash(page.as_bytes());
+                }
+                pending
+            }));
     }
     let (content, boundaries) = join_pages_with_boundaries(&reordered_pages, page_config);
     Ok((content, boundaries, reordered_pages))
@@ -1819,10 +1884,132 @@ fn join_pages_with_boundaries(
 #[cfg(test)]
 mod tests {
     use super::{
-        dropped_white_text_warning, hierarchy_cluster_count, map_native_text_error, needs_structured_extraction,
-        page_has_exact_text_block, retain_segments_inside_page_margins, table_stage_failure_warning,
+        dropped_white_text_warning, exposes_document_elements, hierarchy_cluster_count, map_native_text_error,
+        needs_structured_extraction, page_has_exact_text_block, retain_segments_inside_page_margins,
+        table_stage_failure_warning,
     };
-    use crate::core::config::OutputFormat;
+    use crate::core::config::{ExtractionConfig, OutputFormat};
+
+    /// One page with a visible line, a line in a layer that is off by default and a filled text field.
+    #[cfg(feature = "layout-detection")]
+    fn layered_form_page() -> Vec<u8> {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut pdf = Document::with_version("1.7");
+        let pages = pdf.new_object_id();
+        let layer = pdf.add_object(dictionary! { "Type" => "OCG", "Name" => Object::string_literal("Draft") });
+        let font = pdf.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+        let content = b"BT /F1 12 Tf 40 700 Td (Visible body words) Tj ET\n\
+            /OC /OC1 BDC BT /F1 12 Tf 40 650 Td (Unshown draft words) Tj ET EMC";
+        let stream = pdf.add_object(Stream::new(dictionary! {}, content.to_vec()));
+        let field = pdf.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx",
+            "T" => Object::string_literal("name"), "V" => Object::string_literal("Jane Doe"),
+            "Rect" => vec![40.into(), 600.into(), 200.into(), 620.into()],
+        });
+        let page = pdf.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "Contents" => stream,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Annots" => vec![field.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font },
+                "Properties" => dictionary! { "OC1" => layer } },
+        });
+        pdf.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }),
+        );
+        let root = pdf.add_object(dictionary! {
+            "Type" => "Catalog", "Pages" => pages,
+            "AcroForm" => dictionary! { "Fields" => vec![field.into()] },
+            "OCProperties" => dictionary! { "OCGs" => vec![layer.into()],
+                "D" => dictionary! { "OFF" => vec![layer.into()] } },
+        });
+        pdf.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).expect("save the fixture");
+        bytes
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn layout_ordered_pages_are_read_as_ordinary_pages_are() {
+        use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
+
+        let mut doc = crate::pdf::native::NativeDocument::open_bytes(&layered_form_page()).expect("open");
+        let whole_page = LayoutHint {
+            class_name: LayoutHintClass::Text,
+            confidence: 0.9,
+            left: 0.0,
+            bottom: 0.0,
+            right: 612.0,
+            top: 792.0,
+        };
+
+        for hints in [vec![whole_page], Vec::new()] {
+            let (text, _, pages) = super::apply_reading_order_reordering(
+                &mut doc,
+                "",
+                &[hints],
+                None,
+                crate::pdf::native::text::PageMarginFractions::default(),
+                None,
+                None,
+            )
+            .expect("reorder");
+
+            assert_eq!(pages, [text.as_str()]);
+            assert!(text.contains("Visible body words"), "{text:?}");
+            assert!(text.contains("Jane Doe"), "{text:?}");
+            assert!(!text.contains("Unshown draft words"), "{text:?}");
+        }
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[test]
+    fn annotation_fallback_pages_hold_no_lost_glyph_markers() {
+        let fallback = super::AnnotationTextFallback {
+            native_pages: vec!["caf\u{FFFD}e".to_string(), String::new()],
+            annotation_pages: vec![Vec::new(), vec!["a note".to_string()]],
+        };
+        let mut text = String::new();
+        let mut page_contents = Some(super::super::native_finalize::page_contents_from_texts(&[
+            "caf e".to_string(),
+            String::new(),
+        ]));
+        let mut boundaries = None;
+        let mut pdf_metadata = crate::pdf::metadata::PdfExtractionMetadata {
+            title: None,
+            subject: None,
+            authors: None,
+            keywords: None,
+            created_at: None,
+            modified_at: None,
+            created_by: None,
+            pdf_specific: Default::default(),
+            page_structure: None,
+        };
+
+        super::apply_annotation_text_fallback(
+            &fallback,
+            None,
+            None,
+            false,
+            super::AnnotationFallbackTarget {
+                text: &mut text,
+                page_contents: &mut page_contents,
+                boundaries: &mut boundaries,
+                pdf_metadata: &mut pdf_metadata,
+                page_config: None,
+            },
+        );
+
+        let pages: Vec<String> = page_contents.into_iter().flatten().map(|page| page.content).collect();
+        assert_eq!(pages, ["caf e", "a note"]);
+        assert!(
+            text.contains('\u{FFFD}'),
+            "the joined text is stripped and counted later: {text:?}"
+        );
+    }
 
     #[test]
     fn a_proven_headerless_financial_table_reports_no_header_in_tables_and_document() {
@@ -1880,14 +2067,14 @@ mod tests {
             image_indices: Vec::new(),
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
             image_preprocessing: None,
         };
         let pages = vec![page(1, "first"), page(2, "  ")];
@@ -2198,6 +2385,7 @@ mod tests {
         fn false_when_captioning_is_configured() {
             let config = ExtractionConfig {
                 captioning: Some(crate::core::config::CaptioningConfig {
+                    max_images: None,
                     llm: crate::core::config::LlmConfig::default(),
                     prompt: None,
                     min_image_area: 1,
@@ -2248,20 +2436,17 @@ mod tests {
         }
 
         #[test]
-        fn false_when_styled_html_output_is_configured() {
+        fn true_when_styled_html_output_is_configured() {
             let config = ExtractionConfig {
                 output_format: OutputFormat::Html,
                 html_output: Some(HtmlOutputConfig::default()),
                 ..ocr_only_config()
             };
-            assert!(!only_reason_images_were_requested_is_ocr(&config, false));
+            assert!(only_reason_images_were_requested_is_ocr(&config, false));
         }
 
         #[test]
         fn true_when_html_format_without_html_output_config() {
-            // `StyledHtmlRenderer` only runs when `html_output` is also configured
-            // (`core/pipeline/mod.rs`'s `styled_html_prerender`); plain HTML rendering goes
-            // through `comrak_bridge`, which already checks `!img.data.is_empty()`.
             let config = ExtractionConfig {
                 output_format: OutputFormat::Html,
                 ..ocr_only_config()
@@ -2369,13 +2554,21 @@ mod tests {
     /// Regression test for the defective `Custom(_)` catch-all shipped in #1388:
     /// `OutputFormat::FromStr` never rejects an unknown string, so a typo like
     /// `Custom("markdwon")` must not trigger the expensive native hierarchy pass —
-    /// it can only ever fall back to plain text (`custom_fallback_to_plain` in
-    /// `core/pipeline/format.rs`), so running the full structure pass for it was
-    /// pure waste.
+    /// it can never be rendered, so running the full structure pass for it was pure
+    /// waste. The engine rejects such a name before extraction; the plain fallback
+    /// (`renderer_fallback_to_plain` in `core/pipeline/format.rs`) covers a renderer
+    /// that is unregistered after that check, and a direct derivation call.
     #[test]
     fn should_not_trigger_structured_extraction_for_unregistered_custom_format() {
         let output_format = OutputFormat::Custom("markdwon".to_string());
-        assert!(!needs_structured_extraction(false, false, &output_format, false, false));
+        assert!(!needs_structured_extraction(
+            false,
+            false,
+            crate::plugins::set::default_plugin_set(),
+            &output_format,
+            false,
+            false
+        ));
     }
 
     /// `DocTags` is a real, always-registered built-in renderer (see
@@ -2386,6 +2579,7 @@ mod tests {
         assert!(needs_structured_extraction(
             false,
             false,
+            crate::plugins::set::default_plugin_set(),
             &OutputFormat::DocTags,
             false,
             false
@@ -2398,14 +2592,28 @@ mod tests {
     #[test]
     fn should_trigger_structured_extraction_for_docx_format() {
         let output_format = OutputFormat::Custom("docx".to_string());
-        assert!(needs_structured_extraction(false, false, &output_format, false, false));
+        assert!(needs_structured_extraction(
+            false,
+            false,
+            crate::plugins::set::default_plugin_set(),
+            &output_format,
+            false,
+            false
+        ));
     }
 
     /// PDF output is laid out from the Markdown rendering too.
     #[test]
     fn should_trigger_structured_extraction_for_pdf_format() {
         let output_format = OutputFormat::Custom("pdf".to_string());
-        assert!(needs_structured_extraction(false, false, &output_format, false, false));
+        assert!(needs_structured_extraction(
+            false,
+            false,
+            crate::plugins::set::default_plugin_set(),
+            &output_format,
+            false,
+            false
+        ));
     }
 
     /// A custom name that resolves to a built-in markup renderer gives the output of that built-in format.
@@ -2414,14 +2622,28 @@ mod tests {
         for name in ["markdown", "html", "djot", "doctags"] {
             let output_format = OutputFormat::Custom(name.to_string());
             assert!(
-                needs_structured_extraction(false, false, &output_format, false, false),
+                needs_structured_extraction(
+                    false,
+                    false,
+                    crate::plugins::set::default_plugin_set(),
+                    &output_format,
+                    false,
+                    false
+                ),
                 "{name}"
             );
         }
         for name in ["plain", "dot", "Markdown"] {
             let output_format = OutputFormat::Custom(name.to_string());
             assert!(
-                !needs_structured_extraction(false, false, &output_format, false, false),
+                !needs_structured_extraction(
+                    false,
+                    false,
+                    crate::plugins::set::default_plugin_set(),
+                    &output_format,
+                    false,
+                    false
+                ),
                 "{name}"
             );
         }
@@ -2433,6 +2655,7 @@ mod tests {
         assert!(needs_structured_extraction(
             false,
             false,
+            crate::plugins::set::default_plugin_set(),
             &OutputFormat::Markdown,
             false,
             false
@@ -2440,6 +2663,7 @@ mod tests {
         assert!(needs_structured_extraction(
             false,
             false,
+            crate::plugins::set::default_plugin_set(),
             &OutputFormat::Djot,
             false,
             false
@@ -2447,10 +2671,22 @@ mod tests {
         assert!(needs_structured_extraction(
             false,
             false,
+            crate::plugins::set::default_plugin_set(),
             &OutputFormat::Html,
             false,
             false
         ));
+    }
+
+    /// Element-based results carry headings and lists whatever the output format (#961).
+    #[test]
+    fn should_expose_document_elements_for_element_based_results() {
+        assert!(!exposes_document_elements(&ExtractionConfig::default()));
+        let element_based = ExtractionConfig {
+            result_format: crate::types::ResultFormat::ElementBased,
+            ..Default::default()
+        };
+        assert!(exposes_document_elements(&element_based));
     }
 
     /// `Plain` and `Json` must not trigger the structured path on their own.
@@ -2459,6 +2695,7 @@ mod tests {
         assert!(!needs_structured_extraction(
             false,
             false,
+            crate::plugins::set::default_plugin_set(),
             &OutputFormat::Plain,
             false,
             false
@@ -2466,6 +2703,7 @@ mod tests {
         assert!(!needs_structured_extraction(
             false,
             false,
+            crate::plugins::set::default_plugin_set(),
             &OutputFormat::Json,
             false,
             false
@@ -2483,6 +2721,7 @@ mod tests {
         assert!(needs_structured_extraction(
             false,
             true,
+            crate::plugins::set::default_plugin_set(),
             &OutputFormat::Plain,
             false,
             false
@@ -2496,6 +2735,7 @@ mod tests {
         assert!(needs_structured_extraction(
             true,
             false,
+            crate::plugins::set::default_plugin_set(),
             &OutputFormat::Plain,
             false,
             false
@@ -2503,6 +2743,7 @@ mod tests {
         assert!(needs_structured_extraction(
             false,
             false,
+            crate::plugins::set::default_plugin_set(),
             &OutputFormat::Plain,
             true,
             false
@@ -2510,6 +2751,7 @@ mod tests {
         assert!(needs_structured_extraction(
             false,
             false,
+            crate::plugins::set::default_plugin_set(),
             &OutputFormat::Plain,
             false,
             true
@@ -2571,14 +2813,14 @@ mod tests {
                 image_indices: Vec::new(),
                 hierarchy: None,
                 is_blank: Some(false),
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
                 image_preprocessing: None,
             },
             PageContent {
@@ -2588,14 +2830,14 @@ mod tests {
                 image_indices: Vec::new(),
                 hierarchy: None,
                 is_blank: Some(false),
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
                 image_preprocessing: None,
             },
         ]);
@@ -2714,6 +2956,61 @@ mod tests {
         let mut bytes = Vec::new();
         document.save_to(&mut bytes).expect("button PDF must serialize");
         bytes
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn a_failed_reading_order_reordering_is_reported_as_a_processing_warning() {
+        let mut doc =
+            crate::pdf::native::NativeDocument::open_bytes(&button_between_lines_pdf()).expect("button PDF must open");
+        let config = ExtractionConfig {
+            pdf_options: Some(crate::core::config::PdfConfig {
+                reading_order: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        // Two pages of hints for a one-page document makes the reordering fail. ~keep
+        let hints = [Vec::new(), Vec::new()];
+
+        let result = super::extract_all_from_native_document(
+            &mut doc,
+            &config,
+            &[],
+            false,
+            #[cfg(all(
+                feature = "pdf",
+                feature = "ocr",
+                feature = "tokio-runtime",
+                not(target_arch = "wasm32")
+            ))]
+            &mut Default::default(),
+            super::NativeLayoutInput {
+                hints: Some(&hints),
+                images: None,
+                results: None,
+                acceleration: None,
+                region_text: None,
+            },
+        )
+        .expect("a failed reordering must not fail the extraction");
+
+        let native_text = result.text;
+        assert!(native_text.contains("The line above the button."), "{native_text}");
+        assert!(native_text.contains("The line below the button."), "{native_text}");
+        let warnings: Vec<&str> = result
+            .warnings
+            .iter()
+            .filter(|warning| warning.source == "pdf_reading_order")
+            .map(|warning| warning.message.as_ref())
+            .collect();
+        assert_eq!(
+            warnings,
+            [
+                "reading-order reordering failed: Parsing error: reading-order reordering: layout hints count (2) \
+                 != page count (1); the native text extraction order was kept"
+            ]
+        );
     }
 
     #[cfg(feature = "layout-detection")]

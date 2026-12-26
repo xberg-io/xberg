@@ -13,6 +13,7 @@ pub enum DevicePreference {
 }
 
 impl DevicePreference {
+    #[doc(hidden)]
     pub fn select(self) -> Result<Device> {
         let device = match self {
             DevicePreference::Cpu => Device::Cpu,

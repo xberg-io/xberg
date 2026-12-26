@@ -103,8 +103,8 @@ export RUST_MIN_STACK="${RUST_MIN_STACK:-16777216}"
 
 # Every cargo invocation below runs with --no-fail-fast so one failing test binary
 # reports alongside the others instead of hiding them. Without it, cargo stops at the
-# first failing binary and the `|| exit` between commands stops the script, so a run
-# surfaces exactly one problem per CI cycle. That cost three round-trips on 2026-09-02:
+# first failing binary, so a run surfaces exactly one problem per CI cycle. That cost
+# three round-trips on 2026-09-02:
 # fixing a font test revealed an identical bug in a second binary, and fixing a pipeline
 # test revealed a native-library floor mismatch that had never had a chance to run. ~keep
 # ~keep The xberg leg links ~380 integration-test binaries, each carrying the statically
@@ -203,9 +203,12 @@ TEST_LOG="/tmp/cargo-test-$$.log"
 
 # ~keep The whole `{ ... } | tee` pipeline is the `if` condition, where `set -e`
 # ~keep is suspended (bash suppresses errexit for every command in an `if` test),
-# ~keep so the block's status is the LAST leg's. Each leg needs `|| exit` to stop
+# ~keep so the block's status is the LAST leg's. A step that is no test needs `|| exit` to stop
 # ~keep the block and surface its own failure; pipefail carries it past `tee`.
+# ~keep A test leg records its failure in `red` instead, so a red leg does not hide the
+# ~keep tests of the legs after it, and the block exits with `red` once all of them ran.
 if ! {
+  red=0
   # ~keep `--all-targets` runs --lib --bins --tests --examples --benches but excludes
   # ~keep `--doc`. Doctests are covered by the separate "Run doctests" step in
   # ~keep .github/workflows/ci-rust.yaml, which uses the same feature set selected
@@ -223,27 +226,27 @@ if ! {
   # ~180 MB model download stays `#[ignore]`d. ~keep
   # The optional local NLI tests use pinned toy graphs and require no model downloads. ~keep
   # The public OEM regression fixtures require bundled LSTM-only English tessdata. ~keep
-  xberg_test_features=full,formula-recognition,classification-onnx,bundle-tessdata-eng
+  xberg_test_features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
   if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "aarch64" ]; then
     echo "Linux aarch64: using full-no-candle (full pulls candle -> gemm-f16 needs fullfp16)"
-    xberg_test_features=full-no-candle,formula-recognition,classification-onnx,bundle-tessdata-eng
+    xberg_test_features=full-no-candle,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
   fi
   if has_phase lib || has_phase integration; then
     if [ "$(uname -s)" = "Linux" ] || [ "$(uname -s)" = "Darwin" ]; then
-      run_xberg_tests_in_chunks "$xberg_test_features" || exit
+      run_xberg_tests_in_chunks "$xberg_test_features" || red=1
     else
-      RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg --features "$xberg_test_features" --all-targets --verbose || exit
+      RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg --features "$xberg_test_features" --all-targets --verbose || red=1
     fi
   fi
 
   # Reuse the warm library before cleanup; every model test must be collected and executed. ~keep
   if has_phase lib; then
-    bash "$SCRIPT_DIR/run-jpeg-recovery-tests.sh" "$xberg_test_features" || exit
+    bash "$SCRIPT_DIR/run-jpeg-recovery-tests.sh" "$xberg_test_features" || red=1
   fi
 
   # The workspace phase is last in this block, so a shard without it ends here. `exit` leaves only
-  # the pipeline's subshell: the status 0 reaches the `if !` below and falls through to completion. ~keep
-  has_phase workspace || exit 0
+  # the pipeline's subshell: its status reaches the `if !` below. ~keep
+  has_phase workspace || exit "$red"
 
   # This leg links hundreds of integration-test binaries and benches. Keeping those completed
   # package outputs beside the different all-features workspace closure exhausted 109 GiB of
@@ -265,10 +268,10 @@ if ! {
   # inference against real weights runs in the dedicated ci-gpu.yaml job
   # (workflow_dispatch), not here. ~keep
   extra_excludes+=(--exclude xberg-candle-ocr)
-  # xberg-gliner: its cuda/metal features cannot build on CI runners, so
-  # --all-features is unusable; tested separately below with an explicit
-  # feature list. ~keep
+  # xberg-gliner: --all-features would turn on both ort-bundled and ort-dynamic;
+  # tested separately below with an explicit feature list. ~keep
   extra_excludes+=(--exclude xberg-gliner)
+  # xberg-cli: --all-features adds pdfium and both ORT linking modes; the `cli` feature test leg runs it. ~keep
   extra_excludes+=(--exclude xberg-cli)
   extra_excludes+=(--exclude benchmark-harness)
   # xberg-wasm: a cdylib whose tests are all cfg(target_arch = "wasm32"), so a native
@@ -303,10 +306,10 @@ if ! {
     ${extra_excludes[@]+"${extra_excludes[@]}"} \
     --all-features \
     --all-targets \
-    --verbose || exit
+    --verbose || red=1
 
   echo "=== cargo test -p xberg-tesseract exit cleanup tests (count check) ==="
-  bash "$SCRIPT_DIR/run-tesseract-exit-tests.sh" || exit
+  bash "$SCRIPT_DIR/run-tesseract-exit-tests.sh" || red=1
 
   echo "=== cargo test -p xberg-candle-ocr (explicit features, no device accel) ==="
   # Curated feature list, the same shape as the xberg-gliner leg below: every
@@ -323,12 +326,12 @@ if ! {
   else
     RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg-candle-ocr \
       --features trocr,paddleocr-vl,glm-ocr,deepseek-ocr \
-      --all-targets --verbose || exit
+      --all-targets --verbose || red=1
   fi
 
   echo "=== cargo test -p xberg-gliner (explicit features) ==="
-  # cuda/metal cannot build on CPU-only runners, so xberg-gliner gets an
-  # explicit feature list instead of --all-features: the default ONNX
+  # --all-features would turn on both ort-bundled and ort-dynamic, so xberg-gliner
+  # gets an explicit feature list instead: the default ONNX
   # features everywhere, plus candle where it can build. Only Linux aarch64
   # drops candle: gemm-f16 (candle's matmul backend) carries aarch64 inline
   # asm that requires the fullfp16 target feature, which that runner's
@@ -341,9 +344,13 @@ if ! {
   fi
   RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg-gliner \
     ${gliner_features[@]+"${gliner_features[@]}"} \
-    --all-targets --verbose || exit
+    --all-targets --verbose || red=1
+
+  exit "$red"
 } 2>&1 | tee "$TEST_LOG"; then
   echo "=== Test execution failed ==="
+  echo "Failed tests and build errors:"
+  grep -aE '^test .* FAILED$|^error(\[|:)' "$TEST_LOG" | sort -u | head -n 200 || true
   echo "Last 50 lines of test output:"
   tail -n 50 "$TEST_LOG"
   echo ""

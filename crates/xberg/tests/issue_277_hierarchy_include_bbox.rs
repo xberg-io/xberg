@@ -11,7 +11,6 @@
 mod helpers;
 use helpers::extract_bytes_document;
 
-use std::path::Path;
 use xberg::core::config::{ExtractionConfig, HierarchyConfig, PageConfig, PdfConfig};
 
 /// With `include_bbox: false`, every hierarchy block on every page must have `bbox = None`.
@@ -24,8 +23,7 @@ use xberg::core::config::{ExtractionConfig, HierarchyConfig, PageConfig, PdfConf
 async fn hierarchy_include_bbox_false_strips_bbox_from_all_blocks() {
     let pdf_path = "../../test_documents/pdf/embedded_images_tables.pdf";
 
-    if !Path::new(pdf_path).exists() {
-        eprintln!("Test PDF not found at: {}", pdf_path);
+    if helpers::skip_if_missing("pdf/embedded_images_tables.pdf") {
         return;
     }
 

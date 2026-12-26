@@ -62,6 +62,44 @@ fn number(text: &str, x: f32) -> Number {
 }
 
 #[test]
+fn recognize_waits_for_a_recognition_permit() {
+    super::super::page_permits::run_in_own_process(module_path!(), "recognize_waits_for_a_recognition_permit_child");
+}
+
+#[tokio::test]
+#[ignore = "run in an isolated subprocess by recognize_waits_for_a_recognition_permit"]
+async fn recognize_waits_for_a_recognition_permit_child() {
+    use lopdf::dictionary;
+
+    let mut document = lopdf::Document::with_version("1.7");
+    let pages = document.new_object_id();
+    let page = document.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+    });
+    document.objects.insert(
+        pages,
+        dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+    );
+    let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    document.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).unwrap();
+    let work = Verification {
+        document: std::sync::Arc::new(PdfDocument::from_bytes(bytes).unwrap()),
+        index: 0,
+        raster: crate::extractors::pdf::ocr::rendering::PageSource::from_rgb8(vec![255; 12], 2, 2).unwrap(),
+        directory: String::new(),
+        config: ExtractionConfig::default(),
+        run: std::sync::Arc::new(Run::default()),
+    };
+
+    let proof = super::super::page_permits::assert_waits_for_a_recognition_permit(recognize(work)).await;
+
+    assert!(proof.is_none(), "a blank page holds no number to prove");
+}
+
+#[test]
 fn should_keep_authoritative_text_whose_located_segments_are_incomplete() {
     let mut paragraphs = [paragraph("VOU retained tail", "VOU")];
     assert!(!insert(vec![number("០", 30.0)], &mut paragraphs, (1.0, 1.0), 100));
@@ -354,6 +392,28 @@ fn should_honor_the_actual_forced_page_number() {
     }
 }
 
+/// ADR 0014 limits the recovery to Plain and Markdown output.
+#[test]
+fn should_recover_numbers_for_plain_and_markdown_output_only() {
+    use crate::OutputFormat;
+    for (format, expected) in [
+        (OutputFormat::Plain, true),
+        (OutputFormat::Markdown, true),
+        (OutputFormat::Djot, false),
+        (OutputFormat::Html, false),
+        (OutputFormat::Json, false),
+        (OutputFormat::DocTags, false),
+        (OutputFormat::Custom("latex".into()), false),
+    ] {
+        let config = ExtractionConfig {
+            ocr: Some(Default::default()),
+            output_format: format,
+            ..Default::default()
+        };
+        assert_eq!(eligible(&config, 0), expected, "{}", config.output_format);
+    }
+}
+
 #[test]
 fn should_refuse_crops_outside_the_page_or_live_memory_budget() {
     let raster = image::DynamicImage::new_rgb8(100, 100);
@@ -597,6 +657,7 @@ fn rendered_integrity(source: &[u8]) -> crate::pdf::render::OcrRasterDpi {
         0,
         None,
         &crate::extractors::security::SecurityLimits::default(),
+        &mut Vec::new(),
     )
     .unwrap()
     .1

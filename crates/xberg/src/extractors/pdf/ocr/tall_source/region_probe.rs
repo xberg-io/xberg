@@ -4,6 +4,7 @@ use super::{
     Attempt, STRIP_OCR, indexed::IndexedSource, ordered::BoxPx, region_reconciliation::RegionBox, wait_for_cancel,
 };
 use crate::core::config::OcrConfig;
+use crate::ocr_receipt::OcrReadReceipt;
 use crate::plugins::OcrBackend;
 use crate::types::OcrElementLevel;
 use std::sync::{
@@ -59,9 +60,9 @@ impl Crop {
 }
 
 fn read_words(read: &crate::types::ExtractedDocument, crop: &Crop, psm: i32) -> Option<Vec<RegionWord>> {
-    if read.metadata.additional.get("psm")?.as_str()?.parse::<i32>().ok()? != psm
+    if OcrReadReceipt::from_metadata(&read.metadata).psm? != psm
         || super::super::document::processed_ocr_layout_dimensions(&read.metadata)? != crop.dimensions
-        || !read.processing_warnings.is_empty()
+        || !crate::ocr_metadata_keys::is_clean_read(&read.processing_warnings)
         || !read.tables.is_empty()
         || !read.formulas.is_empty()
     {
@@ -86,15 +87,13 @@ fn read_words(read: &crate::types::ExtractedDocument, crop: &Crop, psm: i32) -> 
     (!words.is_empty() && words.len() <= MAX_READ_WORDS && words.len() == count).then_some(words)
 }
 
-fn probe_config(config: &OcrConfig, dpi: f64, limit: usize) -> OcrConfig {
-    let mut probe = super::augmentation::tile_config(config, dpi);
+fn probe_config(plugins: &crate::plugins::set::PluginSet, config: &OcrConfig, dpi: f64, limit: usize) -> OcrConfig {
+    let mut probe = super::augmentation::tile_config(plugins, config, dpi);
     let mut tess = probe.tesseract_config.take().unwrap_or_default();
-    tess.use_cache = false;
     tess.enable_table_detection = false;
     probe.auto_rotate = Some(false);
-    tess.preprocessing = Some(crate::types::ImagePreprocessingConfig {
+    probe.preprocessing = Some(crate::types::ImagePreprocessingConfig {
         target_dpi: dpi as i32,
-        auto_rotate: false,
         deskew: false,
         ..Default::default()
     });
@@ -1175,11 +1174,7 @@ async fn read_crop_pair(
     crop: Crop,
     mut reservation: Option<&mut PairReservation<'_>>,
 ) -> crate::Result<Option<[Vec<RegionWord>; 2]>> {
-    if attempt.max_strips < 2
-        || !crate::plugins::registry::get_ocr_backend_registry()
-            .read()
-            .is_builtin_tesseract(backend)
-    {
+    if attempt.max_strips < 2 || !attempt.plugins.ocr().read().is_builtin_tesseract(backend) {
         return Ok(None);
     }
     let cancel = || attempt.cancel.is_some_and(|token| token.is_cancelled());
@@ -1198,12 +1193,9 @@ async fn read_crop_pair(
     };
     let dpi = source.dpi;
     let png = Arc::new(png);
-    let mut probe = probe_config(config, dpi, limit);
+    let mut probe = probe_config(attempt.plugins, config, dpi, limit);
     if crop.preserve_samples
-        && let Some(preprocessing) = probe
-            .tesseract_config
-            .as_mut()
-            .and_then(|config| config.preprocessing.as_mut())
+        && let Some(preprocessing) = probe.preprocessing.as_mut()
     {
         preprocessing.binarization_method = "none".to_owned();
     }
@@ -1214,6 +1206,9 @@ async fn read_crop_pair(
             return Err(crate::XbergError::Cancelled);
         }
         probe.tesseract_config.as_mut().expect("configured above").psm = Some(psm);
+        if !probe.admit_optional_read() {
+            return Ok(None);
+        }
         if let Some(reservation) = reservation.as_deref_mut() {
             reservation.unused -= 1;
             tracing::trace!(page = attempt.page + 1, psm, "optional region OCR backend call");
@@ -1227,6 +1222,7 @@ async fn read_crop_pair(
             Err(error) => {
                 crate::core::extractor::cacheability::invalidate_current();
                 tracing::debug!(%error, "optional indexed region OCR failed");
+                let _ = attempt.read_error.set(error);
                 return Ok(None);
             }
         };

@@ -2,7 +2,12 @@
 
 from xberg import ExtractedDocument
 
-from surrealdb_xberg._base import BaseIngester, _execute_insert, _map_result_to_doc
+from surrealdb_xberg._base import (
+    BaseIngester,
+    _execute_insert,
+    _latest_per_source,
+    _map_result_to_doc,
+)
 from surrealdb_xberg.schema import build_connector_schema
 
 
@@ -44,12 +49,16 @@ class DocumentConnector(BaseIngester):
     async def _ingest_batch(self, documents: list[tuple[ExtractedDocument, str]]) -> None:
         """Map every document to a row and store them in one ``INSERT IGNORE``.
 
+        A stored document whose source now has different content is replaced.
+
         Args:
             documents: ``(document, source)`` pairs to persist.
 
         """
         if not documents:
             return
+        documents = _latest_per_source(documents)
+        await self._remove_replaced(documents)
         rows = [_map_result_to_doc(document, source, self._table) for document, source in documents]
         await _execute_insert(
             self._client,

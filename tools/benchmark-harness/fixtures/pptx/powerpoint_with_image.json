@@ -6,7 +6,8 @@
 	"metadata": {
 		"description": "pptx test: powerpoint_with_image",
 		"source": "pandoc-generated",
-		"size_category": "small"
+		"size_category": "small",
+		"role": "eval"
 	},
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/pptx/powerpoint_with_image.txt",

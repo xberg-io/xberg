@@ -8,8 +8,7 @@
 
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::OcrConfig;
-use crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION;
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+use crate::ocr_receipt::OcrReadReceipt;
 use crate::plugins::OcrBackend;
 use crate::types::{ExtractedDocument, ImagePreprocessingConfig, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 use std::collections::btree_map::Entry;
@@ -76,22 +75,17 @@ const GRAIN_SAMPLE_PAIRS: usize = 80_000;
 /// Only the default fast-model preprocessing of a PDF full-page scan is binarized and deskewed.
 /// The best model already reads the contrast-stretched grayscale page, an explicit caller policy
 /// must be respected as written, and a page that is not a known scan keeps its own read.
-pub(super) fn applies(config: &OcrConfig, primary: &ExtractedDocument) -> bool {
-    let known_scan = config
-        .backend_options
-        .as_ref()
-        .and_then(|options| options.get(KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
+pub(super) fn applies(
+    plugins: &crate::plugins::set::PluginSet,
+    config: &OcrConfig,
+    primary: &ExtractedDocument,
+) -> bool {
     let tesseract = config.tesseract_config.as_ref();
     let format = tesseract.map_or("markdown", |tesseract| tesseract.output_format.as_str());
-    known_scan
-        && config.backend == "tesseract"
+    config.call_context.known_full_page_scan
+        && crate::plugins::registry::uses_stock_tesseract_profile(plugins, &config.backend)
         && config.effective_tessdata_model() == crate::core::config::ocr::TessdataModel::Fast
-        && tesseract
-            .and_then(|tesseract| tesseract.preprocessing.as_ref())
-            .is_none()
-        && config.auto_rotate != Some(true)
+        && config.preprocessing.is_none()
         && matches!(format, "markdown" | "text")
         && primary
             .ocr_elements
@@ -109,7 +103,8 @@ fn has_word_elements(elements: &[OcrElement]) -> bool {
 /// replaced by no binarization and a contrast stretch. The caller's configuration is not mutated.
 fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
     let mut config = effective.clone();
-    config.tesseract_config.get_or_insert_default().preprocessing = Some(ImagePreprocessingConfig {
+    config.tesseract_config.get_or_insert_default();
+    config.preprocessing = Some(ImagePreprocessingConfig {
         binarization_method: "none".to_owned(),
         deskew: false,
         contrast_enhance: true,
@@ -118,32 +113,27 @@ fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
     let elements = config.element_config.get_or_insert_default();
     elements.include_elements = true;
     elements.min_level = OcrElementLevel::Word;
-    if let Some(object) = config
-        .backend_options
-        .as_mut()
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        object.remove(crate::core::config::ocr::AUTOMATIC_SEGMENTATION_RETRY_BACKEND_OPTION);
-    }
+    config.call_context.automatic_segmentation_retry = false;
     config
 }
 
 /// Read the page a second time with no binarization and a contrast stretch, merging any words
 /// only that read finds into `primary`. Every failure keeps the primary read whole.
 pub(super) async fn retry(
+    plugins: &crate::plugins::set::PluginSet,
     backend: &Arc<dyn OcrBackend>,
     page: impl Into<super::ocr_page::OcrPage>,
     effective: &OcrConfig,
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<ExtractedDocument> {
-    let eligible = applies(effective, &primary);
+    let eligible = applies(plugins, effective, &primary);
     let page = page.into();
     let grainy = eligible && page_looks_like_film_grain(&page);
     if grainy {
         tracing::debug!("skipped unbinarized OCR re-read: the page raster carries strong film grain");
     }
-    let config = (eligible && !grainy).then(|| unbinarized_config(effective));
+    let config = (eligible && !grainy && effective.admit_optional_read()).then(|| unbinarized_config(effective));
     reread_if_eligible(cancel, config, primary, |config| async move {
         page.read(backend.as_ref(), &config).await
     })
@@ -204,12 +194,17 @@ async fn reread_if_eligible(
         return Ok(primary);
     };
     check_cancelled(cancel)?;
+    let keep_first = keeps_first_read(&config);
     let result = read(config).await;
     check_cancelled(cancel)?;
     match result {
         Ok(candidate) => {
+            // Under `auto_rotate` each read detects the orientation itself, and boxes merge only in one frame. ~keep
+            if !super::image_split_line_retry::same_orientation(&primary, &candidate) {
+                return Ok(primary);
+            }
             let mut merged = primary;
-            if merge(&mut merged, &candidate) {
+            if merge(&mut merged, &candidate, keep_first) {
                 tracing::debug!("Added words read only without binarization to the scanned page");
                 for warning in candidate.processing_warnings {
                     crate::core::diagnostics::push_warning_deduped(&mut merged.processing_warnings, warning);
@@ -220,6 +215,8 @@ async fn reread_if_eligible(
         Err(error @ crate::XbergError::Cancelled) => Err(error),
         Err(error) => {
             tracing::warn!(%error, "Unbinarized OCR re-read failed; kept the default read");
+            let mut primary = primary;
+            super::optional_read_failed(&mut primary.processing_warnings, "unbinarized", &error);
             Ok(primary)
         }
     }
@@ -241,13 +238,13 @@ struct PageFrame {
 
 /// The size of the raster that the element boxes of the read count pixels of.
 fn raster_size(read: &ExtractedDocument) -> Option<PageFrame> {
-    let side = |key: &str| {
-        let pixels = read.metadata.additional.get(key)?.as_u64()?;
-        u32::try_from(pixels).ok().filter(|pixels| *pixels > 0).map(f64::from)
-    };
-    side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
-        .zip(side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY))
-        .map(|(width, height)| PageFrame { width, height })
+    OcrReadReceipt::from_metadata(&read.metadata)
+        .processed_size
+        .filter(|&(width, height)| width > 0 && height > 0)
+        .map(|(width, height)| PageFrame {
+            width: f64::from(width),
+            height: f64::from(height),
+        })
 }
 
 impl BoxBounds {
@@ -742,7 +739,7 @@ fn median(values: &mut [f64]) -> f64 {
     }
 }
 
-fn sample_anchors(anchors: &[(f64, f64)]) -> Vec<(f64, f64)> {
+fn sample_anchors<T: Copy>(anchors: &[T]) -> Vec<T> {
     if anchors.len() <= MAX_FIT_ANCHORS {
         return anchors.to_vec();
     }
@@ -916,6 +913,14 @@ struct NewLine {
 struct NewLineMerge {
     new_line: Option<NewLine>,
     replacements: Vec<(usize, ReplacedWord)>,
+    second_readings: Vec<SecondReading>,
+}
+
+/// A number of the second read at the place of a word of `line_index` that reads another number.
+struct SecondReading {
+    line_index: usize,
+    candidate_index: usize,
+    word: AddedWord,
 }
 
 enum NewLineWordPlacement {
@@ -925,6 +930,7 @@ enum NewLineWordPlacement {
     /// carries words the primary read lacks, so a partial second reading is not truncated.
     SuppressDuplicate,
     Replacement(usize, Box<ReplacedWord>),
+    SecondReading(Box<SecondReading>),
     Add,
 }
 
@@ -1040,6 +1046,30 @@ fn table_cell_locations(tables: &[Arc<crate::types::Table>], lines: &[TextLine])
         .collect()
 }
 
+/// Whether the two words read two different numbers. A wrong digit does not show in the confidence or
+/// in the shape of a number, so neither reading may take the place of the other.
+fn numbers_disagree(known: &Word, candidate: &Word) -> bool {
+    let is_number = |key: &str| key.chars().any(char::is_numeric) && !key.chars().any(char::is_alphabetic);
+    is_number(&known.key) && is_number(&candidate.key) && known.key != candidate.key
+}
+
+/// Whether the candidate is the start or the end of a number that `known` prints whole.
+///
+/// Read on its own, its box is as much narrower as it has fewer characters. A shorter number that fills the
+/// place of the longer one is another reading of it, unless it lost digits. That is so for an unsure reading
+/// of a number that the first read is sure of, and for the end of a number that the first read is surer of:
+/// the start is where a second read loses digits, and no right number of 960 pages was such an end (#4963).
+fn is_piece_of_number(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
+    let (whole, piece) = (word_chars(known) as f64, word_chars(candidate) as f64);
+    numbers_disagree(known, candidate)
+        && (known.key.starts_with(&candidate.key) || known.key.ends_with(&candidate.key))
+        && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE
+        && (mapped.width() * whole <= known.bounds.width() * (piece + 0.5)
+            || piece < whole
+                && (known.confidence >= MIN_REPLACEMENT_CONFIDENCE && candidate.confidence < MAX_REPLACED_CONFIDENCE
+                    || known.key.ends_with(&candidate.key) && known.confidence > candidate.confidence))
+}
+
 /// Whether `known` already occupies the place `candidate` maps to, whatever either reads there.
 ///
 /// Two reads of one printed word may disagree on its text; adding the second reading beside the
@@ -1047,14 +1077,18 @@ fn table_cell_locations(tables: &[Arc<crate::types::Table>], lines: &[TextLine])
 /// the candidate word is skipped, while a candidate word at a place the default read left empty
 /// is still added. Same-text boxes shifted within a word height also coincide. A distinct word at
 /// a shared place is kept when the retry reads it more confidently or completes a fragment of the
-/// word the default read cut short, so a weak first reading does not hide the right word.
+/// word the default read cut short, so a weak first reading does not hide the right word. Two
+/// different numbers at one place are always both kept.
 fn word_shares_place(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
     if candidate.key.is_empty() {
         return known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE;
     }
+    if is_piece_of_number(known, candidate, mapped) {
+        return true;
+    }
     let same_word = known.key == candidate.key;
     if known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE {
-        return same_word || !candidate_beats_primary(known, candidate);
+        return same_word || !(numbers_disagree(known, candidate) || candidate_beats_primary(known, candidate));
     }
     if !same_word {
         return false;
@@ -1151,12 +1185,66 @@ fn better_word_at_place<'a>(existing: &'a [Word], candidate: &Word, mapped: &Box
     existing.iter().enumerate().find(|(_, known)| {
         known.key != candidate.key
             && known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE
+            && !numbers_disagree(known, candidate)
             && candidate_beats_primary(known, candidate)
     })
 }
 
 fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bool {
     existing.iter().any(|known| word_shares_place(known, candidate, mapped))
+}
+
+/// Whether a line other than `own_line` holds the candidate word at its place. Word boxes taller than the
+/// text put words of two close rows into one candidate line. Only boxes that lie on each other count here:
+/// rows can be closer than the tolerance for shifted boxes, and equal numbers stand above each other.
+fn printed_on_another_line(lines: &[TextLine], own_line: usize, candidate: &Word, mapped: &BoxBounds) -> bool {
+    let holds = |line: &TextLine| {
+        line.words.iter().any(|known| {
+            (known.key == candidate.key && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE)
+                || is_piece_of_number(known, candidate, mapped)
+        })
+    };
+    !holds(&lines[own_line])
+        && lines
+            .iter()
+            .enumerate()
+            .any(|(index, line)| index != own_line && holds(line))
+}
+
+/// The candidate number as another reading of a number of `line`. It takes the box of the first
+/// reading, so that the two sort and print side by side, the first read's number first.
+fn second_reading(
+    line_index: usize,
+    line: &TextLine,
+    candidate_index: usize,
+    candidate_word: &Word,
+    mapped: BoxBounds,
+) -> Option<SecondReading> {
+    if word_coincides(&line.words, candidate_word, &mapped) {
+        return None;
+    }
+    let known = line.words.iter().find(|known| {
+        numbers_disagree(known, candidate_word) && known.bounds.same_place_share(&mapped) >= MIN_OVERLAP_SHARE
+    })?;
+    Some(SecondReading {
+        line_index,
+        candidate_index,
+        word: added_candidate(candidate_word, known.bounds)?,
+    })
+}
+
+/// The candidate number as another reading of a number that stands in a line other than `own_line`. A line
+/// of the second read can hold words of two close rows, and the number belongs beside the one it re-reads.
+fn second_reading_on_another_line(
+    (own_line, lines): (usize, &[TextLine]),
+    (candidate_index, candidate_word): (usize, &Word),
+    mapped: BoxBounds,
+) -> Option<SecondReading> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != own_line)
+        .find_map(|(index, line)| second_reading(index, line, candidate_index, candidate_word, mapped))
 }
 
 /// Whether `candidate_line` sits inside `primary_line`, in the default read's pixel frame.
@@ -1386,27 +1474,37 @@ fn mark_corroborated_words(primary_lines: &[TextLine], candidate_lines: &mut [Te
     }
 }
 
-#[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
-tokio::task_local! {
-    /// Set while a page is read whose turned copy is checked against its first read.
-    static KEEP_FIRST_READ: ();
+/// The second read's lines without its recognition noise: none when noise dominates the read.
+fn usable_candidate_lines(primary_lines: &[TextLine], mut candidate_lines: Vec<TextLine>) -> Vec<TextLine> {
+    mark_corroborated_words(primary_lines, &mut candidate_lines);
+    if candidate_read_is_noise_dominated(primary_lines, &candidate_lines) {
+        tracing::debug!(
+            primary_lines = primary_lines.len(),
+            candidate_lines = candidate_lines.len(),
+            "ignored unbinarized OCR re-read dominated by recognition noise"
+        );
+        return Vec::new();
+    }
+    candidate_lines.retain(|line| !line_is_noise_fragment(line));
+    candidate_lines
 }
 
-/// Run `read` so that a merged second read keeps the page as its first read left it. Only the caller that
-/// checks a turned page asks for this: the copy is as large as the page, and nothing else uses it. ~keep
-#[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
-pub(crate) async fn keeping_first_read<T>(read: impl std::future::Future<Output = T>) -> T {
-    KEEP_FIRST_READ.scope((), read).await
-}
-
-#[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
-pub(crate) fn keeps_first_read() -> bool {
-    KEEP_FIRST_READ.try_with(|()| ()).is_ok()
+/// Whether a merged second read keeps the page as its first read left it.
+fn keeps_first_read(config: &OcrConfig) -> bool {
+    #[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
+    let keep = config.read_runtime.keep_first_read;
+    #[cfg(not(all(auto_rotate, feature = "pdf", feature = "ocr")))]
+    let keep = {
+        let _ = config;
+        false
+    };
+    keep
 }
 
 /// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
-/// word was added; when it returns false `primary` is unchanged.
-fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool {
+/// word was added; when it returns false `primary` is unchanged. With `keep_first` a changed `primary`
+/// holds a copy of itself as it was.
+fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_first: bool) -> bool {
     let Some(primary_elements) = primary.ocr_elements.as_deref() else {
         return false;
     };
@@ -1414,42 +1512,32 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
         return false;
     };
     let primary_lines = build_lines(primary_elements, false);
-    let mut candidate_lines = build_lines(candidate_elements, true);
+    let candidate_lines = build_lines(candidate_elements, true);
     if primary_lines.is_empty() || candidate_lines.is_empty() {
         return false;
     }
-    mark_corroborated_words(&primary_lines, &mut candidate_lines);
-    if candidate_read_is_noise_dominated(&primary_lines, &candidate_lines) {
-        tracing::debug!(
-            primary_lines = primary_lines.len(),
-            candidate_lines = candidate_lines.len(),
-            "ignored unbinarized OCR re-read dominated by recognition noise"
-        );
-        return false;
-    }
-    let candidate_lines: Vec<TextLine> = candidate_lines
-        .into_iter()
-        .filter(|line| !line_is_noise_fragment(line))
-        .collect();
+    let candidate_lines = usable_candidate_lines(&primary_lines, candidate_lines);
     if candidate_lines.is_empty() {
         return false;
     }
     let table_cells = table_cell_locations(&primary.tables, &primary_lines);
     let frames = raster_size(primary).zip(raster_size(candidate));
+    let (candidate_lines, frames) = turn::align(&primary_lines, candidate_lines, frames);
     let matches = match_candidate_lines(&primary_lines, &candidate_lines, frames);
     let fit = estimate_fit(&primary_lines, &candidate_lines, &matches, frames);
     let mut changes = Vec::new();
     let mut new_lines = Vec::new();
     let mut replacements: BTreeMap<(usize, usize), ReplacedWord> = BTreeMap::new();
+    let mut second_readings = Vec::new();
     for (candidate_index, candidate_line) in candidate_lines.iter().enumerate() {
         match matches[candidate_index] {
             Some(primary_index) => {
                 if let Some(change) = merge_line(
-                    primary_index,
-                    &primary_lines[primary_index],
-                    candidate_line,
+                    (primary_index, &primary_lines),
+                    (candidate_index, candidate_line),
                     fit,
                     table_cells[primary_index].clone(),
+                    &mut second_readings,
                 ) {
                     changes.push(change);
                 }
@@ -1459,6 +1547,7 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
                 if let Some(new_line) = merged.new_line {
                     new_lines.push(new_line);
                 }
+                second_readings.extend(merged.second_readings);
                 for (primary_index, replacement) in merged.replacements {
                     let key = (primary_index, replacement.primary_word_index);
                     let replace = replacements
@@ -1472,13 +1561,20 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
         }
     }
     merge_replacements(&primary_lines, &table_cells, &mut changes, replacements);
+    place_second_readings(
+        &primary_lines,
+        &table_cells,
+        &primary.tables,
+        &mut changes,
+        &mut new_lines,
+        second_readings,
+    );
     merge_same_row_new_lines(&mut new_lines);
     if changes.is_empty() && new_lines.is_empty() {
         return false;
     }
     annotate_new_line_anchors(&mut new_lines, &matches);
-    #[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
-    if keeps_first_read() {
+    if keep_first {
         primary.ocr_first_read = Some(Box::new(primary.clone()));
     }
     apply::apply_changes(primary, &primary_lines, &changes, &new_lines);
@@ -1547,13 +1643,61 @@ fn merge_replacements(
     changes.sort_by_key(|change| change.line_index);
 }
 
+/// Print each second reading behind the first one, in its line and table cell. A table takes the
+/// other lines inside it out of the text, so there the second reading is a line of its own.
+fn place_second_readings(
+    primary_lines: &[TextLine],
+    table_cells: &[Option<TableCellLocation>],
+    tables: &[Arc<crate::types::Table>],
+    changes: &mut Vec<LineChange>,
+    new_lines: &mut Vec<NewLine>,
+    readings: Vec<SecondReading>,
+) {
+    let mut by_line: BTreeMap<usize, Vec<AddedWord>> = BTreeMap::new();
+    for reading in readings {
+        let line_index = reading.line_index;
+        if table_cells[line_index].is_none() && apply::in_a_table(&reading.word.bounds, tables) {
+            new_lines.extend(new_line_from_words(reading.candidate_index, vec![reading.word]));
+            continue;
+        }
+        let words = by_line.entry(line_index).or_default();
+        if !coincides_with_added(words, &added_as_word(&reading.word), &reading.word.bounds) {
+            words.push(reading.word);
+        }
+    }
+    for (line_index, words) in by_line {
+        let existing = changes.iter().position(|change| change.line_index == line_index);
+        let (mut added, replaced) = existing.map_or_else(Default::default, |index| {
+            let change = changes.remove(index);
+            let replaced = change
+                .replaced_words
+                .into_iter()
+                .map(|replacement| (replacement.primary_word_index, replacement))
+                .collect();
+            (change.added_words, replaced)
+        });
+        added.extend(words);
+        let table_cell = table_cells[line_index].clone();
+        changes.extend(build_line_change(
+            line_index,
+            &primary_lines[line_index],
+            added,
+            replaced,
+            table_cell,
+        ));
+    }
+    changes.sort_by_key(|change| change.line_index);
+    new_lines.sort_by_key(|line| line.candidate_index);
+}
+
 fn merge_line(
-    primary_index: usize,
-    primary_line: &TextLine,
-    candidate_line: &TextLine,
+    (primary_index, primary_lines): (usize, &[TextLine]),
+    (candidate_index, candidate_line): (usize, &TextLine),
     fit: WordFit,
     table_cell: Option<TableCellLocation>,
+    second_readings: &mut Vec<SecondReading>,
 ) -> Option<LineChange> {
+    let primary_line = &primary_lines[primary_index];
     let replaces_conflicts = table_cell.is_some();
     let mut added = Vec::new();
     let mut replaced: BTreeMap<usize, ReplacedWord> = BTreeMap::new();
@@ -1569,9 +1713,24 @@ fn merge_line(
             replaced.insert(replacement.primary_word_index, replacement);
             continue;
         }
+        if printed_on_another_line(primary_lines, primary_index, candidate_word, &mapped) {
+            continue;
+        }
+        if let Some(reading) = second_reading(primary_index, primary_line, candidate_index, candidate_word, mapped) {
+            second_readings.push(reading);
+            continue;
+        }
         let already_present = word_coincides(&primary_line.words, candidate_word, &mapped)
             || coincides_with_added(&added, candidate_word, &mapped);
         if already_present {
+            continue;
+        }
+        if let Some(reading) = second_reading_on_another_line(
+            (primary_index, primary_lines),
+            (candidate_index, candidate_word),
+            mapped,
+        ) {
+            second_readings.push(reading);
             continue;
         }
         if let Some(word) = added_candidate(candidate_word, mapped) {
@@ -1585,6 +1744,7 @@ fn merge_line(
 }
 
 fn classify_new_line_word(
+    candidate_index: usize,
     candidate_word: &Word,
     mapped: BoxBounds,
     holding: &[(usize, &TextLine)],
@@ -1596,6 +1756,9 @@ fn classify_new_line_word(
             && let Some(replacement) = replacement_candidate(line, candidate_word, mapped)
         {
             return NewLineWordPlacement::Replacement(*primary_index, Box::new(replacement));
+        }
+        if let Some(reading) = second_reading(*primary_index, line, candidate_index, candidate_word, mapped) {
+            return NewLineWordPlacement::SecondReading(Box::new(reading));
         }
         if word_coincides(&line.words, candidate_word, &mapped) {
             let repeats_primary_word = keeps_partial_duplicates
@@ -1662,12 +1825,20 @@ fn merge_new_line(
     let mut suppressed_duplicates = Vec::new();
     let mut has_added = false;
     let mut replacements = Vec::new();
+    let mut second_readings = Vec::new();
     for candidate_word in &candidate_line.words {
         if candidate_word.key.is_empty() {
             continue;
         }
         let mapped = fit.map_word(candidate_word);
-        match classify_new_line_word(candidate_word, mapped, &holding, table_cells, keeps_partial_duplicates) {
+        match classify_new_line_word(
+            candidate_index,
+            candidate_word,
+            mapped,
+            &holding,
+            table_cells,
+            keeps_partial_duplicates,
+        ) {
             NewLineWordPlacement::Suppress => {}
             NewLineWordPlacement::SuppressDuplicate => {
                 if let Some(word) = added_candidate(candidate_word, mapped) {
@@ -1677,6 +1848,7 @@ fn merge_new_line(
             NewLineWordPlacement::Replacement(primary_index, replacement) => {
                 replacements.push((primary_index, *replacement));
             }
+            NewLineWordPlacement::SecondReading(reading) => second_readings.push(*reading),
             NewLineWordPlacement::Add => {
                 if let Some(word) = added_candidate(candidate_word, mapped) {
                     has_added = true;
@@ -1691,6 +1863,7 @@ fn merge_new_line(
     NewLineMerge {
         new_line: new_line_from_words(candidate_index, words),
         replacements,
+        second_readings,
     }
 }
 
@@ -1746,6 +1919,8 @@ fn annotate_new_line_anchors(new_lines: &mut [NewLine], matches: &[Option<usize>
 
 #[path = "image_unbinarized_retry/apply.rs"]
 mod apply;
+#[path = "image_unbinarized_retry/turn.rs"]
+mod turn;
 
 #[cfg(test)]
 #[path = "image_unbinarized_retry/tests.rs"]

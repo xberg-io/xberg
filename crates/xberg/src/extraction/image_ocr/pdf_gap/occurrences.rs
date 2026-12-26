@@ -1,5 +1,5 @@
 use super::Placement;
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+use crate::ocr_receipt::OcrReadReceipt;
 use crate::types::{ExtractedDocument, FormatMetadata, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 
 const MIN_CONFIDENCE: f64 = 0.85;
@@ -61,16 +61,7 @@ fn read(doc: &ExtractedDocument, frame: (u32, u32), scale: (u32, u32), n: usize,
         || !doc.processing_warnings.is_empty()
         || doc.content.len() > MAX_TEXT_BYTES
         || !matches!(&metadata.format, Some(FormatMetadata::Ocr(ocr)) if ocr.psm == psm && ocr.language == "eng")
-        || metadata
-            .additional
-            .get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)?
-            .as_u64()?
-            != u64::from(frame.0)
-        || metadata
-            .additional
-            .get(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)?
-            .as_u64()?
-            != u64::from(frame.1)
+        || OcrReadReceipt::from_metadata(metadata).processed_size != Some(frame)
     {
         return None;
     }

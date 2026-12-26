@@ -5,23 +5,22 @@
 //! a chunk covers from byte-range overlap against [`PageBoundary`](crate::types::PageBoundary)
 //! markers — the same mechanism already used for `first_page`/`last_page`. This module adds two
 //! things once a document's structured node tree ([`DocumentStructure`]) is available:
-//! [`populate_page_span_bboxes`] fills each [`PageSpan`](crate::types::PageSpan)'s `bbox` with the
+//! [`populate_page_span_bboxes_from_map`] fills each [`PageSpan`](crate::types::PageSpan)'s `bbox` with the
 //! union of the bounding boxes of the body-layer nodes on that page whose text appears in the
 //! chunk, and — reusing the same node/chunk match — collects those nodes' ids into the chunk's
 //! [`ChunkMetadata::node_ids`](crate::types::ChunkMetadata::node_ids).
 //!
-//! There is currently no byte-offset mapping from rendered output back to individual
-//! [`DocumentNode`](crate::types::document_structure::DocumentNode)s (tracked under #1294).
-//! In its absence, node-to-chunk membership on a given page is determined by a textual
-//! containment check — the same substring-matching approach
-//! [`locate_page_boundaries`](crate::core::pipeline::features) already uses to align raw page
-//! text with rendered content — rather than a byte-exact intersection.
+//! Node-to-chunk membership is the intersection of the chunk's byte range with the element
+//! ranges recorded in a [`SourceMap`](crate::types::source_map::SourceMap). Without ranges that
+//! are valid for the chunked text (an HTML, Djot or rewritten rendering), it is a textual
+//! containment check instead.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use super::node_text_trie::NodeTextTrie;
 use crate::types::document_structure::{ContentLayer, DocumentNode, DocumentStructure, NodeContent};
+use crate::types::source_map::SourceSpan;
 use crate::types::{BoundingBox, Chunk};
 
 /// Minimum trimmed node-text length considered for containment matching.
@@ -92,21 +91,39 @@ impl<'a> PageNodes<'a> {
 /// chunk/page_span pair only scans the (typically small) set of nodes on its own page instead of
 /// the entire node tree — this keeps the cost roughly linear in document size rather than
 /// quadratic in `chunks.len() * structure.nodes.len()`.
-pub(crate) fn populate_page_span_bboxes(chunks: &mut [Chunk], structure: &DocumentStructure) {
-    let nodes_by_page = index_body_nodes_by_page(&structure.nodes);
+pub(crate) fn populate_page_span_bboxes_from_map(
+    chunks: &mut [Chunk],
+    structure: &DocumentStructure,
+    recorded: Option<RecordedRanges<'_>>,
+) {
+    let nodes_by_page = std::cell::OnceCell::new();
 
     for chunk in chunks.iter_mut() {
         if chunk.metadata.page_spans.is_empty() {
             continue;
         }
 
+        // A chunk that reaches past the body holds definitions, which have no recorded range.
+        let mapped = recorded
+            .filter(|ranges| chunk.metadata.byte_end <= ranges.end)
+            .map(|ranges| {
+                nodes_in_range(
+                    structure,
+                    ranges.spans,
+                    chunk.metadata.byte_start,
+                    chunk.metadata.byte_end,
+                )
+            });
+
         let mut matched_node_ids = Vec::new();
         for span in chunk.metadata.page_spans.iter_mut() {
-            let Some(nodes) = nodes_by_page.get(&span.page) else {
-                span.bbox = None;
-                continue;
+            let (bbox, ids) = match &mapped {
+                Some(nodes) => bbox_and_ids(nodes.iter().copied().filter(|node| covers_page(node, span.page))),
+                None => nodes_by_page
+                    .get_or_init(|| index_body_nodes_by_page(&structure.nodes))
+                    .get(&span.page)
+                    .map_or((None, Vec::new()), |nodes| match_page_nodes(&chunk.content, nodes)),
             };
-            let (bbox, ids) = match_page_nodes(&chunk.content, nodes);
             span.bbox = bbox;
             matched_node_ids.extend(ids);
         }
@@ -114,10 +131,78 @@ pub(crate) fn populate_page_span_bboxes(chunks: &mut [Chunk], structure: &Docume
     }
 }
 
+/// [`populate_page_span_bboxes_from_map`] without a map.
+#[cfg(test)]
+pub(crate) fn populate_page_span_bboxes(chunks: &mut [Chunk], structure: &DocumentStructure) {
+    populate_page_span_bboxes_from_map(chunks, structure, None);
+}
+
+/// The element ranges recorded in the chunked text.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RecordedRanges<'a> {
+    pub(crate) spans: &'a [SourceSpan],
+    /// A chunk that reaches past this offset holds text with no recorded range.
+    pub(crate) end: usize,
+}
+
+/// The body-layer nodes whose recorded text overlaps `start..end`, in text order. A heading's
+/// group and an admonition bring their first child, which carries the same element.
+fn nodes_in_range<'a>(
+    structure: &'a DocumentStructure,
+    spans: &[SourceSpan],
+    start: usize,
+    end: usize,
+) -> Vec<&'a DocumentNode> {
+    let first = spans.partition_point(|span| span.end <= start);
+    let mut nodes = Vec::new();
+    for span in spans[first..].iter().take_while(|span| span.start < end) {
+        let Some(node) = span.node_index.and_then(|index| structure.nodes.get(index as usize)) else {
+            continue;
+        };
+        let child = matches!(
+            node.content,
+            NodeContent::Group {
+                heading_text: Some(_),
+                ..
+            } | NodeContent::Admonition { .. }
+        )
+        .then(|| node.children.first())
+        .flatten()
+        .and_then(|child| structure.nodes.get(child.0 as usize));
+        nodes.extend(
+            std::iter::once(node)
+                .chain(child)
+                .filter(|node| node.content_layer == ContentLayer::Body)
+                .filter(|node| !node_text_for_matching(&node.content).is_empty()),
+        );
+    }
+    nodes
+}
+
+fn covers_page(node: &DocumentNode, page: u32) -> bool {
+    node.page
+        .is_some_and(|start| start <= page && page <= node.page_end.unwrap_or(start))
+}
+
+/// The union of the nodes' bounding boxes, and their ids.
+fn bbox_and_ids<'a>(nodes: impl Iterator<Item = &'a DocumentNode>) -> (Option<BoundingBox>, Vec<&'a str>) {
+    let mut union = None;
+    let mut ids = Vec::new();
+    for node in nodes {
+        if let Some(bbox) = node.bbox {
+            union = Some(union_bbox(union, bbox));
+        }
+        if !node.id.is_empty() {
+            ids.push(node.id.as_str());
+        }
+    }
+    (union, ids)
+}
+
 /// Bucket body-layer nodes by every page they cover.
 ///
 /// A node with `page_end` set (spanning pages `page..=page_end`) is indexed under every page in
-/// that range, matching the membership test `populate_page_span_bboxes` used before this index
+/// that range, matching the membership test `populate_page_span_bboxes_from_map` used before this index
 /// existed (`node.page..=node.page_end` covers the span's page). Non-body-layer nodes (headers,
 /// footers, footnotes) and nodes without a `page` are omitted entirely, since they never
 /// contribute to a bbox union.
@@ -149,9 +234,6 @@ fn index_body_nodes_by_page(nodes: &[DocumentNode]) -> HashMap<u32, PageNodes<'_
 /// `bbox` — `node_ids` link chunks back to structure nodes and shouldn't be gated on layout
 /// coordinates being available.
 fn match_page_nodes<'a>(chunk_content: &str, page: &PageNodes<'a>) -> (Option<BoundingBox>, Vec<&'a str>) {
-    let mut union = None;
-    let mut ids = Vec::new();
-
     let matched: Vec<&'a DocumentNode> = match &page.trie {
         Some(trie) => trie
             .matching_ids(chunk_content.as_bytes())
@@ -175,16 +257,7 @@ fn match_page_nodes<'a>(chunk_content: &str, page: &PageNodes<'a>) -> (Option<Bo
         examined.set(examined.get() + considered);
     });
 
-    for node in matched {
-        if let Some(bbox) = node.bbox {
-            union = Some(union_bbox(union, bbox));
-        }
-        if !node.id.is_empty() {
-            ids.push(node.id.as_str());
-        }
-    }
-
-    (union, ids)
+    bbox_and_ids(matched.into_iter())
 }
 
 /// Deduplicate `ids` while preserving the order of first occurrence, allocating each retained id

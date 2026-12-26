@@ -17,7 +17,7 @@ use Xberg\OcrConfig;
 $config = new ExtractionConfig(
     ocr: new OcrConfig(
         backend: 'tesseract',
-        language: 'eng'
+        language: ['eng']
     )
 );
 
@@ -31,7 +31,7 @@ echo $result->content . "\n\n";
 $multilingualConfig = new ExtractionConfig(
     ocr: new OcrConfig(
         backend: 'tesseract',
-        language: 'eng+fra+deu'  
+        language: ['eng', 'fra', 'deu']
     )
 );
 
@@ -45,7 +45,7 @@ echo substr($result->content, 0, 500) . "...\n\n";
 $imageConfig = new ExtractionConfig(
     ocr: new OcrConfig(
         backend: 'tesseract',
-        language: 'eng'
+        language: ['eng']
     )
 );
 
@@ -94,7 +94,7 @@ $result = $output->getResults()[0];
 
 
 $config = new ExtractionConfig(
-    ocr: new OcrConfig(backend: 'tesseract', language: 'eng')
+    ocr: new OcrConfig(backend: 'tesseract', language: ['eng'])
 );
 
 $output = \Xberg\XbergApi::extract(\Xberg\ExtractInput::fromUri('invoice_scan.pdf'), $config);

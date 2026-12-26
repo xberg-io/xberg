@@ -121,7 +121,8 @@ fn deepseek_ocr_extracts_text_from_sample_image() {
 
     let output = engine
         .process_image(image_bytes, None)
-        .expect("process_image must not error on a valid PNG");
+        .expect("process_image must not error on a valid PNG")
+        .content;
 
     eprintln!("Output ({} chars):\n{output}", output.len());
 

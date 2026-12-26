@@ -254,7 +254,7 @@ impl PaddleOcrVlBackend {
                 source: Some(Box::new(error)),
             },
         };
-        let (content, image_bytes) = tokio::task::spawn_blocking(super::inherit_ocr_context(move || {
+        let (output, image_bytes) = tokio::task::spawn_blocking(super::inherit_ocr_context(move || {
             let decode = PreparedCandleImageDecode::new(&image_bytes, &limits, true).map_err(decode_error)?;
             let model_path = match options.model_path {
                 Some(p) => p,
@@ -277,16 +277,13 @@ impl PaddleOcrVlBackend {
                 .process_rgb_image_with_task(img, options.task, &super::ocr_stop_requested)
                 .map_err(|e| super::engine_error("PaddleOCR-VL inference failed", e))?;
 
-            Ok::<_, crate::XbergError>((output.content, image_bytes))
+            Ok::<_, crate::XbergError>((output, image_bytes))
         }))
         .await
-        .map_err(|e| crate::XbergError::Ocr {
-            message: format!("PaddleOCR-VL task execution failed: {e}"),
-            source: None,
-        })??;
+        .map_err(crate::core::runtime::join_error)??;
 
-        super::ocr_result::build_ocr_document(
-            content,
+        let mut document = super::ocr_result::build_ocr_document(
+            output.content,
             Vec::new(),
             &image_bytes,
             config,
@@ -295,7 +292,13 @@ impl PaddleOcrVlBackend {
                 backend_name: "candle-paddleocr-vl",
                 plain_text_task,
             },
-        )
+        )?;
+        super::push_truncation_warning(
+            &mut document.processing_warnings,
+            "candle-paddleocr-vl",
+            output.truncated,
+        );
+        Ok(document)
     }
 }
 
@@ -303,9 +306,8 @@ impl PaddleOcrVlBackend {
 ///
 /// # Why this backend must not copy `crate::paddle_ocr`'s `page_rotation_degrees` handling (#734)
 ///
-/// It was previously suspected that this backend simply *forgot* to read the
-/// `backend_options["page_rotation_degrees"]` hint the way
-/// The native PaddleOCR backend does. That comparison does not transfer,
+/// It was previously suspected that this backend simply *forgot* to read the page's `/Rotate`
+/// value the way the native PaddleOCR backend once did. That comparison does not transfer,
 /// for two independent reasons, and copying it here would introduce a real defect:
 ///
 /// 1. **No block list to reorder.** This backend
@@ -314,18 +316,17 @@ impl PaddleOcrVlBackend {
 ///    (`CandleOcrOutput { content, .. }`, no bounding boxes) — there is no block list here to
 ///    reorder (and `PaddleOcrBackend` itself now also uses `RequiresUpright` rather than
 ///    post-OCR block reordering).
-/// 2. **Reading the hint under `RequiresUpright` would double-rotate.** `page_rotation_degrees`
-///    is injected into `backend_options` *unconditionally* by
-///    `ocr_config_with_page_rotation_hint` whenever a page carries a `/Rotate` value —
-///    regardless of the backend's declared `page_orientation_handling`
-///    (`crate::extractors::pdf::ocr`). For a `RequiresUpright` backend specifically, the
+/// 2. **Reading the hint under `RequiresUpright` would double-rotate.**
+///    `ocr_config_with_page_rotation_hint` (`crate::extractors::pdf::ocr`) records the value
+///    whenever a page carries a `/Rotate` value, regardless of the backend's declared
+///    `page_orientation_handling`. For a `RequiresUpright` backend specifically, the
 ///    pipeline *also* pre-rotates the raster to upright before calling `process_image`
 ///    (`upright_raster_for_backend`), so the raster this backend receives is already upright
-///    even though the hint in its config still reports the page's raw, uncorrected rotation.
+///    even though the recorded value still reports the page's raw, uncorrected rotation.
 ///    Rotating that already-upright raster again by the raw hint would be a strictly worse
 ///    defect than not reading it at all.
 ///
-/// Reading `page_rotation_degrees` here would only become sound if this backend's declared
+/// Reading the rotation here would only become sound if this backend's declared
 /// capability changed away from `RequiresUpright` (out of scope for #734 — that decision needs
 /// its own measurement, see the module-level rotation-order benchmark notes) *and* the new
 /// logic operated on raw, unrotated raster pixels rather than reordering blocks that do not
@@ -363,6 +364,28 @@ impl OcrBackend for PaddleOcrVlBackend {
         let limits = config.security_limits.clone().unwrap_or_default();
         let bytes = super::read_image_file(path, &limits).await?;
         self.process_image_owned(bytes::Bytes::from(bytes), config).await
+    }
+
+    #[cfg_attr(alef, alef(skip))]
+    fn probe(&self, config: &OcrConfig) -> crate::doctor::DoctorCheck {
+        let cached = self
+            .parse_options(config)
+            .map_err(|error| error.to_string())
+            .and_then(|options| {
+                if let Some(path) = options.model_path.as_deref() {
+                    return if Path::new(path).is_dir() {
+                        Ok(true)
+                    } else {
+                        Err(format!("backend_options.model_path is not a directory: {path}"))
+                    };
+                }
+                super::model_stager::paddleocr_vl_cached(
+                    &options.model_id,
+                    options.hf_revision.as_deref(),
+                    options.cache_dir.as_deref(),
+                )
+            });
+        crate::doctor::ocr_backend_check("ocr.candle-paddleocr-vl", cached)
     }
 
     fn supports_language(&self, _lang: &str) -> bool {
@@ -810,6 +833,61 @@ mod tests {
         assert_eq!(
             dynamic.capabilities().page_orientation_handling,
             crate::plugins::PageOrientationHandling::RequiresUpright
+        );
+    }
+
+    #[test]
+    fn the_probe_reads_the_pinned_snapshot_in_the_cache() {
+        let cache = tempfile::tempdir().unwrap();
+        let config = OcrConfig {
+            backend_options: Some(serde_json::json!({"cache_dir": cache.path()})),
+            ..Default::default()
+        };
+        let probe = || {
+            let check = PaddleOcrVlBackend::new(PaddleOcrVlTask::Ocr).probe(&config);
+            (check.status, check.message)
+        };
+        assert_eq!(
+            probe(),
+            (
+                crate::doctor::ProbeStatus::Skip,
+                "models not cached locally (will download on first use)".to_string()
+            )
+        );
+
+        let snapshot = cache
+            .path()
+            .join("models--xberg-io--paddleocr-vl-1.6/snapshots/2ce18e126792e5e5e806553ff4fa84f3684c2c34");
+        std::fs::create_dir_all(&snapshot).unwrap();
+        for line in include_str!("paddleocr-vl-1.6.sha256").lines() {
+            if let Some((_, file)) = line.split_once("  ").filter(|_| !line.starts_with('#')) {
+                std::fs::write(snapshot.join(file.trim()), "x").unwrap();
+            }
+        }
+
+        assert_eq!(
+            probe(),
+            (crate::doctor::ProbeStatus::Pass, "all models cached".to_string())
+        );
+    }
+
+    #[test]
+    fn the_probe_fails_a_local_model_path_that_is_not_a_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("absent");
+        let config = OcrConfig {
+            backend_options: Some(serde_json::json!({"model_path": missing})),
+            ..Default::default()
+        };
+
+        let check = PaddleOcrVlBackend::new(PaddleOcrVlTask::Ocr).probe(&config);
+
+        assert_eq!(
+            (check.status, check.message),
+            (
+                crate::doctor::ProbeStatus::Fail,
+                format!("backend_options.model_path is not a directory: {}", missing.display())
+            )
         );
     }
 }

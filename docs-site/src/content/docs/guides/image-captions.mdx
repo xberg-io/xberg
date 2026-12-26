@@ -70,6 +70,20 @@ The prompt is sent alongside each image as a single VLM request. The model sees 
 
 `min_image_area` is in pixels (width × height). Icons, bullets, and decorative glyphs below the threshold are skipped — their `caption` field stays `None`. The default `1000` excludes 32×32 icons but admits typical inline figures. Raise the threshold to skip thumbnails; lower it to caption everything.
 
+## Limiting Calls per Document
+
+Captioning makes one LLM call per eligible image. `max_images` captions only the first that many and
+adds a `captioning` processing warning such as `captioned 3 of 10 images (max_images = 3)`. It is
+unset (unlimited) by default, and `0` is rejected.
+
+```toml title="xberg.toml"
+[captioning]
+max_images = 20
+
+[captioning.llm]
+model = "openai/gpt-4o-mini"
+```
+
 ## Output Shape
 
 ```json

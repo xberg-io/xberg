@@ -75,24 +75,31 @@ impl CjkTokenizer {
             };
         }
 
-        if whitespace_tokens.len() == 1 {
-            let token = whitespace_tokens[0];
-            return if self.has_cjk(token) {
-                self.tokenize_cjk_string(token)
-            } else {
-                vec![token.to_string()]
-            };
-        }
+        whitespace_tokens
+            .into_iter()
+            .flat_map(|token| self.tokenize_word(token))
+            .collect()
+    }
 
-        let mut all_tokens = Vec::new();
-        for token in whitespace_tokens {
-            if self.has_cjk(token) {
-                all_tokens.extend(self.tokenize_cjk_string(token));
-            } else {
-                all_tokens.push(token.to_string());
-            }
+    /// Splits one whitespace-free word: its CJK runs into bigrams, every other run stays whole.
+    fn tokenize_word(&self, word: &str) -> Vec<String> {
+        if !self.has_cjk(word) {
+            return vec![word.to_string()];
         }
-        all_tokens
+        let mut tokens = Vec::new();
+        let mut rest = word;
+        while let Some(first) = rest.chars().next() {
+            let in_cjk = self.is_cjk_char(first);
+            let end = rest.find(|c| self.is_cjk_char(c) != in_cjk).unwrap_or(rest.len());
+            let (run, tail) = rest.split_at(end);
+            if in_cjk {
+                tokens.extend(self.tokenize_cjk_string(run));
+            } else {
+                tokens.push(run.to_string());
+            }
+            rest = tail;
+        }
+        tokens
     }
 }
 
@@ -160,5 +167,8 @@ mod tests {
 
         let tokens = tokenizer.tokenize_mixed_text("学习 machine learning 技术");
         assert_eq!(tokens, vec!["学习", "machine", "learning", "技术"]);
+
+        let tokens = tokenizer.tokenize_mixed_text("GPT模型v2");
+        assert_eq!(tokens, vec!["GPT", "模型", "v2"]);
     }
 }

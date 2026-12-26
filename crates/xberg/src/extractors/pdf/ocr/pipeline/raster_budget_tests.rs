@@ -4,7 +4,8 @@ use crate::core::config::{
     layout::{LayoutDetectionConfig, TableModel},
 };
 use crate::extractors::security::SecurityLimits;
-use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use crate::plugins::set::PluginSet;
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -56,18 +57,11 @@ impl OcrBackend for FixedBackend {
     }
 }
 
-struct BackendGuard;
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(FIRST);
-        let _ = unregister_ocr_backend(SECOND);
-    }
-}
-
 fn fixture() -> (Vec<u8>, PreparedLayoutInputs, Arc<crate::pdf::render::OcrRasterDpis>) {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(720.0, 720.0);
     let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf.clone()).unwrap();
-    let (rendered, dpi) = crate::pdf::render::render_pdf_ocr_page_with_dpi(&doc, 0, None, &limits()).unwrap();
+    let (rendered, dpi) =
+        crate::pdf::render::render_pdf_ocr_page_with_dpi(&doc, 0, None, &limits(), &mut Vec::new()).unwrap();
     assert_eq!((rendered.width, rendered.height), (250, 250));
     let image =
         crate::extraction::image_decode::decode_standard_image_with_security_limits(&rendered.data, &limits()).unwrap();
@@ -191,24 +185,24 @@ async fn read_mixed(
     )
     .await
     .unwrap()
-    .output;
-    (output.0, output.8)
+    .pages;
+    (output.text, output.warnings)
 }
 
 async fn check_case(mixed: bool, pipeline: bool, known: bool, text: &'static str) {
     let calls = Arc::new(AtomicUsize::new(0));
-    let _guard = BackendGuard;
-    for (name, text) in [(FIRST, if pipeline { "" } else { text }), (SECOND, text)] {
-        register_ocr_backend(Arc::new(FixedBackend {
-            name,
-            text,
-            calls: calls.clone(),
-        }))
-        .unwrap();
-    }
+    let plugins = PluginSet::with_ocr_backends([(FIRST, if pipeline { "" } else { text }), (SECOND, text)].map(
+        |(name, text)| {
+            Arc::new(FixedBackend {
+                name,
+                text,
+                calls: calls.clone(),
+            }) as Arc<dyn OcrBackend>
+        },
+    ));
     let (pdf, prepared, dpis) = fixture();
     let dpis = known.then_some(dpis);
-    let config = config(pipeline);
+    let config = config(pipeline).with_plugin_set(plugins);
     let (result, warnings) = if mixed {
         read_mixed(&[1], &pdf, &prepared, &config, dpis).await
     } else {
@@ -246,13 +240,11 @@ async fn check_route(mixed: bool) {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn prepared_layout_budget_full_uses_final_chosen_text_and_known_provenance() {
     check_route(false).await;
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn prepared_layout_budget_mixed_uses_final_chosen_text_and_known_provenance() {
     check_route(true).await;
 }
@@ -275,7 +267,8 @@ fn two_page_fixture() -> (Vec<u8>, PreparedLayoutInputs, Arc<crate::pdf::render:
     let mut bytes = Vec::new();
     pdf.save_to(&mut bytes).unwrap();
     let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes.clone()).unwrap();
-    let (rendered, dpi) = crate::pdf::render::render_pdf_ocr_page_with_dpi(&doc, 1, None, &limits()).unwrap();
+    let (rendered, dpi) =
+        crate::pdf::render::render_pdf_ocr_page_with_dpi(&doc, 1, None, &limits(), &mut Vec::new()).unwrap();
     let image =
         crate::extraction::image_decode::decode_standard_image_with_security_limits(&rendered.data, &limits()).unwrap();
     prepared.0.push(image);
@@ -284,20 +277,17 @@ fn two_page_fixture() -> (Vec<u8>, PreparedLayoutInputs, Arc<crate::pdf::render:
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn prepared_layout_budget_warning_stays_on_its_physical_page() {
     let calls = Arc::new(AtomicUsize::new(0));
-    let _guard = BackendGuard;
-    register_ocr_backend(Arc::new(FixedBackend {
+    let plugins = PluginSet::with_ocr_backends([Arc::new(FixedBackend {
         name: FIRST,
         text: "",
         calls: calls.clone(),
-    }))
-    .unwrap();
+    })]);
     for mixed in [false, true] {
         calls.store(0, Ordering::SeqCst);
         let (pdf, prepared, dpis) = two_page_fixture();
-        let config = config(false);
+        let config = config(false).with_plugin_set(plugins.clone());
         let (text, warnings) = if mixed {
             read_mixed(&[2], &pdf, &prepared, &config, Some(dpis)).await
         } else {

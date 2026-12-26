@@ -1,6 +1,6 @@
 # xberg
 
-Extract text, tables, metadata, and images from 116 document formats — PDF, Office, images with OCR, HTML, email, archives, academic — using the local `xberg` CLI in your agent.
+Extract text, tables, metadata, and images from 134 document formats — PDF, Office, images with OCR, HTML, email, archives, academic — using the local `xberg` CLI in your agent.
 
 <!-- ~keep TODO: add screenshot -->
 
@@ -89,28 +89,28 @@ sudo apt install tesseract-ocr-*   # Debian/Ubuntu
 
 ## Skills shipped
 
-| Skill | Trigger |
-|-------|---------|
-| **xberg** | Extract text, tables, metadata, and images from 116 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins. |
-| **xberg-extracting-with-ocr** | Use when extracting text from scanned PDFs, photographed pages, or images that have no embedded text layer. Covers OCR backends, language packs, force-OCR, and performance tuning. |
-| **xberg-extracting-tables** | Use when extracting tabular data from PDFs, spreadsheets, or images. Covers layout-aware table detection, table model selection, output formats (markdown / JSON cells), and known limits. |
-| **xberg-chunking** | Use when splitting extracted text into chunks for LLM context windows or RAG ingestion. Covers chunk size, overlap, markdown/yaml/semantic chunkers, tokenizer-based sizing, and the standalone `chunk` command. |
-| **xberg-extracting-keywords** | Use when extracting keywords (YAKE/RAKE), detecting document language, or generating embeddings for RAG and search. Covers the keyword config, `--detect-language`, and the standalone `embed` command. |
-| **xberg-batch-extraction** | Use when extracting from many files at once with shared config, bounded parallelism, per-file overrides, and error recovery. Covers the `batch` command, `--file-configs`, `--max-concurrent`, and output layout. |
-| **xberg-picking-a-format** | Use when choosing an output format for extracted documents — text, markdown, djot, html, or JSON. Maps consumer (LLM, parser, archive) to the right `--format` / `--content-format` pair. |
+| Skill                         | Trigger                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **xberg**                     | Extract text, tables, metadata, and images from 134 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins. |
+| **xberg-extracting-with-ocr** | Use when extracting text from scanned PDFs, photographed pages, or images that have no embedded text layer. Covers OCR backends, language packs, force-OCR, and performance tuning.                                                                                                                                                                                          |
+| **xberg-extracting-tables**   | Use when extracting tabular data from PDFs, spreadsheets, or images. Covers layout-aware table detection, table model selection, output formats (markdown / JSON cells), and known limits.                                                                                                                                                                                   |
+| **xberg-chunking**            | Use when splitting extracted text into chunks for LLM context windows or RAG ingestion. Covers chunk size, overlap, markdown/yaml/semantic chunkers, tokenizer-based sizing, and the standalone `chunk` command.                                                                                                                                                             |
+| **xberg-extracting-keywords** | Use when extracting keywords (YAKE/RAKE), detecting document language, or generating embeddings for RAG and search. Covers the keyword config, `--detect-language`, and the standalone `embed` command.                                                                                                                                                                      |
+| **xberg-batch-extraction**    | Use when extracting from many files at once with shared config, bounded parallelism, per-file overrides, and error recovery. Covers the `batch` command, `--file-configs`, `--max-concurrent`, and output layout.                                                                                                                                                            |
+| **xberg-picking-a-format**    | Use when choosing an output format for extracted documents — text, markdown, djot, html, or JSON. Maps consumer (LLM, parser, archive) to the right `--format` / `--content-format` pair.                                                                                                                                                                                    |
 
 **Reference materials** (linked from the `xberg` skill):
 
-| Reference | Content |
-|-----------|---------|
-| **CLI Reference** | All commands, flags, config precedence, exit codes |
-| **Configuration Reference** | TOML/YAML/JSON formats, auto-discovery, env vars, full schema |
-| **Supported Formats** | Format families, extensions, capabilities, and authoritative discovery commands |
-| **Python API Reference** | All functions, config classes, plugin protocols, exact signatures |
-| **Node.js API Reference** | All functions, TypeScript interfaces, worker pool APIs |
-| **Rust API Reference** | All functions with feature gates, structs, Cargo.toml examples |
-| **Advanced Features** | Plugins, embeddings, MCP server, API server, security limits |
-| **Other Language Bindings** | Go, Ruby, Java, C#, PHP, Elixir, WASM, Docker |
+| Reference                   | Content                                                                         |
+| --------------------------- | ------------------------------------------------------------------------------- |
+| **CLI Reference**           | All commands, flags, config precedence, exit codes                              |
+| **Configuration Reference** | TOML/YAML/JSON formats, auto-discovery, env vars, full schema                   |
+| **Supported Formats**       | Format families, extensions, capabilities, and authoritative discovery commands |
+| **Python API Reference**    | All functions, config classes, plugin protocols, exact signatures               |
+| **Node.js API Reference**   | All functions, TypeScript interfaces, worker pool APIs                          |
+| **Rust API Reference**      | All functions with feature gates, structs, Cargo.toml examples                  |
+| **Advanced Features**       | Plugins, embeddings, MCP server, API server, security limits                    |
+| **Other Language Bindings** | Go, Ruby, Java, C#, PHP, Elixir, WASM, Docker                                   |
 
 ## MCP tools
 

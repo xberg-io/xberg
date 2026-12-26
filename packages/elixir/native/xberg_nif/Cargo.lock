@@ -1612,17 +1612,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
-name = "derive-new"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2cdc8d50f426189eef89dac62fabfa0abb27d5cc008f25bf4156a0203325becc"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "derive_builder"
 version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3346,25 +3335,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e44b0a4eaa4c82f441d50a963f2d5f05a787240aeee097597033e72accfd22f"
 
 [[package]]
-name = "include_dir"
-version = "0.7.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "923d117408f1e49d914f1a379a309cffe4f18c05cf4e3d12e613a15fc81bd0dd"
-dependencies = [
- "include_dir_macros",
-]
-
-[[package]]
-name = "include_dir_macros"
-version = "0.7.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7cab85a7ed0bd5f0e76d93846e0147172bed2e2d3f859bcc33a8d9699cad1a75"
-dependencies = [
- "proc-macro2",
- "quote",
-]
-
-[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4779,12 +4749,6 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
-
-[[package]]
-name = "org"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfdf547b633735ad9d67353aba48b3e685ab5ffb3195aaa9a1b1d8613e11b98c"
 
 [[package]]
 name = "ort"
@@ -6890,9 +6854,11 @@ dependencies = [
  "symphonia-codec-aac",
  "symphonia-codec-adpcm",
  "symphonia-codec-pcm",
+ "symphonia-codec-vorbis",
  "symphonia-core",
  "symphonia-format-isomp4",
  "symphonia-format-mkv",
+ "symphonia-format-ogg",
  "symphonia-format-riff",
  "symphonia-metadata",
 ]
@@ -6937,6 +6903,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e04ba75686acbe43542fdd374571195f0530c0b7785ca25cc6840e9c6c4b6eea"
 dependencies = [
  "log",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-codec-vorbis"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73d90b4fcf796137cc683c538282804ff9629f8ad9dbfd881fcbba331ac4e986"
+dependencies = [
+ "log",
+ "symphonia-common",
  "symphonia-core",
 ]
 
@@ -6990,6 +6967,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "symphonia-format-ogg"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5495e7f7e3c7035328d82b6d6e377eef289bb0c4105bdeb557fc93a833f994"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+ "symphonia-metadata",
+]
+
+[[package]]
 name = "symphonia-format-riff"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7012,6 +7001,17 @@ dependencies = [
  "regex-lite",
  "smallvec",
  "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-opus"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5af6bc6d58f41f4f5107f0b58c2f128fd24531b104bc3ef13e1e50785994c63c"
+dependencies = [
+ "log",
+ "symphonia-core",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -8141,15 +8141,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "v_escape-base"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7897bbe638237baabf00e7532573c4bd654b8dcf285d1285d81fb3cf373479ac"
-dependencies = [
- "derive-new",
-]
-
-[[package]]
 name = "v_frame"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8158,15 +8149,6 @@ dependencies = [
  "aligned-vec",
  "num-traits",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "v_htmlescape"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd21759dc06249d7d3cd7ae488ca13f15afa62f21254d4078d04fee2e931e04f"
-dependencies = [
- "v_escape-base",
 ]
 
 [[package]]
@@ -8740,6 +8722,7 @@ dependencies = [
  "bitvec",
  "blake3",
  "bytes",
+ "bzip2",
  "calamine",
  "cfb 0.17.0",
  "chardetng",
@@ -8764,10 +8747,11 @@ dependencies = [
  "hf-hub",
  "html-escape",
  "html-to-markdown-rs",
+ "hyper",
+ "hyper-util",
  "icu_provider",
  "icu_segmenter",
  "image",
- "include_dir",
  "indexmap",
  "infer",
  "itertools 0.15.0",
@@ -8781,6 +8765,7 @@ dependencies = [
  "log",
  "lopdf",
  "lru 0.19.2",
+ "lzma-rust2 0.26.0",
  "mail-parser",
  "mathemascii",
  "memchr",
@@ -8795,7 +8780,6 @@ dependencies = [
  "once_cell",
  "opentelemetry",
  "opentelemetry_sdk",
- "org",
  "ort",
  "outlook-pst",
  "parking_lot 0.13.0",
@@ -8828,6 +8812,7 @@ dependencies = [
  "strsim",
  "strum 0.28.0",
  "symphonia",
+ "symphonia-opus",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -8839,7 +8824,6 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tracing-opentelemetry",
- "tracing-subscriber",
  "tree-sitter-language-pack",
  "typst-syntax",
  "unhwp",
@@ -8851,7 +8835,6 @@ dependencies = [
  "usvg",
  "utoipa",
  "uuid",
- "v_htmlescape",
  "web-time",
  "whatlang",
  "windows-sys 0.101.0",
@@ -8865,6 +8848,7 @@ dependencies = [
  "yaml_serde",
  "zeroize",
  "zip",
+ "zstd",
  "zune-jpeg",
 ]
 
@@ -8872,17 +8856,13 @@ dependencies = [
 name = "xberg-candle-ocr"
 version = "2.0.0"
 dependencies = [
- "base64 0.23.1",
  "candle-core",
  "candle-nn",
  "candle-transformers",
- "fs2",
- "hf-hub",
  "image",
  "parking_lot 0.13.0",
  "serde",
  "serde_json",
- "sha2",
  "thiserror 2.0.21",
  "tokenizers",
  "tracing",
@@ -8951,7 +8931,6 @@ dependencies = [
  "hayro-jbig2",
  "hayro-jpeg2000",
  "image",
- "jiff",
  "jpeg-decoder",
  "md-5",
  "memchr",
@@ -8973,7 +8952,6 @@ dependencies = [
  "unicode-bidi",
  "unicode-normalization",
  "unicode-script",
- "uuid",
  "weezl 0.2.1",
  "zeroize",
  "zune-jpeg",

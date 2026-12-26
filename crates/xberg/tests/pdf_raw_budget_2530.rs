@@ -11,6 +11,8 @@ const SCAN: &[u8] = include_bytes!("fixtures/pdf_raw_budget_2530/title-layer-sca
 fn tesseract_reads_a_title_layer_and_scan_after_its_render_exceeds_native_workspace() {
     let config = ExtractionConfig {
         use_cache: false,
+        // Each record is read from its own line, which is the Plain rendering. ~keep
+        output_format: xberg::OutputFormat::Plain,
         ocr: Some(OcrConfig {
             element_config: Some(OcrElementConfig {
                 include_elements: true,
@@ -61,6 +63,18 @@ fn tesseract_reads_a_title_layer_and_scan_after_its_render_exceeds_native_worksp
         })
         .collect();
     assert_eq!(record_numbers, (1..=30).collect::<Vec<_>>());
+    // Markdown, the default format, may join the lines of a paragraph but holds the same records.
+    let markdown = run(&ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..config.clone()
+    });
+    let markdown_words: Vec<_> = markdown.content.split_whitespace().collect();
+    let markdown_numbers: Vec<_> = markdown_words
+        .windows(2)
+        .filter(|pair| pair[0] == "Record")
+        .filter_map(|pair| pair[1].parse::<u8>().ok())
+        .collect();
+    assert_eq!(markdown_numbers, record_numbers);
     let dpi = page.image_preprocessing.as_ref().expect("bounded OCR scale metadata");
     assert_eq!(dpi.original_dpi.horizontal, 41.0);
     let dimensions = dpi.new_dimensions.expect("smaller raster dimensions");

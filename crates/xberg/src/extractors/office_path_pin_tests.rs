@@ -2,7 +2,7 @@
 //! input and the path input alike, so reading a path without an owned copy cannot change
 //! what a document extracts to.
 
-use crate::core::config::{ExtractionConfig, ImageExtractionConfig};
+use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OutputFormat};
 use crate::core::mime::{LEGACY_POWERPOINT_MIME_TYPE, LEGACY_WORD_MIME_TYPE, ODP_MIME_TYPE, ODT_MIME_TYPE};
 use crate::extractors::{
     doc::DocExtractor, docx::DocxExtractor, odp::OdpExtractor, odt::OdtExtractor, ppt::PptExtractor,
@@ -63,6 +63,7 @@ fn extractor_for(mime: &str) -> Box<dyn InternalDocumentExtractor> {
 
 fn config(extract_images: bool) -> ExtractionConfig {
     ExtractionConfig {
+        output_format: OutputFormat::Plain,
         images: extract_images.then(|| ImageExtractionConfig {
             extract_images: true,
             ..Default::default()
@@ -100,7 +101,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 1,
         children: 0,
-        digest: "7aa5edb3f3ef69684023ece7eaf89940e9e9631b71e740d5ce0bfb8122d6b468",
+        digest: "463242f024a2c94ff696ec10adf7f63738e8995e9f2228abe00da58fab6990f5",
     },
     Case {
         fixture: "odt/table.odt",
@@ -110,7 +111,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 1,
         children: 0,
-        digest: "7aa5edb3f3ef69684023ece7eaf89940e9e9631b71e740d5ce0bfb8122d6b468",
+        digest: "463242f024a2c94ff696ec10adf7f63738e8995e9f2228abe00da58fab6990f5",
     },
     Case {
         fixture: "odt/imageWithCaption.odt",
@@ -120,7 +121,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 0,
         children: 0,
-        digest: "2e0a54c64331dea6556f863141adf33eabb24cd034662d0dbeaac6b0e0e2469e",
+        digest: "cbbdb601ce7f99cf17c7d8b44e942a09b79700416653a4b396b01fa922ce9163",
     },
     Case {
         fixture: "odt/imageWithCaption.odt",
@@ -130,7 +131,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 0,
         children: 0,
-        digest: "6129020537f67eb7241cfbbc80d12bd533dc972810f939b631ac7312d2d99650",
+        digest: "fcf94e26e5bee701765120ce0d904f1f4feb1a4840e48e796dee00c82e4b0034",
     },
     Case {
         fixture: "odt/footnote.odt",
@@ -140,7 +141,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "413f86481ebe4b49b36760ff4247d77f19b400a60c778ec8dc8cf4f0ecb4d89f",
+        digest: "bd4b16266b8045e013f8a7ab10bdf85dd5d8d825f80df964a36d50820fb721e1",
     },
     Case {
         fixture: "odt/footnote.odt",
@@ -150,7 +151,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "413f86481ebe4b49b36760ff4247d77f19b400a60c778ec8dc8cf4f0ecb4d89f",
+        digest: "bd4b16266b8045e013f8a7ab10bdf85dd5d8d825f80df964a36d50820fb721e1",
     },
     Case {
         fixture: "odp/simple_text.odp",
@@ -160,7 +161,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "417d8fc25cc29ff18cc5dbb5da053a24077a5c7e7b2752f73c1a64d0642698dd",
+        digest: "4f7a8126bc25c981d05b928ee1a0f41fb7c73d967c0af4c9fe4c00e930df8cbf",
     },
     Case {
         fixture: "odp/simple_text.odp",
@@ -170,7 +171,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "417d8fc25cc29ff18cc5dbb5da053a24077a5c7e7b2752f73c1a64d0642698dd",
+        digest: "4f7a8126bc25c981d05b928ee1a0f41fb7c73d967c0af4c9fe4c00e930df8cbf",
     },
     Case {
         fixture: "odp/with_table.odp",
@@ -180,7 +181,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 1,
         children: 0,
-        digest: "5723ceb43c05619050cba2fa909280c9d2e19dd07477fea5c6e730dec6ed488b",
+        digest: "88faa0b1f8c1750d3a037234fe2a10cad7b47c10a98618c72c57edc7677ef115",
     },
     Case {
         fixture: "odp/with_table.odp",
@@ -190,27 +191,27 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 1,
         children: 0,
-        digest: "0eae1b53d2fdc79e8fee1e8f4f4e8319a0c191d06135b350297dcb9e6ce5141b",
+        digest: "7a088a05cc7d8645435fd81267b682b9e1b169e37b1de95e66111f3b8887f5b2",
     },
     Case {
         fixture: "odp/with_images.odp",
         mime: "application/vnd.oasis.opendocument.presentation",
         extract_images: false,
-        elements: 461,
+        elements: 581,
         images: 7,
         tables: 0,
         children: 0,
-        digest: "ce35d232a320741e8e2f1f035945959f17bd883580e8e6a3476ba2da270a73ac",
+        digest: "d530c9ab5e9034efcdb8a828028c58003efd4d93c9103038287e1aff0ee762c5",
     },
     Case {
         fixture: "odp/with_images.odp",
         mime: "application/vnd.oasis.opendocument.presentation",
         extract_images: true,
-        elements: 461,
+        elements: 581,
         images: 7,
         tables: 0,
         children: 0,
-        digest: "ea494b387e606a4e6d9e03cef4897c24d9eb9aef5b1e2da449d05a8655fc5794",
+        digest: "c0e4321da4c168b9ddeb1c0b114a3a68eab99738e36986efe0f2c5ac68f16b5c",
     },
     Case {
         fixture: "doc/vendor_renewal_letter.doc",
@@ -300,7 +301,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         children: 0,
-        digest: "167ae18f7ec845fecd8ddf617095948790adcecee798c94e185f6c40e334ad6d",
+        digest: "1483c671e6bc398e47f6d7fdfd921bbdcb70849f1bf638c9bd6a6a03f28c4157",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -310,7 +311,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         children: 0,
-        digest: "46349feea6c010efa465ee600437f55cab04f4493dce98bc8d3afc6e7f404f7e",
+        digest: "dfc19887d6da41099ea53551e22190ad2d759522f82a41b968c344516d744e02",
     },
     Case {
         fixture: "docx/word_image_anchors.docx",
@@ -320,7 +321,7 @@ const CASES: &[Case] = &[
         images: 3,
         tables: 0,
         children: 0,
-        digest: "62b24f386a93f9fc1f23cab0ac7336f237593c6c086d8766a34e7a800a30e71a",
+        digest: "2320010a9bc5b2185a1d2a13be0ebe8da978a3ef63f7354e1985842010b4b3a5",
     },
     Case {
         fixture: "docx/word_image_anchors.docx",
@@ -330,7 +331,7 @@ const CASES: &[Case] = &[
         images: 3,
         tables: 0,
         children: 0,
-        digest: "f48c17803fd6e160c530b9364d01612e4dad860af815d52dbfaa8069969f97b0",
+        digest: "94fb1d255ea1ee29e0b69bcbdd01dd16b4d9574964ba4dfe0984a9dacbeff4a6",
     },
     Case {
         fixture: "docx/test_emf_docx.docx",
@@ -340,7 +341,7 @@ const CASES: &[Case] = &[
         images: 3,
         tables: 0,
         children: 0,
-        digest: "2cf6518809067c26e2a58e93db7eda9608da679419b308cf16812e1940f7679a",
+        digest: "1dcdbd68e9f21486a35e4f98b5fbc7c0aa1d52fd6f5c99aedb353374d4136c31",
     },
     Case {
         fixture: "docx/test_emf_docx.docx",
@@ -350,7 +351,7 @@ const CASES: &[Case] = &[
         images: 3,
         tables: 0,
         children: 0,
-        digest: "2c1d72170a1aa6b251e07ec74c200e7e6913e5621ba6072f12a940e7595d49f3",
+        digest: "605b05beb9d6a15d14f7287613367d2fa46a667f7e0c5af35ed561aff0cdecaf",
     },
     Case {
         fixture: "docx/textbox.docx",
@@ -360,7 +361,7 @@ const CASES: &[Case] = &[
         images: 27,
         tables: 0,
         children: 0,
-        digest: "55beccae98fc6bd3f41e12f708f44def62e6f93a9831976d1f39a7ba3f8a89f8",
+        digest: "de13f1d7a254286a613a8bb4575f18f49c6408b59d508a6bc96cbef3a0018793",
     },
     Case {
         fixture: "docx/textbox.docx",
@@ -370,7 +371,7 @@ const CASES: &[Case] = &[
         images: 27,
         tables: 0,
         children: 0,
-        digest: "4e6813e8db7ff4331cf98df09e520237c61ccf165bb92012f6c0f3af7fb5b10a",
+        digest: "8c62edaad0596c99e88452ed4ad0b8ebcdf3a267c7daed2e2e487692912a5cc2",
     },
 ];
 
@@ -412,6 +413,10 @@ async fn office_documents_extract_identically_from_bytes_and_from_a_path() {
                 case.children,
                 "{context}: children"
             );
+            if std::env::var_os("PIN_PRINT").is_some() {
+                eprintln!("PIN {context} => {}", digest(document));
+                continue;
+            }
             assert_eq!(digest(document), case.digest, "{context}: serialized document");
         }
         ran += 1;

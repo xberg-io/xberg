@@ -10,9 +10,7 @@
 
 For the *N* square matrices obtained, their ranks *R*<sub>*l*</sub>, *l* = 1,…, *N* are evaluated, and the frequencies *F*<sub>*M*</sub>, *F*<sub>*M*</sub> <sub>−1</sub>, and *N* − *F*<sub>*M*</sub> − *F*<sub>*M*</sub> <sub>−1</sub> of the values *M*, *M*-1 and of ranks not exceeding *M*-2 are determined:
 
-*F*<sub>*M*</sub> =\#{ *R*<sub>*l*</sub> = *M* }<sup>,</sup>
-
-*F*<sub>*M*</sub> <sub>−1</sub> =\#{ *R*<sub>*l*</sub> = *M* −1}<sup>.</sup>
+*F*<sub>*M*</sub> =\#{ *R*<sub>*l*</sub> = *M* }<sup>,</sup> *F*<sub>*M*</sub> <sub>−1</sub> =\#{ *R*<sub>*l*</sub> = *M* −1}<sup>.</sup>
 
 To apply the Χ<sup>2</sup>-test, use the classical statistic
 

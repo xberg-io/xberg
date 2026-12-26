@@ -466,6 +466,7 @@ Pure-Rust PDF parsing, extraction and rendering — xberg's default PDF engine, 
   its `docs-site/src/content/docs/changelog.md` mirror) also name `pdf_oxide`/`xberg-pdf-oxide`;
   those describe releases from when the crate really was named that, and changelogs are an
   append-only historical record, so they are left as written rather than retroactively edited.
+
 - Stripped upstream's language bindings, CLI, MCP server, and its OCR, ML, digital-signature,
   WASM, barcode, HTML/CSS-to-PDF and PDF/A subsystems
 - Replaced `ttf-parser` with the fontations/`skrifa` stack
@@ -500,11 +501,11 @@ into the `xberg-libwpd` crate:
 - **Source**: <https://libwpd.sourceforge.net/>
 - **License**: MPL-2.0 OR LGPL-2.1+ (xberg builds under the MPL-2.0 arm)
 - **Authors**: Document Liberation Project (LibreOffice/AbiWord ecosystem) contributors
-- **Versions**: librevenge 0.0.7, libwpd 0.10.3
+- **Versions**: librevenge 0.0.7, libwpd 0.10.3+git95274434 (unreleased upstream snapshot, commit `95274434`)
 - **Bundled notice**: librevenge's OLE2 reader (`src/lib/RVNGOLEStream.{cpp,h}`) is derived from POLE, Copyright (C) 2002-2005 Ariya Hidayat, with later changes by Dmitry Fedorov and Michel Boudinot, under a BSD-3-Clause notice reproduced in `THIRD_PARTY_LICENSES.md`
 - **Location**: vendored as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`, decompressed and compiled by `crates/xberg-libwpd/build.rs` (checksum-verified at extract time); consumed via `crates/xberg-libwpd/src/shim.cpp`
 - **Purpose**: WordPerfect (.wpd) document extraction
-- **Modifications**: none; both libraries are built from unmodified upstream source
+- **Modifications**: librevenge is unmodified. `build.rs` patches libwpd files in `OUT_DIR` before compiling (a `<cstddef>` include in `WPXTable.h`, an integer cast in `WP6GeneralTextPacket.cpp`, the WP 4.2 and WP 1.x detection in `WP1Heuristics.cpp`, `WP42Heuristics.cpp` and `libwpd_internal.cpp`, and a sub-document nesting limit in `WPXContentListener.cpp` and `WP6StylesListener.cpp`); the archives are unmodified.
 
 ### License Compatibility
 
@@ -539,22 +540,24 @@ Rust-native VLM-OCR backends vendored into `crates/xberg-candle-ocr/`:
 
 ### Vendored Files
 
-| File (under `crates/xberg-candle-ocr/src/`) | Upstream (jhqxxx/aha @ `e29ddc589d`) | Normalised-line overlap | Notes |
-| ---- | ------ | ---- | ----- |
-| `vendor/aha/image.rs` | `src/utils/img_utils.rs`, `src/utils/video_utils.rs`, `src/utils/interpolate.rs` (subset) | 31% with `img_utils.rs`, 25% with `interpolate.rs` | Image loading, patch-grid helpers, normalisation, smart-resize. HTTP/HTTPS image URLs are not supported |
-| `vendor/aha/modules.rs` | `src/models/common/modules.rs` | 62% | Attention/MLP primitives (`NaiveAttention`, `QKVCatAttention`, `GateUpDownMLP`, `TwoLinearMLP`, layer-norm/conv helpers) |
-| `vendor/aha/qwen2.rs` | `src/models/qwen2/mod.rs` | 69% | `forward_no_cache` prefill path for DeepSeek-OCR |
-| `vendor/aha/rope.rs` | `src/position_embed/rope.rs`, `src/utils/tensor_utils.rs` (`split_tensor`, inlined) | 56% | 1D, 2D and M-RoPE position embeddings |
-| `vendor/aha/mod.rs` | `src/models/common/mod.rs` (`InferenceModel` / `MultiModalData` surface) | 52% | Subset tailored to xberg; `forward_step_with_position_ids` is an xberg addition |
-| `models/deepseek_ocr/config.rs` | `src/models/deepseek_ocr/config.rs` | 95% | |
-| `models/deepseek_ocr/model.rs` | `src/models/deepseek_ocr/model.rs` | 72% | Header: "Vendored from jhqxxx/aha (Apache-2.0)" |
-| `models/deepseek_ocr/processor.rs` | `src/models/deepseek_ocr/processor.rs` | 56% (25 lines) | |
-| `models/deepseek_ocr/utils.rs` | no matching upstream file (best 3%) | 3% | Header says "Vendored from jhqxxx/aha (Apache-2.0)"; tensor helpers (interpolation, top-k, masked scatter) are not recognisable as copies of any aha file at line level |
-| `models/deepseek_ocr/{engine,mod}.rs` | none (aha uses `deepseek_ocr/generate.rs`; best 4%) | 4% | xberg generation-loop integration; not derived at line level |
-| `models/paddleocr_vl/config.rs` | `src/models/paddleocr_vl/config.rs` | 98% | Header: "Adapted from aha's paddleocr_vl module" |
-| `models/paddleocr_vl/model.rs` | `src/models/paddleocr_vl/model.rs` | 27% | Substantially rewritten (see Modifications) |
-| `models/paddleocr_vl/processor.rs` | `src/models/paddleocr_vl/processor.rs` | 30% | |
-| `models/paddleocr_vl/{engine,mod}.rs` | none (best 2%) | 2% | xberg generation loop (see Modifications); not derived at line level |
+| File (under `crates/xberg-candle-ocr/src/`) | Upstream (jhqxxx/aha @ `e29ddc589d`)                                                      | Normalised-line overlap                            | Notes                                                                                                                                                                   |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vendor/aha/image.rs`                       | `src/utils/img_utils.rs`, `src/utils/video_utils.rs`, `src/utils/interpolate.rs` (subset) | 31% with `img_utils.rs`, 25% with `interpolate.rs` | Patch-grid helpers and normalisation (DeepSeek-OCR). Image loading and smart-resize are not carried                                                                     |
+| `vendor/aha/interpolate.rs`                 | `src/utils/interpolate.rs` (subset)                                                       | split from `image.rs`                              | Bilinear interpolation (PaddleOCR-VL)                                                                                                                                   |
+| `vendor/aha/modules.rs`                     | `src/models/common/modules.rs`                                                            | 62% (before the split)                             | KV cache and the eager attention kernel                                                                                                                                 |
+| `vendor/aha/blocks.rs`                      | `src/models/common/modules.rs`                                                            | split from `modules.rs`                            | Attention/MLP layers (`NaiveAttention`, `QKVCatAttention`, `GateUpDownMLP`, `TwoLinearMLP`, layer-norm/conv helpers)                                                    |
+| `vendor/aha/qwen2.rs`                       | `src/models/qwen2/mod.rs`                                                                 | 69%                                                | `forward_no_cache` prefill path for DeepSeek-OCR                                                                                                                        |
+| `vendor/aha/rope.rs`                        | `src/position_embed/rope.rs`, `src/utils/tensor_utils.rs` (`split_tensor`, inlined)       | 56%                                                | 1D, 2D and M-RoPE position embeddings                                                                                                                                   |
+| `vendor/aha/mod.rs`                         | `src/models/common/mod.rs` (`InferenceModel` / `MultiModalData` surface)                  | 52%                                                | Subset tailored to xberg                                                                                                                                                |
+| `models/deepseek_ocr/config.rs`             | `src/models/deepseek_ocr/config.rs`                                                       | 95%                                                |                                                                                                                                                                         |
+| `models/deepseek_ocr/model.rs`              | `src/models/deepseek_ocr/model.rs`                                                        | 72%                                                | Header: "Vendored from jhqxxx/aha (Apache-2.0)"                                                                                                                         |
+| `models/deepseek_ocr/processor.rs`          | `src/models/deepseek_ocr/processor.rs`                                                    | 56% (25 lines)                                     |                                                                                                                                                                         |
+| `models/deepseek_ocr/utils.rs`              | no matching upstream file (best 3%)                                                       | 3%                                                 | Header says "Vendored from jhqxxx/aha (Apache-2.0)"; tensor helpers (interpolation, top-k, masked scatter) are not recognisable as copies of any aha file at line level |
+| `models/deepseek_ocr/{engine,mod}.rs`       | none (aha uses `deepseek_ocr/generate.rs`; best 4%)                                       | 4%                                                 | xberg generation-loop integration; not derived at line level                                                                                                            |
+| `models/paddleocr_vl/config.rs`             | `src/models/paddleocr_vl/config.rs`                                                       | 98%                                                | Header: "Adapted from aha's paddleocr_vl module"                                                                                                                        |
+| `models/paddleocr_vl/model.rs`              | `src/models/paddleocr_vl/model.rs`                                                        | 27%                                                | Substantially rewritten (see Modifications)                                                                                                                             |
+| `models/paddleocr_vl/processor.rs`          | `src/models/paddleocr_vl/processor.rs`                                                    | 30%                                                |                                                                                                                                                                         |
+| `models/paddleocr_vl/{engine,mod}.rs`       | none (best 2%)                                                                            | 2%                                                 | xberg generation loop (see Modifications); not derived at line level                                                                                                    |
 
 The overlap column is the share of a local file's non-comment lines (longer than 12 characters, whitespace-normalised) that also appear verbatim in the named upstream file. It is a coarse lower bound: reformatting and the `anyhow` to `CandleOcrError` rewrite lower it, so a low figure does not prove independence and a file with a vendoring header should still be treated as derived. The mapping was produced by this comparison against the upstream tree at the vendored commit, not from a recorded diff.
 
@@ -563,9 +566,10 @@ The overlap column is the share of a local file's non-comment lines (longer than
 - `anyhow::Result<T>` → `Result<T, CandleOcrError>` throughout
 - `assert!`/`assert_eq!`/`panic!`/`unwrap()` on user-controlled values → typed `CandleOcrError` returns
 - Candle 0.9.2 → Candle 0.10 API migration
-- Generation loop routed through `xberg_candle_ocr::models::glm_ocr::mtp::generate_mrope` (with a new `forward_step_with_position_ids` trait extension per A3) — NOT aha's `common/generate.rs`
+- Generation loop routed through `xberg_candle_ocr::models::glm_ocr::mtp::generate_mrope` — NOT aha's `common/generate.rs`
 - rustdoc on every `pub` item
-- Dead code blocks dropped (specific examples: aha `modules.rs:214-230, 265-266`)
+- Dead code blocks dropped (specific examples: aha `modules.rs:214-230, 265-266`), and symbols no xberg backend calls (image loading, smart-resize, `Conv1d` builder, vision RoPE application, unused cached and repeat-interleave paths)
+- `modules.rs` is split into `modules.rs` and `blocks.rs`, and interpolation moved to `interpolate.rs`, so each model feature compiles only what it calls
 - `paddleocr_vl::model::get_rope_index`: vision-block position ids restored to aha's (t, h, w) mrope layout after the vendoring rewrite transposed the h index and dropped the t row (crashed on non-square grids); images always carry a single frame so the t row is constant
 - `paddleocr_vl::model::forward`: restored aha's seqlen_offset-based position continuation for cache_position-less decode steps (dropped during vendoring, failing every decode step with a dtype mismatch)
 - `paddleocr_vl::engine::generate`: rewritten from a full-sequence re-feed (which double-appended the KV cache each step and read the argmax at the wrong rank) to aha's prefill + cached single-token step loop
@@ -616,16 +620,16 @@ Dense sentence-embedding presets:
 - **Runtime artifact repository**: <https://huggingface.co/xberg-io/embedding-models>
 - **Usage**: ONNX weights, tokenizer files, and manifests for xberg's embeddings engine
 
-| Upstream model | License | Preset |
-| --- | --- | --- |
-| [sentence-transformers/all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) | Apache-2.0 | `fast` |
-| [BAAI/bge-base-en-v1.5](https://huggingface.co/BAAI/bge-base-en-v1.5) | MIT | `balanced` |
-| [BAAI/bge-large-en-v1.5](https://huggingface.co/BAAI/bge-large-en-v1.5) | MIT | `quality` |
-| [intfloat/multilingual-e5-base](https://huggingface.co/intfloat/multilingual-e5-base) | MIT | `multilingual` |
-| [Alibaba-NLP/gte-modernbert-base](https://huggingface.co/Alibaba-NLP/gte-modernbert-base) | Apache-2.0 | `gte-modernbert-base` (default) |
-| [minishlab/potion-base-8M](https://huggingface.co/minishlab/potion-base-8M) | MIT | `lightweight` (model2vec static) |
-| [Snowflake/snowflake-arctic-embed-m-v2.0](https://huggingface.co/Snowflake/snowflake-arctic-embed-m-v2.0) | Apache-2.0 | `arctic-embed-m-v2.0` |
-| [Qwen/Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) | Apache-2.0 | `qwen3-embedding-0.6b` |
+| Upstream model                                                                                            | License    | Preset                           |
+| --------------------------------------------------------------------------------------------------------- | ---------- | -------------------------------- |
+| [sentence-transformers/all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)   | Apache-2.0 | `fast`                           |
+| [BAAI/bge-base-en-v1.5](https://huggingface.co/BAAI/bge-base-en-v1.5)                                     | MIT        | `balanced`                       |
+| [BAAI/bge-large-en-v1.5](https://huggingface.co/BAAI/bge-large-en-v1.5)                                   | MIT        | `quality`                        |
+| [intfloat/multilingual-e5-base](https://huggingface.co/intfloat/multilingual-e5-base)                     | MIT        | `multilingual`                   |
+| [Alibaba-NLP/gte-modernbert-base](https://huggingface.co/Alibaba-NLP/gte-modernbert-base)                 | Apache-2.0 | `gte-modernbert-base` (default)  |
+| [minishlab/potion-base-8M](https://huggingface.co/minishlab/potion-base-8M)                               | MIT        | `lightweight` (model2vec static) |
+| [Snowflake/snowflake-arctic-embed-m-v2.0](https://huggingface.co/Snowflake/snowflake-arctic-embed-m-v2.0) | Apache-2.0 | `arctic-embed-m-v2.0`            |
+| [Qwen/Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)                             | Apache-2.0 | `qwen3-embedding-0.6b`           |
 
 ### xberg-io/reranker-models
 
@@ -634,12 +638,12 @@ Cross-encoder reranker presets:
 - **Runtime artifact repository**: <https://huggingface.co/xberg-io/reranker-models>
 - **Usage**: ONNX weights, tokenizer files, and manifests for xberg's reranking engine
 
-| Upstream model | License | Preset |
-| --- | --- | --- |
-| [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) | MIT | — |
-| [BAAI/bge-reranker-v2-m3](https://huggingface.co/BAAI/bge-reranker-v2-m3) | Apache-2.0 | — |
-| [jinaai/jina-reranker-v1-turbo-en](https://huggingface.co/jinaai/jina-reranker-v1-turbo-en) | Apache-2.0 | — |
-| [Qwen/Qwen3-Reranker-0.6B](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B) | Apache-2.0 | — |
+| Upstream model                                                                                      | License    | Preset                     |
+| --------------------------------------------------------------------------------------------------- | ---------- | -------------------------- |
+| [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base)                             | MIT        | —                          |
+| [BAAI/bge-reranker-v2-m3](https://huggingface.co/BAAI/bge-reranker-v2-m3)                           | Apache-2.0 | —                          |
+| [jinaai/jina-reranker-v1-turbo-en](https://huggingface.co/jinaai/jina-reranker-v1-turbo-en)         | Apache-2.0 | —                          |
+| [Qwen/Qwen3-Reranker-0.6B](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B)                         | Apache-2.0 | —                          |
 | [cross-encoder/ettin-reranker-150m-v1](https://huggingface.co/cross-encoder/ettin-reranker-150m-v1) | Apache-2.0 | `balanced` (default alias) |
 
 ### xberg-io/sparse-embeddings
@@ -649,9 +653,9 @@ SPLADE-family sparse embedding presets:
 - **Runtime artifact repository**: <https://huggingface.co/xberg-io/sparse-embeddings>
 - **Usage**: ONNX weights, tokenizer files, and manifests for xberg's sparse embeddings engine
 
-| Upstream model | License | Preset |
-| --- | --- | --- |
-| [prithivida/Splade_PP_en_v1](https://huggingface.co/prithivida/Splade_PP_en_v1) | Apache-2.0 | `splade` |
+| Upstream model                                                                                                                                                    | License    | Preset                            |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | --------------------------------- |
+| [prithivida/Splade_PP_en_v1](https://huggingface.co/prithivida/Splade_PP_en_v1)                                                                                   | Apache-2.0 | `splade`                          |
 | [opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill](https://huggingface.co/opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill) | Apache-2.0 | `opensearch-v3-distill` (default) |
 
 ### xberg-io/late-interaction-models
@@ -661,10 +665,10 @@ ColBERT-family late-interaction presets:
 - **Runtime artifact repository**: <https://huggingface.co/xberg-io/late-interaction-models>
 - **Usage**: ONNX weights, tokenizer files, and manifests for xberg's late-interaction engine
 
-| Upstream model | License | Preset |
-| --- | --- | --- |
-| [answerdotai/answerai-colbert-small-v1](https://huggingface.co/answerdotai/answerai-colbert-small-v1) | Apache-2.0 | `colbert` |
-| [lightonai/GTE-ModernColBERT-v1](https://huggingface.co/lightonai/GTE-ModernColBERT-v1) | Apache-2.0 | `gte-moderncolbert` (default) |
+| Upstream model                                                                                        | License    | Preset                        |
+| ----------------------------------------------------------------------------------------------------- | ---------- | ----------------------------- |
+| [answerdotai/answerai-colbert-small-v1](https://huggingface.co/answerdotai/answerai-colbert-small-v1) | Apache-2.0 | `colbert`                     |
+| [lightonai/GTE-ModernColBERT-v1](https://huggingface.co/lightonai/GTE-ModernColBERT-v1)               | Apache-2.0 | `gte-moderncolbert` (default) |
 
 ### Policy
 

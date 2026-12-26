@@ -55,21 +55,23 @@ pub struct RerankerConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acceleration: Option<super::acceleration::AccelerationConfig>,
 
-    /// Maximum wall-clock duration (in seconds) for a single `rerank()` call when
-    /// using [`RerankerModelType::Plugin`].
+    /// Time limit in seconds for one rerank call, whichever model runs it.
     ///
-    /// Applies only to the in-process plugin path — protects against hung
-    /// host-language backends. On timeout, the dispatcher returns
-    /// [`crate::XbergError::Plugin`] instead of blocking forever.
+    /// The clock starts once a local model is loaded, so downloading and loading it are not
+    /// counted. It covers the wait for an inference slot and the inference, or the hosted request.
+    /// Expiry returns [`crate::XbergError::Timeout`]. Local inference is checked between batches and cannot be
+    /// interrupted: a synchronous call returns when the running batch ends, and an async call returns
+    /// at the limit while that batch finishes in the background.
+    /// An async call that queues for a slot behind a first call still loading its model does spend
+    /// its own limit on that wait; warm the model first, or raise the limit, to avoid it.
     ///
-    /// `None` disables the timeout. The default (60 seconds) is conservative
-    /// for common in-process inference; increase for large document sets on slow
-    /// hardware.
+    /// `0` disables the limit. The default is 60 seconds; raise it for many or long texts on a
+    /// CPU. Not enforced on wasm32.
     #[serde(
-        default = "default_max_rerank_duration_secs",
-        skip_serializing_if = "Option::is_none"
+        default = "default_rerank_timeout_secs",
+        deserialize_with = "crate::core::config::timeout::null_as::<60, _>"
     )]
-    pub max_rerank_duration_secs: Option<u64>,
+    pub rerank_timeout_secs: u64,
 }
 
 impl Default for RerankerConfig {
@@ -81,7 +83,7 @@ impl Default for RerankerConfig {
             show_download_progress: false,
             cache_dir: None,
             acceleration: None,
-            max_rerank_duration_secs: Some(60),
+            rerank_timeout_secs: default_rerank_timeout_secs(),
         }
     }
 }
@@ -130,10 +132,9 @@ impl From<RerankerHead> for String {
 
 /// Parse the head from its serde `snake_case` tag.
 ///
-/// Compatibility-only infallible conversion retained through Xberg 1.x.
-/// Unknown values default to [`RerankerHead::CrossEncoder`]; input boundaries
-/// must use [`str::parse`] or [`TryFrom<&str>`]. This conversion is
-/// scheduled for removal in 2.0.
+/// Unknown values become [`RerankerHead::CrossEncoder`], so input boundaries
+/// must use [`str::parse`] or [`TryFrom<&str>`]. Only the generated PHP glue,
+/// which holds the head as a string, needs this infallible direction.
 impl From<String> for RerankerHead {
     fn from(value: String) -> Self {
         Self::try_from(value.as_str()).unwrap_or_default()
@@ -204,6 +205,10 @@ pub enum RerankerModelType {
         /// checkpoints (e.g. `Qwen/Qwen3-Reranker-0.6B`).
         #[serde(default)]
         head: RerankerHead,
+        /// Repository revision (branch, tag or commit) to fetch. `None` follows `main`. A preset
+        /// repository is always read at its pinned revision, and naming another one is an error.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<String>,
     },
 
     /// Provider-hosted reranker via liter-llm (e.g. Cohere, Jina, Voyage).
@@ -225,7 +230,7 @@ pub enum RerankerModelType {
     /// then references it by name in config. Xberg calls back into the registered
     /// backend — no HuggingFace download, no ONNX Runtime requirement.
     ///
-    /// When this variant is selected, only `max_rerank_duration_secs` applies.
+    /// When this variant is selected, only `rerank_timeout_secs` applies.
     /// Model-loading fields (`batch_size`, `cache_dir`, `show_download_progress`,
     /// `acceleration`) are ignored — the host owns the model lifecycle, so there is
     /// no download to report progress for.
@@ -256,8 +261,8 @@ fn default_reranker_model() -> RerankerModelType {
     }
 }
 
-fn default_max_rerank_duration_secs() -> Option<u64> {
-    Some(60)
+fn default_rerank_timeout_secs() -> u64 {
+    60
 }
 
 /// `deserialize_with` companion for `RerankerModelType` fields that may be
@@ -285,7 +290,7 @@ mod tests {
         ));
         assert_eq!(config.batch_size, 32);
         assert!(config.top_k.is_none());
-        assert_eq!(config.max_rerank_duration_secs, Some(60));
+        assert_eq!(config.rerank_timeout_secs, 60);
     }
 
     #[test]
@@ -330,6 +335,7 @@ mod tests {
                 additional_files: Vec::new(),
                 max_length: Some(512),
                 head: RerankerHead::CrossEncoder,
+                revision: None,
             },
             ..Default::default()
         };
@@ -339,6 +345,21 @@ mod tests {
             back.model,
             RerankerModelType::Custom { ref model_id, .. } if model_id.contains("ms-marco")
         ));
+    }
+
+    #[test]
+    fn a_custom_revision_round_trips_and_an_unset_one_is_not_serialized() {
+        for json in [
+            r#"{"type":"custom","model_id":"org/model"}"#,
+            r#"{"type":"custom","model_id":"org/model","revision":"v2"}"#,
+        ] {
+            let model: RerankerModelType = serde_json::from_str(json).expect("deserializes");
+            let value = serde_json::to_value(&model).expect("serializes");
+            assert_eq!(
+                value.get("revision"),
+                serde_json::from_str::<serde_json::Value>(json).unwrap().get("revision")
+            );
+        }
     }
 
     #[test]
@@ -391,6 +412,33 @@ mod tests {
                 "Validation error: invalid RerankerHead value `classification`; ",
                 "expected one of: cross_encoder, qwen3_generative"
             )
+        );
+    }
+
+    #[test]
+    fn should_parse_a_reranker_head_as_serde_does() {
+        for (name, expected) in [
+            ("cross_encoder", Some(RerankerHead::CrossEncoder)),
+            ("qwen3_generative", Some(RerankerHead::Qwen3Generative)),
+            ("unknown", None),
+        ] {
+            let parsed = name.parse::<RerankerHead>().ok();
+            let deserialized = serde_json::from_value::<RerankerHead>(serde_json::Value::String(name.to_string())).ok();
+
+            assert_eq!(parsed, expected, "parse of `{name}`");
+            assert_eq!(deserialized, expected, "serde of `{name}`");
+        }
+    }
+
+    #[test]
+    fn reranker_head_converts_from_the_string_held_by_generated_glue() {
+        assert_eq!(
+            RerankerHead::from("qwen3_generative".to_string()),
+            RerankerHead::Qwen3Generative
+        );
+        assert_eq!(
+            RerankerHead::from("classification".to_string()),
+            RerankerHead::CrossEncoder
         );
     }
 
