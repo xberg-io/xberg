@@ -28,8 +28,10 @@ struct FolioSplit {
 /// result could decide differently. Lines are counted without the number pieces, so that a number
 /// adds nothing to the count of another paragraph. The number pieces take their marks from a count
 /// that holds them. `remove_furniture` runs on a copy and shows which running pieces leave the
-/// page. Where a piece stays, its line is joined again, so it prints as it did. With no line left
-/// split, the pages stay as they came and the caller marks them. ~keep
+/// page. Where a piece stays, its line is joined again, so it prints as it did, and the removal is
+/// asked again about the joined pages. With no line left split, the pages stay as they came and
+/// the caller marks them. A line whose numbers are data, or whose numbering starts again, is not
+/// split. ~keep
 pub(super) fn split_margin_folios(
     all_pages: &mut [Vec<PdfParagraph>],
     page_frames: &[PageBandFrame],
@@ -50,12 +52,11 @@ pub(super) fn split_margin_folios(
     if splits.iter().all(Vec::is_empty) {
         return false;
     }
-    // A figure that is data keeps its label: such a line is not split. ~keep
-    let data = data_line_keys(all_pages, page_frames);
+    let whole = whole_line_keys(all_pages, page_frames);
     for (page, page_splits) in all_pages.iter().zip(&mut splits) {
         page_splits.retain(|split| {
             page.get(split.index)
-                .is_some_and(|line| !data.contains(&margin_line(&line_text(line), false).key))
+                .is_some_and(|line| !whole.contains(&margin_line(&line_text(line), false).key))
         });
     }
     if splits.iter().all(Vec::is_empty) {
@@ -64,34 +65,54 @@ pub(super) fn split_margin_folios(
 
     let mut marked = all_pages.to_vec();
     mark_without_numbers(&mut marked, &splits, &mark_running_lines);
-    let mut removed = marked.clone();
-    remove_furniture(&mut removed);
-
-    let stays: Vec<Vec<bool>> = splits
-        .iter()
-        .zip(&removed)
-        .map(|(page_splits, kept)| {
-            page_splits
-                .iter()
-                .map(|split| {
-                    let rest = split.pieces.get(split.rest);
-                    rest.is_none_or(|rest| kept.iter().any(|paragraph| starts_where(paragraph, rest)))
-                })
-                .collect()
-        })
-        .collect();
+    // A line that is joined again changes what the removal counts, so each round judges the pages
+    // as they would come out, until the running part of every split line is removed. ~keep
+    let mut stays: Vec<Vec<bool>> = splits.iter().map(|page| vec![false; page.len()]).collect();
+    let pages = loop {
+        let pages = join_lines(all_pages, &marked, &splits, &stays);
+        let mut kept = pages.clone();
+        remove_furniture(&mut kept);
+        let mut joins_more = false;
+        for ((page_splits, page_stays), kept) in splits.iter().zip(&mut stays).zip(&kept) {
+            for (split, stays) in page_splits.iter().zip(page_stays) {
+                let survives = split
+                    .pieces
+                    .get(split.rest)
+                    .is_none_or(|rest| kept.iter().any(|paragraph| starts_where(paragraph, rest)));
+                if survives && !*stays {
+                    *stays = true;
+                    joins_more = true;
+                }
+            }
+        }
+        if !joins_more {
+            break pages;
+        }
+    };
     if stays.iter().flatten().all(|&stays| stays) {
         return false;
     }
+    for (page, joined) in all_pages.iter_mut().zip(pages) {
+        *page = joined;
+    }
+    true
+}
 
-    for (((page, mut marked_page), page_splits), page_stays) in all_pages.iter_mut().zip(marked).zip(splits).zip(stays)
-    {
-        let starts = piece_starts(&page_splits);
-        for ((split, stays), start) in page_splits.iter().zip(page_stays).zip(starts).rev() {
+/// The marked pages, with each line that stays as one paragraph again.
+fn join_lines(
+    originals: &[Vec<PdfParagraph>],
+    marked: &[Vec<PdfParagraph>],
+    splits: &[Vec<FolioSplit>],
+    stays: &[Vec<bool>],
+) -> Vec<Vec<PdfParagraph>> {
+    let mut pages = marked.to_vec();
+    for (((original_page, page), page_splits), page_stays) in originals.iter().zip(&mut pages).zip(splits).zip(stays) {
+        let starts = piece_starts(page_splits);
+        for ((split, &stays), start) in page_splits.iter().zip(page_stays).zip(starts).rev() {
             if !stays {
                 continue;
             }
-            let (Some(original), Some(rest)) = (page.get(split.index), marked_page.get(start + split.rest)) else {
+            let (Some(original), Some(rest)) = (original_page.get(split.index), page.get(start + split.rest)) else {
                 continue;
             };
             // The fields that the running-line passes set. ~keep
@@ -99,19 +120,20 @@ pub(super) fn split_margin_folios(
             line.is_page_furniture = rest.is_page_furniture;
             line.heading_level = rest.heading_level;
             line.layout_class = rest.layout_class;
-            marked_page.splice(start..start + split.pieces.len(), [line]);
+            page.splice(start..start + split.pieces.len(), [line]);
         }
-        *page = marked_page;
     }
-    true
+    pages
 }
 
 fn line_text(paragraph: &PdfParagraph) -> String {
     paragraph_plain_text(paragraph).trim().to_lowercase()
 }
 
-/// The keys of the margin lines whose numbers, over all pages, do not behave like page furniture.
-fn data_line_keys(all_pages: &[Vec<PdfParagraph>], page_frames: &[PageBandFrame]) -> ahash::AHashSet<String> {
+/// The keys of the margin lines that keep their numbers: a number that does not follow the pages is
+/// data, and the page-number rules cannot confirm a numbering that starts again, so on its own it
+/// would stay behind when its line goes.
+fn whole_line_keys(all_pages: &[Vec<PdfParagraph>], page_frames: &[PageBandFrame]) -> ahash::AHashSet<String> {
     let mut figures: ahash::AHashMap<String, BTreeMap<usize, Vec<u128>>> = ahash::AHashMap::new();
     for (page_index, (page, &frame)) in all_pages.iter().zip(page_frames).enumerate() {
         for paragraph in page
@@ -125,9 +147,17 @@ fn data_line_keys(all_pages: &[Vec<PdfParagraph>], page_frames: &[PageBandFrame]
     }
     figures
         .into_iter()
-        .filter(|(_, pages)| !figures_follow_pages(pages))
+        .filter(|(_, pages)| !figures_follow_pages(pages) || starts_again(pages))
         .map(|(key, _)| key)
         .collect()
+}
+
+/// Whether a figure goes down from one page of its line to the next.
+fn starts_again(figures: &BTreeMap<usize, Vec<u128>>) -> bool {
+    figures
+        .values()
+        .zip(figures.values().skip(1))
+        .any(|(earlier, later)| earlier.iter().zip(later).any(|(earlier, later)| later < earlier))
 }
 
 /// Puts every split into `pages` and marks them: the lines from a count without the number
