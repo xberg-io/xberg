@@ -86,7 +86,6 @@ Features stay non-additive where two engines serve one capability, and the renam
 
 * `paddle-ocr-ort` and `paddle-ocr-tract` are not to be enabled together, nor `layout-detection` and `layout-tract`,
   nor `auto-rotate` and `auto-rotate-tract`.
-* `sceptre-ocr-ort` removes the shared intra-op thread pool that other ORT sessions use without it.
 * `onnx-runtime` enables `ort-bundled`, so it also chooses how ONNX Runtime is linked.
 
 ### Consequences

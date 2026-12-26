@@ -10,20 +10,15 @@ use serde::{Deserialize, Serialize};
 /// and GLiNER, but not the Sceptre OCR text models. The pure-Rust tract backends ignore them, and a build with no ONNX Runtime feature exposes these
 /// options without having a session to apply them to.
 ///
-/// In a build without `sceptre-ocr-ort`, `max_threads` sizes the one intra-op thread pool that
-/// every ONNX Runtime session in the process shares, including layout detection, SLANet, TATR, the
-/// inference backend, PaddleOCR, Whisper, GLiNER and local classification/captioning. The pool is
-/// created with the first model load; a later change only logs a warning and does not resize it.
-/// Layout, TATR, SLANet and table-classifier caches drop the per-session thread budget from their
-/// keys while the shared pool is active, so a changed budget reuses the resident session instead
-/// of rebuilding it.
+/// `max_threads` sizes the one intra-op thread pool that every ONNX Runtime session in the process
+/// shares, including layout detection, SLANet, TATR, the inference backend, PaddleOCR, Sceptre OCR,
+/// Whisper, GLiNER and local classification/captioning. The pool is created with the first model
+/// load; a later change only logs a warning and does not resize it. Layout, TATR, SLANet and
+/// table-classifier caches drop the per-session thread budget from their keys while the shared pool
+/// is active, so a changed budget reuses the resident session instead of rebuilding it.
 ///
-/// With `sceptre-ocr-ort` (part of `full`) there is no shared pool, and each session has its own
-/// intra-op threads. A set `max_threads` is then that count for embedding, reranking,
-/// sparse-embedding, late-interaction, layout detection, table structure and classification, formula
-/// recognition, orientation detection, local classification/captioning, Whisper and GLiNER
-/// sessions, in place of any thread budget of the call. PaddleOCR and Sceptre OCR text sessions
-/// take xberg's thread budget.
+/// A host that requests Sceptre's own environment (`sceptre::ort_environment`) before xberg's first
+/// model load gets no shared pool: each session then has its own intra-op threads.
 ///
 /// The defaults reproduce the historical behaviour: ORT's memory-pattern planner and
 /// CPU arena stay enabled and the intra-op thread count follows the default thread
@@ -46,9 +41,7 @@ pub struct OrtSessionOptions {
     /// return to the system allocator instead of being retained. Applies to the CPU
     /// execution provider only; CUDA/TensorRT device arenas are unaffected. Default `true`.
     pub cpu_arena: bool,
-    /// Size of the one intra-op thread pool every ONNX Runtime session in the process shares, or,
-    /// with `sceptre-ocr-ort`, which has no shared pool, the intra-op threads of each session
-    /// named in the type documentation.
+    /// Size of the one intra-op thread pool every ONNX Runtime session in the process shares.
     /// `None` (default) uses the standard thread budget (`min(cores, 8)` or the cgroup quota).
     /// Values below 1, negative ones included, are raised to 1. The shared pool is created with
     /// the first model load, so set this before then: a later change does not resize it (a warning
@@ -82,16 +75,14 @@ impl Default for OrtSessionOptions {
 
 /// The intra-op threads `options` asks for: `max_threads` raised to at least 1, else the standard
 /// thread budget. It sizes the shared pool, and each session that owns its threads.
-#[cfg(ort_session_providers)]
-// A build whose environment is Sceptre's and builds none of these sessions has no caller. ~keep
-#[allow(dead_code)]
+#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
 pub(crate) fn intra_thread_count(options: &OrtSessionOptions) -> usize {
     configured_thread_count(options).unwrap_or_else(|| crate::core::config::concurrency::resolve_thread_budget(None))
 }
 
 /// `options.max_threads` raised to at least 1, or `None` when the caller did not set it, so that a
 /// session with a thread budget of its own keeps that budget.
-#[cfg(ort_session_providers)]
+#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
 pub(crate) fn configured_thread_count(options: &OrtSessionOptions) -> Option<usize> {
     options.max_threads.map(|n| usize::try_from(n.max(1)).unwrap_or(1))
 }
@@ -190,7 +181,7 @@ pub fn set_ort_session_options(options: &OrtSessionOptions) {
         guard.clone_from(options);
         changed
     };
-    #[cfg(any(ort_session_providers, feature = "ner-onnx"))]
+    #[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
     if let Some(pool) = crate::inference::discovery::shared_thread_pool_size() {
         let requested = options
             .max_threads
@@ -427,17 +418,17 @@ mod tests {
         assert_eq!(ort_sessions_per_model(), 1);
     }
 
-    #[cfg(all(feature = "onnx-runtime", not(feature = "sceptre-ocr-ort")))]
+    #[cfg(feature = "onnx-runtime")]
     struct WarnCapture(std::sync::Arc<std::sync::Mutex<Vec<tracing::Level>>>);
 
-    #[cfg(all(feature = "onnx-runtime", not(feature = "sceptre-ocr-ort")))]
+    #[cfg(feature = "onnx-runtime")]
     impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for WarnCapture {
         fn on_event(&self, event: &tracing::Event<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
             self.0.lock().unwrap().push(*event.metadata().level());
         }
     }
 
-    #[cfg(all(feature = "onnx-runtime", not(feature = "sceptre-ocr-ort")))]
+    #[cfg(feature = "onnx-runtime")]
     #[test]
     #[serial_test::serial]
     fn a_late_max_threads_change_warns_once_the_pool_exists() {
