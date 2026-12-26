@@ -6,8 +6,10 @@
 //! items unchanged. ~keep
 
 use super::*;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore, WalkState};
 use crate::document::PdfDocument;
 use crate::rendering::ext_gstate::ExtGStateFont;
+use std::marker::PhantomData;
 
 /// Inline images hold no text; only their size is traced.
 fn trace_inline_image(dict: &HashMap<String, Object>, data: &[u8]) {
@@ -71,6 +73,59 @@ pub(crate) fn ext_g_state_font(doc: &PdfDocument, resources: &Object, dict_name:
     crate::rendering::ext_gstate::parse_font(&font, doc)
 }
 
+/// The extractor while a [`ContentWalk`] drives it. `q` and `Q` go through its graphics-state stack,
+/// which outlives the walk: one walk reads one stream or one operator, and the levels an earlier one
+/// saved stay in the stack, where the isolation of a Form bounds what a `Q` can reach.
+pub(super) struct Walked<'a, 'doc>(pub(super) &'a mut TextExtractor<'doc>);
+
+impl WalkState for Walked<'_, '_> {
+    type Saved = ();
+
+    fn save(&mut self) {
+        self.0.state_stack.save();
+    }
+
+    fn restore(&mut self, (): ()) {
+        self.0.state_stack.restore();
+    }
+
+    fn restore_unmatched(&mut self) {
+        self.0.state_stack.restore();
+    }
+}
+
+/// What one [`walk_operator`] passes through the walk.
+struct TextStream<'r, 'a, 'doc> {
+    paint_restarts: Option<&'r mut Vec<usize>>,
+    result: Result<()>,
+    state: PhantomData<Walked<'a, 'doc>>,
+}
+
+impl<'a, 'doc> ContentVisitor for TextStream<'_, 'a, 'doc> {
+    type State = Walked<'a, 'doc>;
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, state: &mut Walked<'a, 'doc>, _depth: usize, operator: Operator) -> bool {
+        self.result = state.0.read_operator(operator, self.paint_restarts.as_deref_mut());
+        self.result.is_ok()
+    }
+}
+
+/// Feeds one operator to the walk of the content stream it belongs to.
+pub(super) fn walk_operator<'a, 'doc>(
+    walk: &mut ContentWalk<Walked<'a, 'doc>>,
+    op: Operator,
+    paint_restarts: Option<&mut Vec<usize>>,
+) -> Result<()> {
+    let mut stream = TextStream {
+        paint_restarts,
+        result: Ok(()),
+        state: PhantomData,
+    };
+    walk.step(&mut stream, op);
+    stream.result
+}
+
 impl<'doc> TextExtractor<'doc> {
     /// Execute a single operator.
     ///
@@ -84,6 +139,11 @@ impl<'doc> TextExtractor<'doc> {
         op: Operator,
         paint_restarts: Option<&mut Vec<usize>>,
     ) -> Result<()> {
+        walk_operator(&mut ContentWalk::new(Walked(self)), op, paint_restarts)
+    }
+
+    /// Reads one operator; the walk has already applied `q` and `Q` to the graphics-state stack.
+    fn read_operator(&mut self, op: Operator, paint_restarts: Option<&mut Vec<usize>>) -> Result<()> {
         // The seam of the previous `TJ` array reaches this operator only (see `PenSeam`). ~keep
         let seam = self.pen_seam.take();
         match op {
@@ -205,18 +265,18 @@ impl<'doc> TextExtractor<'doc> {
             }
 
             Operator::SaveState => {
-                // Flush the Tj span buffer before pushing graphics state.
+                // Flush the Tj span buffer at the graphics state push.
+                // The walk has already saved, or at `Q` restored, the stack: a
+                // flush reads only what the buffer captured, never the stack.
                 // q/Q wraps a graphics-state block; restoring after Q can
                 // re-set the CTM to an earlier value, leaving the
                 // captured user_pos inside the buffer out of sync with
                 // the active CTM. Flush so each q/Q block emits its
                 // own clean cluster. ~keep
                 self.flush_tj_span_buffer()?;
-                self.state_stack.save();
             }
             Operator::RestoreState => {
                 self.flush_tj_span_buffer()?;
-                self.state_stack.restore();
                 self.forget_drawn_end();
                 self.restore_cached_current_font();
                 if !self.excluded_inks.is_empty() {
@@ -926,7 +986,7 @@ impl<'doc> TextExtractor<'doc> {
                         if vacant {
                             self.add_font_shared(key.clone(), info);
                         }
-                        self.execute_operator_with_paint_restarts(
+                        self.read_operator(
                             Operator::Tf {
                                 font: key,
                                 size: font.size,
