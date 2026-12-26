@@ -138,6 +138,11 @@ fn point_meets_digit(a: char, b: char) -> bool {
     (a == '.' && b.is_ascii_digit()) || (a.is_ascii_digit() && b == '.')
 }
 
+/// The most strings of one page that the second cut cuts. A page with more keeps the text that it
+/// has without this pass: each cut adds spans to the page, and the later steps take time with the
+/// square of their number. A count, not a clock, so that every host gives the same text. ~keep
+const MAX_CUT_STRINGS: usize = 1000;
+
 /// Cut each span between two glyphs when the spacing that `Tc` added there holds a number beside a
 /// decimal point of the span, or a point beside a digit of the span. Then drop each inferred space
 /// that a point fills.
@@ -153,23 +158,22 @@ pub(super) fn split_spans_around_ink(
     ocr_layer: &mut AHashSet<SpanKey>,
 ) -> Vec<TextSpan> {
     let inks = inks_of(&spans);
-    let mut pieces = Vec::with_capacity(spans.len());
-    for span in spans {
-        let Some(&spacing) = added_spacing.get(&span.sequence) else {
+    let cuts: Vec<(usize, Cut)> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(at, span)| Some((at, plan_cut(span, added_spacing, &inks)?)))
+        .take(MAX_CUT_STRINGS + 1)
+        .collect();
+    if cuts.len() > MAX_CUT_STRINGS {
+        return spans;
+    }
+    let mut pieces = Vec::with_capacity(spans.len() + cuts.len());
+    let mut cuts = cuts.into_iter().peekable();
+    for (at, span) in spans.into_iter().enumerate() {
+        let Some((_, ((chars, positions, positions_from_offsets), gaps))) = cuts.next_if(|cut| cut.0 == at) else {
             pieces.push(span);
             continue;
         };
-        let measured =
-            measure_glyphs(&span).filter(|(chars, ..)| !chars.iter().any(|&(_, ch)| is_rtl_text(u32::from(ch))));
-        let Some((chars, positions, positions_from_offsets)) = measured else {
-            pieces.push(span);
-            continue;
-        };
-        let gaps = gaps_around_ink(&span, &chars, &positions, spacing, &inks);
-        if gaps.is_empty() {
-            pieces.push(span);
-            continue;
-        }
         let was_ocr_layer = ocr_layer.contains(&SpanKey::of(&span));
         let first_of_new = pieces.len();
         pieces.extend(cut_at_gaps(span, chars, positions, positions_from_offsets, &gaps));
@@ -179,6 +183,17 @@ pub(super) fn split_spans_around_ink(
     }
     drop_filled_spaces(&mut pieces);
     pieces
+}
+
+/// The measured glyphs of a span that is cut, and the gaps where it is cut.
+type Cut = (MeasuredGlyphs, Vec<Gap>);
+
+/// How to cut a span that has added spacing, or `None` for a span that stays whole.
+fn plan_cut(span: &TextSpan, added_spacing: &AHashMap<usize, f32>, inks: &[Ink]) -> Option<Cut> {
+    let &spacing = added_spacing.get(&span.sequence)?;
+    let glyphs = measure_glyphs(span).filter(|(chars, ..)| !chars.iter().any(|&(_, ch)| is_rtl_text(u32::from(ch))))?;
+    let gaps = gaps_around_ink(span, &glyphs.0, &glyphs.1, spacing, inks);
+    (!gaps.is_empty()).then_some((glyphs, gaps))
 }
 
 /// The ink of the spans that draw visible text across the page, ordered by baseline.

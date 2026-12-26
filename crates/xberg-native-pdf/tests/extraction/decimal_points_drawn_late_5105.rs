@@ -218,3 +218,30 @@ fn marks_drawn_in_the_spacing_of_other_marks_do_not_cut_them() {
         extract(b"BT /F1 10 Tf 1 0 0 1 100 500 Tm 8 Tc (||) Tj 0 Tc ET BT /F1 10 Tf 1 0 0 1 104 500 Tm (|) Tj ET");
     assert!(text.contains("||"), "{text:?}");
 }
+
+/// `count` cells, each with "12" in character spacing. A point for each cell is drawn after the last
+/// pair of digits, so that no point joins its digits in drawing order.
+fn cells_with_a_late_point(count: usize) -> String {
+    let place = |cell: usize| (10 + 20 * (cell % 25), 20 + 7 * (cell / 25));
+    let digits: String = (0..count)
+        .map(|cell| {
+            let (x, y) = place(cell);
+            format!("1 0 0 1 {x} {y} Tm (12) Tj ")
+        })
+        .collect();
+    let points: String = (0..count)
+        .map(|cell| {
+            let (x, y) = place(cell);
+            format!("1 0 0 1 {}.6 {y} Tm (.) Tj ", x + 2)
+        })
+        .collect();
+    extract(format!("BT /F1 5 Tf 1.5 Tc {digits}0 Tc {points}ET").as_bytes())
+}
+
+#[test]
+fn a_page_with_too_many_strings_to_cut_reads_as_without_the_cut() {
+    let under = cells_with_a_late_point(1000);
+    assert!(under.contains("1.2"), "{:?}", &under[..40]);
+    let over = cells_with_a_late_point(1000 + 1);
+    assert!(over.contains("12") && !over.contains("1.2"), "{:?}", &over[..40]);
+}
