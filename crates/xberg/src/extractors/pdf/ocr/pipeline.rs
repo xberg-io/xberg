@@ -11330,6 +11330,7 @@ fn append_recognized_tables(
     tables: &mut Vec<crate::types::Table>,
     grids: &mut Vec<crate::types::internal::table_grid::TableGridSidecar>,
 ) {
+    let mut page_index = tables.iter().filter(|table| table.page_number == page_number).count();
     for (index, recognized) in outcome.tables.iter().enumerate() {
         if recognized.markdown.is_empty() {
             continue;
@@ -11338,8 +11339,9 @@ fn append_recognized_tables(
         let mut table = sidecar
             .as_ref()
             .map(|sidecar| sidecar.table.clone())
-            .unwrap_or_else(|| recognized_table_to_public_table(recognized, page_number, tables.len()));
-        table.table_id = Some(format!("table-{}", tables.len() + 1));
+            .unwrap_or_else(|| recognized_table_to_public_table(recognized, page_number, page_index));
+        table.table_id = Some(format!("table-{}", page_index + 1));
+        page_index += 1;
         frame.place(&mut table, sidecar.as_mut().map(|sidecar| &mut sidecar.grid));
         if let Some(mut sidecar) = sidecar {
             sidecar.table = table.clone();
