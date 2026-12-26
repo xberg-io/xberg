@@ -294,7 +294,7 @@ fn should_restore_the_script_markup_on_algebra_page_1555() {
     assert!(
         page(1522)
             .trim_start()
-            .starts_with("1522 Since $\\gamma_{\\ell}=\\gamma_{k^{-}}^{j^{+}}>$"),
+            .starts_with("1522\n\nSince $\\gamma_{\\ell}=\\gamma_{k^{-}}^{j^{+}}>$"),
         "page 1522 does not open on the ℓ-indexed γ"
     );
     assert!(page(1514).contains(

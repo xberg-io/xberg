@@ -1799,6 +1799,7 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "time", "test-util"] }
 tokio-test = "0.4"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-normalization = "0.1.26"
 uuid = "1"
 wiremock = "0.6"
 xberg-child-test = { workspace = true }
