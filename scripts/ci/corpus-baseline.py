@@ -678,7 +678,8 @@ class Readings:
         reading = stored_reading(folder / f"{rel}.json", self.root / rel) if folder else None
         if reading and renew and (reading["version"], reading["language"]) != (tesseract_version(), self.language):
             reading = None
-        if not again and not (reading and is_whole(reading)) and (self.limit is None or self.spent < self.limit):
+        # the limit comes first: `is_whole` can start Tesseract to ask for its version ~keep
+        if not again and (self.limit is None or self.spent < self.limit) and not (reading and is_whole(reading)):
             reading = self.read_on(rel, reading)
         if reading is None or not (reading["pages"] or "0" in reading["failed"]):
             return ScanReading(None, "the time for scans ended before its first page")
@@ -2356,6 +2357,8 @@ def grade_document(
         less = {**lost, **(base.numbers - now.numbers)} if base else lost
         back_at = copies_back(held, want.other, less, {**counted, **copies})
         row = regression_row(f, ref, first, "lost", counted, back_at)
+        if unsure:
+            row["partial"] = True  # it names only the losses that the pages that were read prove
     elif tokens and not unsure:
         notes.append(f"UNCONFIRMED {f} reading={source}: {tokens} lost tokens, none counted")
     repeat_open = bool(grown and missing)  # a page that is not read can hold the text that stands there twice
@@ -2363,6 +2366,10 @@ def grade_document(
         share, was, is_now = repeated_share(base.words, now.words, reading), base.words.total(), now.words.total()
         if share > REPEAT_LIMIT and (f, "*", was, is_now) in ledger:
             accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
+        elif share > REPEAT_LIMIT and missing:  # the page that is not read can hold the second copy itself
+            twice = f"the other pages show {share:.0%} of the text twice, {was} words before, {is_now} now"
+            way_out = "a ledger line for * accepts it, and a new version of Tesseract tries the page again"
+            found += [] if unsure else [unread_scan(f, 0, f"{missing}; {twice}; {way_out}")]
         elif share > REPEAT_LIMIT:
             found.append(f"REPEATED {f} prints {share:.0%} of its text twice: {was} words before, {is_now} now")
             row = {**row, "twice": True} if row else regression_row(f, ref, first, "repeated", {})
@@ -2871,6 +2878,20 @@ def back_of(rows: list[Record]) -> dict[str, list[list[Any]]]:
         for r in rows
         if r["kind"] == "lost" and "back_at" in r and r["real_distinct"] <= min(len(r["real_words"]), len(r["back_at"]))
     }
+
+
+def joined_targets(held: list[list[Any]] | None, new: list[list[Any]] | None) -> list[list[Any]] | None:
+    """The targets (`back_of`) of a document that a run read in part: each one that the issue holds, and what the
+    run adds. Of two targets for one word, the one that asks for more copies stays. None when one side has none:
+    the rest alone would let the issue close too early.
+    """
+    if held is None or new is None:
+        return None
+    targets = {t[0]: t for t in held}
+    for t in new:
+        if t[0] not in targets or t[1] > targets[t[0]][1]:
+            targets[t[0]] = t
+    return list(targets.values())
 
 
 def row_counts(r: Record) -> list[Any]:
@@ -3555,7 +3576,9 @@ class Reporter:
         recovered. A run that graded no word says nothing about a lost word, so it recovers only a document that did
         not read before. A failed read grades no word either: it goes into `unread`, and the lost words, their counts
         and their targets stay as the last graded read left them. The report before the grading wrote the failure over
-        the lost words, so without the mark such a run recovers no document.
+        the lost words, so without the mark such a run recovers no document. A `partial` row names only the losses
+        that the pages that were read prove. It takes no recorded target away, and it replaces the recorded words
+        only when it names at least as many.
         """
         by_path = {r["path"]: r for r in self.rows}
         mine = [by_path[p] for p in by_path if owner.get(p) == issue["number"]]
@@ -3567,21 +3590,31 @@ class Reporter:
         still = {r["path"] for r in mine if r.get("repeat_open")} & repeats_of(state)
         mine = [{**r, "twice": True} if r["path"] in still else r for r in mine]
         legacy = "oracle" not in state
+        held, cut = state.get("back", {}), state.get("cut", [])
+        back = back_of(mine)
+        partial = {r["path"] for r in mine if r.get("partial") and state["docs"][r["path"]] == "lost"}
+        for p in partial:
+            targets = joined_targets(held.get(p), back.pop(p, None))
+            back |= {p: targets} if targets is not None else {}
+        fewer = {
+            r["path"] for r in mine if r["path"] in partial and r["lost_real"] < (held_count(state, r["path"]) or 0)
+        }
+        mine = [r for r in mine if r["path"] not in fewer]
         graded = {
             p
             for p, kind in state["docs"].items()
             if p in self.ok and (self.words_graded or (kind in UNREAD_NOW and not legacy))
         }
         gone = sorted(graded - by_path.keys())
-        kept = sorted(p for p in state["docs"] if p not in gone and (p in failed or p not in by_path))
+        kept = sorted(p for p in state["docs"] if p not in gone and (p in failed or p in fewer or p not in by_path))
         was_unread = state.get("unread", {})
-        unread = {p: kind for p, kind in was_unread.items() if p in kept and p not in self.ok} | failed
+        unread = {p: kind for p, kind in was_unread.items() if p in kept and p not in self.ok and p not in fewer}
+        unread |= failed
         before = {} if legacy else state["counts"]
         changed = [] if legacy else [r for r in mine if row_digest(r) != state["rows"].get(r["path"])]
         moved = set() if legacy else {p for p, _ in was_unread.items() ^ unread.items()} - set(gone)
         again = legacy and self.words_graded
-        held, cut = state.get("back", {}), state.get("cut", [])
-        retarget = any(held.get(p) != targets for p, targets in back_of(mine).items() if p not in cut)
+        retarget = any(held.get(p) != targets for p, targets in back.items() if p not in cut)
         short = self.a.commit[:7]
         if not mine and not kept:
             low = prev or state["red"]
@@ -3614,7 +3647,7 @@ class Reporter:
             new["twice"] = sorted(twice_of(state).intersection(kept) | {r["path"] for r in mine if r.get("twice")})
             new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
             new["rows"] |= {r["path"]: row_digest(r) for r in mine}
-            new["back"] = {p: v for p, v in held.items() if p in kept} | back_of(mine)
+            new["back"] = {p: v for p, v in held.items() if p in kept} | back
             counted = counted_at(state, new, mine, kept, self.a.commit)
             new["at"] = [counted, counts_key(new)] if counted else None
             listed = {**listed_lines(issue["body"], kept), **{r["path"]: doc_line(r) for r in mine}}

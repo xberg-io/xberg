@@ -299,11 +299,124 @@ class FailedPageTests(Scans):
                 assert (code, "LOST " in text, proven in text) == (1, bool(proven), True), text
                 assert f"UNREAD-SCAN b/two.pdf {unsure} {reason}" in text, text
 
+    def two_pages(self, second: list[str]) -> Path:
+        """A scan of two pages whose second page holds `second`; the return value makes that page fail."""
+        self.env |= SPOTS.ScanTests.scanned_pdf(self)
+        pages = Path(self.env["FAKE_TESSERACT_PAGES"])
+        (pages / "page-2.pgm.ocr").write_text("\n".join(second))
+        return pages / "page-2.pgm.fail"
+
+    def test_should_not_call_a_text_repeated_that_the_failed_page_can_hold(self) -> None:
+        failing = self.two_pages([*LINES[6:], *LINES[:6]])
+        self.reads("b/two.pdf", [*LINES, *LINES[:6]])
+        code, text, _ = self.go()
+        assert (code, "REPEATED" in text) == (0, False), text
+        failing.write_text("")
+        code, text, out = self.go()
+        data = json.loads((out / "findings.json").read_text())
+        want = sum(CORPUS.words_of("\n".join(LINES)).values())
+        line = "UNREAD-SCAN b/two.pdf new text not confirmed: the reading failed or timed out on page 2 of 2; "
+        counts = f"twice, {want} words before, {want + want // 2} now; a ledger line for * accepts it, "
+        assert (code, line in text, counts in text, "REPEATED" in text) == (1, True, True, False), text
+        assert (data["rows"], "b/two.pdf" in data["ok"]) == ([], False)
+        self.ledger(f"b/two.pdf\t*\t{want}\t{want + want // 2}\tthe page fails")
+        assert self.go()[0] == 0
+
+    def test_should_keep_the_issue_of_a_repeat_while_a_page_fails(self) -> None:
+        failing = self.two_pages(LINES[6:])
+        self.reads("b/two.pdf", [*LINES, *LINES[:6]])
+        self.night(env=self.env)
+        number = self.one_group()
+        before = self.issue(number)["body"]
+        failing.write_text("")
+        code, text, _ = self.night(commit=FLOW.H2, env=self.env)
+        assert (code, self.issue(number)["state"], self.issue(number)["body"]) == (1, "open", before), text
+        failing.unlink()
+        self.reads("b/two.pdf", LINES)
+        self.night(commit=FLOW.H3, env=self.env)
+        assert self.issue(number)["state"] == "closed"
+
+    def test_should_keep_a_recorded_word_that_a_failed_page_can_hold(self) -> None:
+        failing = self.two_pages(LINES[6:])
+        self.reads("b/two.pdf", LINES[1:-1])
+        self.night(env=self.env)
+        number = self.one_group()
+        failing.write_text("")
+        _, text, data = self.night(commit=FLOW.H2, env=self.env)
+        assert self.rows(data)["b/two.pdf"]["partial"], text
+        self.reads("b/two.pdf", LINES[:-1])  # the first line is back, the last one is not
+        assert self.cli(self.ref, "--noise-passes", "1", env=self.env)[0] == 0
+        (self.ref / "commit.txt").write_text(FLOW.NEWER_REF + "\n")
+        self.night(commit=FLOW.H3, env=self.env)
+        assert self.issue(number)["state"] == "open"
+
     def test_should_name_a_lost_sign_that_a_failed_page_can_hold(self) -> None:
         self.fail(SCANS[0])
         self.reads(SCANS[0], [LINES[0].replace("-", ""), *LINES[1:]])
         code, text, _ = self.go()
         assert (code, f"UNREAD-SCAN {SCANS[0]} 1 lost token not confirmed: " in text) == (1, True), text
+
+
+class PartialRowTests(FLOW.Base):
+    """An issue whose document a later run reads in part: its row names only the losses that the run can prove."""
+
+    A = "books/a.epub"
+
+    def partial(self, *words: tuple[str, int]) -> dict:
+        return {**FLOW.row(self.A, words=words), "partial": True}
+
+    def after(self, first: dict, *later: dict) -> tuple[int, dict]:
+        """The number and the state of the issue after a run with each of these rows."""
+        for row, commit in zip((first, *later), (FLOW.H1, FLOW.H2), strict=False):
+            self.ok(FLOW.part([row]), commit=commit)
+        number = self.group_of()
+        return number, CORPUS.decode_state(self.issue(number)["body"])
+
+    def rebaselined(self, number: int, **words: int) -> str:
+        """The state of the issue after a run with a new reference that reads these words."""
+        self.ok(FLOW.part([], ok=[self.A], ref=FLOW.NEWER_REF, _words={self.A: words}), commit=FLOW.H3)
+        return self.issue(number)["state"]
+
+    def test_should_change_nothing_when_the_row_names_fewer_of_the_recorded_words(self) -> None:
+        number, _ = self.after(FLOW.lost(self.A, 4))
+        since = self.mark()
+        self.ok(FLOW.part([self.partial(("alpha", 1))]), commit=FLOW.H2)
+        assert (self.comments(number, since), self.patches(number, since)) == ([], [])
+        assert self.rebaselined(number, alpha=3) == "open"
+        assert self.rebaselined(number, alpha=4) == "closed"
+
+    def test_should_ask_for_a_new_lost_word_and_for_the_recorded_ones(self) -> None:
+        for words, state in (({"alpha": 4}, "open"), ({"beta": 1}, "open"), ({"alpha": 4, "beta": 1}, "closed")):
+            with self.subTest(words=words):
+                self.seed(issues={}, parents={})
+                number, held = self.after(FLOW.lost(self.A, 4), self.partial(("beta", 1)))
+                assert held["counts"][self.A][0] == 4
+                assert self.rebaselined(number, **words) == state
+
+    def test_should_show_a_loss_that_grew_and_keep_the_recorded_words(self) -> None:
+        number, held = self.after(FLOW.lost(self.A, 4), self.partial(("beta", 9)))
+        assert held["counts"][self.A][0] == 9
+        assert self.rebaselined(number, beta=9) == "open"
+
+    def test_should_not_close_when_the_issue_recorded_no_word_list(self) -> None:
+        whole = {**FLOW.lost(self.A, 4), "real_distinct": 10**6}  # more words than the row lists
+        for count in (1, 9):
+            with self.subTest(count=count):
+                self.seed(issues={}, parents={})
+                number, held = self.after(whole, self.partial(("alpha", count)))
+                assert self.A not in held["back"]
+                assert self.rebaselined(number, alpha=99) == "open"
+
+    def test_should_say_that_a_document_is_read_again_after_a_failed_read(self) -> None:
+        self.ok(FLOW.part([FLOW.lost(self.A, 4)]))
+        self.ok(FLOW.part([FLOW.row(self.A, kind="fails")]), commit=FLOW.H2)
+        self.ok(FLOW.part([self.partial(("alpha", 1))]), commit=FLOW.H3)
+        state = CORPUS.decode_state(self.issue(self.group_of())["body"])
+        assert (state["unread"], state["counts"][self.A][0]) == ({}, 4)
+
+    def test_should_take_the_whole_row_of_a_later_run(self) -> None:
+        _, held = self.after(self.partial(("alpha", 4)), FLOW.lost(self.A, 1))
+        assert (held["counts"][self.A][0], held["back"][self.A][0][:2]) == (1, ["alpha", 1])
 
 
 class StoredTests(Scans):
@@ -366,6 +479,14 @@ class StoredTests(Scans):
             first = readings.text(SCANS[1])
             assert readings.text(SCANS[1]) == first == ("", "the reading failed or timed out on its only page")
         assert read.call_count == 1
+
+    def test_should_ask_for_no_version_of_tesseract_with_a_limit_of_zero(self) -> None:
+        good = json.loads(self.file.read_text())
+        self.file.write_text(json.dumps({**good, "texts": {}, "failed": {"1": CORPUS.PAGE_TRIES}}))
+        readings = CORPUS.Readings(self.root, self.held, self.tmp / "none", limit=0)
+        with mock.patch.object(CORPUS, "tesseract_version", return_value="5.0.0") as version:
+            assert readings.text(SCANS[0]) == ("", "the reading failed or timed out on its only page")
+        assert version.call_count == 0
 
     def test_should_leave_the_last_page_when_the_run_is_stopped_while_it_writes(self) -> None:
         readings = CORPUS.Readings(self.root, None, self.held)

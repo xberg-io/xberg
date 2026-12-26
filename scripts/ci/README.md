@@ -285,7 +285,8 @@ workflow gives each shard 600 seconds. The page under way at the limit is read t
 
 At the limit the run keeps every other finding. It fails with one `UNREAD-SCAN <path>` line for each changed scan that
 is not read to its end, so its lists never become the reference. The report files nothing for an unread scan and does
-not close its issue.
+not close its issue. When the pages that were read prove a part of the losses, the report files that part, and the
+issue keeps each lost word that it recorded before.
 
 A scan with a page that Tesseract cannot read fails in the same way while it has a lost word that nothing confirms. The
 line gives the reason: the time ended before a page, or the pages that failed or timed out. The next run goes on after
@@ -300,8 +301,8 @@ nights with the same changed scans finish them. At its start it copies the readi
 folder, also those that it does not need, so the next run has them too.
 
 - The nightly workflow keeps them in the artifacts `corpus-readings-0` and `corpus-readings-1` for 90 days, also after a
-  red run. The next run on main takes the newest one of each shard. If one cannot be downloaded, the run warns and
-  reads those scans again.
+  red run. The next run on main takes the newest one of each shard. If one cannot be downloaded, the run warns,
+  reads those scans again and uploads no readings, so the next run starts from the earlier ones.
 - A reading serves only a file with the same SHA-256 and the same rules number (`SCAN_RULES`). A damaged file is no
   reading. The run then reads the scan again.
 - A reading names its Tesseract version and its language (`--ocr-language`, default `eng`). A page that has a text
@@ -347,6 +348,9 @@ The issue of a document that prints its text twice says so, also when the docume
 no run can show that the repeat is gone, so the issue stays open until a person closes it. A run that cannot
 read the document does not change this. A scan that grew by more than the limit while one of its pages cannot be
 read can hold a repeat on that page. Its issue stays open until every page is read, also when its lost words are back.
+That page can also hold the second copy itself. When the other pages show a repeat, the run therefore prints
+`UNREAD-SCAN <path> new text not confirmed` in place of `REPEATED`, and fails until a run reads the page or a
+ledger line accepts the repeat.
 
 #### A reference from before a rule
 

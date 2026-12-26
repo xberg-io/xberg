@@ -826,13 +826,14 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         )
 
         def readings(first: list[dict], second: list[dict], **env: str) -> tuple[int, dict[str, str]]:
-            files = {"bin/gh": fake}
+            files = {"bin/gh": fake, "output.txt": ""}
             for part, listed in enumerate((first, second)):
                 named = [{**a, "name": f"corpus-readings-{part}"} for a in listed]
                 files[f"{part}.json"] = json.dumps([{"artifacts": named}])
-            done, root = self.run_script(text, files, env)
+            done, root = self.run_script(text, files, {"GITHUB_OUTPUT": "output.txt", **env})
             self.addCleanup(shutil.rmtree, root)
             assert (b"::warning::" in done.stdout) == bool(env), done.stdout
+            assert (root / "output.txt").read_text() == f"whole={'false' if env else 'true'}\n"
             return done.returncode, {f.name: f.read_text().strip() for f in sorted((root / "readings").glob("*"))}
 
         old, late = artifact(7, "2026-12-09T03:20:00Z"), artifact(8, "2026-12-10T10:00:00Z")
@@ -861,7 +862,10 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         assert names.index("Download the readings of the scans") < read
         assert "--readings readings" in steps[read]["run"]
         upload = steps[names.index("Upload the readings of the scans of this shard")]
-        assert (steps.index(upload) > read, upload["if"]) == (True, "${{ always() }}")
+        # a run that did not get every earlier reading keeps none, so they stay the newest ~keep
+        assert steps[names.index("Download the readings of the scans")]["id"] == "readings"
+        assert steps.index(upload) > read
+        assert upload["if"] == "${{ always() && steps.readings.outputs.whole == 'true' }}"
         kept = upload["with"]
         assert kept["name"] == "corpus-readings-${{ strategy.job-index }}"
         assert '--out "$RUNNER_TEMP/words"' in steps[read]["run"]

@@ -58,7 +58,7 @@ the text option values that the extractor prints (`scripts/ci/README.md`, "Which
 | `NOTCOMPARED ...` | no | the word lists of the reference are of an older format: no word is graded, and every other finding stays |
 | `NOTGRADED ...` | no | the reference has no lists for the numbers, the repeated text and the scans that only Tesseract reads: the words alone are graded |
 | `UNCONFIRMED <path> reading=<source>: ...` | no | the document lost words and none of them counts: the reading holds none of them, or an OCR document has no reading (`none`) |
-| `UNREAD-SCAN <path> <n> lost tokens not confirmed: ...` | yes | the scan changed, and `n` lost words are not confirmed because the time for scans (`--scan-limit`) ended or Tesseract failed on a page; the line says which. The next run goes on after the time limit. A person accepts a failed page with ledger lines or a new reference |
+| `UNREAD-SCAN <path> <n> lost tokens not confirmed: ...` or `UNREAD-SCAN <path> new text not confirmed: ...` | yes           | the scan changed, and `n` lost words, or a growth of more than 30%, are not confirmed because the time for scans (`--scan-limit`) ended or Tesseract failed on a page; the line says which. The next run goes on after the time limit. A person accepts a failed page with ledger lines or a new reference |
 | `STATUS <path> baseline=ok now=<b>` | yes | the document read `ok` before and ends in `error` or `timeout` now |
 | `STALE <path>` | yes | the reference lists a document that the run does not read any more, for example a path added to `tooling.json` |
 | `MISSING <path>` | yes | a listed file is not on disk |

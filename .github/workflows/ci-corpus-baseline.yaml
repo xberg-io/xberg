@@ -195,18 +195,23 @@ jobs:
       # What Tesseract read on the scans in the runs before, so that a run goes on where the one before stopped. Each
       # shard keeps its own artifact, also after a red run, and a document can change its shard. So the step takes the
       # newest live one of each shard from main of this repository, and the newer one wins. None is no error, and
-      # neither is one that cannot be listed or downloaded: the run then reads the scans itself. ~keep
+      # neither is one that cannot be listed or downloaded: the run then reads the scans itself. Such a run keeps no
+      # readings (`whole` is not set): they can hold fewer pages than the ones that it did not get, and the next run
+      # takes only the newest. ~keep
       - name: Download the readings of the scans
+        id: readings
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           mkdir -p readings
           touch readings.txt
+          whole=true
           for part in 0 1; do
             if ! pages="$(gh api --paginate --slurp \
               "repos/$GH_REPO/actions/artifacts?name=corpus-readings-$part&per_page=100")"; then
               echo "::warning::The artifacts corpus-readings-$part cannot be listed. The run reads those scans again."
+              whole=false
               continue
             fi
             jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
@@ -220,8 +225,10 @@ jobs:
               cp -R "parts/$name/." readings/
             else
               echo "::warning::$name of run $run_id cannot be downloaded. The run reads those scans again."
+              whole=false
             fi
           done < readings.txt
+          echo "whole=$whole" >> "$GITHUB_OUTPUT"
 
       # Every run reads each document twice (the script default), so a run tells a stable word from a noisy one. The
       # second reads of failed documents share --time-limit with the main reads: 5400 s leaves 30 minutes of the
@@ -280,9 +287,10 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
-      # A red run uploads them too: at the limit for scans the run is red, and the next one goes on from here. ~keep
+      # A red run uploads them too: at the limit for scans the run is red, and the next one goes on from here. A run
+      # that did not get every earlier reading uploads none, so the next one starts from the earlier ones. ~keep
       - name: Upload the readings of the scans of this shard
-        if: ${{ always() }}
+        if: ${{ always() && steps.readings.outputs.whole == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: corpus-readings-${{ strategy.job-index }}
