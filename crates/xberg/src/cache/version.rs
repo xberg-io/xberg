@@ -329,8 +329,9 @@
 /// Invalidate cached PDFs that printed only the hidden text layer of a scanned table page (#4994). ~keep
 /// Invalidate cached OCR results of scanned pages with two turned tables that printed noise instead of the tables (#4679). ~keep
 /// Invalidate cached PDFs whose characters after a `TJ` offset in vertical writing were placed with the horizontal scaling applied. ~keep
+/// Invalidate cached JATS, DocBook and FictionBook tables that lost their self-closed empty cells. ~keep
 /// Invalidate cached PDFs that lost a sign of a picture, such as `<` or `$`, which the text layer lacks (#4897). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 227;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 228;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
