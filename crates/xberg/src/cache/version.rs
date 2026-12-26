@@ -333,7 +333,7 @@
 /// Invalidate cached PDFs that dropped a repeated line because a table elsewhere on the page held its words (#5101). ~keep
 /// Invalidate cached emails whose inlined attachments were escaped twice, OPML results without outline notes, PDF chunks with a wrong or missing page number, skewed PDF rows with split words, powers on a split decimal base, PDF hierarchies that were turned off, and element-based plain PDF results without headings (#961), or whose words OCR misread were not repaired from the text layer in builds without PaddleOCR (#5145), or whose turned labels mixed into level lines (#5117), or that kept misread source words in structured formats (#5107), or that printed the junk hidden text layer of a scanned page (#4816), or that garbled the small print of a large scanned page (#5151), or OCR pages that printed table rows twice, HTML and EPUB results with misplaced or undecoded links, or RST results without link addresses. ~keep
 /// Invalidate cached PDFs that removed a page number together with the running line beside it (#5118). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 230;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 231;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
