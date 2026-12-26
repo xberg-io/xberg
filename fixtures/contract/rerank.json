@@ -10,6 +10,14 @@
 			"wasm": {
 				"reason": "The WASM binding leaves out this function: its target is built without the feature",
 				"documentation": "docs-site/src/content/docs/features.mdx"
+			},
+			"dart": {
+				"reason": "The Dart binding leaves out this function: its target is built without the feature",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			},
+			"kotlin_android": {
+				"reason": "The Android binding leaves out this function: its target is built without the feature",
+				"documentation": "docs-site/src/content/docs/features.mdx"
 			}
 		}
 	},
@@ -18,8 +26,8 @@
 		"reranking"
 	],
 	"skip": {
-		"languages": ["wasm", "swift"],
-		"reason": "The WASM and Swift bindings leave out this function: their targets are built without the feature"
+		"languages": ["wasm", "swift", "dart", "kotlin_android"],
+		"reason": "These bindings leave out this function: their targets are built without the feature"
 	},
 	"call": "rerank",
 	"input": {

@@ -4,6 +4,7 @@ import io.xberg.ExtractInputKind;
 import io.xberg.ExtractedDocument;
 import io.xberg.ExtractionConfig;
 import io.xberg.ExtractInput;
+import io.xberg.ReductionLevel;
 import io.xberg.TokenReductionOptions;
 
 ExtractInput input = ExtractInput.builder()
@@ -12,7 +13,7 @@ ExtractInput input = ExtractInput.builder()
     .build();
 ExtractionConfig config = ExtractionConfig.builder()
     .withTokenReduction(TokenReductionOptions.builder()
-        .withMode("moderate")
+        .withMode(ReductionLevel.MODERATE)
         .withPreserveImportantWords(true)
         .build())
     .build();

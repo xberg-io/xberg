@@ -288,13 +288,11 @@
     "dart/contract/config_quality_enabled.md",
     "dart/contract/config_security_limits.md",
     "dart/contract/config_tree_sitter.md",
-    "dart/contract/embed_multi_vector.md",
     "dart/contract/embed_texts.md",
     "dart/contract/metadata_access.md",
     "dart/contract/ocr_basic_config.md",
     "dart/contract/output_format_bytes_markdown.md",
     "dart/contract/output_format_markdown.md",
-    "dart/contract/rerank.md",
     "dart/contract/table_access.md",
     "dart/error/error_captioning_max_images_zero.md",
     "dart/error/error_empty_bytes.md",
@@ -5329,18 +5327,6 @@
     },
     {
       "key": {
-        "fixture_id": "embed_multi_vector",
-        "language": "dart"
-      },
-      "path": "dart/contract/embed_multi_vector.md",
-      "language": "dart",
-      "target": "dart",
-      "session": "dart",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "embed_texts",
         "language": "dart"
       },
@@ -5398,18 +5384,6 @@
       "session": "dart",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "rerank",
-        "language": "dart"
-      },
-      "path": "dart/contract/rerank.md",
-      "language": "dart",
-      "target": "dart",
-      "session": "dart",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -26357,10 +26331,6 @@
     },
     {
       "fixture_id": "embed_multi_vector",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "embed_multi_vector",
       "language": "elixir"
     },
     {
@@ -30878,10 +30848,6 @@
     {
       "fixture_id": "rerank",
       "language": "csharp"
-    },
-    {
-      "fixture_id": "rerank",
-      "language": "dart"
     },
     {
       "fixture_id": "rerank",
@@ -33887,10 +33853,6 @@
     },
     {
       "fixture_id": "embed_multi_vector",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "embed_multi_vector",
       "language": "elixir"
     },
     {
@@ -38404,10 +38366,6 @@
     {
       "fixture_id": "rerank",
       "language": "csharp"
-    },
-    {
-      "fixture_id": "rerank",
-      "language": "dart"
     },
     {
       "fixture_id": "rerank",

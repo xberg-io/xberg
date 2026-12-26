@@ -2432,6 +2432,11 @@ exclude_functions = [
   "extract_file",
   "embed_sparse",
   "embed_sparse_async",
+  # Their features are off by default here and absent on mobile, so the bridge has no such functions. ~keep
+  "embed_multi_vector",
+  "embed_multi_vector_async",
+  "rerank",
+  "rerank_async",
 ]
 
 [[crates.dart.target_dep_overrides]]
