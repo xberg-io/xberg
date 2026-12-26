@@ -60,6 +60,9 @@ mod page_renderer_ops_text;
 #[path = "page_renderer_ops_xobject.rs"]
 mod page_renderer_ops_xobject;
 use page_renderer_ops_state::{OpEnv, OpLoopState};
+#[path = "page_renderer_clip_budget.rs"]
+pub(super) mod page_renderer_clip_budget;
+use page_renderer_clip_budget::{SavedClipBudget, SavedClipLevels};
 #[path = "page_renderer_image_mask_ccitt.rs"]
 mod page_renderer_image_mask_ccitt;
 #[path = "page_renderer_images.rs"]
@@ -411,6 +414,8 @@ pub struct PageRenderer {
     #[cfg(test)]
     type3_clip_shares: Vec<(Arc<tiny_skia::Mask>, Arc<tiny_skia::Mask>)>,
     form_depth: u32,
+    /// Bytes of the clip masks the current page's open `q` levels saved.
+    saved_clips: SavedClipBudget,
     /// State a form XObject's operator run starts from; consumed by the next run.
     pub(super) form_entry: Option<FormEntry>,
     pattern_depth: u32,
@@ -817,6 +822,7 @@ impl PageRenderer {
         self.reported_source_budget_exceeded = false;
         self.masked_widened_bytes = 0;
         self.masked_fallback_draws = 0;
+        self.saved_clips = SavedClipBudget::new(doc.limits().max_saved_clip_bytes);
         self.source_image_budget = png_budget.map(|budget| {
             if self.omit_over_budget_images {
                 image_budget::ImageBudget::omitting_over_budget(budget.max_working_bytes)
@@ -960,6 +966,7 @@ impl PageRenderer {
             annotations?;
         }
         self.check_source_image_budget()?;
+        self.saved_clips.check()?;
         // Recovery along the way may have skipped content that was only cancelled. ~keep
         doc.limits().check_interrupt()?;
 
@@ -1360,6 +1367,7 @@ impl PageRenderer {
         let mut st = OpLoopState::new(gs_stack, excluded_layers, ext_g_states);
         // Depth 0 carries the caller's clip.
         st.clip = entry.and_then(|e| e.clip);
+        st.saved_clips = SavedClipLevels::new(self.saved_clips.clone());
         let interrupt = doc.limits().interrupt();
         let mut walk = ContentWalk::new(st);
         let mut page = PageOperators {
@@ -1395,6 +1403,9 @@ impl PageRenderer {
         let OpEnv {
             base_transform, doc, ..
         } = env;
+        if matches!(op, Operator::SaveState) {
+            self.saved_clips.check()?;
+        }
         if self.image_selection.is_some_and(|(_, include)| include) {
             if knockout::is_path_paint(op) {
                 apply_pending_clip(&mut st.pending_clip, &mut st.clip, pixmap, base_transform, &st.gs_stack);
@@ -5782,7 +5793,10 @@ fn appearance_fit_matrix(dict: &HashMap<String, Object>, rect: &[f64; 4]) -> Opt
 }
 
 /// A form's own `/BBox` clip combined with the clip in force at its `Do` (§8.10.2 step c, §8.5.4).
-fn intersect_clips(own: Option<tiny_skia::Mask>, caller: Option<&tiny_skia::Mask>) -> Option<tiny_skia::Mask> {
+pub(in crate::rendering) fn intersect_clips(
+    own: Option<tiny_skia::Mask>,
+    caller: Option<&tiny_skia::Mask>,
+) -> Option<tiny_skia::Mask> {
     match (own, caller) {
         (Some(mut mask), Some(caller)) => {
             for (value, bound) in mask.data_mut().iter_mut().zip(caller.data().iter()) {
@@ -5898,7 +5912,7 @@ fn form_bbox_rect(dict: &HashMap<String, Object>, doc: &PdfDocument, transform: 
 ///
 /// Returns `None` when there is nothing usable to clip to: no box, a zero-extent box (honouring it
 /// would erase the form) or a box that cannot be rasterised.
-fn form_bbox_clip(
+pub(in crate::rendering) fn form_bbox_clip(
     dict: &HashMap<String, Object>,
     doc: &PdfDocument,
     pixmap: &Pixmap,

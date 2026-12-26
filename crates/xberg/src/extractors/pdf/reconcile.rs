@@ -786,20 +786,21 @@ fn attach_unrepresented_content(
     let table_source = |_: &crate::types::Table| ElementSource::Native;
     // Before the injection, which appends at the end and leaves the read's lines of the table in place. ~keep
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    match selected.origin {
-        PdfDocumentOrigin::Mixed => {
-            if let Some(read_pages) = routing.results_map.as_ref() {
-                super::read_page_tables::print_tables_of_read_pages(doc, &|page| {
-                    read_pages.get(&page).is_some_and(|text| !text.trim().is_empty())
-                });
-            }
-        }
+    let withheld = match selected.origin {
+        PdfDocumentOrigin::Mixed => match routing.results_map.as_ref() {
+            Some(read_pages) => super::read_page_tables::print_tables_of_read_pages(doc, &|page| {
+                read_pages.get(&page).is_some_and(|text| !text.trim().is_empty())
+            }),
+            None => ahash::AHashSet::new(),
+        },
         PdfDocumentOrigin::Ocr if !ocr_tables.every_table => {
-            super::read_page_tables::print_tables_of_read_pages(doc, &|page| page > 0);
+            super::read_page_tables::print_tables_of_read_pages(doc, &|page| page > 0)
         }
-        PdfDocumentOrigin::Ocr | PdfDocumentOrigin::Native => {}
-    }
-    inject_unrepresented_table_elements(doc, allow_table_injection, table_source);
+        PdfDocumentOrigin::Ocr | PdfDocumentOrigin::Native => ahash::AHashSet::new(),
+    };
+    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    let withheld = ahash::AHashSet::new();
+    inject_unrepresented_table_elements(doc, allow_table_injection, &withheld, table_source);
 }
 
 /// Attaches images, page rasters, annotations, links, embedded files, pages, OCR elements, formulas

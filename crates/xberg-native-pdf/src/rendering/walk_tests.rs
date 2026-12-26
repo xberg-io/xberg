@@ -3,7 +3,7 @@
 //! plates, which take no ink from RGB, and `0 0 0 rg` for the page.
 
 use super::{RenderOptions, render_page, render_separation};
-use crate::PdfDocument;
+use crate::{Error, PdfDocument, ResourceLimits};
 
 const PLATE: Paints = Paints {
     black: "0 0 0 1 k",
@@ -22,6 +22,10 @@ struct Paints {
 
 /// A 100 by 100 point page painting `content`. `extras` are numbered from 5.
 fn page(catalog: &str, resources: &str, content: &str, extras: &[String]) -> PdfDocument {
+    PdfDocument::from_bytes(page_bytes(catalog, resources, content, extras)).unwrap()
+}
+
+fn page_bytes(catalog: &str, resources: &str, content: &str, extras: &[String]) -> Vec<u8> {
     let mut objects = vec![
         format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
@@ -47,7 +51,7 @@ fn page(catalog: &str, resources: &str, content: &str, extras: &[String]) -> Pdf
         )
         .as_bytes(),
     );
-    PdfDocument::from_bytes(pdf).unwrap()
+    pdf
 }
 
 fn stream(entries: &str, body: &str) -> String {
@@ -136,4 +140,131 @@ fn clip_past_the_cap(Paints { black, .. }: Paints) -> PdfDocument {
 fn a_clip_is_restored_past_the_graphics_state_cap() {
     assert_eq!(plate_at(&clip_past_the_cap(PLATE), [25, 75]), [255, 255]);
     assert_eq!(page_at(&clip_past_the_cap(PAGE), [25, 75]), [INK, INK]);
+}
+
+fn clipped_form(Paints { black, .. }: Paints) -> PdfDocument {
+    page(
+        "",
+        "/XObject << /Fm 5 0 R >>",
+        &format!("{black} 0 0 60 100 re W n /Fm Do"),
+        &[stream(
+            "/Type /XObject /Subtype /Form /BBox [20 0 100 100] /Resources << >>",
+            "0 0 100 100 re f",
+        )],
+    )
+}
+
+#[test]
+fn a_form_inks_the_plate_where_it_paints_the_page() {
+    assert_eq!(plate_at(&clipped_form(PLATE), [10, 40, 70]), [0, 255, 0]);
+    assert_eq!(page_at(&clipped_form(PAGE), [10, 40, 70]), [PAPER, INK, PAPER]);
+
+    let plate = render_separation(&clipped_form(PLATE), 0, "Black", 72).unwrap();
+    let image = render_page(&clipped_form(PAGE), 0, &RenderOptions::with_dpi(72).as_raw()).unwrap();
+    for (index, (&ink, pixel)) in plate.data.iter().zip(image.data.as_chunks::<4>().0).enumerate() {
+        let covered = u16::from(ink) + u16::from(pixel[0]);
+        assert!(
+            covered.abs_diff(255) <= 2,
+            "pixel {index}: plate {ink}, page {}",
+            pixel[0]
+        );
+    }
+}
+
+/// The bytes of one clip mask of the 100 by 100 point page at 72 dpi.
+const MASK: usize = 100 * 100;
+
+/// The page of [`page`], whose saved clips may hold `masks` masks.
+fn page_holding(masks: usize, resources: &str, content: &str, extras: &[String]) -> PdfDocument {
+    let limits = ResourceLimits::default().with_max_saved_clip_bytes(masks * MASK);
+    PdfDocument::from_bytes_with_limits(page_bytes("", resources, content, extras), limits).unwrap()
+}
+
+/// Both renderers refuse the page once its saved clips reach `masks + 1` masks.
+fn assert_saved_clips_refused(masks: usize, plate: &PdfDocument, painted: &PdfDocument) {
+    let errors = [
+        render_separation(plate, 0, "Black", 72).map(drop),
+        render_page(painted, 0, &RenderOptions::with_dpi(72).as_raw()).map(drop),
+    ];
+    for result in errors {
+        match result {
+            Err(Error::LimitExceeded {
+                limit: "saved_clip_bytes",
+                value,
+                max,
+                ..
+            }) => assert_eq!((value, max), (((masks + 1) * MASK) as u64, (masks * MASK) as u64)),
+            other => panic!("expected the saved clip limit, got {other:?}"),
+        }
+    }
+}
+
+/// `levels` nested `q` levels, each saving a narrower clip than the one before, around a fill.
+fn narrowing_clips(masks: usize, levels: usize, Paints { black, .. }: Paints) -> PdfDocument {
+    let narrow: String = (0..levels)
+        .map(|level| format!("q 0 0 {} 100 re W n ", 70 - 10 * level))
+        .collect();
+    let content = format!(
+        "{black} 0 0 80 100 re W n {narrow}0 0 100 100 re f {}",
+        "Q ".repeat(levels)
+    );
+    page_holding(masks, "", &content, &[])
+}
+
+#[test]
+fn saved_clips_stay_within_the_render_budget() {
+    // Two levels save the masks of x < 80 and x < 70; the third would save that of x < 60 too.
+    assert_eq!(plate_at(&narrowing_clips(2, 2, PLATE), [55, 65]), [255, 0]);
+    assert_eq!(page_at(&narrowing_clips(2, 2, PAGE), [55, 65]), [INK, PAPER]);
+    assert_saved_clips_refused(2, &narrowing_clips(2, 3, PLATE), &narrowing_clips(2, 3, PAGE));
+}
+
+#[test]
+fn levels_sharing_a_clip_are_charged_once() {
+    let shared = |Paints { black, .. }: Paints| {
+        let content = format!("{black} 0 0 50 100 re W n {}0 0 100 100 re f", "q ".repeat(8));
+        page_holding(1, "", &content, &[])
+    };
+    assert_eq!(plate_at(&shared(PLATE), [25, 75]), [255, 0]);
+    assert_eq!(page_at(&shared(PAGE), [25, 75]), [INK, PAPER]);
+}
+
+#[test]
+fn a_restored_level_gives_its_clip_back_to_the_budget() {
+    let repeated = |Paints { black, .. }: Paints| {
+        let content = format!(
+            "{black} 0 0 80 100 re W n {}0 0 100 100 re f",
+            "q 0 0 60 100 re W n q Q Q ".repeat(8)
+        );
+        page_holding(2, "", &content, &[])
+    };
+    assert_eq!(plate_at(&repeated(PLATE), [70, 90]), [255, 0]);
+    assert_eq!(page_at(&repeated(PAGE), [70, 90]), [INK, PAPER]);
+}
+
+#[test]
+fn a_form_gives_back_the_clips_of_the_levels_it_leaves_open() {
+    let twice = |Paints { black, .. }: Paints| {
+        page_holding(
+            1,
+            "/XObject << /Fm 5 0 R >>",
+            &format!("{black} /Fm Do /Fm Do"),
+            &[form("", "0 0 50 100 re W n q 0 0 100 100 re f")],
+        )
+    };
+    assert_eq!(plate_at(&twice(PLATE), [25, 75]), [255, 0]);
+    assert_eq!(page_at(&twice(PAGE), [25, 75]), [INK, PAPER]);
+}
+
+#[test]
+fn a_form_shares_the_budget_of_the_stream_that_draws_it() {
+    let nested = |Paints { black, .. }: Paints| {
+        page_holding(
+            1,
+            "/XObject << /Fm 5 0 R >>",
+            &format!("{black} 0 0 80 100 re W n q /Fm Do Q"),
+            &[form("", "q 0 0 100 100 re f Q")],
+        )
+    };
+    assert_saved_clips_refused(1, &nested(PLATE), &nested(PAGE));
 }

@@ -150,7 +150,8 @@ use crate::rendering::page_renderer::is_paint_operator;
 use crate::rendering::{MAX_FORM_INVOCATIONS, MAX_PAINT_OPERATIONS};
 
 use super::ext_gstate::{ParsedExtGState, parse_ext_g_state_inner};
-use super::page_renderer::PageRenderer;
+use super::page_renderer::page_renderer_clip_budget::{SavedClipBudget, SavedClipLevels};
+use super::page_renderer::{PageRenderer, form_bbox_clip, intersect_clips};
 use super::resolution::{
     InkName, PaintBackend, PaintIntent, PaintKind, PaintSide, ResolutionContext, ResolutionPipeline, SeparationBackend,
     SeparationSurface,
@@ -304,6 +305,7 @@ fn render_plates_for_inks(
             form_depth: 0,
             form_invocations: 0,
             paint_operations: 0,
+            saved_clips: SavedClipBudget::new(doc.limits().max_saved_clip_bytes),
         };
 
         execute_separation_operators(
@@ -313,6 +315,7 @@ fn render_plates_for_inks(
             &mut ctx,
             &resources,
             &color_spaces,
+            None,
             None,
             &target_inks,
         )?;
@@ -1483,6 +1486,8 @@ struct SeparationContext<'a> {
     form_invocations: usize,
     /// Paint operators run inside Forms so far, held to [`MAX_PAINT_OPERATIONS`].
     paint_operations: usize,
+    /// Bytes of the clip masks the page's open `q` levels saved.
+    saved_clips: SavedClipBudget,
 }
 
 impl SeparationContext<'_> {
@@ -1524,23 +1529,26 @@ impl SeparationColorState {
 }
 
 /// What a plate walk's `q` saves and `Q` restores. The clip and colour components are kept for
-/// every level, past the cap of `graphics` too.
+/// every level, past the cap of `graphics` too. Levels share a mask until one of them narrows it.
 struct PlateState {
     graphics: GraphicsStateStack,
     color: SeparationColorState,
-    clip: Option<Mask>,
+    clip: Option<Arc<Mask>>,
+    saved_clips: SavedClipLevels,
 }
 
 impl WalkState for PlateState {
-    type Saved = (SeparationColorState, Option<Mask>);
+    type Saved = (SeparationColorState, Option<Arc<Mask>>);
 
     fn save(&mut self) -> Self::Saved {
         self.graphics.save();
+        self.saved_clips.save(self.clip.as_ref());
         (self.color.clone(), self.clip.clone())
     }
 
     fn restore(&mut self, (color, clip): Self::Saved) {
         self.graphics.restore();
+        self.saved_clips.restore();
         self.color = color;
         self.clip = clip;
     }
@@ -1601,6 +1609,7 @@ fn execute_separation_operators(
     resources: &Object,
     color_spaces: &HashMap<String, Object>,
     inherited: Option<&InheritedState>,
+    clip: Option<Arc<Mask>>,
     target_inks: &[&str],
 ) -> Result<()> {
     debug_assert_eq!(pixmaps.len(), target_inks.len());
@@ -1608,7 +1617,8 @@ fn execute_separation_operators(
     let mut walk = ContentWalk::new(PlateState {
         graphics,
         color,
-        clip: None,
+        clip,
+        saved_clips: SavedClipLevels::new(ctx.saved_clips.clone()),
     });
 
     let ext_g_state_resolved = match resources {
@@ -1729,6 +1739,9 @@ impl PlatePainter<'_, '_> {
         if self.ctx.form_depth > 0 && is_paint_operator(op) {
             self.ctx.count_form_paint()?;
         }
+        if matches!(op, Operator::SaveState) {
+            self.ctx.saved_clips.check()?;
+        }
 
         match op {
             Operator::BeginMarkedContent { .. } => {
@@ -1848,7 +1861,7 @@ impl PlatePainter<'_, '_> {
                             gs,
                             &state.color,
                             csc,
-                            state.clip.as_ref(),
+                            state.clip.as_deref(),
                             &self.pipeline,
                             &mut self.backend,
                         )?;
@@ -1899,7 +1912,7 @@ impl PlatePainter<'_, '_> {
                         self.color_spaces,
                         self.resources,
                         self.ctx,
-                        state.clip.as_ref(),
+                        state.clip.as_deref(),
                         self.target_inks,
                         self.excluded_layer_depth > 0,
                     )?;
@@ -2397,7 +2410,7 @@ fn paint_separation_xobject(
                 color_spaces,
                 resources,
                 ctx,
-                state.clip.as_ref(),
+                state.clip.as_deref(),
                 target_inks,
             )?;
         } else if subtype == "Form" && ctx.form_depth < ctx.doc.limits().max_form_depth {
@@ -2443,6 +2456,14 @@ fn paint_separation_xobject(
             };
 
             let form_ops = parse_content_stream_for(&stream_data, ctx.doc.limits())?;
+            // Every plate has the same size, so one mask of the /BBox serves them all. ~keep
+            let bbox_clip = pixmaps
+                .first()
+                .and_then(|plate| form_bbox_clip(dict, ctx.doc, plate, combined));
+            let form_clip = match bbox_clip {
+                Some(own) => intersect_clips(Some(own), state.clip.as_deref()).map(Arc::new),
+                None => state.clip.clone(),
+            };
             ctx.form_depth += 1;
             let result = execute_separation_operators(
                 pixmaps,
@@ -2452,6 +2473,7 @@ fn paint_separation_xobject(
                 form_resources,
                 &merged_cs,
                 Some(&inherited),
+                form_clip,
                 target_inks,
             );
             ctx.form_depth -= 1;
@@ -2678,7 +2700,7 @@ fn stroke_separation(
 /// shared). So we build it once and keep it in the walk's state.
 fn apply_separation_clip(
     pending: &mut Option<(tiny_skia::Path, FillRule)>,
-    clip: &mut Option<Mask>,
+    clip: &mut Option<Arc<Mask>>,
     pixmap_width: u32,
     pixmap_height: u32,
     base_transform: Transform,
@@ -2701,7 +2723,7 @@ fn apply_separation_clip(
             if super::device_bounds_miss_pixmap(&path, transform, pixmap_width, pixmap_height) {
                 tracing::debug!("clip lies wholly off-plate and cannot be rasterized; clipping everything away");
                 if let Some(empty) = Mask::new(pixmap_width, pixmap_height) {
-                    *clip = Some(empty);
+                    *clip = Some(Arc::new(empty));
                 }
                 return;
             }
@@ -2713,16 +2735,15 @@ fn apply_separation_clip(
             let mut new_mask = Mask::new(pixmap_width, pixmap_height).unwrap();
             new_mask.fill_path(&path_transformed, fill_rule, true, Transform::identity());
 
-            if let Some(current_mask) = clip.as_ref() {
-                let mut combined = current_mask.clone();
-                let combined_data = combined.data_mut();
+            if let Some(current_mask) = clip.as_mut() {
+                // Copies the mask only while a saved level or the calling stream still holds it. ~keep
+                let combined_data = Arc::make_mut(current_mask).data_mut();
                 let new_data = new_mask.data();
                 for i in 0..combined_data.len() {
                     combined_data[i] = ((combined_data[i] as u32 * new_data[i] as u32) / 255) as u8;
                 }
-                *clip = Some(combined);
             } else {
-                *clip = Some(new_mask);
+                *clip = Some(Arc::new(new_mask));
             }
         }
     }

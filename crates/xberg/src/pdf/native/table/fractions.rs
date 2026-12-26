@@ -22,6 +22,12 @@ const SIGN_GAP_EM: f32 = 0.4;
 /// Height of the bar above the baseline of its row, in ems of the numbers, for a fraction with no
 /// sign to take the baseline from.
 const AXIS_EM: f32 = 0.35;
+/// Largest size of a fraction's numbers against the text around them. A fraction in a table is set
+/// in script size (about 0.7), while the figures above and below a sum rule match the text.
+const MAX_NUMBER_TO_TEXT_SIZE: f32 = 0.8;
+/// Distance from the middle of a pair within which a baseline counts as text around it, in ems of
+/// the numbers.
+const TEXT_REACH_EM: f32 = 3.0;
 
 /// A thin horizontal line or bar, in page space.
 #[derive(Debug, Clone, Copy)]
@@ -106,6 +112,44 @@ fn stacked_pairs(mut numbers: Vec<Number>) -> Vec<(Number, Number)> {
     pairs
 }
 
+/// Keep the pairs set clearly smaller than the median size of the text around them. The numbers of
+/// all pairs are left out of that text, and a pair with no text around it is dropped.
+fn retain_small_pairs(pairs: &mut Vec<(Number, Number)>, spans: &[TextSpan], baselines: &RawBaselines) {
+    let mut stacked = vec![false; spans.len()];
+    for (upper, lower) in pairs.iter() {
+        stacked[upper.index] = true;
+        stacked[lower.index] = true;
+    }
+    let mut text: Vec<(f32, f32)> = spans
+        .iter()
+        .zip(stacked)
+        .filter(|(span, stacked)| !stacked && is_level_text(span) && !span.text.trim().is_empty())
+        .map(|(span, _)| (baselines.of(span), span.font_size))
+        .filter(|(baseline, _)| baseline.is_finite())
+        .collect();
+    text.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut sizes = Vec::new();
+    pairs.retain(|(upper, lower)| {
+        let size = upper.size.max(lower.size);
+        let middle = (upper.baseline + lower.baseline) * 0.5;
+        let reach = TEXT_REACH_EM * size;
+        let start = text.partition_point(|&(baseline, _)| baseline < middle - reach);
+        sizes.clear();
+        sizes.extend(
+            text[start..]
+                .iter()
+                .take_while(|&&(baseline, _)| baseline <= middle + reach)
+                .map(|&(_, size)| size),
+        );
+        sizes.sort_by(f32::total_cmp);
+        // The lower median: a tie between two sizes keeps the pair apart. ~keep
+        sizes
+            .get(sizes.len().saturating_sub(1) / 2)
+            .is_some_and(|&reference| size <= MAX_NUMBER_TO_TEXT_SIZE * reference)
+    });
+}
+
 fn divides(bar: &FractionBar, upper: &Number, lower: &Number) -> bool {
     let size = upper.size.max(lower.size);
     let reach = BAR_END_TOLERANCE_EM * size;
@@ -126,7 +170,8 @@ fn signs(span: &TextSpan, baselines: &RawBaselines, bar: &FractionBar) -> bool {
 }
 
 /// Replace each drawn fraction of `spans`, with the sign before it, by one `a/b` span on the
-/// baseline of its row. `bars` is called only when some numbers are stacked.
+/// baseline of its row. Only numbers smaller than the text around them are a fraction, and `bars` is
+/// called only when some of those are stacked.
 pub(in crate::pdf::native) fn join_drawn_fractions(
     spans: &mut Vec<TextSpan>,
     baselines: &RawBaselines,
@@ -137,7 +182,8 @@ pub(in crate::pdf::native) fn join_drawn_fractions(
         .enumerate()
         .filter_map(|(index, span)| number(index, span, baselines))
         .collect();
-    let pairs = stacked_pairs(numbers);
+    let mut pairs = stacked_pairs(numbers);
+    retain_small_pairs(&mut pairs, spans, baselines);
     if pairs.is_empty() {
         return;
     }
@@ -255,42 +301,76 @@ mod tests {
     #[test]
     fn should_join_fractions_whose_numbers_differ_in_width() {
         let spans = vec![
+            span("TDCCCS-E4", 9.96, 72.8, 57.0, 200.0),
             span("1299", 6.97, 172.82, 15.9, 203.9),
             span("640", 6.97, 174.8, 11.93, 196.55),
         ];
 
         let joined = join(spans, vec![bar(172.82, 15.885, 202.47)]);
 
-        assert_eq!(texts(joined), ["1299/640"]);
+        assert_eq!(texts(joined), ["TDCCCS-E4", "1299/640"]);
     }
 
     #[test]
     fn should_keep_stacked_numbers_that_no_bar_divides() {
         let spans = vec![
+            span("TDCCCS-E4", 9.96, 72.8, 57.0, 200.0),
             span("13", 6.97, 176.79, 7.95, 203.9),
             span("8", 6.97, 178.78, 3.97, 196.55),
         ];
 
-        assert_eq!(texts(join(spans, Vec::new())), ["13", "8"]);
+        assert_eq!(texts(join(spans, Vec::new())), ["TDCCCS-E4", "13", "8"]);
     }
 
     #[test]
     fn should_keep_numbers_of_two_rows_that_a_table_rule_separates() {
         let spans = vec![
+            span("Total", 14.0, 20.0, 30.0, 200.0),
             span("12", 10.0, 100.0, 10.0, 205.0),
             span("34", 10.0, 100.0, 10.0, 193.0),
         ];
 
-        assert_eq!(texts(join(spans, vec![bar(72.0, 470.0, 202.0)])), ["12", "34"]);
+        assert_eq!(texts(join(spans, vec![bar(72.0, 470.0, 202.0)])), ["Total", "12", "34"]);
     }
 
     #[test]
     fn should_keep_an_underlined_number_above_another_number() {
         let spans = vec![
+            span("Total", 14.0, 20.0, 30.0, 200.0),
             span("12", 10.0, 100.0, 10.0, 205.0),
             span("34", 10.0, 100.0, 10.0, 193.0),
         ];
 
-        assert_eq!(texts(join(spans, vec![bar(100.0, 10.0, 203.6)])), ["12", "34"]);
+        assert_eq!(texts(join(spans, vec![bar(100.0, 10.0, 203.6)])), ["Total", "12", "34"]);
+    }
+
+    #[test]
+    fn should_keep_two_rows_that_a_sum_rule_as_wide_as_the_figures_separates() {
+        let spans = vec![
+            span("Annual report", 16.0, 72.0, 100.0, 215.0),
+            span("Revenue", 10.0, 72.0, 40.0, 200.0),
+            span("1,234", 10.0, 300.0, 25.0, 200.0),
+            span("Other income", 10.0, 72.0, 60.0, 188.0),
+            span("5,678", 10.0, 300.0, 25.0, 188.0),
+        ];
+
+        let joined = join(spans, vec![bar(300.0, 25.0, 197.0)]);
+
+        assert_eq!(
+            texts(joined),
+            ["Annual report", "Revenue", "1,234", "Other income", "5,678"]
+        );
+    }
+
+    #[test]
+    fn should_keep_stacked_numbers_with_no_text_to_compare_their_size_with() {
+        let spans = vec![
+            span("1,234", 10.0, 300.0, 25.0, 200.0),
+            span("5,678", 10.0, 300.0, 25.0, 188.0),
+        ];
+
+        let joined = join(spans, vec![bar(300.0, 25.0, 197.0)]);
+
+        assert_eq!(texts(joined), ["1,234", "5,678"]);
     }
 }

@@ -69,6 +69,11 @@ mod tests {
         let limits = native_limits(Some(&security), None);
         assert_eq!(limits.max_decompressed_size, 1024);
         assert_eq!(limits.max_image_bytes, 1024);
+        assert_eq!(
+            limits.max_saved_clip_bytes,
+            ResourceLimits::default().max_saved_clip_bytes,
+            "nested clips are no content"
+        );
         assert_eq!(limits.max_decompression_ratio, 100);
     }
 

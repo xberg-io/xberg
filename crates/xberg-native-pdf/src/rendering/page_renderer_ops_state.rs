@@ -23,6 +23,8 @@ pub(super) struct OpLoopState<'a> {
     /// until one of them narrows it, which copies it first (`Arc::make_mut` in
     /// `apply_pending_clip`), so `q` copies no pixels.
     pub(super) clip: Option<std::sync::Arc<tiny_skia::Mask>>,
+    /// What the saved levels of `clip` are charged to.
+    pub(super) saved_clips: SavedClipLevels,
     /// Text-clip accumulator (ISO 32000-1 §9.3.6 / Table 106, `Tr` modes 4–7).
     /// Text render modes ≥4 add the union of their glyph outlines to a "text
     /// clip path" that is intersected into the current clip at `ET`. We
@@ -61,6 +63,7 @@ impl<'a> OpLoopState<'a> {
             current_path: PathBuilder::new(),
             pending_clip: None,
             clip: None,
+            saved_clips: SavedClipLevels::default(),
             text_clip_accum: None,
             excluded_layers,
             excluded_layer_depth: 0,
@@ -77,11 +80,13 @@ impl WalkState for OpLoopState<'_> {
     fn save(&mut self) -> Self::Saved {
         self.gs_stack.save();
         tracing::trace!("q (SaveState), depth={}", self.gs_stack.depth());
+        self.saved_clips.save(self.clip.as_ref());
         self.clip.clone()
     }
 
     fn restore(&mut self, clip: Self::Saved) {
         self.gs_stack.restore();
+        self.saved_clips.restore();
         self.clip = clip;
         tracing::trace!("Q (RestoreState), depth={}", self.gs_stack.depth());
     }

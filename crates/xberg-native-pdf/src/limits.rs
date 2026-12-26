@@ -22,6 +22,9 @@ const DEFAULT_MAX_FORM_DEPTH: u32 = 16;
 /// Form XObject content bytes the text of one page is read from by default.
 const DEFAULT_MAX_FORM_CONTENT_BYTES: usize = 4 * DEFAULT_MAX_BYTES;
 
+/// Bytes of clip masks the open graphics states of one page render save by default.
+const DEFAULT_MAX_SAVED_CLIP_BYTES: usize = 4 * DEFAULT_MAX_BYTES;
+
 /// Longest side of a rendered page in pixels by default.
 const DEFAULT_MAX_CANVAS_EDGE: u32 = 16_384;
 
@@ -73,6 +76,11 @@ pub struct ResourceLimits {
     /// The images one page returns also hold at most four times this many bytes together.
     pub max_image_bytes: usize,
 
+    /// Most bytes of clip masks that the open graphics states of one page render save together, a mask
+    /// counted once however many states share it. Past it the render ends with
+    /// [`Error::LimitExceeded`](crate::Error::LimitExceeded). Defaults to 1 GiB.
+    pub max_saved_clip_bytes: usize,
+
     /// Longest side of a rendered page, in pixels. Defaults to 16,384.
     pub max_canvas_edge: u32,
 
@@ -98,6 +106,7 @@ impl std::fmt::Debug for ResourceLimits {
             .field("max_form_depth", &self.max_form_depth)
             .field("max_form_content_bytes", &self.max_form_content_bytes)
             .field("max_image_bytes", &self.max_image_bytes)
+            .field("max_saved_clip_bytes", &self.max_saved_clip_bytes)
             .field("max_canvas_edge", &self.max_canvas_edge)
             .field("max_canvas_pixels", &self.max_canvas_pixels)
             .field("interrupt", &self.interrupt.is_some())
@@ -114,6 +123,7 @@ impl Default for ResourceLimits {
             max_form_depth: DEFAULT_MAX_FORM_DEPTH,
             max_form_content_bytes: DEFAULT_MAX_FORM_CONTENT_BYTES,
             max_image_bytes: DEFAULT_MAX_BYTES,
+            max_saved_clip_bytes: DEFAULT_MAX_SAVED_CLIP_BYTES,
             max_canvas_edge: DEFAULT_MAX_CANVAS_EDGE,
             max_canvas_pixels: DEFAULT_MAX_CANVAS_PIXELS,
             interrupt: None,
@@ -161,6 +171,13 @@ impl ResourceLimits {
     #[must_use]
     pub fn with_max_image_bytes(mut self, bytes: usize) -> Self {
         self.max_image_bytes = bytes;
+        self
+    }
+
+    /// Replace [`Self::max_saved_clip_bytes`].
+    #[must_use]
+    pub fn with_max_saved_clip_bytes(mut self, bytes: usize) -> Self {
+        self.max_saved_clip_bytes = bytes;
         self
     }
 
@@ -264,6 +281,7 @@ mod tests {
         assert_eq!(limits.max_form_depth, 16);
         assert_eq!(limits.max_form_content_bytes, 1_073_741_824);
         assert_eq!(limits.max_image_bytes, 268_435_456);
+        assert_eq!(limits.max_saved_clip_bytes, 1_073_741_824);
         assert_eq!(limits.max_canvas_edge, 16_384);
         assert_eq!(limits.max_canvas_pixels, 200_000_000);
         assert!(limits.interrupt.is_none());
