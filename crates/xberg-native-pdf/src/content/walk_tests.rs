@@ -1,4 +1,5 @@
 use super::*;
+use crate::content::GraphicsStateStack;
 
 /// Records the state and depth seen at each operator; `n w` sets the state to `n`.
 #[derive(Default)]
@@ -58,6 +59,65 @@ fn should_stop_when_the_visitor_returns_false() {
     let mut trace = Trace::<false>::default();
     assert!(!walk.step(&mut trace, Operator::EndPath));
     assert_eq!(trace.0, [(3, 0)]);
+}
+
+/// Keeps `whole` in a capped graphics-state stack and `level` in the walk.
+struct Capped {
+    graphics: GraphicsStateStack,
+    level: u32,
+}
+
+impl WalkState for Capped {
+    type Saved = u32;
+
+    fn save(&mut self) -> u32 {
+        self.graphics.save();
+        self.level
+    }
+
+    fn restore(&mut self, level: u32) {
+        self.graphics.restore();
+        self.level = level;
+    }
+}
+
+struct Nothing;
+
+impl ContentVisitor for Nothing {
+    type State = Capped;
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, _state: &mut Capped, _depth: usize, _operator: Operator) -> bool {
+        true
+    }
+}
+
+#[test]
+fn should_save_past_the_graphics_state_cap_as_the_stack_does_and_keep_every_level_of_the_rest() {
+    let mut walk = ContentWalk::new(Capped {
+        graphics: GraphicsStateStack::new(),
+        level: 0,
+    });
+    // The stack keeps its initial state and 255 saved ones.
+    for level in 1..=255 {
+        walk.state.level = level;
+        walk.state.graphics.current_mut().line_width = level as f32;
+        walk.step(&mut Nothing, Operator::SaveState);
+    }
+    walk.state.graphics.current_mut().line_width = 500.0;
+    for level in [600, 601] {
+        walk.state.level = level;
+        walk.step(&mut Nothing, Operator::SaveState);
+    }
+    walk.state.level = 700;
+    walk.state.graphics.current_mut().line_width = 700.0;
+
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        walk.step(&mut Nothing, Operator::RestoreState);
+        seen.push((walk.state.level, walk.state.graphics.current().line_width));
+    }
+    assert_eq!(seen, [(601, 700.0), (600, 500.0), (255, 255.0)]);
 }
 
 #[test]
