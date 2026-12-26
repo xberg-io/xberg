@@ -129,13 +129,13 @@ pub struct Table {
     pub ocr_read: TableOcrRead,
 }
 
-/// The place of an [`OcrTableRead`] on a [`Table`]. Any two are equal, on purpose: the read is a
-/// note for the page assembly and not content of the table. A table fresh from an OCR backend must
-/// equal the same table built by hand, or read back from JSON, where the read is absent. ~keep
+/// The place of an OCR read on a [`Table`]. Any two are equal, on purpose: the read is a note for
+/// the page assembly and not content of the table. A table fresh from an OCR backend must equal the
+/// same table built by hand, or read back from JSON, where the read is absent. ~keep
 #[doc(hidden)]
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug, Clone, Default)]
-pub struct TableOcrRead(pub Option<Arc<OcrTableRead>>);
+pub struct TableOcrRead(pub(crate) Option<Arc<OcrTableRead>>);
 
 impl PartialEq for TableOcrRead {
     fn eq(&self, _: &Self) -> bool {
@@ -145,10 +145,8 @@ impl PartialEq for TableOcrRead {
 
 /// The lines of an OCR read of a page, sorted by their place at one table of that page. The page
 /// assembly drops a line of text only when this record shows that the table prints it. ~keep
-#[doc(hidden)]
-#[cfg_attr(alef, alef(skip))]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OcrTableRead {
+pub(crate) struct OcrTableRead {
     /// The lines with their centre in the box of the table.
     pub inside: Vec<String>,
     /// All other lines of the page.
