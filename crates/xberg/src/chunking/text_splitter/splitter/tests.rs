@@ -1,6 +1,6 @@
 use std::{cell::Cell, cmp::Ordering};
 
-use super::*;
+use super::{super::Characters, *};
 
 thread_local! {
     static LEVEL_COMPARISONS: Cell<usize> = const { Cell::new(0) };
@@ -336,4 +336,39 @@ fn a_probed_prefix_within_capacity_does_not_accept_the_whole_section() {
 
     let full = [line.as_str(); 4].join("\n");
     assert_eq!(chunks, [full.as_str(), full.as_str(), full.as_str(), "end"]);
+}
+
+#[test]
+fn should_keep_the_mark_of_a_list_item_with_its_text() {
+    let item = "**Compass**: this entry explains the compass in a few words.";
+    for (mark, gap) in ["-", "*", "2.", "3)"].into_iter().cartesian_product([" ", " \n\n"]) {
+        let text = format!("The harbour is old.\n\n{mark}{gap}{item}");
+        for capacity in 20..=text.len() {
+            let config = ChunkConfig {
+                capacity: capacity.into(),
+                overlap: 0,
+                sizer: Characters,
+                trim: true,
+            };
+            let chunks: Vec<_> = MarkdownSplitter::new(config).chunks(&text).collect();
+            assert!(
+                chunks
+                    .iter()
+                    .all(|chunk| !chunk.trim_end().ends_with(&format!("\n{mark}"))),
+                "{capacity}: {chunks:?}"
+            );
+            let joined: String = chunks.concat().split_whitespace().collect();
+            assert_eq!(joined, text.split_whitespace().collect::<String>(), "{capacity}");
+        }
+    }
+}
+
+#[test]
+fn should_keep_a_closing_code_fence_with_its_code() {
+    let text = "Some prose here.\n\n```\ncode\n```\n\nMore prose follows here.";
+    let chunks: Vec<_> = MarkdownSplitter::new(40).chunks(text).collect();
+    assert_eq!(
+        chunks,
+        ["Some prose here.\n\n```\ncode\n```", "More prose follows here."]
+    );
 }
