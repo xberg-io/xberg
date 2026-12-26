@@ -204,14 +204,14 @@ pub(super) async fn prepare<'a>(
                 .and_then(|v| v.as_f64())
                 .map(|v| v / scale_max)
         });
-        let backend_elements = result.ocr_elements.unwrap_or_default();
+        let backend_elements = result.ocr_elements;
         let ocr_elements = filter_public_ocr_elements(&backend_elements, base_ocr_config);
         let llm_usage = result.llm_usage;
         let formulas = result.formulas;
-        let page_texts = if let Some(pages) = result.pages {
-            pages.into_iter().map(|p| p.content).collect()
-        } else {
+        let page_texts = if result.pages.is_empty() {
             vec![result.content.clone()]
+        } else {
+            result.pages.into_iter().map(|p| p.content).collect()
         };
         // #1575: this route returns `None` for the structured document, so a backend
         // warning (e.g. a document-processing capability notice) had nowhere to land and

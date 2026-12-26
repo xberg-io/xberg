@@ -223,7 +223,8 @@ pub(super) fn stream_text(
         }
         for (result, prefix) in item.results.iter().zip(&image_prefixes) {
             document_number += 1;
-            if let Some(images) = &result.images {
+            if !result.images.is_empty() {
+                let images = &result.images;
                 // With content files the batch commits as a unit, so images are staged with them.
                 if output_dir.is_some() {
                     content_files.write_images(images, &dir, prefix)?;

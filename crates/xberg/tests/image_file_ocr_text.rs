@@ -121,7 +121,7 @@ impl Run {
 
     /// The OCR result of the returned image, and whether the image has its bytes.
     fn returned_image(&self) -> (Option<&str>, bool) {
-        let image = &self.document.images.as_ref().expect("the image is returned")[0];
+        let image = &self.document.images[0];
         (
             image.ocr_result.as_ref().map(|result| result.content.as_str()),
             !image.data.is_empty(),

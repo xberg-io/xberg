@@ -535,7 +535,7 @@ fn reject_nested_markup(doc: &ExtractedDocument, depth: usize, remaining: &mut u
             "Redaction exceeds the block nesting depth limit",
         ));
     }
-    let images = doc.images.as_deref().unwrap_or_default();
+    let images = doc.images.as_slice();
     let children = doc.children.as_slice();
     *remaining = remaining
         .checked_sub(images.len())
@@ -580,7 +580,7 @@ fn exceeds_block_nesting_depth(node: &CodeDataNode, depth: usize) -> bool {
 /// whose visible reading cannot be built within `limits`: a term split by its markup could not be
 /// found there. A text without ASCII punctuation holds no markup and is not read. ~keep
 fn verify_table_text_readable(doc: &ExtractedDocument, limits: &SecurityLimits, depth: usize) -> Result<()> {
-    let pages = doc.pages.as_deref().unwrap_or_default();
+    let pages = doc.pages.as_slice();
     let tables = doc.tables.iter().map(std::sync::Arc::as_ref).chain(
         pages
             .iter()
@@ -601,7 +601,7 @@ fn verify_table_text_readable(doc: &ExtractedDocument, limits: &SecurityLimits, 
     if depth >= MAX_NESTED_DOCUMENT_DEPTH {
         return Ok(());
     }
-    let images = doc.images.as_deref().unwrap_or_default();
+    let images = doc.images.as_slice();
     let children = doc.children.as_slice();
     let nested = images
         .iter()
@@ -698,7 +698,7 @@ impl<'a> RedactionPass<'a> {
                 limits,
             )?);
         }
-        for (index, page) in doc.pages.as_deref().unwrap_or_default().iter().enumerate() {
+        for (index, page) in doc.pages.iter().enumerate() {
             if !surfaces.page_markdown(index) {
                 continue;
             }
@@ -838,7 +838,7 @@ impl<'a> RedactionPass<'a> {
             }),
             ..SurfacePlans::default()
         };
-        for (index, page) in doc.pages.as_deref().unwrap_or_default().iter().enumerate() {
+        for (index, page) in doc.pages.iter().enumerate() {
             let source = surfaces.page_markup_backup(index);
             let plan = plan(source.unwrap_or(&page.content), html && source.is_some())?;
             plans.pages.insert(index, PagePlan::Html { plan, source });
@@ -1322,7 +1322,7 @@ impl<'a> RedactionPass<'a> {
                 if kind == VerifiedMarkup::Djot
                     && let Some(pages) = doc.metadata.pages.as_mut()
                 {
-                    pages.boundaries = None;
+                    pages.boundaries = Vec::new();
                 }
                 let message = match kind {
                     VerifiedMarkup::Html => {
@@ -1586,10 +1586,7 @@ impl<'a> RedactionPass<'a> {
 
     /// Rewrite per-page text, slide/sheet names, hierarchy blocks, and page tables.
     fn redact_pages(&mut self, doc: &mut ExtractedDocument, depth: usize) {
-        let Some(pages) = doc.pages.as_mut() else {
-            return;
-        };
-        for (index, page) in pages.iter_mut().enumerate() {
+        for (index, page) in doc.pages.iter_mut().enumerate() {
             let plan = (depth == 0).then(|| self.plans.pages.remove(&index)).flatten();
             page.content = match plan {
                 Some(PagePlan::Preserve(matches)) => self.apply_matches(&page.content, matches),
@@ -1652,12 +1649,10 @@ impl<'a> RedactionPass<'a> {
             }
         }
         self.surface = Some("ocr_elements");
-        if let Some(ocr_elements) = doc.ocr_elements.as_mut() {
-            for element in ocr_elements.iter_mut() {
-                self.redact_in_place(&mut element.text);
-                for value in element.backend_metadata.values_mut() {
-                    self.redact_json_strings(value);
-                }
+        for element in &mut doc.ocr_elements {
+            self.redact_in_place(&mut element.text);
+            for value in element.backend_metadata.values_mut() {
+                self.redact_json_strings(value);
             }
         }
         self.surface = Some("formulas");
@@ -1739,19 +1734,17 @@ impl<'a> RedactionPass<'a> {
     fn redact_nested_documents(&mut self, doc: &mut ExtractedDocument, depth: usize) {
         let outer = self.nested_surface;
         self.nested_surface = outer.or(Some("images"));
-        if let Some(images) = doc.images.as_mut() {
-            for image in images.iter_mut() {
-                self.redact_optional(&mut image.caption);
-                self.redact_optional(&mut image.description);
-                self.redact_optional(&mut image.source_path);
-                for code in &mut image.qr_codes {
-                    self.redact_in_place(&mut code.payload);
-                }
-                if let Some(ocr_doc) = image.ocr_result.as_mut()
-                    && depth < MAX_NESTED_DOCUMENT_DEPTH
-                {
-                    self.redact_document(ocr_doc, depth + 1);
-                }
+        for image in &mut doc.images {
+            self.redact_optional(&mut image.caption);
+            self.redact_optional(&mut image.description);
+            self.redact_optional(&mut image.source_path);
+            for code in &mut image.qr_codes {
+                self.redact_in_place(&mut code.payload);
+            }
+            if let Some(ocr_doc) = image.ocr_result.as_mut()
+                && depth < MAX_NESTED_DOCUMENT_DEPTH
+            {
+                self.redact_document(ocr_doc, depth + 1);
             }
         }
 
@@ -1811,7 +1804,7 @@ impl<'a> RedactionPass<'a> {
         self.redact_optional(&mut doc.metadata.created_at);
         self.redact_optional(&mut doc.metadata.modified_at);
         self.redact_optional(&mut doc.metadata.document_version);
-        let page_infos = doc.metadata.pages.as_mut().and_then(|pages| pages.pages.as_mut());
+        let page_infos = doc.metadata.pages.as_mut().map(|pages| &mut pages.pages);
         for page in page_infos.into_iter().flatten() {
             self.redact_optional(&mut page.title);
         }
@@ -2257,7 +2250,8 @@ fn move_content_offsets(doc: &mut ExtractedDocument, edits: Option<&[Edit]>) {
             removed = true;
         }
         if let Some(boundaries) = boundaries {
-            removed |= boundaries.take().is_some();
+            removed |= !boundaries.is_empty();
+            boundaries.clear();
         }
         if removed {
             crate::core::diagnostics::push_warning(
@@ -2274,7 +2268,7 @@ fn move_content_offsets(doc: &mut ExtractedDocument, edits: Option<&[Edit]>) {
     }
     // Both ends move to the start of a replacement that spans a page break, so pages stay
     // contiguous and disjoint. ~keep
-    for boundary in boundaries.into_iter().flatten().flatten() {
+    for boundary in boundaries.into_iter().flatten() {
         boundary.byte_start = moved_offset(edits, boundary.byte_start, false);
         boundary.byte_end = moved_offset(edits, boundary.byte_end, false);
     }
@@ -3414,7 +3408,7 @@ mod tests {
     async fn redaction_rewrites_the_kept_text_layer() {
         let email = "alice@example.com";
         let mut doc = ExtractedDocument {
-            pages: Some(vec![crate::types::PageContent {
+            pages: vec![crate::types::PageContent {
                 page_number: 1,
                 content: format!("OCR reading of {email}."),
                 tables: Vec::new(),
@@ -3430,7 +3424,7 @@ mod tests {
                 native_content: Some(format!("Text layer with {email}.")),
                 geometry: None,
                 viewports: Vec::new(),
-            }]),
+            }],
             ..Default::default()
         };
 
@@ -3438,7 +3432,7 @@ mod tests {
             .await
             .expect("redaction must succeed");
 
-        let page = &doc.pages.as_ref().expect("the page is kept")[0];
+        let page = &doc.pages[0];
         let native_content = page
             .native_content
             .as_deref()
@@ -3469,7 +3463,7 @@ mod tests {
                 bounding_box: None,
                 ..Default::default()
             })],
-            pages: Some(vec![crate::types::PageContent {
+            pages: vec![crate::types::PageContent {
                 page_number: 1,
                 content: format!("Page mentions {email}."),
                 tables: vec![std::sync::Arc::new(crate::types::tables::Table {
@@ -3489,7 +3483,7 @@ mod tests {
                 native_content: None,
                 geometry: None,
                 viewports: Vec::new(),
-            }]),
+            }],
             uris: vec![ExtractedUri {
                 url: format!("mailto:{email}"),
                 label: Some(email.into()),
@@ -3530,7 +3524,7 @@ mod tests {
         {
             leaks.push("tables");
         }
-        let page = &doc.pages.as_ref().unwrap()[0];
+        let page = &doc.pages[0];
         if page.content.contains(email) {
             leaks.push("pages");
         }
@@ -3702,7 +3696,7 @@ mod tests {
         let mut doc = ExtractedDocument {
             content: "Zarnak Quorlim".to_string(),
             tables: vec![std::sync::Arc::new(table.clone())],
-            pages: Some(vec![crate::types::PageContent {
+            pages: vec![crate::types::PageContent {
                 page_number: 1,
                 content: "Zarnak Quorlim".to_string(),
                 tables: vec![std::sync::Arc::new(table)],
@@ -3718,14 +3712,14 @@ mod tests {
                 native_content: None,
                 geometry: None,
                 viewports: Vec::new(),
-            }]),
+            }],
             ..Default::default()
         };
         let entities = vec![entity(EntityCategory::Person, "Zarnak Quorlim", 0, 14)];
 
         redact_with_entities(&mut doc, &RedactionConfig::default(), &entities).expect("redaction must succeed");
 
-        let page_table = &doc.pages.as_ref().unwrap()[0].tables[0];
+        let page_table = &doc.pages[0].tables[0];
         for table in [&doc.tables[0], page_table.as_ref()] {
             assert_eq!(table.cells[1], ["[REDACTED]"]);
             assert_eq!(
@@ -4095,8 +4089,8 @@ mod tests {
         doc.metadata.pages = Some(crate::types::PageStructure {
             total_count: 2,
             unit_type: crate::types::PageUnitType::Page,
-            boundaries: Some(vec![boundary(0, 18, 1), boundary(18, 25, 2)]),
-            pages: None,
+            boundaries: vec![boundary(0, 18, 1), boundary(18, 25, 2)],
+            pages: Vec::new(),
         });
 
         redact_with_entities(&mut doc, &RedactionConfig::default(), &[]).expect("redaction must succeed");
@@ -4107,7 +4101,8 @@ mod tests {
         let pages: Vec<(usize, usize)> = doc
             .metadata
             .pages
-            .and_then(|pages| pages.boundaries)
+            .map(|pages| pages.boundaries)
+            .filter(|boundaries| !boundaries.is_empty())
             .expect("boundaries are kept")
             .iter()
             .map(|page| (page.byte_start, page.byte_end))

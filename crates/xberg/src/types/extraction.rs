@@ -164,7 +164,7 @@ pub struct ExtractedDocument {
     /// Cheap structural counts (pages, tables, images).
     ///
     /// Always populated by the extraction pipeline, even when the `pages` /
-    /// `images` collections are `None`. See [`DocumentCounts`].
+    /// `images` collections are empty. See [`DocumentCounts`].
     #[serde(default)]
     pub counts: DocumentCounts,
 
@@ -196,15 +196,15 @@ pub struct ExtractedDocument {
     /// When image extraction is enabled via `ImageExtractionConfig`, this field
     /// contains all images found in the document with their raw data and metadata.
     /// Each image may optionally contain a nested `ocr_result` if OCR was performed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub images: Option<Vec<ExtractedImage>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ExtractedImage>,
 
     /// Per-page content when page extraction is enabled.
     ///
     /// When page extraction is configured, the document is split into per-page content
     /// with tables and images mapped to their respective pages.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pages: Option<Vec<PageContent>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<PageContent>,
 
     /// Typed per-page PDF coordinate frames in raw MediaBox user space.
     ///
@@ -250,9 +250,8 @@ pub struct ExtractedDocument {
     /// document text pruning can omit from rendered content.
     ///
     /// Only populated when `OcrElementConfig.include_elements` is true.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub ocr_elements: Option<Vec<OcrElement>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ocr_elements: Vec<OcrElement>,
 
     /// Structured document tree (when document structure extraction is enabled).
     ///
@@ -1075,7 +1074,7 @@ impl ExtractedDocument {
                 .into_iter()
                 .map(|table| Arc::new(super::tables::Table::from_ocr(table)))
                 .collect(),
-            ocr_elements: ocr.ocr_elements,
+            ocr_elements: ocr.ocr_elements.unwrap_or_default(),
             ..Default::default()
         }
     }
@@ -1101,12 +1100,16 @@ impl super::tables::Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::page::{PageStructure, PageUnitType};
 
     #[test]
     fn empty_collections_are_omitted_from_the_result_model() {
         let document = serde_json::to_value(ExtractedDocument::default()).expect("serialize");
         for field in [
             "tables",
+            "images",
+            "pages",
+            "ocr_elements",
             "detected_language_confidences",
             "pdf_page_coordinate_frames",
             "ocr_page_coordinate_frames",
@@ -1136,6 +1139,17 @@ mod tests {
         assert_eq!(empty, serde_json::json!({}));
         let read: ElementMetadata = serde_json::from_value(empty).expect("deserialize");
         assert_eq!(read.additional.len(), 0);
+
+        let structure = PageStructure {
+            total_count: 1,
+            unit_type: PageUnitType::Page,
+            boundaries: Vec::new(),
+            pages: Vec::new(),
+        };
+        let written = serde_json::to_value(&structure).expect("serialize");
+        assert_eq!(written, serde_json::json!({ "total_count": 1, "unit_type": "page" }));
+        let read: PageStructure = serde_json::from_value(written).expect("deserialize");
+        assert_eq!((read.boundaries.len(), read.pages.len()), (0, 0));
     }
 
     #[test]

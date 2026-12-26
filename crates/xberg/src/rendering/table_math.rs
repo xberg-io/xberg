@@ -78,13 +78,9 @@ pub(crate) fn drop_invalid_cell_annotations(tables: &mut [crate::types::Table]) 
 /// [`drop_invalid_cell_annotations`] for every table of a result read back from a cache: the
 /// document's, each page's, and those of nested image and archive results.
 pub(crate) fn drop_invalid_cached_annotations(document: &mut ExtractedDocument) {
-    let page_tables = document
-        .pages
-        .iter_mut()
-        .flatten()
-        .flat_map(|page| page.tables.iter_mut());
+    let page_tables = document.pages.iter_mut().flat_map(|page| page.tables.iter_mut());
     drop_invalid_shared_annotations(document.tables.iter_mut().chain(page_tables));
-    drop_invalid_nested_annotations(document.images.iter_mut().flatten(), document.children.iter_mut());
+    drop_invalid_nested_annotations(document.images.iter_mut(), document.children.iter_mut());
 }
 
 /// [`drop_invalid_cached_annotations`] for a structured document read back from a cache.

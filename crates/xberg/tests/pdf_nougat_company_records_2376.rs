@@ -43,7 +43,7 @@ fn should_keep_company_records_in_source_order_across_painted_spacers() {
         ..Default::default()
     };
     let result = helpers::extract_bytes_document_blocking(&bytes, "application/pdf", &config).unwrap();
-    assert_eq!(result.pages.as_ref().unwrap().len(), 105);
+    assert_eq!(result.pages.len(), 105);
     for (page, tail) in [
         (
             10,

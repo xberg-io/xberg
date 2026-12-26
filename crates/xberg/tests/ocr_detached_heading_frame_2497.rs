@@ -47,7 +47,7 @@ fn assert_exact_payload(document: &ExtractedDocument, expected: &[Vec<String>]) 
     let [table] = document.tables.as_slice() else {
         panic!("one owned table")
     };
-    let [page] = document.pages.as_deref().unwrap() else {
+    let [page] = document.pages.as_slice() else {
         panic!("one extracted page")
     };
     let [page_table] = page.tables.as_slice() else {

@@ -116,10 +116,7 @@ async fn guide_tables_and_real_annotations_survive_paired_reads() {
             enabled.content, primary.content,
             "annotation opt-in dropped certified page {number} text"
         );
-        assert_eq!(
-            enabled.pages.as_ref().unwrap()[0].content,
-            primary.pages.as_ref().unwrap()[0].content,
-        );
+        assert_eq!(enabled.pages[0].content, primary.pages[0].content,);
         assert_eq!(
             serde_json::to_value(&primary.tables).unwrap(),
             serde_json::to_value(&enabled.tables).unwrap(),

@@ -40,7 +40,7 @@ fn fixture(processed: Option<(u32, u32)>) -> ExtractedDocument {
             bbox: Some(bbox),
             page: Some(1),
         }],
-        ocr_elements: Some(vec![OcrElement {
+        ocr_elements: vec![OcrElement {
             text: "count 17".to_owned(),
             geometry: rectangle(20, 40, 30, 20),
             confidence: OcrConfidence {
@@ -49,7 +49,7 @@ fn fixture(processed: Option<(u32, u32)>) -> ExtractedDocument {
             },
             page_number: 1,
             ..Default::default()
-        }]),
+        }],
         ..Default::default()
     };
     set_processed_dimensions(&mut result, processed);
@@ -79,7 +79,7 @@ fn assert_geometry(result: &ExtractedDocument, expected: (u32, u32, u32, u32)) {
         x1: f64::from(left + width),
         y1: f64::from(top + height),
     };
-    let elements = result.ocr_elements.as_ref().expect("private words must survive");
+    let elements = &result.ocr_elements;
     assert_eq!(elements.len(), 1);
     assert_eq!(elements[0].geometry, rectangle(left, top, width, height));
     assert_eq!(elements[0].text, "count 17");
@@ -99,7 +99,7 @@ fn assert_geometry(result: &ExtractedDocument, expected: (u32, u32, u32, u32)) {
 
 fn assert_render_geometry(result: &ExtractedDocument, expected: (u32, u32, u32, u32)) {
     let elements = transform_ocr_elements_to_render_space(
-        result.ocr_elements.as_ref().unwrap(),
+        &result.ocr_elements,
         &result.metadata,
         RENDER_DIMENSIONS.0,
         RENDER_DIMENSIONS.1,
@@ -140,7 +140,7 @@ fn raw_workspace_rebase_transforms_geometry_once_after_a_quarter_turn() {
     let assembled = super::super::document::build_pipeline_ocr_page_document(
         result.ocr_internal_document.take(),
         result.tables.iter().map(|table| table.as_ref().clone()).collect(),
-        result.ocr_elements.unwrap(),
+        result.ocr_elements,
         "count 17",
         1,
         render,
@@ -193,7 +193,7 @@ fn should_map_scaled_ninety_degree_words_to_the_original_table_raster() {
 #[test]
 fn should_map_scaled_two_seventy_degree_quadrilaterals_to_the_original_table_raster() {
     let mut result = fixture(Some(SCALED_QUARTER_TURN));
-    let mut quadrilateral = result.ocr_elements.as_ref().unwrap()[0].clone();
+    let mut quadrilateral = result.ocr_elements[0].clone();
     quadrilateral.geometry = OcrBoundingGeometry::Quadrilateral {
         points: [(20, 40), (50, 40), (50, 60), (20, 60)]
             .into_iter()
@@ -203,15 +203,11 @@ fn should_map_scaled_two_seventy_degree_quadrilaterals_to_the_original_table_ras
     undo_upright_raster_correction(&mut result, 270, QUARTER_TURN_INPUT.0, QUARTER_TURN_INPUT.1);
     assert_geometry(&result, (140, 20, 20, 30));
     let mut quad_result = fixture(Some(SCALED_QUARTER_TURN));
-    quad_result.ocr_elements = Some(vec![quadrilateral]);
+    quad_result.ocr_elements = vec![quadrilateral];
     undo_upright_raster_correction(&mut quad_result, 270, QUARTER_TURN_INPUT.0, QUARTER_TURN_INPUT.1);
-    let transformed = transform_ocr_elements_to_render_space(
-        quad_result.ocr_elements.as_ref().unwrap(),
-        &quad_result.metadata,
-        100,
-        200,
-    )
-    .expect("quadrilateral words must retain the table's render frame");
+    let transformed =
+        transform_ocr_elements_to_render_space(&quad_result.ocr_elements, &quad_result.metadata, 100, 200)
+            .expect("quadrilateral words must retain the table's render frame");
     assert_eq!(
         transformed[0].geometry,
         OcrBoundingGeometry::Quadrilateral {
@@ -241,10 +237,7 @@ fn should_preserve_unscaled_legacy_geometry_without_inventing_processed_dimensio
         undo_upright_raster_correction(&mut result, rotation, QUARTER_TURN_INPUT.0, QUARTER_TURN_INPUT.1);
         assert_geometry(&result, expected);
         assert_eq!(processed_ocr_layout_dimensions(&result.metadata), None);
-        assert!(
-            transform_ocr_elements_to_render_space(result.ocr_elements.as_ref().unwrap(), &result.metadata, 100, 200,)
-                .is_none()
-        );
+        assert!(transform_ocr_elements_to_render_space(&result.ocr_elements, &result.metadata, 100, 200,).is_none());
     }
 }
 
@@ -264,8 +257,7 @@ fn should_reject_missing_invalid_or_unrelated_processed_metadata_for_table_mappi
         let mut result = fixture(dimensions);
         undo_upright_raster_correction(&mut result, 90, QUARTER_TURN_INPUT.0, QUARTER_TURN_INPUT.1);
         assert!(
-            transform_ocr_elements_to_render_space(result.ocr_elements.as_ref().unwrap(), &result.metadata, 100, 200,)
-                .is_none(),
+            transform_ocr_elements_to_render_space(&result.ocr_elements, &result.metadata, 100, 200,).is_none(),
             "untrustworthy dimensions {dimensions:?} must not become a valid table frame"
         );
     }

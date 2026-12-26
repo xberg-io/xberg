@@ -2083,7 +2083,7 @@ mod tests {
             !result.content.contains("<!-- Slide number:"),
             "internal slide markers must not leak into rendered output"
         );
-        let pages = result.pages.as_ref().expect("pages should be populated");
+        let pages = &result.pages;
         assert_eq!(pages.len(), 3);
 
         assert_eq!(pages[0].speaker_notes.as_deref(), Some("Intro notes."));
@@ -2124,7 +2124,7 @@ mod tests {
 
             assert!(!result.content.contains("Intro notes."), "{:?}", result.content);
             assert!(!result.content.contains("Notes:"), "{:?}", result.content);
-            let pages = result.pages.as_ref().expect("pages should be populated");
+            let pages = &result.pages;
             assert_eq!(pages[0].speaker_notes.as_deref(), Some("Intro notes."));
         }
     }

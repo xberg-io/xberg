@@ -408,8 +408,7 @@ fn should_skip_pdf_image_ocr(doc: &InternalDocument, image: &crate::types::Extra
         .metadata
         .pages
         .as_ref()
-        .and_then(|structure| structure.pages.as_ref())
-        .and_then(|pages| pages.iter().find(|page| page.number == page_number))
+        .and_then(|structure| structure.pages.iter().find(|page| page.number == page_number))
         .and_then(|page| page.dimensions)
     else {
         return false;
@@ -468,8 +467,8 @@ fn cluster_extracted_image_tiles(result: &mut ExtractedDocument, config: &Extrac
             .pdf_options
             .as_ref()
             .is_some_and(|options| options.extract_images);
-    if requested && let Some(images) = result.images.as_mut() {
-        crate::extraction::image_kind::cluster_tiles(images);
+    if requested {
+        crate::extraction::image_kind::cluster_tiles(&mut result.images);
     }
 }
 
@@ -485,14 +484,12 @@ fn cluster_extracted_image_tiles(result: &mut ExtractedDocument, config: &Extrac
 /// element as it goes. Clearing the bytes any earlier would silently drop that OCR text
 /// along with the raw image data instead of just the bytes GH#1703 is about. Chunk-level
 /// `image_indices` need no matching cleanup: `execute_chunking` only populates them from
-/// `result.images.is_some()`, so setting `images` to `None` here already keeps chunks
+/// `result.images`, so emptying `images` here already keeps chunks
 /// consistent by construction. ~keep
 fn drop_ocr_only_images(result: &mut ExtractedDocument) -> usize {
-    let dropped = result.images.take().map_or(0, |images| images.len());
-    if let Some(ref mut pages) = result.pages {
-        for page in pages.iter_mut() {
-            page.image_indices.clear();
-        }
+    let dropped = std::mem::take(&mut result.images).len();
+    for page in &mut result.pages {
+        page.image_indices.clear();
     }
     dropped
 }
@@ -552,14 +549,7 @@ impl CaptioningCarryOver {
 
 /// Whether the prepass changed any image description, including by adding or
 /// removing images. A change invalidates the extractor's pre-rendered content.
-fn image_descriptions_changed(
-    before: &[crate::types::ExtractedImage],
-    after: Option<&Vec<crate::types::ExtractedImage>>,
-) -> bool {
-    let after = match after {
-        Some(images) => images.as_slice(),
-        None => &[],
-    };
+fn image_descriptions_changed(before: &[crate::types::ExtractedImage], after: &[crate::types::ExtractedImage]) -> bool {
     before.len() != after.len()
         || before
             .iter()
@@ -640,11 +630,11 @@ async fn run_captioning_prepass(
     // Merge the prepass result back. Everything the processor produced that the
     // derivation re-reads goes onto `doc`; the rest is carried to the derived
     // result. Previously only description/caption, warnings and usage survived.
-    let description_changed = image_descriptions_changed(&doc.images, caption_result.images.as_ref());
+    let description_changed = image_descriptions_changed(&doc.images, &caption_result.images);
     // Replace the image vec wholesale instead of zipping it against `doc.images`:
     // a processor that adds or removes an image made `zip` truncate to the shorter
     // side, dropping added images and mis-pairing the rest.
-    doc.images = caption_result.images.take().unwrap_or_default();
+    doc.images = std::mem::take(&mut caption_result.images);
     if description_changed {
         doc.pre_rendered_content = None;
     }
@@ -1306,7 +1296,7 @@ async fn run_pipeline_impl(
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
-    whole_reads.put_back(result.images.as_mut());
+    whole_reads.put_back(Some(&mut result.images));
     if let Some(annotations) = unlisted_annotations {
         result.annotations = annotations;
     }
@@ -1595,7 +1585,7 @@ fn drop_unrequested_pages(result: &mut ExtractedDocument, config: &ExtractionCon
         .as_ref()
         .is_some_and(|pages| pages.extract_pages);
     if !requested {
-        result.pages = None;
+        result.pages.clear();
     }
 }
 
@@ -1640,7 +1630,7 @@ fn populate_document_counts(
         .as_ref()
         .map(|p| p.total_count as usize)
         .filter(|&n| n > 0)
-        .or_else(|| result.pages.as_ref().map(Vec::len));
+        .or_else(|| Some(result.pages.len()).filter(|&n| n > 0));
     let pages = match (tracked, format_metadata_page_count(&result.metadata)) {
         (Some(tracked), Some(declared)) => tracked.max(declared),
         (Some(tracked), None) => tracked,
@@ -1649,7 +1639,11 @@ fn populate_document_counts(
     result.counts = crate::types::DocumentCounts {
         pages: source_page_count.map_or(pages, |total| total as usize),
         tables: result.tables.len(),
-        images: result.images.as_ref().map_or(images_dropped_after_ocr, Vec::len),
+        images: if result.images.is_empty() {
+            images_dropped_after_ocr
+        } else {
+            result.images.len()
+        },
     };
 }
 
@@ -1703,8 +1697,8 @@ fn structured_extraction_compliance(
 /// depend on whether per-page output was requested.
 #[cfg(feature = "heuristics")]
 fn measure_text_coverage(result: &ExtractedDocument) -> f32 {
-    match result.pages.as_deref() {
-        Some(pages) if !pages.is_empty() => {
+    match result.pages.as_slice() {
+        pages if !pages.is_empty() => {
             let usable = pages.iter().filter(|page| !page.content.trim().is_empty()).count();
             // ~keep the fallback page list is built from page-tagged elements, so a page with no text has no
             // entry; the source page count restores it to the denominator regardless of page output (#2170).
@@ -1735,7 +1729,7 @@ fn apply_output_format_pass(
     result: &mut ExtractedDocument,
     config: &crate::core::config::extraction::ImageExtractionConfig,
 ) {
-    let images = result.images.as_deref_mut().unwrap_or_default();
+    let images = &mut result.images;
     apply_output_format_pass_with_security_limits(images, &mut result.processing_warnings, config, None);
 }
 
@@ -2428,9 +2422,9 @@ fn normalize_nfc(result: &mut ExtractedDocument, kept_in_rendering: &[String]) {
         } else {
             &[]
         };
-        if let Some(pages) = result.pages.as_mut() {
+        if !result.pages.is_empty() {
             let kept = kept_matcher(kept_in_pages);
-            for page in pages.iter_mut() {
+            for page in result.pages.iter_mut() {
                 if !unicode_normalization::is_nfc(&page.content) {
                     page.content = nfc_around(&page.content, kept.as_ref());
                 }
@@ -2447,7 +2441,7 @@ fn normalize_nfc(result: &mut ExtractedDocument, kept_in_rendering: &[String]) {
                 nfc_table(std::sync::Arc::make_mut(table));
             }
         }
-        for page in result.pages.iter_mut().flatten() {
+        for page in &mut result.pages {
             for table in &mut page.tables {
                 if !table_is_nfc(table) {
                     nfc_table(std::sync::Arc::make_mut(table));
@@ -2490,7 +2484,7 @@ fn normalize_nfc(result: &mut ExtractedDocument, kept_in_rendering: &[String]) {
             .internal_document
             .iter_mut()
             .flat_map(|document| document.images.iter_mut());
-        for image in result.images.iter_mut().flatten().chain(internal_images) {
+        for image in result.images.iter_mut().chain(internal_images) {
             image
                 .description
                 .iter_mut()
@@ -2763,9 +2757,10 @@ fn remap_page_boundaries_after_nfc(result: &mut ExtractedDocument, unnormalized:
     let Some(structure) = result.metadata.pages.as_mut() else {
         return;
     };
-    let Some(boundaries) = structure.boundaries.as_mut() else {
+    let boundaries = &mut structure.boundaries;
+    if boundaries.is_empty() {
         return;
-    };
+    }
     let moved = nfc_offsets(unnormalized, boundaries.iter().flat_map(|b| [b.byte_start, b.byte_end]));
     if let Some(moved) = &moved {
         for boundary in boundaries.iter_mut() {
@@ -2777,7 +2772,7 @@ fn remap_page_boundaries_after_nfc(result: &mut ExtractedDocument, unnormalized:
         || crate::extraction::derive::drop_unusable_page_boundaries(&mut result.metadata, &result.content)
     {
         if let Some(structure) = result.metadata.pages.as_mut() {
-            structure.boundaries = None;
+            structure.boundaries.clear();
         }
         crate::core::diagnostics::push_warning(
             &mut result.processing_warnings,
@@ -2964,7 +2959,7 @@ mod issue_214_text_coverage_tests {
     #[test]
     fn counts_source_pages_missing_from_the_page_list_as_unusable() {
         let result = ExtractedDocument {
-            pages: Some(vec![page(1, "Real text here"), page(3, "More real text")]),
+            pages: vec![page(1, "Real text here"), page(3, "More real text")],
             counts: crate::types::DocumentCounts {
                 pages: 3,
                 tables: 0,
@@ -2978,11 +2973,7 @@ mod issue_214_text_coverage_tests {
     #[test]
     fn measures_fraction_of_non_blank_pages() {
         let result = ExtractedDocument {
-            pages: Some(vec![
-                page(1, "Real text here"),
-                page(2, "   "),
-                page(3, "More real text"),
-            ]),
+            pages: vec![page(1, "Real text here"), page(2, "   "), page(3, "More real text")],
             ..Default::default()
         };
         assert!(
@@ -2995,7 +2986,7 @@ mod issue_214_text_coverage_tests {
     #[test]
     fn measures_full_coverage_when_all_pages_have_text() {
         let result = ExtractedDocument {
-            pages: Some(vec![page(1, "Text one"), page(2, "Text two")]),
+            pages: vec![page(1, "Text one"), page(2, "Text two")],
             ..Default::default()
         };
         assert_eq!(measure_text_coverage(&result), 1.0);
@@ -3004,7 +2995,7 @@ mod issue_214_text_coverage_tests {
     #[test]
     fn measures_zero_coverage_when_all_pages_are_blank() {
         let result = ExtractedDocument {
-            pages: Some(vec![page(1, ""), page(2, "   \n\t")]),
+            pages: vec![page(1, ""), page(2, "   \n\t")],
             ..Default::default()
         };
         assert_eq!(measure_text_coverage(&result), 0.0);
@@ -3013,14 +3004,14 @@ mod issue_214_text_coverage_tests {
     #[test]
     fn falls_back_to_binary_signal_when_pages_are_absent() {
         let with_text = ExtractedDocument {
-            pages: None,
+            pages: Vec::new(),
             content: "Some extracted text".to_string(),
             ..Default::default()
         };
         assert_eq!(measure_text_coverage(&with_text), 1.0);
 
         let empty = ExtractedDocument {
-            pages: None,
+            pages: Vec::new(),
             content: String::new(),
             ..Default::default()
         };
@@ -3030,7 +3021,7 @@ mod issue_214_text_coverage_tests {
     #[test]
     fn falls_back_to_binary_signal_when_pages_is_empty_vec() {
         let result = ExtractedDocument {
-            pages: Some(vec![]),
+            pages: vec![],
             content: "Some text".to_string(),
             ..Default::default()
         };

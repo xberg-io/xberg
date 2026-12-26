@@ -94,9 +94,8 @@ fn plan(primary: &ExtractedDocument, retry: &ExtractedDocument, frame: (u32, u32
             return None;
         }
     }
-    let witness: Vec<[u32; 4]> = retry
-        .ocr_elements
-        .as_deref()?
+    let witness: Vec<[u32; 4]> = Some(retry.ocr_elements.as_slice())
+        .filter(|items| !items.is_empty())?
         .iter()
         .filter(|element| element.level == OcrElementLevel::Line)
         .map(super::bounds)

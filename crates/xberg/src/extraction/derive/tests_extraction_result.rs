@@ -38,12 +38,12 @@ fn issue_2128_should_preserve_boundaries_when_page_text_cannot_locate_them() {
         doc.metadata.pages = Some(crate::types::PageStructure {
             total_count: 1,
             unit_type: crate::types::PageUnitType::Page,
-            boundaries: Some(vec![crate::types::PageBoundary {
+            boundaries: vec![crate::types::PageBoundary {
                 byte_start: 0,
                 byte_end: 20,
                 page_number: 1,
-            }]),
-            pages: None,
+            }],
+            pages: Vec::new(),
         });
         let before = serde_json::to_value(&doc.metadata.pages).unwrap();
         let result = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
@@ -62,20 +62,18 @@ fn issue_2128_should_match_identical_pages_in_sequence() {
     doc.metadata.pages = Some(crate::types::PageStructure {
         total_count: 3,
         unit_type: crate::types::PageUnitType::Page,
-        boundaries: Some(
-            (1..=3)
-                .map(|page_number| crate::types::PageBoundary {
-                    byte_start: 0,
-                    byte_end: 14,
-                    page_number,
-                })
-                .collect(),
-        ),
-        pages: None,
+        boundaries: (1..=3)
+            .map(|page_number| crate::types::PageBoundary {
+                byte_start: 0,
+                byte_end: 14,
+                page_number,
+            })
+            .collect(),
+        pages: Vec::new(),
     });
     let result = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
     assert_eq!(result.content, "Repeated café\n\n\nRepeated café\n\n\nRepeated café");
-    let boundaries = result.metadata.pages.unwrap().boundaries.unwrap();
+    let boundaries = result.metadata.pages.unwrap().boundaries;
     assert_eq!(boundaries.len(), 3);
     for (index, boundary) in boundaries.iter().enumerate() {
         assert_eq!(boundary.page_number, index as u32 + 1);
@@ -94,7 +92,7 @@ fn issue_2128_should_preserve_nonplain_and_renderer_input_metadata() {
     doc.metadata.pages = Some(crate::types::PageStructure {
         total_count: 2,
         unit_type: crate::types::PageUnitType::Page,
-        boundaries: Some(vec![
+        boundaries: vec![
             crate::types::PageBoundary {
                 byte_start: 0,
                 byte_end: 8,
@@ -105,8 +103,8 @@ fn issue_2128_should_preserve_nonplain_and_renderer_input_metadata() {
                 byte_end: 18,
                 page_number: 2,
             },
-        ]),
-        pages: None,
+        ],
+        pages: Vec::new(),
     });
     let before = serde_json::to_value(&doc.metadata.pages).unwrap();
     let formatted = derive_extraction_result(doc.clone(), false, crate::core::config::OutputFormat::Markdown);
@@ -153,8 +151,8 @@ fn assert_final_ocr_page_boundaries(suffix: &str) {
     doc.metadata.pages = Some(crate::types::PageStructure {
         total_count: 10,
         unit_type: crate::types::PageUnitType::Page,
-        boundaries: Some(boundaries),
-        pages: None,
+        boundaries,
+        pages: Vec::new(),
     });
     doc.metadata.title = Some("Synthetic OCR invoice batch".to_string());
     doc.prebuilt_pages = build_pages(&doc, true);
@@ -168,8 +166,8 @@ fn assert_final_page_slices(result: &ExtractedDocument, expected: &[String]) {
     let structure = result.metadata.pages.as_ref().expect("page metadata");
     assert_eq!(structure.total_count, 10);
     assert_eq!(structure.unit_type, crate::types::PageUnitType::Page);
-    let boundaries = structure.boundaries.as_ref().expect("page boundaries");
-    let pages = result.pages.as_ref().expect("per-page OCR content");
+    let boundaries = &structure.boundaries;
+    let pages = &result.pages;
     assert_eq!(boundaries.len(), expected.len());
     assert_eq!(pages.len(), expected.len());
     let mut final_offset = 0;
@@ -377,7 +375,7 @@ fn a_renderer_registered_under_a_built_in_name_serves_that_format() {
         doc
     };
     let page_contents = |result: &crate::types::ExtractedDocument| {
-        let pages = result.pages.as_ref().expect("per-page content");
+        let pages = &result.pages;
         pages.iter().map(|page| page.content.clone()).collect::<Vec<_>>()
     };
     // The replacement renders no pages, so each page keeps the text the extractor gave it.
@@ -643,9 +641,7 @@ fn page_content_markdown_heading_is_formatted() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
 
-    let pages = result
-        .pages
-        .expect("pages must be populated when elements have page numbers");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
 
     assert!(
@@ -685,7 +681,7 @@ fn page_content_plain_format_unchanged() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Plain);
 
-    let pages = result.pages.expect("pages must be populated");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
 
     assert!(
@@ -722,7 +718,7 @@ fn page_content_per_page_isolation() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
 
-    let pages = result.pages.expect("pages must be populated");
+    let pages = result.pages;
     assert_eq!(pages.len(), 2);
 
     let p1 = pages.iter().find(|p| p.page_number == 1).expect("page 1");
@@ -772,7 +768,7 @@ fn page_content_markdown_list_items_formatted() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
 
-    let pages = result.pages.expect("pages must be populated");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
 
     assert!(
@@ -807,7 +803,7 @@ fn page_content_html_format_renders_headings() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Html);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Html);
 
-    let pages = result.pages.expect("pages must be populated");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
 
     assert!(
@@ -852,7 +848,7 @@ fn page_content_prebuilt_pages_no_page_elements_unchanged() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
 
-    let pages = result.pages.expect("pages must be populated");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(
         pages[0].content, "Native PDF page content.",
@@ -877,7 +873,7 @@ fn page_content_prebuilt_page_only_tables_are_preserved() {
     doc.prebuilt_pages = Some(vec![page]);
     let result = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
     assert!(result.tables.is_empty());
-    let pages = result.pages.unwrap();
+    let pages = result.pages;
     assert_eq!(pages[0].page_number, 7);
     assert_eq!(
         serde_json::to_value(pages[0].tables[0].as_ref()).unwrap(),
@@ -942,7 +938,7 @@ fn page_content_page_without_matching_elements_unchanged() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
 
-    let pages = result.pages.expect("pages must be populated");
+    let pages = result.pages;
     assert_eq!(pages.len(), 2);
 
     let p2 = pages.iter().find(|p| p.page_number == 2).expect("page 2");
@@ -987,9 +983,7 @@ fn page_content_json_format_pages_stay_raw() {
         "json format must produce JSON-structured result.content, got: {:?}",
         result.content,
     );
-    let pages = result
-        .pages
-        .expect("pages must be populated when elements have page numbers");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
     assert!(
         !pages[0].content.starts_with('{'),
@@ -1019,7 +1013,7 @@ fn formatted_pages_markdown_splits_rendered_content_per_page() {
         result.content,
         "# Chapter One\n\nBody one.\n\n# Chapter Two\n\nBody two.\n"
     );
-    let pages = result.pages.expect("pages");
+    let pages = result.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].content, "# Chapter One\n\nBody one.\n");
     assert_eq!(pages[1].content, "# Chapter Two\n\nBody two.\n");
@@ -1038,7 +1032,7 @@ fn formatted_pages_ordered_list_keeps_numbering_across_pages() {
 
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
-    let pages = result.pages.expect("pages");
+    let pages = result.pages;
     assert_eq!(pages[0].content, "1. one\n");
     assert_eq!(pages[1].content, "2. two\n3. three\n");
 }
@@ -1069,7 +1063,7 @@ fn formatted_pages_footnote_definition_is_deduplicated_across_pages() {
         "one definition: {:?}",
         result.content
     );
-    let pages = result.pages.expect("pages");
+    let pages = result.pages;
     assert!(pages[0].content.contains("First[^1]"), "page 1: {:?}", pages[0].content);
     assert!(
         pages[0].content.contains("[^1]:"),
@@ -1103,7 +1097,7 @@ fn formatted_pages_html_and_djot_split_rendered_content() {
 
         let raw = derive_extraction_result(doc, false, format.clone());
         let result = crate::core::pipeline::apply_output_format(raw, format);
-        let pages = result.pages.expect("pages");
+        let pages = result.pages;
         assert_eq!(pages.len(), 2);
         assert!(
             pages[0].content.starts_with(expected_p1_prefix),
@@ -1137,7 +1131,7 @@ fn formatted_pages_fall_back_when_marker_would_alter_escaping() {
 
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
-    let pages = result.pages.expect("pages");
+    let pages = result.pages;
     assert_eq!(pages[0].content, "**Bold**\n");
     assert_eq!(pages[1].content, "Second page.\n");
 }
@@ -1160,7 +1154,7 @@ fn formatted_pages_split_code_and_table_boundaries() {
 
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
-    let pages = result.pages.expect("pages");
+    let pages = result.pages;
     assert_eq!(pages[0].content, "```\nfn main() {}\n```\n");
     assert!(pages[1].content.contains("| A | B |"), "{:?}", pages[1].content);
     assert_eq!(result.content.matches("fn main() {}").count(), 1);
@@ -1178,7 +1172,7 @@ fn formatted_pages_fall_back_when_document_holds_marker_delimiters() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
     assert!(result.content.contains(marker_text), "{:?}", result.content);
-    let pages = result.pages.expect("pages");
+    let pages = result.pages;
     assert!(pages[0].content.contains(marker_text), "{:?}", pages[0].content);
     assert_eq!(pages[1].content, "Second page.\n");
 }

@@ -11,9 +11,9 @@ pub(super) fn assert_page_ranges(document: &ExtractedDocument) {
         !document.content.contains("| --- |"),
         "Plain document has no table separator"
     );
-    let pages = document.pages.as_ref().expect("requested page payload");
+    let pages = &document.pages;
     let structure = document.metadata.pages.as_ref().expect("page structure");
-    let boundaries = structure.boundaries.as_ref().expect("Plain page byte ranges");
+    let boundaries = &structure.boundaries;
     assert!(!pages.is_empty());
     assert_eq!(usize::try_from(structure.total_count).unwrap(), pages.len());
     assert_eq!(boundaries.len(), pages.len());

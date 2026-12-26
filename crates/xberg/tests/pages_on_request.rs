@@ -53,11 +53,11 @@ fn pages_are_returned_only_when_requested() {
         let default = extract_uri_document_blocking(&path, None, &without_pages()).expect(fixture);
 
         assert!(
-            requested.pages.as_ref().is_some_and(|pages| !pages.is_empty()),
+            !requested.pages.is_empty(),
             "{fixture}: pages must be returned when extract_pages is true"
         );
         assert!(
-            default.pages.is_none(),
+            default.pages.is_empty(),
             "{fixture}: default config must not return pages"
         );
         assert!(default.counts.pages > 0, "{fixture}: counts.pages must survive");
@@ -100,7 +100,7 @@ fn chunk_page_ranges_survive_when_pages_are_not_requested() {
         let result = extract_uri_document_blocking(&path, None, &chunked(without_pages())).expect(fixture);
 
         // Chunking forces extract_pages through normalization, so pages are returned here.
-        assert!(result.pages.is_some(), "{fixture}: chunking requests pages");
+        assert!(!result.pages.is_empty(), "{fixture}: chunking requests pages");
         let chunks = result.chunks.as_slice();
         assert!(!chunks.is_empty(), "{fixture}: chunks");
         for chunk in chunks {

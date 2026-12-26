@@ -27,7 +27,7 @@ fn should_keep_form_values_and_file_headers_in_source_order_with_forcebold() {
         ..Default::default()
     };
     let document = extract_bytes_document_blocking(&bytes, "application/pdf", &config).unwrap();
-    let pages = document.pages.expect("requested page extraction");
+    let pages = document.pages;
     let page = pages.iter().find(|page| page.page_number == 5).expect("page 5");
     let content = page.content.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(content.contains("Client Sample ID: CAMS 519"), "{content}");

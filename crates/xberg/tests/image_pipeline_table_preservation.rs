@@ -235,7 +235,7 @@ fn assert_table_payload_and_rendering(result: ExtractedDocument, payload: Payloa
     assert_eq!(result.tables.len(), 1, "document table survives pipeline assembly");
     assert_eq!(result.tables[0].cells, expected_cells());
     assert_eq!(result.tables[0].page_number, 1);
-    let pages = result.pages.as_ref().expect("page output requested");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     assert_eq!(pages[0].tables.len(), 1);
@@ -267,7 +267,7 @@ async fn should_preserve_pipeline_table_when_backend_text_is_empty() {
 async fn should_preserve_text_when_standalone_image_pipeline_has_no_tables() {
     let result = run("issue-2144-empty-control", Payload::ProseOnly).await;
     assert_eq!(result.tables.len(), 0);
-    let pages = result.pages.as_ref().expect("page output requested");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     assert_eq!(pages[0].tables.len(), 0);
@@ -287,10 +287,7 @@ async fn should_render_table_once_when_the_legacy_markdown_transcript_is_table_o
 async fn should_keep_both_prose_paragraphs_when_removing_the_duplicate_legacy_table() {
     let payload = Payload::MarkdownWithTrailingProse;
     let result = run("ci-legacy-markdown-table-prose", payload).await;
-    for content in [
-        &result.content,
-        &result.pages.as_ref().expect("page requested")[0].content,
-    ] {
+    for content in [&result.content, &result.pages[0].content] {
         assert_eq!(
             content
                 .matches("The unchanged final inventory note remains here.")
@@ -312,10 +309,7 @@ async fn should_keep_both_prose_paragraphs_when_removing_the_duplicate_legacy_ta
 async fn should_keep_unmatched_legacy_markdown_table_content() {
     let payload = Payload::MarkdownWithUnmatchedTable;
     let result = run("ci-legacy-markdown-unmatched-table", payload).await;
-    for content in [
-        &result.content,
-        &result.pages.as_ref().expect("page requested")[0].content,
-    ] {
+    for content in [&result.content, &result.pages[0].content] {
         assert_eq!(content.matches("KEEPOTHER2144").count(), 1);
         assert_eq!(content.matches("Other").count(), 1);
         assert_eq!(content.matches("Value").count(), 1);

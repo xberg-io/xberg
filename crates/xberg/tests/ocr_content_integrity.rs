@@ -58,10 +58,7 @@ fn test_ocr_content_not_doubled() {
         return;
     }
 
-    let pages = result
-        .pages
-        .as_ref()
-        .expect("pages must be populated when extract_pages=true");
+    let pages = &result.pages;
     assert!(!pages.is_empty(), "at least one page must be present");
 
     let page_content = &pages[0].content;
@@ -119,10 +116,7 @@ fn test_ocr_page_content_matches_top_level_content() {
         return;
     }
 
-    let pages = result
-        .pages
-        .as_ref()
-        .expect("pages must be populated when extract_pages=true");
+    let pages = &result.pages;
     assert!(!pages.is_empty(), "at least one page must be present");
 
     let top_words = result.content.split_whitespace().count();

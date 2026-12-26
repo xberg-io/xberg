@@ -75,7 +75,7 @@ fn config(extract_vector_geometry: bool) -> ExtractionConfig {
 fn a_rectangle_becomes_a_region_with_its_area_and_text() {
     let document =
         extract_bytes_document_blocking(&plan_fixture(), PDF_MIME, &config(false)).expect("the fixture extracts");
-    let pages = document.pages.expect("pages are tracked");
+    let pages = document.pages;
     let geometry = pages[0].geometry.as_ref().expect("the region pass implies geometry");
     assert_eq!(geometry.regions.len(), 1, "one closed rectangle is one face");
     let region = &geometry.regions[0];
@@ -95,7 +95,7 @@ fn a_rectangle_becomes_a_region_with_its_area_and_text() {
 fn asking_for_geometry_keeps_the_paths_next_to_the_regions() {
     let document =
         extract_bytes_document_blocking(&plan_fixture(), PDF_MIME, &config(true)).expect("the fixture extracts");
-    let pages = document.pages.expect("pages are tracked");
+    let pages = document.pages;
     let geometry = pages[0].geometry.as_ref().expect("geometry is present");
     assert!(!geometry.paths.is_empty(), "the rectangle path is reported");
     assert_eq!(geometry.regions.len(), 1);

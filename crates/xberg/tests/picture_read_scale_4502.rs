@@ -171,7 +171,7 @@ fn read(content: &str, words: &[(&str, f64, u32, u32)]) -> ExtractedDocument {
     });
     let mut document = ExtractedDocument::default();
     document.content = content.to_string();
-    document.ocr_elements = Some(words.collect());
+    document.ocr_elements = words.collect();
     document
 }
 

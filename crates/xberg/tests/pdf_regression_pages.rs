@@ -1300,7 +1300,7 @@ mod route_witnesses {
                 document.extraction_method
             ));
         }
-        let elements = document.ocr_elements.as_deref().unwrap_or_default();
+        let elements = document.ocr_elements.as_slice();
         if elements.is_empty() {
             problems.push("the read holds no OCR element".to_string());
         }
@@ -1365,14 +1365,14 @@ mod route_witnesses {
     fn scan_witness_refuses_an_untagged_ocr_element() {
         let Some(page) = listed_page(SCAN) else { return };
         let mut two = read(&page, Route::OcrLayout);
-        let elements = two.ocr_elements.as_mut().expect("OCR elements on the scan page");
+        let elements = &mut two.ocr_elements;
         assert!(elements.len() >= 2, "{SCAN} has fewer than two OCR elements");
         elements.truncate(2);
         let problems = scan_problems(&two);
         assert!(problems.is_empty(), "two Tesseract elements must pass: {problems:?}");
         for name in ["tesseract", "tesseract-iterator"] {
             let mut tagged = two.clone();
-            tagged.ocr_elements.as_mut().expect("two elements")[1]
+            tagged.ocr_elements[1]
                 .backend_metadata
                 .insert("backend".to_string(), serde_json::json!(name));
             let problems = scan_problems(&tagged);
@@ -1385,7 +1385,7 @@ mod route_witnesses {
             ["paddleocr", "paddleocr-tesseract", "tesseract-impostor"].map(|name| Some(serde_json::json!(name)));
         for backend in [None, Some(serde_json::json!(7))].into_iter().chain(others) {
             let mut cut = two.clone();
-            let metadata = &mut cut.ocr_elements.as_mut().expect("two elements")[1].backend_metadata;
+            let metadata = &mut cut.ocr_elements[1].backend_metadata;
             match backend.clone() {
                 None => metadata.remove("backend"),
                 Some(value) => metadata.insert("backend".to_string(), value),
@@ -1394,7 +1394,7 @@ mod route_witnesses {
                 !scan_problems(&cut).is_empty(),
                 "one Tesseract element and one with backend {backend:?} passed"
             );
-            cut.ocr_elements.as_mut().expect("two elements").reverse();
+            cut.ocr_elements.reverse();
             assert!(
                 !scan_problems(&cut).is_empty(),
                 "one element with backend {backend:?} before a Tesseract element passed"
@@ -1407,14 +1407,11 @@ mod route_witnesses {
     fn scan_witness_refuses_a_read_without_ocr_elements() {
         let Some(page) = listed_page(SCAN) else { return };
         let mut document = read(&page, Route::OcrLayout);
-        for elements in [Some(Vec::new()), None] {
-            document.ocr_elements = elements;
-            assert!(
-                !scan_problems(&document).is_empty(),
-                "a read with OCR elements {:?} passed",
-                document.ocr_elements
-            );
-        }
+        document.ocr_elements = Vec::new();
+        assert!(
+            !scan_problems(&document).is_empty(),
+            "a read without OCR elements passed"
+        );
     }
 
     /// The native read of the same pages has no OCR and no layout model, so both witnesses must fail.

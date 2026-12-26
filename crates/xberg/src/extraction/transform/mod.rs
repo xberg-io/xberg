@@ -190,12 +190,12 @@ pub fn transform_extraction_result_to_elements(result: &ExtractedDocument) -> Ve
 
     let mut elements = Vec::new();
 
-    if let Some(ref pages) = result.pages {
-        for page in pages {
-            process_page_into_elements(&mut elements, result, page, pages.len());
-        }
-    } else {
+    if result.pages.is_empty() {
         process_flat_result_into_elements(&mut elements, result);
+    } else {
+        for page in &result.pages {
+            process_page_into_elements(&mut elements, result, page, result.pages.len());
+        }
     }
 
     elements
@@ -218,7 +218,7 @@ fn process_page_into_elements(
 
     process_tables(elements, &page.tables, page_number);
 
-    let all_images = result.images.as_deref().unwrap_or(&[]);
+    let all_images = result.images.as_slice();
     process_images(elements, &page.image_indices, all_images, page_number);
 
     if !hierarchy_covered_body {
@@ -231,7 +231,7 @@ fn process_page_into_elements(
 }
 
 /// Convert a paged-less `ExtractedDocument` (flat `content`/`tables`/`images`) into
-/// `elements`, mirroring the original fallback branch used when `result.pages` is `None`.
+/// `elements`, mirroring the original fallback branch used when `result.pages` is empty.
 fn process_flat_result_into_elements(elements: &mut Vec<Element>, result: &ExtractedDocument) {
     process_content(elements, &result.content, 1);
 
@@ -253,45 +253,43 @@ fn process_flat_result_into_elements(elements: &mut Vec<Element>, result: &Extra
         });
     }
 
-    if let Some(ref images) = result.images {
-        for image in images {
-            let image_text = format!(
-                "Image: {} ({}x{})",
-                image.format,
-                image.width.unwrap_or(0),
-                image.height.unwrap_or(0)
-            );
-            let page_num = image.page_number.unwrap_or(1);
+    for image in &result.images {
+        let image_text = format!(
+            "Image: {} ({}x{})",
+            image.format,
+            image.width.unwrap_or(0),
+            image.height.unwrap_or(0)
+        );
+        let page_num = image.page_number.unwrap_or(1);
 
-            let element_id = elements::generate_element_id(
-                &image_text,
-                crate::types::ElementType::Image,
-                Some(page_num),
-                elements.len(),
-            );
-            elements.push(Element {
-                element_id,
-                element_type: crate::types::ElementType::Image,
-                text: image_text,
-                metadata: crate::types::ElementMetadata {
-                    page_number: Some(page_num),
-                    filename: None,
-                    coordinates: None,
-                    element_index: Some(elements.len()),
-                    additional: {
-                        let mut m = std::collections::HashMap::new();
-                        m.insert("format".to_string(), image.format.to_string());
-                        if let Some(width) = image.width {
-                            m.insert("width".to_string(), width.to_string());
-                        }
-                        if let Some(height) = image.height {
-                            m.insert("height".to_string(), height.to_string());
-                        }
-                        m
-                    },
+        let element_id = elements::generate_element_id(
+            &image_text,
+            crate::types::ElementType::Image,
+            Some(page_num),
+            elements.len(),
+        );
+        elements.push(Element {
+            element_id,
+            element_type: crate::types::ElementType::Image,
+            text: image_text,
+            metadata: crate::types::ElementMetadata {
+                page_number: Some(page_num),
+                filename: None,
+                coordinates: None,
+                element_index: Some(elements.len()),
+                additional: {
+                    let mut m = std::collections::HashMap::new();
+                    m.insert("format".to_string(), image.format.to_string());
+                    if let Some(width) = image.width {
+                        m.insert("width".to_string(), width.to_string());
+                    }
+                    if let Some(height) = image.height {
+                        m.insert("height".to_string(), height.to_string());
+                    }
+                    m
                 },
-            });
-        }
+            },
+        });
     }
 }
 

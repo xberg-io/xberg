@@ -60,7 +60,7 @@ fn should_extract_svg_output_as_image() {
     let result = extract_bytes_document_blocking(notebook.as_bytes(), "application/x-ipynb+json", &config)
         .expect("notebook extraction should succeed");
 
-    let images = result.images.as_ref().expect("images must be populated");
+    let images = &result.images;
     let svg_images: Vec<_> = images.iter().filter(|img| img.format == "svg").collect();
 
     assert_eq!(
@@ -104,7 +104,7 @@ fn should_extract_markdown_cell_attachment_as_image() {
     let result = extract_bytes_document_blocking(notebook.as_bytes(), "application/x-ipynb+json", &config)
         .expect("notebook extraction should succeed");
 
-    let images = result.images.as_ref().expect("images must be populated");
+    let images = &result.images;
     let png_images: Vec<_> = images.iter().filter(|img| img.format == "png").collect();
 
     assert_eq!(
@@ -194,7 +194,7 @@ fn should_warn_when_attachment_mime_type_is_unsupported() {
         .expect("notebook extraction should succeed even with an unsupported attachment");
 
     assert!(
-        result.images.as_ref().map(|images| images.is_empty()).unwrap_or(true),
+        result.images.is_empty(),
         "an unsupported-MIME attachment must not produce an image"
     );
     assert!(

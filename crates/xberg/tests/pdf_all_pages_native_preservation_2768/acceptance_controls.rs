@@ -61,7 +61,7 @@ async fn automatic_all_pages_replaces_a_disjoint_invisible_junk_layer() {
         );
     }
     let automatic = read(&bytes, &config).await;
-    assert_eq!(automatic.pages.as_ref().unwrap().len(), 4);
+    assert_eq!(automatic.pages.len(), 4);
     assert!(
         automatic.metadata.ocr_used,
         "automatic method {:?}, words {}, warnings {:?}",
@@ -280,7 +280,7 @@ async fn naca_2425_all_pages_replaces_the_junk_layer_with_the_confident_read() {
         "{printed} against {wanted}: the page repeats its table"
     );
     assert!(
-        automatic.pages.as_ref().unwrap()[0]
+        automatic.pages[0]
             .ocr_confidence
             .as_ref()
             .unwrap()

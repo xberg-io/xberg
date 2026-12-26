@@ -513,7 +513,7 @@ async fn test_jupyter_mime_output_handling() {
     let extraction = result.expect("Operation failed");
 
     assert!(
-        extraction.images.as_ref().is_some_and(|images| !images.is_empty()),
+        !extraction.images.is_empty(),
         "Should extract image MIME outputs into the images collection"
     );
 
@@ -599,8 +599,7 @@ async fn test_jupyter_pandoc_baseline_alignment() {
         let extraction = result.expect("Operation failed");
 
         assert!(
-            !extraction.content.trim().is_empty()
-                || extraction.images.as_ref().is_some_and(|images| !images.is_empty()),
+            !extraction.content.trim().is_empty() || !extraction.images.is_empty(),
             "{}: Should extract cell content or outputs",
             notebook_name
         );
@@ -768,8 +767,7 @@ mod rendering_modes {
             .await
             .expect("notebook extraction should succeed")
             .images
-            .map(|imgs| imgs.len())
-            .unwrap_or(0)
+            .len()
     }
 
     #[tokio::test]

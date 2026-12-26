@@ -449,7 +449,7 @@ fn retained_size(document: &ExtractedDocument, limit: usize) -> Option<usize> {
     if document.raw_ocr_source_frame.is_some() || !document.llm_usage.is_empty() {
         return None;
     }
-    if has_nested_read(&document.children, document.images.as_deref().unwrap_or_default())
+    if has_nested_read(&document.children, document.images.as_slice())
         || [&document.ocr_internal_document, &document.internal_document]
             .into_iter()
             .flatten()

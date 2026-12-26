@@ -43,7 +43,7 @@ async fn tesseract_page_at_raster(
     let output = crate::core::extractor::extract_bytes(FOLIO, "application/pdf", &config)
         .await
         .unwrap();
-    let [page] = output.pages.as_deref().unwrap() else {
+    let [page] = output.pages.as_slice() else {
         panic!("expected one OCR page");
     };
     let raster = page

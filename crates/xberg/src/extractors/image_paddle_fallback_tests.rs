@@ -27,7 +27,7 @@ fn word(text: &str, recognition: f64) -> OcrElement {
 fn tesseract_words(words: &[(&str, f64)]) -> ExtractedDocument {
     ExtractedDocument {
         content: words.iter().map(|(text, _)| *text).collect::<Vec<_>>().join(" "),
-        ocr_elements: Some(words.iter().map(|(text, conf)| word(text, *conf)).collect()),
+        ocr_elements: words.iter().map(|(text, conf)| word(text, *conf)).collect(),
         ..Default::default()
     }
 }
@@ -1054,7 +1054,7 @@ async fn a_real_receipt_photo_is_read_by_paddle() {
     let result = crate::core::extractor::extract_bytes(&bytes, "image/jpeg", &config)
         .await
         .expect("extraction");
-    let page = result.pages.as_ref().and_then(|pages| pages.first()).expect("one page");
+    let page = result.pages.first().expect("one page");
     assert_eq!(
         page.ocr_confidence
             .as_ref()

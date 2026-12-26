@@ -49,7 +49,7 @@ async fn should_keep_image_alt_text_inline_without_its_destination() {
     assert_eq!(uris.len(), 1);
     assert_eq!(uris[0].url, "https://example.com/i.png");
     assert_eq!(uris[0].label.as_deref(), Some("Logo"));
-    assert!(result.images.is_none_or(|images| images.is_empty()));
+    assert!(result.images.is_empty());
 }
 
 #[tokio::test]
@@ -110,7 +110,7 @@ async fn should_keep_decoded_image_bytes_and_description_with_inline_alt_text() 
     let source = "alpha ![Logo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==) omega";
     let result = extract_plain_markdown(source).await;
     assert_eq!(result.content, "alpha Logo omega");
-    let images = result.images.expect("The data URI should still decode");
+    let images = result.images;
     assert_eq!(images.len(), 1);
     assert_eq!(images[0].format, "png");
     assert_eq!(images[0].description.as_deref(), Some("Logo"));
