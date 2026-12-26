@@ -52,7 +52,7 @@ fn retry_run(failures: Vec<OcrPageFailure>) -> ocr::MixedOcrRun {
         },
         #[cfg(feature = "formula-recognition")]
         formula_layout_inputs: None,
-        #[cfg(feature = "layout-detection")]
+        #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
         layout_inputs: None,
     }
 }
@@ -63,6 +63,7 @@ fn a_discarded_whole_read_keeps_its_usage() {
         failing_pages: Vec::new(),
         fallback: true,
         native_script_pages: Vec::new(),
+        refused_layer_pages: Vec::new(),
         total_chars: 0,
         alnum_ws_chars: 0,
         alnum_ws_ratio: 0.0,
@@ -110,6 +111,7 @@ fn a_whole_read_that_keeps_the_native_text_keeps_its_usage() {
         &metadata,
         "native words".to_string(),
         whole_read(true),
+        &[],
     );
 
     assert_eq!(routed, ("native words".to_string(), ExtractionMethod::Native));
@@ -188,7 +190,7 @@ fn an_empty_page_of_a_whole_read_keeps_its_trusted_native_text() {
     read.text = ocr::join_run_pages(&read.page_texts, None, 0);
     let mut routing = OcrRoutingState::default();
 
-    let (text, method) = adopt_whole_read(&mut routing, native_sources, &metadata, native_text.clone(), read);
+    let (text, method) = adopt_whole_read(&mut routing, native_sources, &metadata, native_text.clone(), read, &[]);
 
     assert_eq!(method, ExtractionMethod::Ocr);
     assert!(
@@ -237,6 +239,7 @@ fn a_blank_read_with_page_rasters_and_checks_off_keeps_the_native_text() {
         &metadata,
         "native words".to_string(),
         read,
+        &[],
     );
 
     assert_eq!(routed, ("native words".to_string(), ExtractionMethod::Native));

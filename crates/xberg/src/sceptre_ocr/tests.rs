@@ -500,7 +500,7 @@ fn should_join_lines_and_build_layout_document() {
             y1: 43.0,
         })
     );
-    assert!(result.ocr_elements.is_none());
+    assert!(result.ocr_elements.is_empty());
 }
 
 #[cfg(auto_rotate)]
@@ -1055,11 +1055,11 @@ fn standalone_ort_feature_preserves_shared_provider_override_policy() {
     use crate::core::config::acceleration::ExecutionProviderType;
 
     assert_eq!(
-        crate::ort_discovery::parse_execution_provider_override(" CPU "),
+        crate::inference::discovery::parse_execution_provider_override(" CPU "),
         Some(ExecutionProviderType::Cpu)
     );
     assert_eq!(
-        crate::ort_discovery::parse_execution_provider_override("not-a-provider"),
+        crate::inference::discovery::parse_execution_provider_override("not-a-provider"),
         None
     );
 }

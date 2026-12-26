@@ -27,7 +27,7 @@ async fn test_markdown_resolves_images() {
     let config = config_with_images();
     let result = extract_uri_document(&path, None, &config).await.unwrap();
 
-    let images = result.images.as_ref().expect("should have images");
+    let images = &result.images;
     assert_eq!(images.len(), 2, "expected 2 resolved images, got {}", images.len());
 
     for img in images {
@@ -45,7 +45,7 @@ async fn test_markdown_bytes_no_resolution() {
         .await
         .unwrap();
 
-    let image_count = result.images.as_ref().map_or(0, |imgs| imgs.len());
+    let image_count = result.images.len();
     assert_eq!(image_count, 0, "extract_bytes_document should not resolve local images");
 }
 
@@ -56,7 +56,7 @@ async fn test_latex_resolves_images() {
     let config = config_with_images();
     let result = extract_uri_document(&path, None, &config).await.unwrap();
 
-    let images = result.images.as_ref().expect("should have images");
+    let images = &result.images;
     assert_eq!(images.len(), 2, "expected 2 resolved images, got {}", images.len());
 }
 
@@ -67,7 +67,7 @@ async fn test_rst_resolves_images() {
     let config = config_with_images();
     let result = extract_uri_document(&path, Some("text/x-rst"), &config).await.unwrap();
 
-    let images = result.images.as_ref().expect("should have images");
+    let images = &result.images;
     assert_eq!(images.len(), 2, "expected 2 resolved images, got {}", images.len());
 }
 
@@ -78,7 +78,7 @@ async fn test_orgmode_resolves_images() {
     let config = config_with_images();
     let result = extract_uri_document(&path, Some("text/x-org"), &config).await.unwrap();
 
-    let images = result.images.as_ref().expect("should have images");
+    let images = &result.images;
     assert_eq!(images.len(), 2, "expected 2 resolved images, got {}", images.len());
 }
 
@@ -91,7 +91,7 @@ async fn test_typst_resolves_images() {
         .await
         .unwrap();
 
-    let images = result.images.as_ref().expect("should have images");
+    let images = &result.images;
     assert_eq!(images.len(), 2, "expected 2 resolved images, got {}", images.len());
 }
 
@@ -101,7 +101,7 @@ async fn test_djot_resolves_images() {
     let config = config_with_images();
     let result = extract_uri_document(&path, Some("text/djot"), &config).await.unwrap();
 
-    let images = result.images.as_ref().expect("should have images");
+    let images = &result.images;
     assert_eq!(images.len(), 2, "expected 2 resolved images, got {}", images.len());
 }
 
@@ -117,7 +117,7 @@ async fn test_traversal_blocked() {
         .await
         .unwrap();
 
-    let image_count = result.images.as_ref().map_or(0, |imgs| imgs.len());
+    let image_count = result.images.len();
     assert_eq!(image_count, 0, "traversal paths should not resolve to images");
 
     let _ = std::fs::remove_dir_all(&tmp_dir);

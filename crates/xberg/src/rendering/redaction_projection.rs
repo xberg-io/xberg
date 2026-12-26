@@ -1,5 +1,7 @@
 use crate::extractors::security::SecurityLimits;
 use comrak::nodes::{AstNode, NodeCode, NodeMath, NodeValue};
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 
 /// The reader's operations for each byte of `max_content_size`. It charges every byte of the
@@ -73,6 +75,9 @@ pub(crate) struct VisibleMarkdown {
     atoms: Vec<PlainAtom>,
     normalized_math: Option<Vec<Range<usize>>>,
     budget: Budget,
+    /// Where the values that the Markdown spells differently from what they are start in `text`.
+    /// Plain text has none of them.
+    hidden_from: Option<usize>,
     /// The Markdown is xberg's own output, whose dollar math is escaped as Markdown text.
     written_by_xberg: bool,
 }
@@ -81,7 +86,7 @@ impl VisibleMarkdown {
     /// Text that the Markdown writer did not produce. Its dollar math stays as written, since a
     /// backslash there is the author's own.
     pub fn parse(markdown: &str, limits: &SecurityLimits) -> Option<Self> {
-        Self::parse_with(markdown, limits, false, false).ok()
+        Self::parse_with(markdown, limits, false, false, false).ok()
     }
 
     /// Markdown that the Markdown writer produced, whose dollar math is escaped as Markdown text.
@@ -91,13 +96,15 @@ impl VisibleMarkdown {
     }
 
     pub fn parse_binary(markdown: &str, limits: &SecurityLimits) -> Option<Self> {
-        Self::parse_with(markdown, limits, true, true).ok()
+        Self::parse_with(markdown, limits, true, true, false).ok()
     }
 
-    /// [`parse`](Self::parse) or Markdown that the writer produced, naming the security limit
-    /// the Markdown exceeds. `Err(None)` is Markdown whose reading cannot be proved.
+    /// The reading of a whole formatted rendering. Unlike [`parse`](Self::parse) it also holds the
+    /// link targets, link titles and code languages that the Markdown spells differently from what
+    /// they are. `Err` names the security limit the Markdown exceeds; `Err(None)` is Markdown whose
+    /// reading cannot be proved.
     pub fn read(markdown: &str, limits: &SecurityLimits, written_by_xberg: bool) -> Result<Self, Option<&'static str>> {
-        Self::parse_with(markdown, limits, written_by_xberg, false)
+        Self::parse_with(markdown, limits, written_by_xberg, false, true)
     }
 
     fn parse_with(
@@ -105,6 +112,7 @@ impl VisibleMarkdown {
         limits: &SecurityLimits,
         written_by_xberg: bool,
         normalize_math: bool,
+        read_respelled: bool,
     ) -> Result<Self, Option<&'static str>> {
         const SIZE: Option<&str> = Some("max_content_size");
         if markdown.len() > limits.max_content_size {
@@ -131,7 +139,10 @@ impl VisibleMarkdown {
             normalized_math: normalize_math.then(Vec::new),
             budget,
             written_by_xberg,
+            hidden_from: None,
         };
+        let mut hidden = BTreeSet::new();
+        let definitions = OnceCell::new();
         for node in root.descendants() {
             let depth = node
                 .ancestors()
@@ -148,6 +159,19 @@ impl VisibleMarkdown {
                 return Err(SIZE);
             }
             appended.ok_or(None)?;
+            if read_respelled {
+                respelled_values(node, markdown, &lines, &definitions, &mut hidden);
+            }
+        }
+        if !hidden.is_empty() {
+            result.hidden_from = Some(result.text.len());
+            for value in hidden {
+                result.unmapped("\n\n");
+                result.unmapped(&value);
+            }
+            if result.budget.failed {
+                return Err(SIZE);
+            }
         }
         Ok(result)
     }
@@ -564,7 +588,8 @@ impl VisibleMarkdown {
     // associated without changing either string supplied to the configured matchers. ~keep
     pub fn on_plain(&self, plain: &str, mut annotation_separator: Option<usize>) -> Option<Self> {
         let mut source = plain.char_indices().peekable();
-        let mut visible = self.text.char_indices().peekable();
+        let (shown, hidden) = self.text.split_at(self.hidden_from.unwrap_or(self.text.len()));
+        let mut visible = shown.char_indices().peekable();
         let mut result = Self {
             text: String::new(),
             origins: Vec::new(),
@@ -572,8 +597,9 @@ impl VisibleMarkdown {
             normalized_math: None,
             budget: self.budget.clone(),
             written_by_xberg: self.written_by_xberg,
+            hidden_from: self.hidden_from,
         };
-        if !self.text.starts_with(char::is_whitespace) {
+        if !shown.starts_with(char::is_whitespace) {
             while let Some((_, character)) = source.next_if(|(_, character)| character.is_whitespace()) {
                 if !result.budget.spend(0, character.len_utf8()) {
                     return None;
@@ -608,7 +634,7 @@ impl VisibleMarkdown {
                     .next_if(|(index, next)| next.is_whitespace() && next_atom.is_none_or(|start| *index < start))
                     .is_some()
                 {}
-                let visible_end = visible.peek().map_or(self.text.len(), |(index, _)| *index);
+                let visible_end = visible.peek().map_or(shown.len(), |(index, _)| *index);
                 let text = &self.text[visible_start..visible_end];
                 let identity = text.len() == character.len_utf8() && plain.get(start..end) == Some(text);
                 result.span(text, Some(start..end), identity);
@@ -623,9 +649,109 @@ impl VisibleMarkdown {
         }
         let trailing_whitespace =
             source.all(|(_, character)| character.is_whitespace() && result.budget.spend(0, character.len_utf8()));
+        // The rendering that spells these values is dropped, so no source range has to cover them. ~keep
+        if !hidden.is_empty() {
+            result.discarded_label(hidden);
+        }
         (!result.budget.failed && atoms.next().is_none() && annotation_separator.is_none() && trailing_whitespace)
             .then_some(result)
     }
+}
+
+/// The destinations and titles that the reference definitions of `markdown` spell.
+fn reference_definitions(markdown: &str) -> HashSet<&str> {
+    let mut spelled = HashSet::new();
+    for line in markdown.lines().filter(|line| line.starts_with('[')) {
+        let Some((_, target)) = line.split_once("]: ") else {
+            continue;
+        };
+        let (address, title) = match target.strip_prefix('<').and_then(|angled| angled.split_once('>')) {
+            Some(parts) => parts,
+            None => target.split_at(target.find(' ').unwrap_or(target.len())),
+        };
+        spelled.insert(address);
+        if let Some(title) = title.strip_prefix(" \"").and_then(|title| title.strip_suffix('"')) {
+            spelled.insert(title);
+        }
+    }
+    spelled
+}
+
+/// The link targets, link titles and code languages of `node` that source matching cannot read:
+/// the writer encodes a space of a destination and escapes quotes and backslashes, and an address
+/// can be percent-encoded already.
+fn respelled_values<'m>(
+    node: &AstNode<'_>,
+    markdown: &'m str,
+    lines: &[usize],
+    definitions: &OnceCell<HashSet<&'m str>>,
+    values: &mut BTreeSet<String>,
+) {
+    let data = node.data.borrow();
+    let raw = || {
+        source_range(node, markdown, lines)
+            .and_then(|range| markdown.get(range))
+            .unwrap_or_default()
+    };
+    match &data.value {
+        NodeValue::Link(link) | NodeValue::Image(link) => {
+            let raw = raw();
+            let destination = raw.rfind("](").and_then(|start| raw.get(start + 2..));
+            let address = link.url.as_str();
+            let spelled = match destination {
+                Some(destination) => destination.contains(address),
+                None if raw.starts_with('<') => raw.contains(address.strip_prefix("mailto:").unwrap_or(address)),
+                None => definitions
+                    .get_or_init(|| reference_definitions(markdown))
+                    .contains(address),
+            };
+            if !spelled {
+                values.insert(address.to_owned());
+            }
+            if let Some(decoded) = percent_decoded(address) {
+                values.insert(decoded);
+            }
+            let title = link.title.as_str();
+            let spelled = title.is_empty()
+                || destination.map_or_else(
+                    || {
+                        definitions
+                            .get_or_init(|| reference_definitions(markdown))
+                            .contains(title)
+                    },
+                    |destination| destination.contains(title),
+                );
+            if !spelled {
+                values.insert(title.to_owned());
+            }
+        }
+        NodeValue::CodeBlock(block)
+            if !block.info.is_empty() && !raw().lines().next().is_some_and(|fence| fence.contains(&block.info)) =>
+        {
+            values.insert(block.info.clone());
+        }
+        _ => {}
+    }
+}
+
+/// `address` with its percent sequences decoded, or `None` when it has none.
+fn percent_decoded(address: &str) -> Option<String> {
+    let bytes = address.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        let hex = |offset: usize| bytes.get(at + offset).and_then(|&byte| char::from(byte).to_digit(16));
+        if byte == b'%'
+            && let Some((high, low)) = hex(1).zip(hex(2))
+        {
+            decoded.push((high * 16 + low) as u8);
+            at += 3;
+        } else {
+            decoded.push(byte);
+            at += 1;
+        }
+    }
+    (decoded.len() != bytes.len()).then(|| String::from_utf8_lossy(&decoded).into_owned())
 }
 
 fn math_plain_payload(plain: &str, start: usize, text: &str, delimiter: &str) -> Option<(Range<usize>, usize)> {
@@ -747,6 +873,48 @@ mod tests {
         assert!(display.text.contains(r"a \\ b"), "{:?}", display.text);
         let code = VisibleMarkdown::parse_written("Let $`a \\\\ b`$ hold.\n", &limits).unwrap();
         assert!(code.text.contains(r"a \\ b"), "{:?}", code.text);
+    }
+
+    #[test]
+    fn a_value_the_markdown_respells_needs_a_match_in_what_it_means() {
+        let limits = SecurityLimits::default();
+        let markdown = "See [report](Jane%20Doe.pdf \"the \\\"Q\\\" file\") now.";
+        let projection = VisibleMarkdown::read(markdown, &limits, true).unwrap();
+
+        assert_eq!(projection.text, "See report now.\n\nJane Doe.pdf\n\nthe \"Q\" file");
+        let start = projection.text.find("Jane Doe").unwrap();
+        let finding = start..start + "Jane Doe".len();
+        assert!(!projection.covered(std::slice::from_ref(&finding), &[]));
+        let proven = projection
+            .on_plain("See report now.", None)
+            .expect("plain correspondence");
+        assert_eq!(proven.text, projection.text);
+        assert!(proven.covered(std::slice::from_ref(&finding), &[]));
+    }
+
+    #[test]
+    fn reference_definitions_spell_their_targets_and_titles() {
+        let markdown = "[a][1] [b][2]\n\n[1]: <b c.pdf> \"t u\"\n[2]: d.pdf\n";
+        let projection = VisibleMarkdown::read(markdown, &SecurityLimits::default(), true).unwrap();
+
+        assert_eq!(projection.text, "a b");
+    }
+
+    #[test]
+    fn a_cell_or_heading_reading_holds_only_the_visible_text() {
+        let projection = VisibleMarkdown::parse("[report](Jane%20Doe.pdf)", &SecurityLimits::default()).unwrap();
+
+        assert_eq!(projection.text, "report");
+    }
+
+    #[test]
+    fn a_value_the_markdown_spells_as_it_is_adds_nothing() {
+        let markdown = "[a](<b c.pdf> \"t\") <jane@example.com> ![i](x.png)\n\n```rust\nfn f() {}\n```\n";
+        let projection = VisibleMarkdown::read(markdown, &SecurityLimits::default(), true).unwrap();
+
+        assert!(!projection.text.contains("b c.pdf"), "{:?}", projection.text);
+        assert!(!projection.text.contains("x.png"), "{:?}", projection.text);
+        assert!(!projection.text.contains("mailto:"), "{:?}", projection.text);
     }
 
     #[test]

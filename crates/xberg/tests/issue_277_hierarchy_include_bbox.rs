@@ -54,7 +54,7 @@ async fn hierarchy_include_bbox_false_strips_bbox_from_all_blocks() {
         .await
         .expect("PDF extraction failed");
 
-    let pages = result.pages.as_ref().expect("pages should be extracted");
+    let pages = &result.pages;
     assert!(!pages.is_empty(), "at least one page should be extracted");
 
     let mut total_blocks = 0usize;

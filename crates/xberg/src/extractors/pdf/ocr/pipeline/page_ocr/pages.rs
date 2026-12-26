@@ -832,7 +832,8 @@ impl PageOcrContext<'_> {
             paint_retention.insert(page_idx, retained);
         }
 
-        if let Some(ref mut elems) = ocr_result.ocr_elements {
+        if !ocr_result.ocr_elements.is_empty() {
+            let elems = &mut ocr_result.ocr_elements;
             #[cfg(feature = "pdf")]
             let public_elements = {
                 let (_, layout_height) = resolved_ocr_layout_dimensions(
@@ -1155,13 +1156,8 @@ impl PageOcrContext<'_> {
         };
 
         #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-        if ocr_result.ocr_internal_document.is_some()
-            || ocr_result
-                .ocr_elements
-                .as_ref()
-                .is_some_and(|elements| !elements.is_empty())
-        {
-            let elements = ocr_result.ocr_elements.as_deref().unwrap_or_default();
+        if ocr_result.ocr_internal_document.is_some() || !ocr_result.ocr_elements.is_empty() {
+            let elements = ocr_result.ocr_elements.as_slice();
             let detection = layout_detections.and_then(|detections| detections.get(page_idx));
 
             let ocr_render_width = encoded_batch[offset].2;
@@ -2138,7 +2134,7 @@ impl PageOcrContext<'_> {
 /// confidence would judge text it did not measure.
 fn discard_replaced_page_read(read: &mut crate::types::ExtractedDocument) {
     read.ocr_internal_document = None;
-    read.ocr_elements = None;
+    read.ocr_elements = Vec::new();
     for key in [
         "mean_text_conf",
         "word_count",

@@ -94,8 +94,8 @@ async fn read(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 
 fn assert_same_tables(actual: &ExtractedDocument, forced: &ExtractedDocument) {
     assert_eq!(actual.tables.len(), 2, "all accepted OCR tables survive");
-    let actual_pages = actual.pages.as_ref().unwrap();
-    let forced_pages = forced.pages.as_ref().unwrap();
+    let actual_pages = &actual.pages;
+    let forced_pages = &forced.pages;
     assert_eq!(actual_pages.len(), 2);
     for (actual_page, forced_page) in actual_pages.iter().zip(forced_pages) {
         assert_eq!(actual_page.page_number, forced_page.page_number);
@@ -114,13 +114,7 @@ fn assert_same_tables(actual: &ExtractedDocument, forced: &ExtractedDocument) {
 
 fn assert_same_page_payload(actual: &ExtractedDocument, forced: &ExtractedDocument) {
     assert_same_tables(actual, forced);
-    for (page, reference) in actual
-        .pages
-        .as_ref()
-        .unwrap()
-        .iter()
-        .zip(forced.pages.as_ref().unwrap())
-    {
+    for (page, reference) in actual.pages.iter().zip(&forced.pages) {
         assert_eq!(page.content, reference.content, "per-page OCR text survives");
     }
 }
@@ -169,28 +163,15 @@ async fn automatic_all_pages_keeps_the_ocr_tables_and_page_texts() {
         },
     )
     .await;
-    assert_eq!(native.pages.as_ref().unwrap().len(), 2);
-    assert!(
-        native
-            .pages
-            .as_ref()
-            .unwrap()
-            .iter()
-            .all(|page| page.content.contains("REVIEW COPY"))
-    );
+    assert_eq!(native.pages.len(), 2);
+    assert!(native.pages.iter().all(|page| page.content.contains("REVIEW COPY")));
     let forced = whole_document_control(&bytes, &automatic).await;
     let actual = read(&bytes, &automatic).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
     assert_same_tables(&actual, &forced);
     super::plain_contract::assert_page_ranges(&actual);
     super::plain_contract::assert_page_ranges(&forced);
-    for (page, reference) in actual
-        .pages
-        .as_ref()
-        .unwrap()
-        .iter()
-        .zip(forced.pages.as_ref().unwrap())
-    {
+    for (page, reference) in actual.pages.iter().zip(&forced.pages) {
         super::plain_contract::assert_scanned_table_body(page, reference);
         assert_rejects_changed_table_text(page, reference);
     }
@@ -231,7 +212,7 @@ async fn requested_ocr_elements_keep_the_whole_document_payload() {
     let forced = whole_document_control(&bytes, &automatic).await;
     let actual = read(&bytes, &automatic).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Ocr));
-    assert!(!forced.ocr_elements.as_ref().unwrap().is_empty());
+    assert!(!forced.ocr_elements.is_empty());
     assert_eq!(
         serde_json::to_value(&actual.ocr_elements).unwrap(),
         serde_json::to_value(&forced.ocr_elements).unwrap()
@@ -265,7 +246,7 @@ async fn every_output_format_accepts_the_same_pages_as_plain_output() {
         let actual = read(&bytes, &config).await;
         assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
         assert_same_tables(&actual, &forced);
-        for (page, plain_page) in actual.pages.as_ref().unwrap().iter().zip(plain.pages.as_ref().unwrap()) {
+        for (page, plain_page) in actual.pages.iter().zip(&plain.pages) {
             let content = unescaped(&page.content);
             for word in unescaped(&plain_page.content).split_whitespace() {
                 assert!(content.contains(word), "page {} lost {word:?}", page.page_number);

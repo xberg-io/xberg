@@ -7,7 +7,7 @@
 use super::NativeDocument;
 use crate::pdf::error::{PdfError, Result};
 use crate::pdf::metadata::{CommonPdfMetadata, PdfExtractionMetadata, PdfMetadata};
-use crate::types::{PageBoundary, PageInfo, PageStructure, PageUnitType};
+use crate::types::{Metadata, PageBoundary, PageInfo, PageStructure, PageUnitType};
 
 const NO_READABLE_PAGES: &str = "the page tree is damaged or empty; no pages could be read";
 
@@ -232,8 +232,16 @@ fn extract_common_metadata(doc: &mut NativeDocument) -> Result<CommonPdfMetadata
     let created_by = created_by.or_else(|| xmp.as_ref().and_then(|x| non_empty(x.xmp_creator_tool.clone())));
     let authors = authors.or_else(|| xmp.as_ref().map(|x| x.dc_creator.clone()).filter(|c| !c.is_empty()));
     let keywords = keywords.or_else(|| xmp.as_ref().map(|x| x.dc_subject.clone()).filter(|s| !s.is_empty()));
-    let created_at = created_at.or_else(|| xmp.as_ref().and_then(|x| non_empty(x.xmp_create_date.clone())));
-    let modified_at = modified_at.or_else(|| xmp.as_ref().and_then(|x| non_empty(x.xmp_modify_date.clone())));
+    let created_at = created_at.or_else(|| {
+        xmp.as_ref()
+            .and_then(|x| non_empty(x.xmp_create_date.clone()))
+            .map(|date| parse_pdf_date(&date))
+    });
+    let modified_at = modified_at.or_else(|| {
+        xmp.as_ref()
+            .and_then(|x| non_empty(x.xmp_modify_date.clone()))
+            .map(|date| parse_pdf_date(&date))
+    });
 
     Ok(CommonPdfMetadata {
         title,
@@ -435,8 +443,8 @@ fn build_page_structure(doc: &mut NativeDocument, boundaries: &[PageBoundary], c
     Ok(PageStructure {
         total_count: total_count as u32,
         unit_type: PageUnitType::Page,
-        boundaries: Some(boundaries.to_vec()),
-        pages: if pages.is_empty() { None } else { Some(pages) },
+        boundaries: boundaries.to_vec(),
+        pages,
     })
 }
 
@@ -471,55 +479,33 @@ pub(crate) fn parse_keywords(keywords_str: &str) -> Vec<String> {
         .collect()
 }
 
-/// Parse a PDF `/CreationDate`/`/ModDate` string of the form
-/// `D:YYYYMMDDHHmmSS…` (or without the `D:` prefix) into ISO-8601.
-///
-/// PDF date strings are ASCII by spec, but the caller (`get_info_string` via
-/// `decode_pdf_string`) falls back to a byte-for-byte Latin-1 decode when the
-/// raw `/Info` bytes aren't valid UTF-8 (see `decode_pdf_string`'s `Err(_)`
-/// arm). Latin-1 bytes `0x80..=0xFF` each become a *two-byte* UTF-8 `char`,
-/// so `cleaned.len()` (a byte count) can outrun the number of ASCII
-/// characters actually present. Slicing at a fixed byte offset derived from
-/// that length — e.g. `&cleaned[2..6]` for the year — panics if the offset
-/// lands inside one of those two-byte characters ("byte index N is not a
-/// char boundary"). This is the same defect class as GH#1422
-/// (`xref_revisions::parse_pdf_date_string`, which hit it via a different
-/// lossy-decode path), so instead of gating on `cleaned.len()` we gate on
-/// `ascii_prefix_len`: the count of *leading* ASCII bytes. Every offset used
-/// below is only reached once `ascii_prefix_len` covers it, and an
-/// all-ASCII prefix is by construction one byte per `char`, so every such
-/// offset is guaranteed to land on a char boundary.
-///
-/// On malformed or non-ASCII-in-range input the original string is returned
-/// unchanged, matching the pre-existing fallback for short input.
+/// The RFC 3339 form of a PDF `/CreationDate`, `/ModDate` or XMP date, or the text unchanged
+/// when it is not a date. [`record_pdf_dates`] keeps such text out of the date fields.
 pub(crate) fn parse_pdf_date(date_str: &str) -> String {
-    let cleaned = date_str.trim();
-    let ascii_prefix_len = cleaned.as_bytes().iter().take_while(|byte| byte.is_ascii()).count();
+    use crate::utils::datetime::normalize_document_date;
+    // Some writers leave out the `D:` prefix, as in `20230115123045`. ~keep
+    normalize_document_date(date_str)
+        .or_else(|| normalize_document_date(&format!("D:{}", date_str.trim())))
+        .unwrap_or_else(|| date_str.to_string())
+}
 
-    if cleaned.starts_with("D:") && ascii_prefix_len >= 10 {
-        let year = &cleaned[2..6];
-        let month = &cleaned[6..8];
-        let day = &cleaned[8..10];
-
-        if ascii_prefix_len >= 16 {
-            let hour = &cleaned[10..12];
-            let minute = &cleaned[12..14];
-            let second = &cleaned[14..16];
-            format!("{}-{}-{}T{}:{}:{}Z", year, month, day, hour, minute, second)
-        } else if ascii_prefix_len >= 14 {
-            let hour = &cleaned[10..12];
-            let minute = &cleaned[12..14];
-            format!("{}-{}-{}T{}:{}:00Z", year, month, day, hour, minute)
-        } else {
-            format!("{}-{}-{}T00:00:00Z", year, month, day)
+/// Sets `created_at` and `modified_at` from the dates a PDF states. Text that is not a date
+/// leaves its field empty and is kept under `source_date` or `source_modified_date`.
+pub(crate) fn record_pdf_dates(metadata: &mut Metadata, created: Option<&str>, modified: Option<&str>) {
+    metadata.created_at = None;
+    metadata.modified_at = None;
+    metadata.record_created_at(created);
+    let Some(raw) = modified.map(str::trim).filter(|raw| !raw.is_empty()) else {
+        return;
+    };
+    match crate::utils::datetime::normalize_document_date(raw) {
+        Some(date) => metadata.modified_at = Some(date),
+        None => {
+            metadata.additional.insert(
+                std::borrow::Cow::Borrowed(crate::types::metadata_keys::SOURCE_MODIFIED_DATE),
+                raw.into(),
+            );
         }
-    } else if ascii_prefix_len >= 8 {
-        let year = &cleaned[0..4];
-        let month = &cleaned[4..6];
-        let day = &cleaned[6..8];
-        format!("{}-{}-{}T00:00:00Z", year, month, day)
-    } else {
-        date_str.to_string()
     }
 }
 
@@ -565,6 +551,36 @@ mod tests {
     #[test]
     fn test_parse_pdf_date_no_prefix() {
         assert_eq!(parse_pdf_date("20230115"), "2023-01-15T00:00:00Z");
+    }
+
+    #[test]
+    fn should_keep_the_time_zone_of_a_pdf_date() {
+        assert_eq!(parse_pdf_date("D:20230115123045+02'00'"), "2023-01-15T12:30:45+02:00");
+    }
+
+    #[test]
+    fn should_read_a_compact_date_without_the_d_prefix() {
+        assert_eq!(parse_pdf_date("20230115123045"), "2023-01-15T12:30:45Z");
+    }
+
+    #[test]
+    fn should_record_only_real_dates_as_created_at_and_modified_at() {
+        let cases = [
+            ("D:20230115", Some("2023-01-15T00:00:00Z"), None),
+            ("D:20231345", None, Some("D:20231345")),
+            ("last Tuesday", None, Some("last Tuesday")),
+        ];
+        for (raw, date, kept) in cases {
+            let mut metadata = Metadata::default();
+            let parsed = parse_pdf_date(raw);
+            record_pdf_dates(&mut metadata, Some(&parsed), Some(&parsed));
+            assert_eq!(metadata.created_at.as_deref(), date, "{raw}");
+            assert_eq!(metadata.modified_at.as_deref(), date, "{raw}");
+            for key in ["source_date", "source_modified_date"] {
+                let value = metadata.additional.get(key).and_then(serde_json::Value::as_str);
+                assert_eq!(value, kept, "{raw} {key}");
+            }
+        }
     }
 
     /// Regression test for the same defect class as GH#1422

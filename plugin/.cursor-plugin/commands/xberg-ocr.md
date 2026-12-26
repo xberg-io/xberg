@@ -4,11 +4,11 @@ description: Extract scanned documents with OCR
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:1715ebd3d000212eb2e4dbfa814d6d5990bcc0c636bae67734a503f2c3ae8be4
-Source-Hash: blake3:b92770c541d93508be81f4e504ec549be3c875f8c5604bf9c16d6572566131a2
+Content-Hash: blake3:7c599576e2ab1b99e8ac2480b76f6aa43fdb146a0291ca0f8147800744578f58
+Source-Hash: blake3:9130668e69ea2e55d7beac650df7bb82662cf4a556ecf448b459bec5a0a779f0
 Schema-Version: v1
 -->
 
 OCR this document: $ARGUMENTS
 
-Read the extracting-with-ocr skill. Confirm the document needs OCR and language packs are installed. Use `xberg extract <file> --force-ocr=true` when forced OCR is appropriate. Preserve paths as separate arguments and report OCR failures.
+Read the extracting-with-ocr skill. Confirm the document needs OCR and language packs are installed. Use `xberg extract <file> --force-ocr` when forced OCR is appropriate. Preserve paths as separate arguments and report OCR failures.

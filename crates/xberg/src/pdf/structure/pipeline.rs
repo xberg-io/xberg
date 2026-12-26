@@ -19,10 +19,11 @@ use super::classify::effective_text as paragraph_text_raw;
 use super::classify::is_body_size_bold_heading_candidate;
 use super::classify::{
     body_size_bold_signal_text, classify_formula_paragraphs, classify_paragraphs, demote_heading_runs,
-    demote_structure_annotation_headings, demote_unnumbered_subsections, is_body_size_bold_signal,
-    is_numbered_section_heading, level_numbered_headings_by_depth, level_outline_enumerated_headings, mark_arxiv_noise,
-    mark_cross_page_repeating_short_text, mark_cross_page_repeating_text, reads_as_body_size_bold_heading,
-    reads_as_short_section_title, reads_vertically, refine_heading_hierarchy,
+    demote_running_text_size_headings, demote_structure_annotation_headings, demote_unnumbered_subsections,
+    is_body_size_bold_signal, is_numbered_section_heading, level_numbered_headings_by_depth,
+    level_outline_enumerated_headings, mark_arxiv_noise, mark_cross_page_repeating_short_text,
+    mark_cross_page_repeating_text, reads_as_body_size_bold_heading, reads_as_short_section_title, reads_vertically,
+    refine_heading_hierarchy,
 };
 use super::constants::{
     FULL_LINE_FRACTION, MAX_HEADING_WORD_COUNT, MIN_BLOCKS_FOR_FONT_HEADING, MIN_HEADING_FONT_GAP,
@@ -37,7 +38,7 @@ use super::text_repair::{
     MIN_LIGATURE_WITNESS_WORD_LEN, TextReplacement, WordWitnesses, apply_to_all_segments, clean_duplicate_punctuation,
     collapse_spaced_hyphens, expand_ligatures, expand_ligatures_mapped, finalize_hyphens, finalize_hyphens_mapped,
     normalize_text_encoding_with_inferred_spaces, normalize_unicode_text, normalize_unicode_text_mapped,
-    repair_contextual_ligatures, repair_contextual_ligatures_mapped, repair_ligature_spaces,
+    repair_ligature_spaces,
 };
 use super::types::{LayoutHint, LayoutHintClass, LineEnd, PdfLine, PdfParagraph};
 
@@ -5997,7 +5998,7 @@ fn table_page_workers(page_count: usize, session_thread_budget: usize, pool_capa
     table_page_workers_for(
         page_count,
         session_thread_budget,
-        crate::ort_discovery::shared_thread_pool_size(),
+        crate::inference::discovery::shared_thread_pool_size(),
         pool_capacity,
     )
 }
@@ -7008,6 +7009,12 @@ fn build_document_structure_with_native(
     }
     compact_final_heading_hierarchy(&mut all_page_paragraphs);
     promote_repeated_body_size_bold_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
+    // Tagged and outline headings are the author's own, and OCR font sizes are estimates. After the bold pass,
+    // which counts the headings the document has: demoted lines must not turn bold table cells into its only
+    // headings. ~keep
+    if !used_structure_tree && !ocr_text && outline_entries.is_empty() {
+        demote_running_text_size_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
+    }
     if !used_structure_tree {
         level_numbered_headings_by_depth(&mut all_page_paragraphs);
         level_outline_enumerated_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
@@ -7265,12 +7272,9 @@ pub(super) fn finalize_element_hyphens(elem: &mut crate::types::internal::Intern
 }
 
 fn normalize_annotated_element_text(elem: &mut crate::types::internal::InternalElement, ocr_text: bool) {
-    for step in 0..3 {
+    for step in 0..2 {
         let repaired = match step {
-            // Code keeps `!params` and `#comment`, as in the unannotated path. ~keep
-            0 if elem.kind == crate::types::internal::ElementKind::Code => continue,
-            0 => repair_contextual_ligatures_mapped(&elem.text, true),
-            1 => expand_ligatures_mapped(&elem.text, true, ocr_text),
+            0 => expand_ligatures_mapped(&elem.text, true, ocr_text),
             _ => normalize_unicode_text_mapped(&elem.text, true),
         };
         remap_repaired_annotations(&mut elem.annotations, &repaired.replacements);
@@ -7292,19 +7296,10 @@ pub(crate) fn trim_style_annotations(elem: &mut crate::types::internal::Internal
 }
 
 fn normalize_unannotated_element_text(elem: &mut crate::types::internal::InternalElement, ocr_text: bool) {
-    // Code writes `!params` and `#comment`, which the broken-ligature repair reads as `fi`. ~keep
-    let t1 = if elem.kind == crate::types::internal::ElementKind::Code {
-        Cow::Borrowed(elem.text.as_str())
-    } else {
-        repair_contextual_ligatures(&elem.text)
-    };
-    let t2 = expand_ligatures(&t1, ocr_text);
-    let t3 = normalize_unicode_text(&t2);
-    if let Cow::Owned(normalized) = t3 {
+    let expanded = expand_ligatures(&elem.text, ocr_text);
+    if let Cow::Owned(normalized) = normalize_unicode_text(&expanded) {
         elem.text = normalized;
-    } else if let Cow::Owned(normalized) = t2 {
-        elem.text = normalized;
-    } else if let Cow::Owned(normalized) = t1 {
+    } else if let Cow::Owned(normalized) = expanded {
         elem.text = normalized;
     }
 }

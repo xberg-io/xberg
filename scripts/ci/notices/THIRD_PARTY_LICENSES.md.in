@@ -45,8 +45,10 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
   under MPL-2.0 and preserving license notices. No copyleft reaches Xberg's MIT core or the
   language bindings. The LGPL arm is intentionally not used, as LGPL static linking would impose
   relink/object-file obligations on redistributed binaries.
-- **Modifications:** none; both libraries are built from unmodified upstream source. Upstream
-  source: <https://libwpd.sourceforge.net/>.
+- **Modifications:** librevenge is built unmodified. The build changes a few libwpd source files after it
+  extracts the unmodified archive: a missing include, an integer cast, the detection of WP 1.x and WP 4.2
+  files, and a limit on nested sub-documents. The changes are available under MPL-2.0 in
+  `crates/xberg-libwpd/build_wpd_patches.rs`. Upstream source: <https://libwpd.sourceforge.net/>.
 - **Boost (build-time headers) — BSL-1.0:** the C++ shim compiles against a `bcp`-extracted
   header-only subset of the Boost C++ Libraries ({{versions.boost}}), vendored as
   `crates/xberg-libwpd/vendor/boost-subset.tar.gz` and decompressed at build time. Boost is
@@ -119,6 +121,9 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   `build-tesseract-wasm` is enabled; the `core`/`full` images build the same versions through
   `scripts/ci/install-system-deps/build-ocr-linux.sh`. The {{providers.tesseract}} package is also
   installed in those images for its language data.
+- **Modified source:** every source build reverts upstream Tesseract commits `846d5542` and
+  `e0734441`, and adds the unmerged upstream fix `fd30cbb9` (tesseract-ocr/tesseract#4829), with
+  [`crates/xberg-tesseract/patches/layout-regressions.diff`](https://github.com/xberg-io/xberg/blob/main/crates/xberg-tesseract/patches/layout-regressions.diff).
 - **Licenses:** Tesseract is Apache-2.0; the exact upstream text is preserved in
   [`crates/xberg-tesseract/licenses/tesseract-LICENSE`](crates/xberg-tesseract/licenses/tesseract-LICENSE)
   and reproduced below. Leptonica is BSD-2-Clause; the exact upstream notice is preserved in

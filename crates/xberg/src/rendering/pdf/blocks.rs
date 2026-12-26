@@ -96,7 +96,10 @@ pub(super) struct Document {
 
 pub(super) fn parse(markdown: &str) -> Document {
     let arena = Arena::new();
-    let root = parse_document(&arena, markdown, &comrak_options());
+    let mut options = comrak_options();
+    // A task item is then a node of its own and its checkbox is drawn, not printed as `[x]`.
+    options.extension.tasklist = true;
+    let root = parse_document(&arena, markdown, &options);
     crate::rendering::inline_html::decode_standard_inline_html(root, &arena);
 
     let mut builder = Builder::default();

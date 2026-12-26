@@ -165,7 +165,7 @@ pub(super) fn splits_lines(primary: &ExtractedDocument) -> bool {
     if !primary.tables.is_empty() {
         return false;
     }
-    let Some((pieces, word_gap)) = primary.ocr_elements.as_deref().and_then(pieces_and_word_gap) else {
+    let Some((pieces, word_gap)) = pieces_and_word_gap(&primary.ocr_elements) else {
         return false;
     };
     let cuts = cuts(&pieces);
@@ -318,7 +318,7 @@ mod tests {
             }
         }
         ExtractedDocument {
-            ocr_elements: Some(elements),
+            ocr_elements: elements,
             ..ExtractedDocument::default()
         }
     }
@@ -487,11 +487,7 @@ mod tests {
     fn low_confidence_words_the_single_column_read_drops_do_not_count() {
         let mut primary = whole(&["one two three four five six seven eight nine ten"], 0.85);
         let rule = whole(&["ee ee ee ee ee ee ee ee ee ee ee ee"], 0.3);
-        primary
-            .ocr_elements
-            .as_mut()
-            .unwrap()
-            .extend(rule.ocr_elements.unwrap());
+        primary.ocr_elements.extend(rule.ocr_elements);
 
         assert!(improves(
             &primary,
@@ -556,8 +552,6 @@ mod tests {
         let mut candidate = whole_words(25, 0.99);
         for element in candidate
             .ocr_elements
-            .as_mut()
-            .unwrap()
             .iter_mut()
             .filter(|element| element.level == OcrElementLevel::Word)
             .skip(17)
@@ -624,11 +618,11 @@ mod tests {
             ],
             0.93,
         );
-        let expected = candidate.ocr_elements.as_ref().map(Vec::len);
+        let expected = candidate.ocr_elements.len();
 
         let selected = retry_split_lines(None, async || Ok(candidate), primary).await.unwrap();
 
-        assert_eq!(selected.ocr_elements.as_ref().map(Vec::len), expected);
+        assert_eq!(selected.ocr_elements.len(), expected);
     }
 
     #[tokio::test]
@@ -656,7 +650,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(selected.ocr_elements.as_ref().map(Vec::len), Some(11));
+        assert_eq!(selected.ocr_elements.len(), 11);
     }
     fn split_primary() -> ExtractedDocument {
         let gap = SPACE + SPACE / 4;
@@ -685,13 +679,13 @@ mod tests {
     #[tokio::test]
     async fn a_less_confident_single_column_read_leaves_the_first_read() {
         let primary = split_primary();
-        let first = primary.ocr_elements.as_ref().map(Vec::len);
+        let first = primary.ocr_elements.len();
         let candidate = whole(&WHOLE_ROWS, 0.5);
-        assert_ne!(candidate.ocr_elements.as_ref().map(Vec::len), first);
+        assert_ne!(candidate.ocr_elements.len(), first);
 
         let selected = retry_split_lines(None, async || Ok(candidate), primary).await.unwrap();
 
-        assert_eq!(selected.ocr_elements.as_ref().map(Vec::len), first);
+        assert_eq!(selected.ocr_elements.len(), first);
     }
 
     struct CountingBackend {

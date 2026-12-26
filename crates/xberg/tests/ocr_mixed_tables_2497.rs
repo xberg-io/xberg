@@ -211,7 +211,7 @@ async fn automatic_two_tables_and_heading_preserve_every_source_word() {
                 "table bounds {bbox:?} escape independently transformed drawing region {region:?} at {route}"
             );
         }
-        let [page] = document.pages.as_deref().unwrap() else {
+        let [page] = document.pages.as_slice() else {
             panic!("one source page");
         };
         assert_eq!(page.tables.len(), 2);
@@ -220,7 +220,7 @@ async fn automatic_two_tables_and_heading_preserve_every_source_word() {
             assert_eq!(actual.bounding_box, table.bounding_box);
         }
         assert_eq!(page.content.trim(), document.content.trim(), "page text at {route}");
-        assert!(document.ocr_elements.is_none());
+        assert!(document.ocr_elements.is_empty());
     }
 }
 

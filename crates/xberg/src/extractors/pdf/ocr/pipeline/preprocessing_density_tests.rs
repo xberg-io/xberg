@@ -186,10 +186,7 @@ async fn read_public_dimensions(config: &ExtractionConfig, bytes: &[u8]) -> (usi
     .unwrap();
     assert!(output.errors.is_empty(), "{:?}", output.errors);
     assert_eq!(output.results.len(), 1);
-    let metadata = output.results[0].pages.as_ref().unwrap()[0]
-        .image_preprocessing
-        .as_ref()
-        .unwrap();
+    let metadata = output.results[0].pages[0].image_preprocessing.as_ref().unwrap();
     (metadata.original_dimensions.width, metadata.original_dimensions.height)
 }
 
@@ -328,6 +325,7 @@ async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&Pre
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -341,7 +339,7 @@ async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&Pre
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]
         match layout {
-            Some(prepared) => MixedLayoutInputs::Prepared(Some(prepared)),
+            Some(prepared) => MixedLayoutInputs::Prepared(Some(prepared), None),
             None => MixedLayoutInputs::Resolve(None),
         },
     )

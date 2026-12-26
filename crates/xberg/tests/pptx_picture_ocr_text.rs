@@ -222,8 +222,6 @@ impl Run {
     fn slide_content(&self, slide_number: u32) -> &str {
         self.document
             .pages
-            .as_ref()
-            .expect("page extraction is on, so the result has pages")
             .iter()
             .find(|page| page.page_number == slide_number)
             .unwrap_or_else(|| panic!("the result has no slide {slide_number}"))
@@ -494,14 +492,7 @@ fn plain_output_of_a_corpus_deck_has_the_words_of_each_picture_once() {
     let deck = std::fs::read(get_test_file_path(FIXTURE)).expect("the corpus deck is read");
 
     let run = extract("pptx-picture-corpus", &deck, PICTURE_WORDS, |_| {});
-    let slide_total: usize = run
-        .document
-        .pages
-        .as_ref()
-        .expect("page extraction is on, so the result has pages")
-        .iter()
-        .map(|page| words_in(&page.content))
-        .sum();
+    let slide_total: usize = run.document.pages.iter().map(|page| words_in(&page.content)).sum();
 
     assert!(run.ocr_calls >= 1, "no picture of the deck reached OCR");
     assert_eq!(

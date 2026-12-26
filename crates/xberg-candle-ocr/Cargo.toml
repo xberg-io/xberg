@@ -26,28 +26,28 @@ crate-type = ["lib"]
 default = []
 
 # Per-model sub-features. None enabled by default.
-trocr = ["dep:candle-transformers", "dep:parking_lot", "dep:tokenizers"]
-paddleocr-vl = ["dep:tokenizers"]
-glm-ocr = ["dep:parking_lot", "dep:tokenizers"]
-deepseek-ocr = ["dep:candle-transformers", "dep:tokenizers"]
+trocr = ["dep:candle-nn", "dep:candle-transformers", "dep:parking_lot", "dep:tokenizers"]
+paddleocr-vl = ["dep:candle-nn", "dep:tokenizers"]
+glm-ocr = ["dep:candle-nn", "dep:parking_lot", "dep:tokenizers"]
+deepseek-ocr = ["dep:candle-nn", "dep:candle-transformers", "dep:tokenizers"]
 
 # Device acceleration pass-throughs to candle.
 # CUDA: Linux/Unix only (requires nvcc compiler); not available on macOS, Windows, or WASM.
-cuda = ["candle-core/cuda", "candle-nn/cuda", "candle-transformers?/cuda"]
+cuda = ["candle-core/cuda", "candle-nn?/cuda", "candle-transformers?/cuda"]
 # Metal: macOS only (Apple GPU support via Metal Framework).
-metal = ["candle-core/metal", "candle-nn/metal", "candle-transformers?/metal"]
+metal = ["candle-core/metal", "candle-nn?/metal", "candle-transformers?/metal"]
 # MKL: Intel Math Kernel Library (all platforms, but typically Linux/Windows).
-mkl = ["candle-core/mkl", "candle-nn/mkl", "candle-transformers?/mkl"]
+mkl = ["candle-core/mkl", "candle-nn?/mkl", "candle-transformers?/mkl"]
 # Accelerate: macOS only (Apple's Accelerate Framework for SIMD/BLAS).
 accelerate = [
     "candle-core/accelerate",
-    "candle-nn/accelerate",
+    "candle-nn?/accelerate",
     "candle-transformers?/accelerate",
 ]
 
 [dependencies]
 candle-core = { workspace = true }
-candle-nn = { workspace = true }
+candle-nn = { workspace = true, optional = true }
 candle-transformers = { workspace = true, optional = true }
 image = { workspace = true, features = ["png", "jpeg", "webp", "bmp", "tiff", "gif"] }
 parking_lot = { workspace = true, optional = true }

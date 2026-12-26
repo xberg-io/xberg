@@ -1,0 +1,42 @@
+# DRAFT: the table of ADR 0122 (status: proposed). Every old name is a feature of a published crate.
+#
+# Columns, separated by tabs: old name, new name, reason, match.
+# match=distinct: the old name means nothing but the feature, so it is replaced wherever it stands alone.
+# match=shared: the old name is also a backend, provider or value at run time, so it is replaced only
+# where the text addresses a Cargo feature. The other occurrences are listed for review.
+paddle-ocr	ocr-paddle	capability first	shared
+paddle-ocr-ort	ocr-paddle-ort	capability first	distinct
+paddle-ocr-tract	ocr-paddle-tract	capability first	distinct
+sceptre-ocr	ocr-sceptre	capability first	shared
+sceptre-ocr-ort	ocr-sceptre-ort	capability first	distinct
+sceptre-ocr-tract	ocr-sceptre-tract	capability first	distinct
+sceptre-ocr-candle	ocr-sceptre-candle	capability first	distinct
+sceptre-ocr-candle-metal	ocr-sceptre-candle-metal	capability first	distinct
+sceptre-ocr-candle-cuda	ocr-sceptre-candle-cuda	capability first	distinct
+sceptre-wasm	ocr-sceptre-wasm	capability first	distinct
+tesseract-dynamic	ocr-tesseract-dynamic	capability first	distinct
+bundle-tessdata-eng	ocr-tesseract-bundled-eng	capability first	distinct
+candle-ocr	ocr-candle	capability first	shared
+candle-trocr	ocr-candle-trocr	capability first	shared
+candle-paddleocr-vl	ocr-candle-paddleocr-vl	capability first	shared
+candle-glm-ocr	ocr-candle-glm	capability first	shared
+candle-deepseek-ocr	ocr-candle-deepseek	capability first	shared
+candle-vlm-ocr	ocr-candle-vlm	capability first	distinct
+candle-cuda	ocr-candle-cuda	capability first, accelerator last	distinct
+candle-metal	ocr-candle-metal	capability first, accelerator last	distinct
+candle-accelerate	ocr-candle-accelerate	capability first, accelerator last	distinct
+candle-mkl	ocr-candle-mkl	capability first, accelerator last	distinct
+cuda	ort-cuda	an execution provider names its runtime	shared
+tensorrt	ort-tensorrt	an execution provider names its runtime	shared
+onnx-runtime	ort-models	ONNX Runtime is spelled ort	distinct
+layout-tract	layout-detection-tract	backend after the capability	distinct
+layout-types	layout-detection-types	part of its capability	distinct
+ner-onnx	ner-ort	ONNX Runtime is spelled ort	distinct
+classification-onnx	classification-ort	ONNX Runtime is spelled ort	distinct
+classification-onnx-types	classification-ort-types	ONNX Runtime is spelled ort	distinct
+captioning-onnx	captioning-ort	ONNX Runtime is spelled ort	distinct
+captioning-onnx-types	captioning-ort-types	ONNX Runtime is spelled ort	distinct
+static-embeddings	embeddings-static	capability first	distinct
+embedding-presets	embeddings-presets	same prefix as its capability	distinct
+sparse-embedding-presets	sparse-embeddings-presets	same prefix as its capability	distinct
+url-config-types	url-ingestion-types	part of its capability	distinct

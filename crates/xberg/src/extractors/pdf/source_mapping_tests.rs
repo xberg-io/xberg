@@ -238,7 +238,7 @@ fn result_images_that_slice_the_source_are_copied_onto_the_heap() {
     let outside = bytes::Bytes::from_static(b"already on the heap");
 
     let nested = crate::types::ExtractedDocument {
-        images: Some(vec![image_over(source.slice(100..200))]),
+        images: vec![image_over(source.slice(100..200))],
         ..Default::default()
     };
     let mut outer = image_over(source.slice(10..90));
@@ -250,10 +250,7 @@ fn result_images_that_slice_the_source_are_copied_onto_the_heap() {
 
     assert_eq!(document.images[0].data.as_ref(), &source[10..90]);
     assert!(!range.contains(&(document.images[0].data.as_ptr() as usize)));
-    let nested = document.images[0]
-        .ocr_result
-        .as_ref()
-        .and_then(|ocr| ocr.images.as_ref());
+    let nested = document.images[0].ocr_result.as_ref().map(|ocr| ocr.images.as_slice());
     let nested = &nested.expect("nested images")[0];
     assert_eq!(nested.data.as_ref(), &source[100..200]);
     assert!(!range.contains(&(nested.data.as_ptr() as usize)));

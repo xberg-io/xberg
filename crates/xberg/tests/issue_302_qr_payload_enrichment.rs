@@ -43,7 +43,7 @@ fn render_qr_png(payload: &[u8]) -> Vec<u8> {
 /// Build an `InternalDocument` carrying `image_bytes` as its only image and
 /// `text` as its only text.
 ///
-/// The text is supplied through `pre_rendered_content` (with a matching
+/// The text is supplied through `supplied_content` (with a matching
 /// `metadata.output_format`) rather than through elements so that both the
 /// plain `content` and the markdown `formatted_content` produced by
 /// `derive_extraction_result` are byte-exact and independent of the renderers.
@@ -51,7 +51,7 @@ fn document_with_image(text: &str, image_bytes: Vec<u8>) -> InternalDocument {
     let mut doc = InternalDocument {
         source_format: "png".to_string(),
         mime_type: "image/png".to_string(),
-        pre_rendered_content: Some(text.to_string()),
+        supplied_content: Some(text.to_string()),
         ..Default::default()
     };
     doc.metadata.output_format = Some("markdown".to_string());

@@ -510,3 +510,48 @@ blake3 = "682fa5f52a1914010929b8343cf7f5946ab81941b5de9c4afa48af9fcfa9b3da"
 number = 106
 status = "accepted"
 blake3 = "ec6a7f407500bd50eb465c98d14fc286b1dbfe04c2707c673f2c97c1c25f0730"
+
+[adrs."adrs/0107-keep-the-spreadsheet-hint-reads-outside-package.md"]
+number = 107
+status = "accepted"
+blake3 = "a2c87febd11e8c91ac9ab5add1882cbe68fa624bdc3d66d996ba8694e69f76b3"
+
+[adrs."adrs/0108-keep-the-option-free-twins-of-the-bound-extraction-functions.md"]
+number = 108
+status = "accepted"
+blake3 = "07de2abc055486693f323b4e9e89514f20caf154ce0a9dcc9653f981060a0000"
+
+[adrs."adrs/0109-mark-result-and-growing-config-enums-non-exhaustive.md"]
+number = 109
+status = "accepted"
+blake3 = "dbca699ef9c45998add731822bcaf251345176a852f671e47201e1e66f59c72c"
+
+[adrs."adrs/0110-omit-empty-collections-from-the-result-model.md"]
+number = 110
+status = "accepted"
+blake3 = "f3d6c585a50860a4715848d9dcfc567d9eb52a8a4094c65d900a27df4d2fb367"
+
+[adrs."adrs/0111-delete-the-legacy-candle-ocr-config.md"]
+number = 111
+status = "accepted"
+blake3 = "0d2c235e3c85a38886dc449a3041a9e4e37419802e28c14c3a919bb4100d5457"
+
+[adrs."adrs/0120-derive-the-extraction-cache-generation-from-the-sources.md"]
+number = 120
+status = "accepted"
+blake3 = "da8ff4dcd494dea6ab9c00d60b7eeb362dbe6fdd4b009992dcf7ea423cec2e17"
+
+[adrs."adrs/0121-declare-a-stable-subset-of-the-c-abi.md"]
+number = 121
+status = "accepted"
+blake3 = "d12b6e13ef61f0cccdc3ae60634eedb5c0fa4bf386956cfc5ee458c68999c29f"
+
+[adrs."adrs/0130-segment-handwritten-pages-into-horizontal-ink-bands-before-trocr.md"]
+number = 130
+status = "accepted"
+blake3 = "8f746ba417423585f0ee48e37ddce7d69c26633d4a9b2208206c4b78e7aa8859"
+
+[adrs."adrs/0132-keep-the-infallible-string-conversion-of-rerankerhead.md"]
+number = 132
+status = "accepted"
+blake3 = "d95d3529b3b2882c46d537a325cd456639d7a5eb047057d951a47192ad7e0774"

@@ -192,7 +192,8 @@ async fn should_partition_chunks_by_page_and_renumber_them_per_segment() {
                     span.page
                 );
             }
-            if let Some(images) = segment.document.images.as_ref() {
+            if !segment.document.images.is_empty() {
+                let images = &segment.document.images;
                 for &image_index in &chunk.metadata.image_indices {
                     assert!(
                         (image_index as usize) < images.len(),
@@ -241,7 +242,7 @@ async fn should_tag_and_dedupe_processing_warnings_on_every_segment() {
 async fn should_slice_pages_tables_and_images_by_page_range_when_split_into_three() {
     let Some(bytes) = read_fixture() else { return };
     let whole = whole_document(&bytes).await;
-    let whole_pages = whole.pages.as_ref().expect("precondition: per-page content required");
+    let whole_pages = &whole.pages;
     assert_eq!(whole_pages.len(), 5, "fixture multi_page.pdf must have 5 pages");
 
     let segments = split_and_extract(&bytes, &split_config(), &Default::default())
@@ -285,7 +286,7 @@ async fn should_slice_pages_tables_and_images_by_page_range_when_split_into_thre
                 table.page_number
             );
         }
-        for image in segment.document.images.iter().flatten() {
+        for image in segment.document.images.iter() {
             assert!(
                 image.page_number.is_none_or(|page| (start..=end).contains(&page)),
                 "segment {index} kept an image from page {:?}",
@@ -324,6 +325,6 @@ async fn should_preserve_enrichment_when_document_splits_into_one_segment() {
         "a single segment covering the whole document must keep every chunk"
     );
     assert_eq!(only.tables.len(), whole.tables.len());
-    assert_eq!(only.images.as_ref().map(Vec::len), whole.images.as_ref().map(Vec::len));
+    assert_eq!(only.images.len(), whole.images.len());
     assert_eq!(only.counts, whole.counts);
 }

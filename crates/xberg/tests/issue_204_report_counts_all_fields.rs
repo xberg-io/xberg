@@ -60,7 +60,7 @@ fn should_count_findings_from_every_field_not_only_content() {
         bounding_box: None,
         ..Default::default()
     })];
-    document.pages = Some(vec![page(&format!("Page names {SUBJECT}."))]);
+    document.pages = vec![page(&format!("Page names {SUBJECT}."))];
     document.metadata.title = Some(SUBJECT.to_string());
 
     redact_with_entities(&mut document, &RedactionConfig::default(), &[person_entity()])

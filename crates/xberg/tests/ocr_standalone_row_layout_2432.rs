@@ -68,7 +68,7 @@ fn sparse_image_recovers_rows_without_correcting_the_recognized_amount() {
     };
     assert_eq!(table.cells, expected);
     assert_eq!(table.page_number, 1);
-    let pages = result.pages.as_ref().expect("requested page output");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     let [page_table] = pages[0].tables.as_slice() else {
         panic!("expected one page table");
@@ -109,7 +109,7 @@ fn accepted_tinted_table_keeps_the_header_and_first_record_separate() {
         );
         expected[1][1] = if count == "59" { "59" } else { "BY)" };
         assert_eq!(table.cells, expected, "{format:?}");
-        let [page] = result.pages.as_deref().expect("requested page output") else {
+        let [page] = result.pages.as_slice() else {
             panic!("{format:?}: expected one page");
         };
         let [page_table] = page.tables.as_slice() else {
@@ -148,7 +148,7 @@ fn explicit_sparse_mode_keeps_non_plain_routes_and_respects_disabled_tables() {
                 .map(|row| row.join(" "))
                 .collect::<Vec<_>>()
                 .join("\n");
-            assert_eq!(result.pages.unwrap()[0].content.trim(), expected);
+            assert_eq!(result.pages[0].content.trim(), expected);
         } else {
             assert!(result.tables.is_empty(), "{format:?} {mode:?}");
         }
@@ -190,7 +190,7 @@ fn standalone_row_claim_keeps_the_public_ocr_elements() {
     let ordinary = helpers::extract_bytes_document_blocking(IMAGE, "image/png", &config).unwrap();
     assert_eq!(selected.tables.len(), 1);
     assert!(ordinary.tables.is_empty());
-    let elements = selected.ocr_elements.expect("requested OCR elements");
+    let elements = selected.ocr_elements;
     assert_eq!(
         elements
             .iter()
@@ -200,7 +200,7 @@ fn standalone_row_claim_keeps_the_public_ocr_elements() {
     );
     assert_eq!(
         serde_json::to_value(elements).unwrap(),
-        serde_json::to_value(ordinary.ocr_elements.expect("explicit sparse elements")).unwrap()
+        serde_json::to_value(ordinary.ocr_elements).unwrap()
     );
 }
 
@@ -218,7 +218,7 @@ fn markdown_and_djot_keep_the_certified_standalone_rows() {
         };
         assert_eq!(table.cells, expected, "{format:?}");
         assert_only_the_table(&result.content, &expected, &format!("{format:?} content"));
-        let pages = result.pages.as_ref().expect("requested page output");
+        let pages = &result.pages;
         if format == OutputFormat::Markdown {
             assert_only_the_table(&pages[0].content, &expected, "Markdown page text");
         } else {
@@ -256,7 +256,7 @@ fn explicit_psm6_markdown_keeps_the_standalone_ocr_rows_in_both_outputs() {
     }))
     .unwrap();
     let result = helpers::extract_bytes_document_blocking(IMAGE, "image/png", &config).unwrap();
-    let page = &result.pages.as_ref().unwrap()[0];
+    let page = &result.pages[0];
     let row = "Water service 42 299,751 684.57";
     assert_eq!(page.content.lines().filter(|line| line.trim() == row).count(), 1);
     assert_eq!(result.content.lines().filter(|line| line.trim() == row).count(), 1);

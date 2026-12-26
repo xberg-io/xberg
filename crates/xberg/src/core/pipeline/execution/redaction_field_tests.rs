@@ -434,12 +434,12 @@ fn metadata() -> Metadata {
         pages: Some(PageStructure {
             total_count: 1,
             unit_type: PageUnitType::Page,
-            boundaries: Some(vec![PageBoundary {
+            boundaries: vec![PageBoundary {
                 byte_start: 0,
                 byte_end: CANARY.len(),
                 page_number: 1,
-            }]),
-            pages: Some(vec![PageInfo {
+            }],
+            pages: vec![PageInfo {
                 number: 1,
                 title: some(),
                 dimensions: Some(PageDimensions {
@@ -451,7 +451,7 @@ fn metadata() -> Metadata {
                 hidden: None,
                 is_blank: None,
                 has_vector_graphics: false,
-            }]),
+            }],
         }),
         format: Some(FormatMetadata::Pdf(pdf_metadata())),
         image_preprocessing: Some(preprocessing()),
@@ -495,8 +495,8 @@ fn maximal_document() -> ExtractedDocument {
             reliable: true,
         }],
         chunks: vec![chunk()],
-        images: Some(vec![image()]),
-        pages: Some(vec![page()]),
+        images: vec![image()],
+        pages: vec![page()],
         pdf_page_coordinate_frames: vec![PdfPageCoordinateFrame {
             page_number: 1,
             origin_x: 0.0,
@@ -526,7 +526,7 @@ fn maximal_document() -> ExtractedDocument {
                 additional: map(),
             },
         }],
-        ocr_elements: Some(vec![OcrElement {
+        ocr_elements: vec![OcrElement {
             text: canary(),
             geometry: OcrBoundingGeometry::Rectangle {
                 left: 0,
@@ -546,7 +546,7 @@ fn maximal_document() -> ExtractedDocument {
             page_number: 1,
             parent_id: some(),
             backend_metadata: HashMap::from([("key".to_string(), json!(CANARY))]),
-        }]),
+        }],
         document: Some(structure()),
         extracted_keywords: vec![Keyword {
             text: canary(),

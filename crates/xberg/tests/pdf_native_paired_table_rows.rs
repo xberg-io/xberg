@@ -123,7 +123,7 @@ fn extract(pdf: &[u8], output_format: OutputFormat) -> ExtractedDocument {
 }
 
 fn texts(result: &ExtractedDocument) -> [&str; 2] {
-    let pages = result.pages.as_deref().expect("tracked native page");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     [&result.content, &pages[0].content]
 }

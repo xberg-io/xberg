@@ -30,6 +30,21 @@
 	"assertions": [
 		{
 			"type": "not_error"
+		},
+		{
+			"type": "equals",
+			"field": "summary.results",
+			"value": 1
+		},
+		{
+			"type": "equals",
+			"field": "summary.errors",
+			"value": 0
+		},
+		{
+			"type": "contains_all",
+			"field": "results[0].content",
+			"values": ["Stanley Cups", "Blues", "Flyers"]
 		}
 	]
 }

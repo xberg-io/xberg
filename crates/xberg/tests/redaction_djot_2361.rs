@@ -118,13 +118,13 @@ async fn should_redact_djot_terms_in_a_rendered_page() {
 
     let baseline = convert(&bytes, DOCX, OutputFormat::Djot, false, true).await;
     assert_eq!(baseline.metadata.output_format.as_deref(), Some("djot"));
-    let pages = baseline.pages.expect("actual DOCX pages");
+    let pages = baseline.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     assert_eq!(pages[0].content.trim_end(), "Jane Doe and Jane *Doe* end");
 
     let redacted = convert(&bytes, DOCX, OutputFormat::Djot, true, true).await;
-    let pages = redacted.pages.as_ref().expect("returned DOCX pages");
+    let pages = &redacted.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     let format = redacted.metadata.output_format.as_deref();
@@ -395,7 +395,7 @@ async fn should_reject_an_opaque_djot_prerender_from_a_public_document() {
         0,
     ));
     doc.metadata.output_format = Some("djot".into());
-    doc.pre_rendered_content = Some("Jane *Doe* end\n".into());
+    doc.supplied_content = Some("Jane *Doe* end\n".into());
 
     let baseline = run_pipeline(doc.clone(), &config(OutputFormat::Djot, false, false))
         .await

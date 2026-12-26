@@ -42,7 +42,7 @@ fn automatic_ocr_keeps_overprinted_separation_text_and_native_sibling() {
         let result = helpers::extract_bytes_document_blocking(bytes, "application/pdf", &config)
             .expect("extract the public mixed PDF");
         assert_eq!(result.extraction_method, Some(ExtractionMethod::Mixed), "{label}");
-        let pages = result.pages.as_deref().expect("requested page output");
+        let pages = result.pages.as_slice();
         let [ocr, native] = pages else {
             panic!("{label}: expected two pages, got {}", pages.len());
         };
@@ -151,7 +151,7 @@ fn mixed_size_type0_text_keeps_the_exact_transcript_at_normal_density() {
     )
     .unwrap();
     assert_eq!(result.extraction_method, Some(ExtractionMethod::Mixed));
-    let [page] = result.pages.as_deref().expect("requested page output") else {
+    let [page] = result.pages.as_slice() else {
         panic!("expected one page");
     };
     for text in [&result.content, &page.content] {
@@ -180,7 +180,7 @@ fn assert_folio(bytes: &[u8], config: &ExtractionConfig, expected: &str, method:
     let result =
         helpers::extract_bytes_document_blocking(bytes, "application/pdf", config).expect("extract the public folio");
     assert_eq!(result.extraction_method, Some(method), "{label} {mode}");
-    let pages = result.pages.as_deref().expect("requested page output");
+    let pages = result.pages.as_slice();
     let [page] = pages else {
         panic!("{label} {mode}: expected one page, got {}", pages.len());
     };

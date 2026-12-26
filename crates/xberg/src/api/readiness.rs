@@ -215,7 +215,7 @@ fn layout_warm_budgets_to_build(config: &ExtractionConfig) -> Vec<usize> {
     let mut budgets = layout_warm_thread_budgets(config);
     if budgets
         .first()
-        .is_some_and(|budget| crate::ort_discovery::session_threads_key(*budget) == 0)
+        .is_some_and(|budget| crate::inference::discovery::session_threads_key(*budget) == 0)
     {
         budgets.truncate(1);
     }
@@ -250,8 +250,8 @@ pub(crate) fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Resu
                 // load it here, where the cause still has a type. ~keep
                 #[cfg(ort_dynamic_discovery)]
                 {
-                    crate::ort_discovery::ensure_ort_available();
-                    crate::ort_discovery::preload_ort_runtime()
+                    crate::inference::discovery::ensure_ort_available();
+                    crate::inference::discovery::preload_ort_runtime()
                         .map_err(|e| XbergError::MissingDependency(format!("ONNX Runtime - {e}")))?;
                 }
                 let layout_config = layout_warm_config(config);
@@ -395,7 +395,7 @@ mod tests {
     #[test]
     fn layout_warm_builds_one_budget_under_the_shared_pool() {
         let name = "layout_warm_builds_one_budget_under_the_shared_pool";
-        if crate::ort_discovery::test_ort_environment(name).is_none() {
+        if crate::inference::discovery::test_ort_environment(name).is_none() {
             return;
         }
         let config = ExtractionConfig {
@@ -406,15 +406,9 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(layout_warm_thread_budgets(&config), vec![8, 4]);
-        // `sceptre-ocr-ort` supplies the environment, which has no shared pool. ~keep
-        let expected = if cfg!(feature = "sceptre-ocr-ort") {
-            vec![8, 4]
-        } else {
-            vec![8]
-        };
         assert_eq!(
             layout_warm_budgets_to_build(&config),
-            expected,
+            vec![8],
             "one shared-pool session serves every thread budget"
         );
     }

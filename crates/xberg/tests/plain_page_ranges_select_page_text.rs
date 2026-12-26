@@ -39,13 +39,14 @@ fn warned(document: &ExtractedDocument) -> bool {
 /// The pages whose range is kept. Every kept range selects its page's text exactly, and a page
 /// without a range is allowed only with the `page_boundaries` warning.
 fn pages_with_exact_ranges(document: &ExtractedDocument) -> Vec<u32> {
-    let pages = document.pages.as_deref().expect("pages are extracted");
+    let pages = &document.pages;
     assert!(!pages.is_empty(), "the document has pages");
     let boundaries = document
         .metadata
         .pages
         .as_ref()
-        .and_then(|structure| structure.boundaries.as_deref())
+        .map(|structure| structure.boundaries.as_slice())
+        .filter(|boundaries| !boundaries.is_empty())
         .unwrap_or(&[]);
     for boundary in boundaries {
         let page = pages
@@ -84,13 +85,7 @@ fn every_native_page_keeps_a_range_that_selects_its_text() {
 
 /// The page numbers of `document`, in order.
 fn page_numbers(document: &ExtractedDocument) -> Vec<u32> {
-    document
-        .pages
-        .as_deref()
-        .unwrap_or(&[])
-        .iter()
-        .map(|page| page.page_number)
-        .collect()
+    document.pages.iter().map(|page| page.page_number).collect()
 }
 
 #[cfg(feature = "office")]

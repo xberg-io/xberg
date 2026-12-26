@@ -223,7 +223,7 @@ mod tests {
         let deadline = Deadline::start(1);
         let mut batches = 0;
 
-        let result = crate::onnx::run_in_length_order(
+        let result = crate::inference::ort::onnx::run_in_length_order(
             &[1, 2],
             1,
             |batch| Ok(vec![0; batch.len()]),

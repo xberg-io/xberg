@@ -468,8 +468,10 @@ async fn a_formula_element_of_an_ocr_read_keeps_the_frame_of_its_page_image() {
 
         // A read with a formula element, then one without: the second gets a synthesized element.
         for (elements, side_channel) in [(vec![paired], Vec::new()), (Vec::new(), vec![Some(user_box)])] {
-            let mut doc = InternalDocument::default();
-            doc.elements = elements;
+            let mut doc = InternalDocument {
+                elements,
+                ..Default::default()
+            };
             let mut formulas = Vec::new();
             let detection = DetectionResult::new(612, 792, vec![det(LayoutClass::Formula, 100.0, 100.0)]);
 

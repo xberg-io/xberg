@@ -1365,7 +1365,7 @@ fn push_same_line_separator(
     // either order: a script drawn beside a run (an exponent, an index) is its own word.
     let starts_inside =
         !is_unrotated(span) && is_ltr_pair(previous, span) && visual_gap < -span.font_size * VISUAL_WORD_GAP_RATIO;
-    if starts_inside {
+    if starts_inside || are_two_numbers(previous, span, visual_gap) {
         text.push(' ');
     } else {
         append_visual_word_gap(text, visual_gap, span.font_size);
@@ -1396,6 +1396,21 @@ fn span_reading_order_y(span: &xberg_native_pdf::layout::TextSpan) -> f32 {
 /// A gap wider than this share of the font size separates two words; a start inside the span before it by more than
 /// this share is a new word too, when the pair is turned.
 const VISUAL_WORD_GAP_RATIO: f32 = 0.15;
+
+/// A gap wider than this share of the font size separates two numbers that are each a run of their own. Digits
+/// are not kerned, so it can be narrower than [`VISUAL_WORD_GAP_RATIO`].
+const SEPARATE_NUMBERS_GAP_RATIO: f32 = 0.1;
+
+/// Whether two runs are each a whole number of several digits, set apart: the bit numbers `63 62 61` over the
+/// cells of a register diagram.
+fn are_two_numbers(
+    previous: &xberg_native_pdf::layout::TextSpan,
+    span: &xberg_native_pdf::layout::TextSpan,
+    gap: f32,
+) -> bool {
+    let is_number = |text: &str| text.len() > 1 && text.bytes().all(|byte| byte.is_ascii_digit());
+    gap > span.font_size * SEPARATE_NUMBERS_GAP_RATIO && is_number(&previous.text) && is_number(&span.text)
+}
 
 fn append_visual_word_gap(text: &mut String, gap: f32, font_size: f32) {
     if gap > font_size * VISUAL_WORD_GAP_RATIO {
@@ -4769,6 +4784,22 @@ mod tests {
 
     fn span(text: &str, x: f32, y: f32, height: f32, font_size: f32) -> TextSpan {
         span_with_width(text, x, y, font_size * 0.6, height, font_size)
+    }
+
+    #[test]
+    fn should_separate_two_numbers_that_are_set_a_narrow_gap_apart() {
+        let bits = [
+            span_with_width("63", 202.2, 356.58, 7.8, 7.0, 6.99),
+            span_with_width("62", 210.78, 356.46, 7.8, 7.0, 6.99),
+            span_with_width("61", 219.6, 356.64, 7.8, 7.0, 6.99),
+        ];
+        assert_eq!(assemble_page_text(&bits), "63 62 61");
+
+        let pieces_of_one_number = [
+            span_with_width("19", 100.0, 356.0, 7.8, 7.0, 6.99),
+            span_with_width("84", 108.1, 356.0, 7.8, 7.0, 6.99),
+        ];
+        assert_eq!(assemble_page_text(&pieces_of_one_number), "1984");
     }
 
     fn span_with_width(text: &str, x: f32, y: f32, width: f32, height: f32, font_size: f32) -> TextSpan {

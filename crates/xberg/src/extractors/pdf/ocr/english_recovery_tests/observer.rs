@@ -85,7 +85,7 @@ pub(super) fn install() -> (Arc<PluginSet>, Records) {
         .get("tesseract")
         .expect("real compiled-in Tesseract, not a mock");
     assert!(matches!(backend.backend_type(), OcrBackendType::Tesseract));
-    assert_eq!(backend.version(), "5.5.5");
+    assert_eq!(backend.version(), "5.5.6");
     let records = Arc::new(Mutex::new(Vec::new()));
     plugins
         .replace_ocr_backend(Arc::new(Observer {

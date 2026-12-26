@@ -297,7 +297,7 @@ pub(in crate::extractors::pdf::ocr) fn capture(
         return None;
     }
     let limits = decoder_limits(config, raster.1.retained_bytes(), px as usize)?;
-    let elements = read.ocr_elements.as_deref()?;
+    let elements = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let lines = elements.iter().filter(|line| line.level == OcrElementLevel::Line);
     if elements.len() > MAX_LINE_BOXES * 8 || lines.clone().take(MAX_LINE_BOXES + 1).count() > MAX_LINE_BOXES {
         return None;

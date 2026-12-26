@@ -30,12 +30,13 @@ mod dehyphenation;
 mod full_scan_table;
 
 mod hocr_receipt;
+#[cfg(any(test, all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))))]
+use hocr_receipt::filter_elements_covered_by_tables;
 #[cfg(any(test, all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
 pub(crate) use hocr_receipt::render_inline_ocr_table_content;
 use hocr_receipt::{
-    build_content_with_inline_tables, capture_retained_hocr_read, document_hocr_receipt,
-    filter_elements_covered_by_tables, flatten_hocr_elements_to_text, inline_hocr_receipt, ocr_table_bbox,
-    publish_hocr_table_rows,
+    build_content_with_inline_tables, capture_retained_hocr_read, document_hocr_receipt, flatten_hocr_elements_to_text,
+    inline_hocr_receipt, ocr_table_bbox, publish_hocr_table_rows,
 };
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use hocr_receipt::{render_inline_ocr_table_content_with_occurrences, serialize_hocr_occurrences};
@@ -52,6 +53,9 @@ use preprocessing_decision::{
 #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 pub(crate) use preprocessing_decision::{light_page_foreground_mode, lower_mode_mask_has_text_structure};
 pub(crate) use preprocessing_decision::{ocr_dpi_config, ocr_preprocessing_decision};
+
+mod table_region;
+use table_region::{TableRegion, has_semantic_ocr_table_content, table_regions};
 
 mod quantity_retry;
 #[cfg(all(test, feature = "bundle-tessdata-eng"))]
@@ -98,16 +102,18 @@ use crate::ocr::table::post_process_table;
 use crate::ocr::table::{RegionCells, accept_region_cells};
 use crate::ocr::table::{
     TableWords, extract_table_words_from_tsv, orient_table_for_reading_order, reconstruct_table_with_columns,
-    shading_mark_keep_mask, should_adopt_table_rebuild, table_to_markdown,
+    should_adopt_table_rebuild, table_to_markdown,
 };
 #[cfg(test)]
 use crate::ocr::types::BatchItemResult;
 use crate::ocr::types::TesseractConfig;
+#[cfg(any(feature = "pdf", test))]
+use crate::types::OcrTableBoundingBox;
 use crate::types::formats::RetainedHocrRead;
 #[cfg(test)]
 use crate::types::internal::ElementKind;
 use crate::types::internal::InternalDocument;
-use crate::types::{OcrExtractionResult, OcrTable, OcrTableBoundingBox};
+use crate::types::{OcrExtractionResult, OcrTable};
 use std::collections::HashMap;
 use std::env;
 use std::sync::Arc;
@@ -115,8 +121,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use xberg_tesseract::{TessPageSegMode, TessPolyBlockType, TesseractAPI};
 
 use crate::table_core::{
-    HocrWord, MIN_TABLE_CANDIDATE_WORDS, cluster_word_indices_into_table_regions, detect_rows,
-    drop_leading_caption_row, hocr_words_are_rtl, median_word_height, merge_disjoint_numeric_columns,
+    HocrWord, MIN_TABLE_CANDIDATE_WORDS, detect_rows, drop_leading_caption_row, hocr_words_are_rtl, median_word_height,
+    merge_disjoint_numeric_columns,
 };
 use crate::types::{OcrElement, OcrElementLevel};
 
@@ -302,147 +308,6 @@ pub(super) fn recognize_until_stop(api: &TesseractAPI) -> xberg_tesseract::Resul
         return result;
     }
     api.recognize()
-}
-
-/// The words of one table region, each with the box Tesseract read for it at the same index.
-struct TableRegion {
-    words: Vec<HocrWord>,
-    read_boxes: Vec<HocrWord>,
-}
-
-/// A table needs at least two words with a letter or number. This rejects punctuation-only scan
-/// fragments while retaining their words in the surrounding OCR text. ~keep
-fn has_semantic_ocr_table_content(words: &[HocrWord]) -> bool {
-    words
-        .iter()
-        .filter(|word| word.text.chars().any(char::is_alphanumeric))
-        .take(2)
-        .count()
-        == 2
-}
-
-impl TableRegion {
-    fn push(&mut self, word: HocrWord) {
-        self.read_boxes.push(word.clone());
-        self.words.push(word);
-    }
-
-    /// Drop the shading marks Tesseract read as words, from `words` and `read_boxes` together,
-    /// and return the dropped read boxes: the page text still prints those words, so the step that
-    /// drops the text a table holds must pass over them.
-    ///
-    /// The decision reads `read_boxes`, not `words`: `words` may already have been moved onto its
-    /// row's line band, which pulls a mark's height towards the row median and hides it from the
-    /// filter. Filtering both vectors with one mask keeps the same-index invariant `bounding_box`
-    /// relies on. ~keep
-    fn drop_shading_marks(&mut self, row_threshold_ratio: f64) -> Vec<HocrWord> {
-        let keep = shading_mark_keep_mask(&self.read_boxes, row_threshold_ratio);
-        let removed = self
-            .read_boxes
-            .iter()
-            .zip(&keep)
-            .filter(|(_, keep)| !**keep)
-            .map(|(word, _)| word.clone())
-            .collect();
-        debug_assert_eq!(
-            self.words.len(),
-            self.read_boxes.len(),
-            "TableRegion vectors must stay parallel"
-        );
-        self.words = std::mem::take(&mut self.words)
-            .into_iter()
-            .zip(&keep)
-            .filter(|(_, keep)| **keep)
-            .map(|(word, _)| word)
-            .collect();
-        self.read_boxes = std::mem::take(&mut self.read_boxes)
-            .into_iter()
-            .zip(&keep)
-            .filter(|(_, keep)| **keep)
-            .map(|(word, _)| word)
-            .collect();
-        removed
-    }
-
-    /// Remove the frame strokes produced by normalized shaded bands when Tesseract reads them as
-    /// leading `[` glyphs or outer-edge `|` words. Requiring repeated bracket-prefixed alphabetic
-    /// words at the same left edge distinguishes this raster artifact from real bracketed content;
-    /// the caller additionally gates it on shaded-row normalization. ~keep
-    fn drop_normalized_band_edge_glyphs(&mut self) {
-        if self.read_boxes.len() < 2 {
-            return;
-        }
-        let left = self.read_boxes.iter().map(|word| word.left).min().unwrap_or(0);
-        let right = self
-            .read_boxes
-            .iter()
-            .map(|word| word.left.saturating_add(word.width))
-            .max()
-            .unwrap_or(0);
-        let edge_tolerance = median_word_height(&self.read_boxes).max(1);
-        let is_bracket_prefix = |word: &HocrWord| {
-            word.left <= left.saturating_add(edge_tolerance)
-                && word
-                    .text
-                    .strip_prefix('[')
-                    .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|character| character.is_alphabetic()))
-        };
-        if self.read_boxes.iter().filter(|word| is_bracket_prefix(word)).count() < 2 {
-            return;
-        }
-
-        let keep: Vec<bool> = self
-            .read_boxes
-            .iter()
-            .map(|word| {
-                let word_right = word.left.saturating_add(word.width);
-                word.text != "|"
-                    || !(word.left <= left.saturating_add(edge_tolerance)
-                        || word_right.saturating_add(edge_tolerance) >= right)
-            })
-            .collect();
-        for (word, read_box) in self.words.iter_mut().zip(&mut self.read_boxes) {
-            if is_bracket_prefix(read_box) {
-                word.text.remove(0);
-                read_box.text.remove(0);
-            }
-        }
-        self.words = std::mem::take(&mut self.words)
-            .into_iter()
-            .zip(&keep)
-            .filter(|(_, keep)| **keep)
-            .map(|(word, _)| word)
-            .collect();
-        self.read_boxes = std::mem::take(&mut self.read_boxes)
-            .into_iter()
-            .zip(&keep)
-            .filter(|(_, keep)| **keep)
-            .map(|(word, _)| word)
-            .collect();
-    }
-
-    /// The box around the words as Tesseract read them, underscore marks included. The text
-    /// outside the table is picked by the centres of the same boxes, so every word of the table
-    /// falls inside it. ~keep
-    fn bounding_box(&self) -> OcrTableBoundingBox {
-        OcrTableBoundingBox {
-            left: self.read_boxes.iter().map(|w| w.left).min().unwrap_or(0),
-            top: self.read_boxes.iter().map(|w| w.top).min().unwrap_or(0),
-            right: self.read_boxes.iter().map(|w| w.right()).max().unwrap_or(0),
-            bottom: self.read_boxes.iter().map(|w| w.bottom()).max().unwrap_or(0),
-        }
-    }
-}
-
-/// Split the table words into vertically separated regions, one table each.
-fn table_regions(table_words: &TableWords) -> Vec<TableRegion> {
-    cluster_word_indices_into_table_regions(&table_words.words)
-        .into_iter()
-        .map(|indices| TableRegion {
-            words: indices.iter().map(|&i| table_words.words[i].clone()).collect(),
-            read_boxes: indices.iter().map(|&i| table_words.read_boxes[i].clone()).collect(),
-        })
-        .collect()
 }
 
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]

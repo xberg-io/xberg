@@ -160,6 +160,7 @@ pub(crate) fn re_encode(
 
 /// Decode `data` of the given source `format` and encode it as `target`, without taking
 /// ownership of the source bytes.
+#[cfg(feature = "ocr")]
 pub(crate) fn transcode(
     data: &[u8],
     format: &str,
@@ -172,7 +173,8 @@ pub(crate) fn transcode(
 /// Encoded bytes, their format name, and the width and height of the image.
 type SizedImage = (Vec<u8>, &'static str, (u32, u32));
 
-/// [`transcode`], with the width and height of the encoded image.
+/// Decodes `data` of the given source `format` and encodes it as `target`, with the width and height of the
+/// encoded image.
 fn transcode_sized(
     data: &[u8],
     format: &str,

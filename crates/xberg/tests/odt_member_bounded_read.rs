@@ -160,10 +160,12 @@ fn extract_big_picture_bytes(bytes: &[u8]) -> XbergResult<Option<Vec<u8>>> {
         ..Default::default()
     };
     let result = extract_bytes_document_blocking(bytes, ODT_MIME, &config)?;
-    Ok(result.images.and_then(|images| {
-        assert_eq!(images.len(), 1, "expected exactly one embedded image");
-        images.into_iter().next().map(|image| image.data.to_vec())
-    }))
+    let images = result.images;
+    if images.is_empty() {
+        return Ok(None);
+    }
+    assert_eq!(images.len(), 1, "expected exactly one embedded image");
+    Ok(images.into_iter().next().map(|image| image.data.to_vec()))
 }
 
 /// At exactly `MEMBER_CAP`, every real byte must survive: the cap is

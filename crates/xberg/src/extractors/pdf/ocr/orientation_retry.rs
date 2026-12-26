@@ -62,6 +62,7 @@ impl RecognitionRecovery {
 }
 
 pub(super) struct OrientationRetry {
+    #[cfg(auto_rotate)]
     plugins: Arc<crate::plugins::set::PluginSet>,
     thresholds: OcrQualityThresholds,
     attempts: parking_lot::Mutex<SecurityBudget>,
@@ -76,6 +77,7 @@ pub(super) struct OrientationRetry {
 impl OrientationRetry {
     pub(super) fn new(config: &ExtractionConfig, thresholds: OcrQualityThresholds) -> Self {
         Self {
+            #[cfg(auto_rotate)]
             plugins: Arc::clone(config.plugins()),
             thresholds,
             attempts: parking_lot::Mutex::new(SecurityBudget::from_config(config)),
@@ -226,7 +228,7 @@ impl OrientationRetry {
                 .await?;
             check_cancelled(cancel)?;
             if config.element_config.is_none() {
-                result.ocr_elements = None;
+                result.ocr_elements = Vec::new();
             }
             Ok(result)
         }
@@ -338,16 +340,12 @@ impl OrientationRetry {
     ) -> crate::Result<ExtractedDocument> {
         match retry {
             Ok(mut candidate) if self.accepts_implicit(&candidate, &original, config, confidence, row_threshold) => {
-                // A turned read that the page with both of its reads accepts prints alone. ~keep
-                if !self.accepts_two_tables(&candidate, &original, config, confidence, row_threshold) {
-                    two_tables::keep_unread_words(&mut candidate, &original, &self.thresholds);
-                }
-                let evidence = candidate.ocr_elements.take().unwrap_or_default();
+                two_tables::keep_unread_words(&mut candidate, &original, &self.thresholds);
+                let evidence = std::mem::take(&mut candidate.ocr_elements);
                 candidate.ocr_elements = config
                     .element_config
                     .as_ref()
-                    .map(|options| options.select_elements(&evidence))
-                    .filter(|elements| !elements.is_empty());
+                    .map_or_else(Vec::new, |options| options.select_elements(&evidence));
                 crate::core::diagnostics::dedup_extend_warnings(
                     &mut candidate.processing_warnings,
                     std::mem::take(&mut original.processing_warnings),
@@ -788,7 +786,7 @@ fn complete_table_text(
     {
         return None;
     }
-    let evidence = result.ocr_elements.as_deref()?;
+    let evidence = Some(result.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     if !matches(&table.cells, evidence, bbox, row_threshold) {
         return None;
     }
@@ -1646,7 +1644,7 @@ mod tests {
             })],
             ..Default::default()
         };
-        candidate.ocr_elements = Some(table_iterator_evidence());
+        candidate.ocr_elements = table_iterator_evidence();
         let metadata = &mut candidate.metadata.additional;
         metadata.insert(
             crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(),
@@ -1835,7 +1833,7 @@ mod tests {
         let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
         let confidence = ConfidenceSemantics::Legibility { scale_max: 100.0 };
         let mut candidate = table_candidate();
-        let elements = candidate.ocr_elements.as_mut().unwrap();
+        let elements = &mut candidate.ocr_elements;
         assert_eq!(elements.len(), 9);
         elements[0].confidence.recognition = 0.95;
         let expected = elements[0].text.clone();
@@ -1852,7 +1850,7 @@ mod tests {
             .select_implicit(Ok(candidate), ExtractedDocument::default(), &config, confidence, 0.5)
             .unwrap();
         assert_eq!(selected.tables.len(), 1);
-        let elements = selected.ocr_elements.unwrap();
+        let elements = selected.ocr_elements;
         assert_eq!(elements.len(), 1);
         assert_eq!(elements[0].level, OcrElementLevel::Word);
         assert_eq!(elements[0].text, expected);
@@ -2202,10 +2200,7 @@ mod tests {
                 .unwrap();
             assert_eq!(result.tables.len(), 1, "the recognition retry ran");
             assert_eq!(
-                result
-                    .ocr_elements
-                    .as_ref()
-                    .is_some_and(|elements| !elements.is_empty()),
+                !result.ocr_elements.is_empty(),
                 keeps_words,
                 "the read's own element policy decides which words survive"
             );

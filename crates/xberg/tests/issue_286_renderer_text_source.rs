@@ -46,10 +46,8 @@ impl Plugin for RedactingProcessor {
 impl PostProcessor for RedactingProcessor {
     async fn process(&self, result: &mut ExtractedDocument, _config: &ExtractionConfig) -> Result<()> {
         result.content = result.content.replace(SECRET, REDACTED);
-        if let Some(pages) = result.pages.as_mut() {
-            for page in pages.iter_mut() {
-                page.content = page.content.replace(SECRET, REDACTED);
-            }
+        for page in &mut result.pages {
+            page.content = page.content.replace(SECRET, REDACTED);
         }
         Ok(())
     }

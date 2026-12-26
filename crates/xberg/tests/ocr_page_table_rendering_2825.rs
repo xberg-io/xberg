@@ -33,12 +33,13 @@ fn assert_pages_match_content(name: &str, result: &ExtractedDocument) {
         "{name}: page_boundaries warning: {:?}",
         result.processing_warnings
     );
-    let pages = result.pages.as_deref().expect("requested page output");
+    let pages = &result.pages;
     let boundaries = result
         .metadata
         .pages
         .as_ref()
-        .and_then(|structure| structure.boundaries.as_ref())
+        .map(|structure| structure.boundaries.as_slice())
+        .filter(|boundaries| !boundaries.is_empty())
         .unwrap_or_else(|| panic!("{name}: page boundaries were dropped"));
     assert_eq!(pages.len(), boundaries.len(), "{name}");
     for (page, boundary) in pages.iter().zip(boundaries) {

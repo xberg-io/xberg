@@ -189,7 +189,7 @@ fn markdown_preserves_every_data_row_with_an_empty_syntax_header() {
         nonempty_lines(&result.content),
         [page.as_slice(), page.as_slice()].concat()
     );
-    let pages = result.pages.expect("requested both pages");
+    let pages = result.pages;
     assert_eq!(pages.len(), 2);
     for page_content in pages {
         assert_eq!(nonempty_lines(&page_content.content), page);
@@ -216,7 +216,7 @@ fn plain_pages_and_structured_grids_preserve_the_exact_body_rows() {
             ..Default::default()
         },
     );
-    let pages = result.pages.expect("requested both pages");
+    let pages = result.pages;
     assert_eq!(pages.len(), 2);
     for page in pages {
         assert_eq!(nonempty_lines(&page.content), expected_plain());

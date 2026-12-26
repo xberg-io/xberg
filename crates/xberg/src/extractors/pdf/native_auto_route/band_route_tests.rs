@@ -107,6 +107,7 @@ fn gate() -> AutoGate {
         failing_pages: vec![1],
         fallback: true,
         native_script_pages: Vec::new(),
+        refused_layer_pages: Vec::new(),
         total_chars: 0,
         alnum_ws_chars: 0,
         alnum_ws_ratio: 0.0,

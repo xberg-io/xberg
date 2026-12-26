@@ -89,13 +89,13 @@ See the [Ruby binding documentation](https://github.com/xberg-io/xberg/tree/main
 
 ## Java
 
-**Installation:** add to your Maven `pom.xml` (the binding version tracks the core release, currently `2.0.0`):
+**Installation:** add to your Maven `pom.xml` (the binding version tracks the core release, currently `2.0.0-rc.1`):
 
 ```xml
 <dependency>
     <groupId>io.xberg</groupId>
     <artifactId>xberg</artifactId>
-    <version>2.0.0</version>
+    <version>2.0.0-rc.1</version>
 </dependency>
 ```
 
@@ -220,12 +220,12 @@ See the [PHP binding documentation](https://github.com/xberg-io/xberg/tree/main/
 
 ## Elixir
 
-**Installation:** add to your `mix.exs` dependencies (the binding version tracks the core release, currently `2.0.0`):
+**Installation:** add to your `mix.exs` dependencies (the binding version tracks the core release, currently `2.0.0-rc.1`):
 
 ```elixir
 def deps do
   [
-    {:xberg, "~> 2.0.0"}
+    {:xberg, "~> 2.0.0-rc.1"}
   ]
 end
 ```

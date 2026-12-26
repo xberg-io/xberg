@@ -7,7 +7,7 @@
 //! tokens — which captures fine-grained term-level interaction that dense
 //! single-vector embeddings smear away.
 //!
-//! Built on the shared [`crate::onnx`] model-loading helpers. The engine math
+//! Built on the shared [`crate::inference::ort::onnx`] model-loading helpers. The engine math
 //! (tokenization, marker insertion, query augmentation, per-token
 //! normalization) is in [`engine`].
 //!
@@ -30,7 +30,7 @@ use crate::deadline::Deadline;
 use engine::LateInteractionEngine;
 
 #[cfg(feature = "late-interaction")]
-use crate::onnx::family::{ModelFiles, RetrievalFamily};
+use crate::inference::ort::onnx::family::{ModelFiles, RetrievalFamily};
 
 /// Default ONNX file for a `Custom` ColBERT repo when none is specified.
 #[cfg(feature = "late-interaction")]
@@ -75,7 +75,10 @@ mod engine_cache_key_tests {
             },
             revision,
             "cache-root".to_string(),
-            crate::onnx::OnnxAccelerationCacheKey::from_resolved(acceleration.provider.clone(), acceleration.device_id),
+            crate::inference::ort::onnx::OnnxAccelerationCacheKey::from_resolved(
+                acceleration.provider.clone(),
+                acceleration.device_id,
+            ),
         )
     }
 
@@ -190,7 +193,7 @@ impl MultiVectorEmbedding {
 /// `answerdotai/answerai-colbert-small-v1`, weights unmodified); pinned via the
 /// checked-in `presets.sha256sum` manifest.
 /// SHA-256 manifest pinning every hosted late-interaction preset file, verified
-/// at download time by [`crate::onnx::download_model_files`].
+/// at download time by [`crate::inference::ort::onnx::download_model_files`].
 #[cfg(any(feature = "late-interaction", test))]
 pub(crate) const LATE_INTERACTION_SHA256_MANIFEST: &str = include_str!("presets.sha256sum");
 
@@ -306,7 +309,7 @@ struct LateInteractionEngineCacheKey {
     max_length: usize,
     query_max_length: usize,
     cache_root: String,
-    acceleration: crate::onnx::OnnxAccelerationCacheKey,
+    acceleration: crate::inference::ort::onnx::OnnxAccelerationCacheKey,
 }
 
 /// The model files and token limits that identify one late-interaction engine.
@@ -328,7 +331,7 @@ impl LateInteractionEngineCacheKey {
         model: EngineModel<'_>,
         revision: Option<&str>,
         cache_root: String,
-        acceleration: crate::onnx::OnnxAccelerationCacheKey,
+        acceleration: crate::inference::ort::onnx::OnnxAccelerationCacheKey,
     ) -> Self {
         Self {
             repo_name: model.repo_name.to_string(),
@@ -354,7 +357,7 @@ static FAMILY: LazyLock<RetrievalFamily<LateInteractionEngineCacheKey, LateInter
 });
 
 #[cfg(feature = "late-interaction")]
-impl crate::onnx::family::EngineKey for LateInteractionEngineCacheKey {
+impl crate::inference::ort::onnx::family::EngineKey for LateInteractionEngineCacheKey {
     fn repo_name(&self) -> &str {
         &self.repo_name
     }
@@ -423,7 +426,7 @@ pub(crate) fn model_cached(config: &crate::core::config::LateInteractionConfig) 
     let (repo, model_file, additional_files, _, _) =
         resolve_model_info(&config.model, config.max_length, config.query_max_length)?;
     let revision = (repo == "xberg-io/late-interaction-models").then_some(LATE_INTERACTION_REVISION);
-    crate::model_download::hf_model_cached(
+    crate::models::download::hf_model_cached(
         &repo,
         &model_file,
         &additional_files,
@@ -472,8 +475,8 @@ fn get_or_init_engine(
     let engine_key = LateInteractionEngineCacheKey::new(
         model,
         revision,
-        crate::model_download::hf_cache_key(cache_dir.as_deref()),
-        crate::onnx::OnnxAccelerationCacheKey::new(accel.as_ref()),
+        crate::models::download::hf_cache_key(cache_dir.as_deref()),
+        crate::inference::ort::onnx::OnnxAccelerationCacheKey::new(accel.as_ref()),
     );
 
     let files = ModelFiles {
@@ -484,8 +487,8 @@ fn get_or_init_engine(
         manifest,
     };
     FAMILY.get_or_init(engine_key, files, cache_dir.as_deref(), progress, |files| {
-        let tokenizer = crate::onnx::load_tokenizer(files, max_length, late_err)?;
-        let sessions = crate::onnx::build_session_pool(&files.model, accel.as_ref(), late_err)?;
+        let tokenizer = crate::inference::ort::onnx::load_tokenizer(files, max_length, late_err)?;
+        let sessions = crate::inference::ort::onnx::build_session_pool(&files.model, accel.as_ref(), late_err)?;
 
         let (query_marker_id, doc_marker_id) = role_marker_ids(&tokenizer, repo_name, model_file);
         let mask_id = tokenizer.token_to_id("[MASK]");
@@ -792,7 +795,7 @@ mod tests {
     #[test]
     fn an_onnx_runtime_inference_error_stays_an_embedding_error_whatever_its_text() {
         // Building an `ort::Error` needs the runtime loaded.
-        if crate::ort_discovery::test_ort_environment(
+        if crate::inference::discovery::test_ort_environment(
             "an_onnx_runtime_inference_error_stays_an_embedding_error_whatever_its_text",
         )
         .is_none()
@@ -815,7 +818,7 @@ mod tests {
     /// any external-data sibling) must be pinned in `presets.sha256sum`.
     #[test]
     fn every_preset_file_is_pinned_in_manifest() {
-        let manifest = crate::model_download::parse_sha256_manifest(LATE_INTERACTION_SHA256_MANIFEST).unwrap();
+        let manifest = crate::models::download::parse_sha256_manifest(LATE_INTERACTION_SHA256_MANIFEST).unwrap();
         let pinned: std::collections::HashSet<&str> = manifest.iter().map(|(p, _)| p.as_str()).collect();
         for preset in LATE_INTERACTION_PRESETS.iter() {
             assert!(

@@ -190,7 +190,7 @@ pub use extractor::{
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) use ocr::shared_image_bytes;
 pub use ocr::{
-    ConfidenceSemantics, OcrBackend, OcrBackendCapabilities, OcrBackendType, OcrCapabilities, OcrRaster,
+    ConfidenceSemantics, OcrBackend, OcrBackendCapabilities, OcrBackendType, OcrCapabilities, OcrPageRead, OcrRaster,
     PageOrientationHandling, clear_ocr_backends, list_ocr_backend_capabilities, list_ocr_backend_capabilities_for,
     list_ocr_backends, ocr_backend_supports_language, ocr_backend_supports_language_for, register_ocr_backend,
     replace_ocr_backend, unregister_ocr_backend,

@@ -1,6 +1,7 @@
 //! Marks the line that ends its paragraph: it ends in an end mark, and the room left on it held the next
 //! line's first word with half a font size to spare. A row of a grid also ends at its line, and so does
-//! each entry of a list: a run of short lines that all end in an end mark.
+//! each entry of a list: a run of short lines that all end in an end mark, or a whole paragraph of very short
+//! lines that end in commas or in no mark. A list may go on in the next column.
 //! The paragraph keeps its lines. The paragraph line join prints the break where it prints a space.
 
 use crate::pdf::hierarchy::SegmentData;
@@ -40,6 +41,19 @@ const LIST_RUN_LINES: usize = 4;
 
 /// Widest line, in font sizes, that counts as an entry of a list.
 const LIST_LINE_MAX_FONT_FACTOR: f32 = 20.0;
+
+/// Lines that make a list whose entries end in commas or in no mark.
+const BARE_LIST_LINES: usize = 5;
+
+/// Widest entry, in font sizes, of such a list. Without end marks only very short lines tell it from prose.
+const BARE_LIST_LINE_MAX_FONT_FACTOR: f32 = 12.0;
+
+/// Lines of such a list that must have held the next line's first word. Prose that wraps at its measure
+/// holds it on none; one can be an unbreakable run that was measured only up to its first space.
+const BARE_LIST_HELD_WORDS: usize = 2;
+
+/// Marks that separate the entries of a list without ending a sentence.
+const COMMAS: &[char] = &[',', '\u{3001}', '\u{ff0c}'];
 
 /// Where a line lies, in its upright frame.
 #[derive(Clone, Copy)]
@@ -228,18 +242,71 @@ fn is_list_entry(flat: &Flat<'_>, line: &PdfLine) -> bool {
         && ends_with_end_mark(line)
 }
 
-/// Whether two neighbouring lines are entries of one list in one column.
-fn are_list_neighbours(flat: &[Flat<'_>], at: usize, line: &PdfLine, following: &PdfLine) -> bool {
+/// Whether `next` is at the head of the column to the right of the one that `prev` is in.
+fn in_next_column(prev: &Row<'_>, next: &Row<'_>) -> bool {
+    (prev.size - next.size).abs() <= SAME_SIZE_TOLERANCE_PT
+        && next.left > prev.right
+        && next.first.upright_baseline() > prev.first.upright_baseline() + prev.size
+}
+
+/// Whether the line after `at` carries on a list: in the same column, or at the head of the next one.
+fn follows_in_list(flat: &[Flat<'_>], at: usize, following: &PdfLine) -> bool {
+    let (Some(prev), Some(next)) = (&flat[at].row, &flat[at + 1].row) else {
+        return false;
+    };
+    let (side, next_side) = (flat[at].side, flat[at + 1].side);
+    side != Side::Across
+        && next_side != Side::Across
+        && ((side == next_side && aligned(prev, next)) || in_next_column(prev, next))
+        && !starts_with_closing_mark(following)
+}
+
+/// Whether line `at` held the first word of the line under it, with no room to spare.
+fn held_next_word(flat: &[Flat<'_>], at: usize) -> bool {
     let (Some(prev), Some(next)) = (&flat[at].row, &flat[at + 1].row) else {
         return false;
     };
     let side = flat[at].side;
-    side != Side::Across
-        && side == flat[at + 1].side
-        && aligned(prev, next)
-        && !starts_with_closing_mark(following)
-        && is_list_entry(&flat[at], line)
-        && is_list_entry(&flat[at + 1], following)
+    aligned(prev, next) && room_left(prev, next, region_edge(flat, at, prev, side), 0.0)
+}
+
+fn ends_with_comma(line: &PdfLine) -> bool {
+    line_last_word(line).is_some_and(|(word, _)| word.trim_end().ends_with(COMMAS))
+}
+
+/// Whether `line` can be an entry of a list without end marks: very short, holding a letter, and not
+/// broken at a hyphen.
+fn is_bare_entry(flat: &Flat<'_>, line: &PdfLine) -> bool {
+    flat.row
+        .is_some_and(|row| row.right - row.left <= row.size * BARE_LIST_LINE_MAX_FONT_FACTOR)
+        && line.end != LineEnd::InsideWord
+        && line
+            .segments
+            .iter()
+            .any(|segment| segment.text.chars().any(char::is_alphabetic))
+        && line_last_word(line).is_some_and(|(word, _)| !word.trim_end().ends_with('-'))
+}
+
+/// Whether the whole paragraph is a list whose entries all end in a comma, or all in no mark. The last
+/// entry may close the list with any mark. `flat[offset]` is its first line.
+///
+/// Only a whole paragraph counts: a run of short unmarked lines inside one is as likely a part of a
+/// sentence.
+fn is_bare_list(flat: &[Flat<'_>], offset: usize, lines: &[PdfLine]) -> bool {
+    if lines.len() < BARE_LIST_LINES {
+        return false;
+    }
+    let breaks = lines.len() - 1;
+    let commas = ends_with_comma(&lines[0]);
+    lines
+        .iter()
+        .enumerate()
+        .all(|(at, line)| is_bare_entry(&flat[offset + at], line))
+        && lines[..breaks]
+            .iter()
+            .all(|line| ends_with_comma(line) == commas && !ends_with_end_mark(line))
+        && (0..breaks).all(|at| follows_in_list(flat, offset + at, &lines[at + 1]))
+        && (0..breaks).filter(|&at| held_next_word(flat, offset + at)).count() >= BARE_LIST_HELD_WORDS
 }
 
 /// The lines of a paragraph that end hard as entries of a list. `flat[offset]` is its first line.
@@ -248,23 +315,23 @@ fn are_list_neighbours(flat: &[Flat<'_>], at: usize, line: &PdfLine, following: 
 /// is not there. A run of `LIST_RUN_LINES` entries stands in for it: one line of the run that held the next
 /// word at all shows the lines were not filled. Each break follows an end mark, which can still be the stop
 /// of an abbreviation or a semicolon inside a sentence.
-/// Commas and unmarked ends are left alone: by layout such a list equals a sentence that wraps.
+/// Entries that end in commas or in no mark need the stricter test of `is_bare_list`.
 fn list_ends(flat: &[Flat<'_>], offset: usize, lines: &[PdfLine]) -> Vec<usize> {
-    let held_next_word = |at: usize| {
-        let (Some(prev), Some(next)) = (&flat[offset + at].row, &flat[offset + at + 1].row) else {
-            return false;
-        };
-        let side = flat[offset + at].side;
-        room_left(prev, next, region_edge(flat, offset + at, prev, side), 0.0)
-    };
+    if is_bare_list(flat, offset, lines) {
+        return (0..lines.len() - 1).collect();
+    }
     let mut ends = Vec::new();
     let mut start = 0;
     while start + 1 < lines.len() {
         let mut last = start;
-        while last + 1 < lines.len() && are_list_neighbours(flat, offset + last, &lines[last], &lines[last + 1]) {
+        while last + 1 < lines.len()
+            && follows_in_list(flat, offset + last, &lines[last + 1])
+            && is_list_entry(&flat[offset + last], &lines[last])
+            && is_list_entry(&flat[offset + last + 1], &lines[last + 1])
+        {
             last += 1;
         }
-        if last - start + 1 >= LIST_RUN_LINES && (start..last).any(held_next_word) {
+        if last - start + 1 >= LIST_RUN_LINES && (start..last).any(|at| held_next_word(flat, offset + at)) {
             ends.extend(start..last);
         }
         start = last + 1;

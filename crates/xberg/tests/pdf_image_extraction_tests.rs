@@ -70,7 +70,7 @@ fn test_multipage_marketing_has_image_refs() {
 fn test_multipage_marketing_images_populated() {
     let result = extract_markdown("pdf/multipage_marketing.pdf");
 
-    let images = result.images.as_ref().expect("images field must be Some");
+    let images = &result.images;
     assert!(!images.is_empty(), "Extraction result must contain extracted images");
 
     let images_with_data = images.iter().filter(|img| !img.data.is_empty()).count();
@@ -138,7 +138,7 @@ fn test_ghostscript_inline_images_reach_the_markdown() {
 
     let result = extract_markdown("pdf/ghostscript_inline_images_repro.pdf");
 
-    let images = result.images.as_ref().expect("images field must be Some");
+    let images = &result.images;
     assert!(!images.is_empty(), "the inline images must be extracted");
     assert!(
         images.iter().all(|image| !image.data.is_empty()),
@@ -196,10 +196,10 @@ fn extract_no_images_via_pdf_options(relative_path: &str, fmt: OutputFormat) -> 
 fn test_regression_796_markdown_no_images_when_disabled_via_images_config() {
     let result = extract_no_images("pdf/embedded_images_tables.pdf", OutputFormat::Markdown);
     assert!(
-        result.images.as_ref().map(|v| v.is_empty()).unwrap_or(true),
+        result.images.is_empty(),
         "images.extract_images=false must produce an empty images list even for \
          output_format=Markdown. Got {} image(s).",
-        result.images.as_ref().map(|v| v.len()).unwrap_or(0)
+        result.images.len()
     );
     assert!(
         !result.content.is_empty(),
@@ -212,10 +212,10 @@ fn test_regression_796_markdown_no_images_when_disabled_via_images_config() {
 fn test_regression_796_djot_no_images_when_disabled_via_images_config() {
     let result = extract_no_images("pdf/embedded_images_tables.pdf", OutputFormat::Djot);
     assert!(
-        result.images.as_ref().map(|v| v.is_empty()).unwrap_or(true),
+        result.images.is_empty(),
         "images.extract_images=false must produce an empty images list even for \
          output_format=Djot. Got {} image(s).",
-        result.images.as_ref().map(|v| v.len()).unwrap_or(0)
+        result.images.len()
     );
 }
 
@@ -225,10 +225,10 @@ fn test_regression_796_djot_no_images_when_disabled_via_images_config() {
 fn test_regression_796_markdown_no_images_when_disabled_via_pdf_options() {
     let result = extract_no_images_via_pdf_options("pdf/embedded_images_tables.pdf", OutputFormat::Markdown);
     assert!(
-        result.images.as_ref().map(|v| v.is_empty()).unwrap_or(true),
+        result.images.is_empty(),
         "pdf_options.extract_images=false must produce an empty images list even for \
          output_format=Markdown. Got {} image(s).",
-        result.images.as_ref().map(|v| v.len()).unwrap_or(0)
+        result.images.len()
     );
 }
 
@@ -247,10 +247,7 @@ fn test_regression_796_markdown_images_present_when_enabled() {
     };
     let rt = tokio::runtime::Runtime::new().unwrap();
     let result = rt.block_on(extract_uri_document(&path, None, &config)).unwrap();
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &result.images;
     assert!(
         !images.is_empty(),
         "images list must be non-empty when extract_images=true and the PDF contains images"
@@ -263,9 +260,9 @@ fn test_regression_796_markdown_images_present_when_enabled() {
 fn test_regression_796_plain_no_images_when_disabled() {
     let result = extract_no_images("pdf/embedded_images_tables.pdf", OutputFormat::Plain);
     assert!(
-        result.images.as_ref().map(|v| v.is_empty()).unwrap_or(true),
+        result.images.is_empty(),
         "Plain output with extract_images=false must have no images. Got {} image(s).",
-        result.images.as_ref().map(|v| v.len()).unwrap_or(0)
+        result.images.len()
     );
 }
 
@@ -359,13 +356,10 @@ fn extract_with_pages_and_images(relative_path: &str) -> xberg::types::Extracted
 fn test_page_image_indices_are_valid_when_images_extracted() {
     let result = extract_with_pages_and_images("pdf/embedded_images_tables.pdf");
 
-    let images = result.images.as_ref().expect("images must be Some");
+    let images = &result.images;
     assert!(!images.is_empty(), "fixture must have extracted images");
 
-    let pages = result
-        .pages
-        .as_ref()
-        .expect("pages must be Some when extract_pages=true");
+    let pages = &result.pages;
     assert!(!pages.is_empty(), "fixture must have pages");
 
     let pages_with_images: Vec<_> = pages.iter().filter(|p| !p.image_indices.is_empty()).collect();
@@ -417,14 +411,12 @@ fn test_page_image_indices_empty_when_images_disabled() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let result = rt.block_on(extract_uri_document(&path, None, &config)).unwrap();
 
-    if let Some(pages) = result.pages.as_ref() {
-        for page in pages {
-            assert!(
-                page.image_indices.is_empty(),
-                "page {} must have no image_indices when extract_images=false",
-                page.page_number
-            );
-        }
+    for page in &result.pages {
+        assert!(
+            page.image_indices.is_empty(),
+            "page {} must have no image_indices when extract_images=false",
+            page.page_number
+        );
     }
 }
 
@@ -460,7 +452,7 @@ fn extract_with_pages_images_and_chunks(relative_path: &str) -> xberg::types::Ex
 fn test_chunk_image_indices_are_valid_when_images_extracted() {
     let result = extract_with_pages_images_and_chunks("pdf/embedded_images_tables.pdf");
 
-    let images = result.images.as_ref().expect("images must be Some");
+    let images = &result.images;
     assert!(!images.is_empty(), "fixture must have extracted images");
 
     let chunks = result.chunks.as_slice();
@@ -556,7 +548,7 @@ fn dense_images_per_page(images: Option<xberg::core::config::ImageExtractionConf
     let result = helpers::extract_bytes_document_blocking(&dense_image_pdf(), "application/pdf", &config)
         .expect("extraction must succeed");
     let mut per_page = [0; 2];
-    for image in result.images.iter().flatten() {
+    for image in result.images.iter() {
         per_page[image.page_number.expect("a PDF picture has a page") as usize - 1] += 1;
     }
     per_page
@@ -606,10 +598,10 @@ fn test_image_positions_consistent_with_image_data() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let result = rt.block_on(extract_uri_document(&path, None, &config)).unwrap();
 
-    let images = match result.images.as_ref() {
-        Some(imgs) if !imgs.is_empty() => imgs,
-        _ => return,
-    };
+    let images = &result.images;
+    if images.is_empty() {
+        return;
+    }
 
     let mut seen = std::collections::HashSet::new();
     for img in images {
@@ -653,10 +645,10 @@ fn test_no_decompression_when_images_disabled() {
         .expect("extraction must succeed");
 
     assert!(
-        result.images.as_ref().is_none_or(|v| v.is_empty()),
+        result.images.is_empty(),
         "images must be absent on text-only extraction (extract_images=false). \
          Got {} image(s) — extract_images_with_data was called when it should not have been.",
-        result.images.as_ref().map_or(0, |v| v.len())
+        result.images.len()
     );
 
     assert!(

@@ -138,7 +138,7 @@ impl RoleTokens {
 #[cfg_attr(alef, alef(skip))]
 pub struct LateInteractionEngine {
     tokenizer: Tokenizer,
-    sessions: crate::onnx::SessionPool,
+    sessions: crate::inference::ort::onnx::SessionPool,
     need_token_type_ids: bool,
     tokens: RoleTokens,
 }
@@ -162,7 +162,7 @@ impl LateInteractionEngine {
     ) -> Self {
         Self::pooled(
             tokenizer,
-            crate::onnx::SessionPool::new(vec![session]),
+            crate::inference::ort::onnx::SessionPool::new(vec![session]),
             query_marker_id,
             doc_marker_id,
             mask_id,
@@ -173,7 +173,7 @@ impl LateInteractionEngine {
     /// Create an engine served by several sessions of one model.
     pub(crate) fn pooled(
         tokenizer: Tokenizer,
-        sessions: crate::onnx::SessionPool,
+        sessions: crate::inference::ort::onnx::SessionPool,
         query_marker_id: Option<u32>,
         doc_marker_id: Option<u32>,
         mask_id: Option<u32>,
@@ -213,13 +213,13 @@ impl LateInteractionEngine {
         let batch_size = if batch_size == 0 { 16 } else { batch_size };
 
         let texts: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
-        crate::onnx::run_in_length_order(
+        crate::inference::ort::onnx::run_in_length_order(
             &texts,
             batch_size,
             |batch| {
                 self.tokenizer
                     .encode_batch_fast(batch.to_vec(), true)
-                    .map(|encodings| crate::onnx::token_counts(&encodings))
+                    .map(|encodings| crate::inference::ort::onnx::token_counts(&encodings))
                     .map_err(|e| LateInteractionError::Tokenizer(e.to_string()))
             },
             |batch| {
@@ -251,11 +251,11 @@ impl LateInteractionEngine {
             self.tokenizer.get_padding().map_or(0, |padding| padding.pad_id),
         );
 
-        let crate::onnx::BatchTensors {
+        let crate::inference::ort::onnx::BatchTensors {
             input_ids,
             attention_mask: mask_nd,
             token_type_ids,
-        } = crate::onnx::batch_tensors(
+        } = crate::inference::ort::onnx::batch_tensors(
             &ids_rows,
             &mask_rows,
             self.need_token_type_ids.then_some(type_rows.as_slice()),
@@ -387,7 +387,7 @@ mod tests {
     #[test]
     #[ignore = "needs the default late-interaction model and ONNX Runtime; prints timings"]
     fn length_order_keeps_default_model_vectors_and_prints_timings() {
-        use crate::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
+        use crate::inference::ort::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
 
         let config = crate::core::config::LateInteractionConfig::default();
         let (repo, model_file, additional_files, max_length, query_max_length) =
@@ -446,13 +446,15 @@ mod tests {
                 })
                 .collect();
             assert_eq!(embedding.num_tokens as usize, ids.len(), "item {item}: token count");
-            crate::onnx::test_models::assert_close(&data, &embedding.data, item);
+            crate::inference::ort::onnx::test_models::assert_close(&data, &embedding.data, item);
         }
     }
 
     #[test]
     fn embed_batches_documents_by_length_and_returns_them_in_caller_order() {
-        use crate::onnx::test_models::{LENGTH_ORDER_TEXTS, padded_word_tokenizer, session, token_id_and_width_model};
+        use crate::inference::ort::onnx::test_models::{
+            LENGTH_ORDER_TEXTS, padded_word_tokenizer, session, token_id_and_width_model,
+        };
 
         let name = "embed_batches_documents_by_length_and_returns_them_in_caller_order";
         let Some(session) = session(name, &token_id_and_width_model()) else {
@@ -483,7 +485,7 @@ mod tests {
             mask_id: Some(9),
             query_max_length: 8,
         };
-        let tokenizer = crate::onnx::test_models::padded_word_tokenizer();
+        let tokenizer = crate::inference::ort::onnx::test_models::padded_word_tokenizer();
         let live_ids = |texts: Vec<&str>, role| -> Vec<i64> {
             let encodings = tokenizer.encode_batch(texts, true).expect("encodes");
             let rows = tokens.input_rows(&encodings, role, None, 3);
@@ -511,7 +513,9 @@ mod tests {
 
     #[test]
     fn embed_batches_marked_documents_by_length() {
-        use crate::onnx::test_models::{LENGTH_ORDER_TEXTS, padded_word_tokenizer, session, token_id_and_width_model};
+        use crate::inference::ort::onnx::test_models::{
+            LENGTH_ORDER_TEXTS, padded_word_tokenizer, session, token_id_and_width_model,
+        };
 
         let name = "embed_batches_marked_documents_by_length";
         let Some(session) = session(name, &token_id_and_width_model()) else {
@@ -548,7 +552,7 @@ mod tests {
             mask_id: Some(9),
             query_max_length: 6,
         };
-        let encodings = crate::onnx::test_models::word_tokenizer()
+        let encodings = crate::inference::ort::onnx::test_models::word_tokenizer()
             .encode_batch(vec!["hello world"], true)
             .expect("the word tokenizer encodes plain words");
         let ids_for = |role| tokens.input_rows(&encodings, role, None, 0).ids_rows;
@@ -634,7 +638,7 @@ mod tests {
 
     #[test]
     fn embed_rejects_an_output_without_a_row_per_input_token() {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         // "hello" and "world" each encode to three tokens; the model returns rows for one text.
         let model = constant_outputs_model(&[("last_hidden_state", &[1, 3, 2], &[1.0; 6])]);
@@ -675,7 +679,7 @@ mod tests {
 
     #[test]
     fn pooled_engine_uses_a_free_session_while_another_is_busy() {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let name = "pooled_engine_uses_a_free_session_while_another_is_busy";
         let model = constant_outputs_model(&[("last_hidden_state", &[1, 3, 2], &[1.0; 6])]);
@@ -687,7 +691,7 @@ mod tests {
         };
         let engine = std::sync::Arc::new(LateInteractionEngine::pooled(
             word_tokenizer(),
-            crate::onnx::SessionPool::new(vec![first, second]),
+            crate::inference::ort::onnx::SessionPool::new(vec![first, second]),
             None,
             None,
             None,
@@ -710,7 +714,7 @@ mod tests {
 
     #[test]
     fn late_embed_stops_at_an_expired_deadline() {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let model = constant_outputs_model(&[("last_hidden_state", &[1, 3, 2], &[1.0; 6])]);
         let Some(session) = session("late_embed_stops_at_an_expired_deadline", &model) else {
@@ -745,7 +749,7 @@ mod tests {
     }
 
     fn timed_engine(test: &str) -> Option<std::sync::Arc<LateInteractionEngine>> {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let model = constant_outputs_model(&[("last_hidden_state", &[1, 3, 2], &[1.0; 6])]);
         let session = session(test, &model)?;

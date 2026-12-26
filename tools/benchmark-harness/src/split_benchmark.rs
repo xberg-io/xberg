@@ -277,7 +277,7 @@ async fn benchmark_split_fixture(fixture: &SplitFixture) -> Result<Option<SplitD
             return Ok(None);
         }
     };
-    let total_pages = doc.pages.as_ref().map_or(0, Vec::len) as u32;
+    let total_pages = doc.pages.len() as u32;
     if total_pages == 0 {
         eprintln!("  SKIP {} (not page-addressable)", fixture.name);
         return Ok(None);
@@ -311,9 +311,7 @@ async fn benchmark_split_fixture(fixture: &SplitFixture) -> Result<Option<SplitD
 
     let counts_ok = segments.iter().all(|s| {
         let d = &s.document;
-        d.counts.pages == d.pages.as_ref().map_or(0, Vec::len)
-            && d.counts.tables == d.tables.len()
-            && d.counts.images == d.images.as_ref().map_or(0, Vec::len)
+        d.counts.pages == d.pages.len() && d.counts.tables == d.tables.len() && d.counts.images == d.images.len()
     });
 
     let t = Instant::now();
@@ -372,7 +370,7 @@ pub async fn run_threshold_sweep(config: &SplitBenchmarkConfig) -> Result<Vec<Sw
             continue;
         };
         let Ok(doc) = extract_whole(&bytes).await else { continue };
-        let total_pages = doc.pages.as_ref().map_or(0, Vec::len) as u32;
+        let total_pages = doc.pages.len() as u32;
         if total_pages == 0 {
             continue;
         }

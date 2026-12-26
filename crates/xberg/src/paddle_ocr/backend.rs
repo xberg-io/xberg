@@ -23,20 +23,20 @@ use std::sync::{Arc, Mutex};
 #[cfg(feature = "paddle-ocr-ort")]
 thread_local! {
     static PADDLE_TL_ACCEL: RefCell<Option<crate::core::config::acceleration::AccelerationConfig>> = const { RefCell::new(None) };
-    static PADDLE_TL_OPTIONS: RefCell<crate::ort_options::OrtSessionOptions> =
-        const { RefCell::new(crate::ort_options::OrtSessionOptions::DEFAULT) };
+    static PADDLE_TL_OPTIONS: RefCell<crate::inference::options::OrtSessionOptions> =
+        const { RefCell::new(crate::inference::options::OrtSessionOptions::DEFAULT) };
 }
 
 /// Carries the option snapshot taken for the engine pool key to every session the
 /// hook builds, so det, cls and rec cannot observe a later change.
 #[cfg(feature = "paddle-ocr-ort")]
 struct PaddleOptionsGuard {
-    previous: crate::ort_options::OrtSessionOptions,
+    previous: crate::inference::options::OrtSessionOptions,
 }
 
 #[cfg(feature = "paddle-ocr-ort")]
 impl PaddleOptionsGuard {
-    fn set(options: crate::ort_options::OrtSessionOptions) -> Self {
+    fn set(options: crate::inference::options::OrtSessionOptions) -> Self {
         Self {
             previous: PADDLE_TL_OPTIONS.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), options)),
         }
@@ -59,7 +59,7 @@ type PaddleBuilderHook =
 #[cfg(feature = "paddle-ocr-ort")]
 fn paddle_builder_hook(
     accel_configured: bool,
-    options: &crate::ort_options::OrtSessionOptions,
+    options: &crate::inference::options::OrtSessionOptions,
 ) -> Option<PaddleBuilderHook> {
     (accel_configured || !(options.memory_pattern && options.cpu_arena)).then_some(paddle_accel_builder_fn)
 }
@@ -70,7 +70,7 @@ fn paddle_accel_builder_fn(
 ) -> std::result::Result<ort::session::builder::SessionBuilder, ort::Error> {
     let accel = PADDLE_TL_ACCEL.with(|cell| cell.borrow().clone());
     let builder = if accel.is_some() {
-        crate::ort_discovery::apply_execution_providers(builder, accel.as_ref())?
+        crate::inference::discovery::apply_execution_providers(builder, accel.as_ref())?
     } else {
         builder
     };
@@ -82,7 +82,7 @@ fn paddle_accel_builder_fn(
 #[cfg(feature = "paddle-ocr-ort")]
 fn apply_paddle_session_options(
     mut builder: ort::session::builder::SessionBuilder,
-    options: &crate::ort_options::OrtSessionOptions,
+    options: &crate::inference::options::OrtSessionOptions,
 ) -> std::result::Result<ort::session::builder::SessionBuilder, ort::Error> {
     if !options.memory_pattern {
         builder = builder
@@ -99,7 +99,7 @@ fn apply_paddle_session_options(
 
 /// Pool-key suffix for a non-default option set; empty for the defaults so existing keys
 /// are unchanged.
-fn session_options_pool_suffix(options: &crate::ort_options::OrtSessionOptions) -> String {
+fn session_options_pool_suffix(options: &crate::inference::options::OrtSessionOptions) -> String {
     if options.memory_pattern && options.cpu_arena {
         String::new()
     } else {
@@ -116,7 +116,7 @@ use crate::Result;
 use crate::core::config::OcrConfig;
 use crate::core::config::ocr::options::{PaddleOptions, parse_backend_options};
 use crate::error::{ClassifiedFailure, FailureKind};
-use crate::model_download::VerifiedSnapshot;
+use crate::models::download::VerifiedSnapshot;
 use crate::ocr::conversion::{detailed_text_block_to_elements, elements_to_hocr_words};
 use crate::ocr::table::drop_document_elements_claimed_by_tables;
 use crate::ocr::table::{RegionCells, accept_region_cells};
@@ -385,7 +385,7 @@ fn engine_pool_key(
     model_key: &str,
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
     backend: PaddleInferenceBackend,
-    options: &crate::ort_options::OrtSessionOptions,
+    options: &crate::inference::options::OrtSessionOptions,
 ) -> String {
     let accel_key = acceleration_pool_key(accel);
     // ~keep A build can compile both `paddle-ocr-ort` and `paddle-ocr-tract` together (native
@@ -615,7 +615,7 @@ fn acceleration_pool_key(accel: Option<&crate::core::config::acceleration::Accel
 /// `Mutex` because `ort::Session::run` takes `&mut self` (ort 2.0.0-rc.13). Concurrent page
 /// OCR therefore serializes on that mutex, so the session is always exactly one worker and can
 /// safely claim the whole process budget — the same shape `layout/engine.rs::from_config` and
-/// `inference/ort_backend.rs` already use. The previous hardcoded `1` left it single-core.
+/// `inference/ort/backend.rs` already use. The previous hardcoded `1` left it single-core.
 ///
 /// If layout detection and PaddleOCR are ever made to run concurrently (today PaddleOCR's
 /// per-page `join_set` in `extractors/pdf/ocr.rs` only reaches this session after layout's own
@@ -1163,7 +1163,7 @@ impl PaddleOcrBackend {
         let version = &config.model_version;
         let backend = Self::effective_backend(config)?;
         let resolved = model_manager.resolve_rec_model_versioned(version, family, tier)?;
-        let options = crate::ort_options::ort_session_options();
+        let options = crate::inference::options::ort_session_options();
         let plan = EnginePlan::new(
             config,
             engine_pool_key(version, tier, &resolved.model_key, accel, backend, &options),
@@ -1332,20 +1332,20 @@ impl PaddleOcrBackend {
     ) -> std::result::Result<(), xberg_paddle_ocr::OcrError> {
         // The builder hook is not installed for the default configuration, so it cannot report
         // this. ~keep
-        crate::ort_discovery::validate_execution_provider_override().map_err(|error| {
+        crate::inference::discovery::validate_execution_provider_override().map_err(|error| {
             xberg_paddle_ocr::OcrError::Inference {
                 message: error.to_string(),
                 source: Some(Box::new(error)),
             }
         })?;
         let _acceleration_guard = PaddleAccelerationGuard::set(accel);
-        crate::ort_discovery::ensure_ort_available();
+        crate::inference::discovery::ensure_ort_available();
         // An unloaded runtime must not become an `ort::Error`: building one makes ort retry
         // its own library search. ~keep
-        crate::ort_discovery::ort_environment().map_err(|error| match error {
-            crate::ort_discovery::OrtSessionError::Ort(error) => xberg_paddle_ocr::OcrError::from(error),
+        crate::inference::discovery::ort_environment().map_err(|error| match error {
+            crate::inference::discovery::OrtSessionError::Ort(error) => xberg_paddle_ocr::OcrError::from(error),
             #[cfg(ort_dynamic_discovery)]
-            crate::ort_discovery::OrtSessionError::Runtime(runtime) => xberg_paddle_ocr::OcrError::Inference {
+            crate::inference::discovery::OrtSessionError::Runtime(runtime) => xberg_paddle_ocr::OcrError::Inference {
                 message: runtime.to_string(),
                 source: Some(Box::new(runtime)),
             },
@@ -2481,18 +2481,12 @@ impl PaddleOcrBackend {
 
         let output_elements =
             Self::select_output_elements(&line_elements, &word_elements, config.element_config.as_ref());
-        let ocr_elements_opt = if output_elements.is_empty() {
-            None
-        } else {
-            Some(output_elements)
-        };
-
         Ok(Self::build_extracted_document(
             ExtractedDocument {
                 content: text,
                 metadata,
                 tables: tables.into_iter().map(std::sync::Arc::new).collect(),
-                ocr_elements: ocr_elements_opt,
+                ocr_elements: output_elements,
                 ocr_internal_document: Some(ocr_doc),
                 processing_warnings,
                 ..Default::default()
@@ -2992,7 +2986,7 @@ mod tests {
     fn engine_pool_key_distinguishes_gpu_devices() {
         use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
 
-        let defaults = crate::ort_options::OrtSessionOptions::default();
+        let defaults = crate::inference::options::OrtSessionOptions::default();
         let first_gpu = AccelerationConfig {
             provider: ExecutionProviderType::Cuda,
             device_id: 0,
@@ -3028,7 +3022,7 @@ mod tests {
 
     #[test]
     fn engine_pool_key_distinguishes_inference_backends() {
-        let defaults = crate::ort_options::OrtSessionOptions::default();
+        let defaults = crate::inference::options::OrtSessionOptions::default();
         assert_ne!(
             engine_pool_key("v6", "small", "latin", None, PaddleInferenceBackend::Ort, &defaults),
             engine_pool_key("v6", "small", "latin", None, PaddleInferenceBackend::Tract, &defaults)
@@ -3038,7 +3032,7 @@ mod tests {
     #[cfg(feature = "paddle-ocr-ort")]
     #[test]
     fn builder_hook_is_absent_for_default_options_without_acceleration() {
-        use crate::ort_options::OrtSessionOptions;
+        use crate::inference::options::OrtSessionOptions;
 
         let defaults = OrtSessionOptions::default();
         assert!(paddle_builder_hook(false, &defaults).is_none());
@@ -3061,7 +3055,7 @@ mod tests {
     #[cfg(feature = "paddle-ocr-ort")]
     #[test]
     fn options_guard_restores_previous_snapshot() {
-        use crate::ort_options::OrtSessionOptions;
+        use crate::inference::options::OrtSessionOptions;
 
         let off = OrtSessionOptions {
             memory_pattern: false,
@@ -3081,10 +3075,10 @@ mod tests {
     #[cfg(feature = "paddle-ocr-ort")]
     #[test]
     fn session_options_apply_to_a_builder_for_every_combo() {
-        use crate::ort_options::OrtSessionOptions;
+        use crate::inference::options::OrtSessionOptions;
 
         let Some(environment) =
-            crate::ort_discovery::test_ort_environment("session_options_apply_to_a_builder_for_every_combo")
+            crate::inference::discovery::test_ort_environment("session_options_apply_to_a_builder_for_every_combo")
         else {
             return;
         };
@@ -3233,7 +3227,7 @@ mod tests {
 
     #[test]
     fn engine_pool_key_separates_ort_session_options() {
-        use crate::ort_options::OrtSessionOptions;
+        use crate::inference::options::OrtSessionOptions;
 
         let defaults = OrtSessionOptions::default();
         let no_arena = OrtSessionOptions {
@@ -3267,7 +3261,7 @@ mod tests {
 
     #[test]
     fn engine_pool_key_separates_angle_classifier_engines() {
-        use crate::ort_options::OrtSessionOptions;
+        use crate::inference::options::OrtSessionOptions;
 
         let defaults = OrtSessionOptions::default();
         let no_arena = OrtSessionOptions {
@@ -3300,7 +3294,7 @@ mod tests {
 
     #[test]
     fn reads_with_and_without_angle_classification_never_share_a_pooled_engine() {
-        let defaults = crate::ort_options::OrtSessionOptions::default();
+        let defaults = crate::inference::options::OrtSessionOptions::default();
         let key = |angle_classifier| {
             classifier_pool_key(
                 engine_pool_key("v6", "small", "latin", None, PaddleInferenceBackend::Ort, &defaults),
@@ -3362,7 +3356,7 @@ mod tests {
         let rec = dir.join("rec.onnx");
         for (path, payload) in [(&det, b"det weights".as_slice()), (&rec, b"rec weights".as_slice())] {
             std::fs::write(path, payload).unwrap();
-            crate::model_download::verify_sha256(path, &sha256_hex(payload), "model").unwrap();
+            crate::models::download::verify_sha256(path, &sha256_hex(payload), "model").unwrap();
         }
         (det, rec)
     }
@@ -3462,7 +3456,7 @@ mod tests {
 
     #[test]
     fn a_read_without_angle_classification_reuses_the_built_classified_engine() {
-        let defaults = crate::ort_options::OrtSessionOptions::default();
+        let defaults = crate::inference::options::OrtSessionOptions::default();
         let plan = |use_angle_cls| {
             let config = PaddleOcrConfig {
                 use_angle_cls,

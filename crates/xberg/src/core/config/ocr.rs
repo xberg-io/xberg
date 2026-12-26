@@ -10,7 +10,9 @@ use std::sync::Arc;
 use super::formats::OutputFormat;
 use crate::core::config_validation::validate_ocr_backend_in;
 use crate::error::XbergError;
-use crate::plugins::registry::{TESSERACT, backend_is};
+use crate::plugins::registry::TESSERACT;
+#[cfg(all(paddle_ocr, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+use crate::plugins::registry::backend_is;
 use crate::plugins::set::{PluginSet, default_plugin_set};
 use crate::types::OcrElementConfig;
 
@@ -1692,11 +1694,11 @@ impl OcrConfig {
     #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
     pub(crate) fn select_public_elements(
         &self,
-        elements: Option<Vec<crate::types::OcrElement>>,
-    ) -> Option<Vec<crate::types::OcrElement>> {
-        let element_config = self.element_config.as_ref()?;
-        let selected = element_config.select_elements(elements.as_deref().unwrap_or_default());
-        (!selected.is_empty()).then_some(selected)
+        elements: Vec<crate::types::OcrElement>,
+    ) -> Vec<crate::types::OcrElement> {
+        self.element_config
+            .as_ref()
+            .map_or_else(Vec::new, |element_config| element_config.select_elements(&elements))
     }
 
     /// Hands an image route's backend the extraction's `output_format`, except that a caller-set
@@ -1710,7 +1712,7 @@ impl OcrConfig {
 
     #[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
     pub(crate) fn apply_public_element_policy(&self, document: &mut crate::types::ExtractedDocument) {
-        document.ocr_elements = self.select_public_elements(document.ocr_elements.take());
+        document.ocr_elements = self.select_public_elements(std::mem::take(&mut document.ocr_elements));
     }
 
     fn validate_quality_thresholds(&self) -> Result<(), XbergError> {
@@ -1866,7 +1868,11 @@ impl OcrConfig {
     /// an engine as an empty language string — which Tesseract would otherwise
     /// try to load as a language pack named `""`, surfacing as a confusing
     /// "Failed to download language pack ''" error.
-    #[cfg(any(feature = "ocr", paddle_ocr, all(feature = "liter-llm", not(target_arch = "wasm32")),))]
+    #[cfg(any(
+        all(test, feature = "ocr"),
+        paddle_ocr,
+        all(feature = "liter-llm", not(target_arch = "wasm32"))
+    ))]
     pub(crate) fn effective_languages(&self) -> Vec<String> {
         effective_languages_for(&self.language)
     }

@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:a257c85add0ba02dd9ab63eecac13348152038919a09ba99964261256acf4ee4
-Source-Hash: blake3:b92770c541d93508be81f4e504ec549be3c875f8c5604bf9c16d6572566131a2
+Content-Hash: blake3:0f29835905f074fa8ec14428b0c1f12c972e41497af92de48e786749db95502f
+Source-Hash: blake3:9130668e69ea2e55d7beac650df7bb82662cf4a556ecf448b459bec5a0a779f0
 Schema-Version: v1
 -->
 
@@ -15,11 +15,11 @@ Complete API reference for the Xberg document extraction library in Rust. Xberg 
 cargo add xberg
 ```
 
-The crate version is `1.1.0`. Add it to `Cargo.toml`:
+The crate version is `2.0.0-rc.1`. Add it to `Cargo.toml`:
 
 ```toml
 [dependencies]
-xberg = { version = "1.1.0", features = ["full"] }
+xberg = { version = "2.0.0-rc.1", features = ["full"] }
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -30,18 +30,18 @@ tokio = { version = "1", features = ["full"] }
 The `tokio-runtime` feature is on by default. Capabilities are gated behind features:
 
 | Feature              | What it enables                                            |
-| -------------------- | --------------------------------------------------------- |
-| `tokio-runtime`      | Async runtime support (default).                          |
-| `formats`            | All document formats (no OCR/ML/api/mcp/chunking).        |
+| -------------------- | ---------------------------------------------------------- |
+| `tokio-runtime`      | Async runtime support (default).                           |
+| `formats`            | All document formats (no OCR/ML/api/mcp/chunking).         |
 | `full`               | `formats` + ocr + layout + embeddings + tree-sitter + LLM. |
-| `pdf`                | PDF extraction.                                           |
-| `ocr`                | Tesseract-based OCR.                                      |
-| `xberg-chunking`           | Text chunking for RAG pipelines.                         |
-| `embeddings`         | ONNX embedding generation.                                |
-| `language-detection` | Detect document language(s).                              |
-| `keywords`           | YAKE + RAKE keyword extraction.                          |
-| `api`                | HTTP API server (Axum).                                  |
-| `mcp`                | Model Context Protocol server.                            |
+| `pdf`                | PDF extraction.                                            |
+| `ocr`                | Tesseract-based OCR.                                       |
+| `chunking`           | Text chunking for RAG pipelines.                           |
+| `embeddings`         | ONNX embedding generation.                                 |
+| `language-detection` | Detect document language(s).                               |
+| `keywords`           | YAKE + RAKE keyword extraction.                            |
+| `api`                | HTTP API server (Axum).                                    |
+| `mcp`                | Model Context Protocol server.                             |
 
 ---
 
@@ -113,11 +113,13 @@ Unified input for both entry points.
 ```rust
 pub struct ExtractInput {
     pub kind: ExtractInputKind,            // Bytes | Uri
-    pub bytes: Option<Vec<u8>>,            // for kind = Bytes
+    pub bytes: Option<bytes::Bytes>,       // for kind = Bytes
     pub uri: Option<String>,               // path, file:// URI, or HTTP(S) URL
     pub mime_type: Option<String>,         // MIME type hint
     pub filename: Option<String>,          // filename hint
     pub config: Option<FileExtractionConfig>, // per-input overrides
+    pub use_layout_for_markdown: Option<bool>, // None = inherit
+    pub pdf_page_limit: Option<i64>,       // first N pages of a PDF
 }
 ```
 
@@ -141,10 +143,10 @@ Construct with a struct literal and `..Default::default()`. Common fields:
 
 ```rust
 pub struct ExtractionConfig {
-    pub use_cache: bool,                   // default: true
+    pub use_cache: bool,                   // default: false
     pub enable_quality_processing: bool,   // default: true
-    pub ocr: Option<OcrConfig>,            // None = OCR disabled
-    pub force_ocr: bool,                   // default: false
+    pub ocr: Option<OcrConfig>,            // None = default settings; OcrMode::Disabled turns OCR off
+    pub ocr_mode: OcrMode,                 // Auto | ScannedPages | ForcePages | Force | Disabled
     pub chunking: Option<ChunkingConfig>,  // None = disabled
     pub images: Option<ImageExtractionConfig>,
     pub pdf_options: Option<PdfConfig>,
@@ -155,7 +157,7 @@ pub struct ExtractionConfig {
     pub postprocessor: Option<PostProcessorConfig>,
     pub max_concurrent_extractions: Option<usize>,
     pub result_format: ResultFormat,       // Unified | ElementBased
-    pub output_format: OutputFormat,       // Plain | Markdown | Djot | Html | Json | DocTags | Custom
+    pub output_format: OutputFormat,       // default: Markdown; Plain | Djot | Html | Json | DocTags | Custom
     pub security_limits: Option<SecurityLimits>,
     // ... additional optional fields
 }
@@ -175,7 +177,7 @@ async fn main() -> xberg::Result<()> {
             ..Default::default()
         }),
         chunking: Some(ChunkingConfig {
-            max_characters: 1000,
+            max_size: 1000,
             overlap: 200,
             ..Default::default()
         }),
@@ -204,7 +206,7 @@ pub struct OcrConfig {
 
 ```rust
 pub struct ChunkingConfig {
-    pub max_characters: usize,    // default: 1000
+    pub max_size: usize,          // default: 1000
     pub overlap: usize,           // default: 200
     pub trim: bool,               // default: true
     pub chunker_type: ChunkerType,  // Text | Markdown | Semantic
@@ -214,14 +216,14 @@ pub struct ChunkingConfig {
 }
 ```
 
-The chunk-size fields are `max_characters` and `overlap`.
+The chunk-size fields are `max_size` and `overlap`.
 
 ```rust
 use xberg::{extract, ChunkingConfig, ChunkerType, ExtractInput, ExtractionConfig};
 
 let config = ExtractionConfig {
     chunking: Some(ChunkingConfig {
-        max_characters: 512,
+        max_size: 512,
         overlap: 50,
         chunker_type: ChunkerType::Markdown,
         ..Default::default()
@@ -295,7 +297,7 @@ pub struct ExtractedDocument {
     pub mime_type: Cow<'static, str>,
     pub metadata: Metadata,
     pub extraction_method: Option<ExtractionMethod>,
-    pub tables: Vec<Table>,
+    pub tables: Vec<Arc<Table>>,               // render with xberg::table_to_markdown
     pub detected_languages: Option<Vec<String>>,
     pub chunks: Option<Vec<Chunk>>,
     pub images: Option<Vec<ExtractedImage>>,
@@ -316,7 +318,7 @@ use xberg::{extract, ChunkingConfig, ExtractInput, ExtractionConfig};
 #[tokio::main]
 async fn main() -> xberg::Result<()> {
     let config = ExtractionConfig {
-        chunking: Some(ChunkingConfig { max_characters: 512, overlap: 50, ..Default::default() }),
+        chunking: Some(ChunkingConfig { max_size: 512, overlap: 50, ..Default::default() }),
         ..Default::default()
     };
 
@@ -356,20 +358,34 @@ pub struct Chunk {
 
 ### `XbergError`
 
+The enum is `#[non_exhaustive]`, so a `match` outside `xberg` needs a wildcard arm. Most variants carry
+`message: String` and `source: Option<Box<dyn std::error::Error + Send + Sync>>`.
+
 ```rust
 pub enum XbergError {
     Io(std::io::Error),
-    Parsing { message: String, source: Option<Box<dyn std::error::Error + Send + Sync>> },
-    Ocr { message: String, source: Option<Box<dyn std::error::Error + Send + Sync>> },
-    Validation { message: String, source: Option<Box<dyn std::error::Error + Send + Sync>> },
-    Cache { message: String, source: Option<Box<dyn std::error::Error + Send + Sync>> },
-    ImageProcessing { message: String, source: Option<Box<dyn std::error::Error + Send + Sync>> },
-    Serialization { message: String, source: Option<Box<dyn std::error::Error + Send + Sync>> },
+    Parsing { message, source },
+    Ocr { message, source },
+    Validation { message, source },
+    Cache { message, source },
+    ImageProcessing { message, source },
+    Serialization { message, source },
     MissingDependency(String),
-    Plugin { message: String, plugin_name: String },
+    Plugin { message, plugin_name },
     LockPoisoned(String),
     UnsupportedFormat(String),
+    Embedding { message, source },
+    Reranking { message, source },
+    Transcription { message, source },
+    Timeout { elapsed_ms, limit_ms },
+    Cancelled,
+    Security { message, source },
     Other(String),
+    RegistryBusy { registry },
+    Encrypted { format, password_supported, message },
+    Runtime { message, source },
+    Inference { component, message, source },
+    Network { message, status, source },
 }
 ```
 
@@ -409,4 +425,4 @@ pub type Result<T> = std::result::Result<T, XbergError>;
 
 ## Version
 
-This reference targets Xberg `1.1.0`.
+This reference targets Xberg `2.0.0-rc.1`.

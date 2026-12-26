@@ -190,7 +190,7 @@ fn document(images: Vec<ExtractedImage>) -> ExtractedDocument {
     let mut document = ExtractedDocument::default();
     document.content = "doc".to_string();
     document.mime_type = std::borrow::Cow::Borrowed("application/pdf");
-    document.images = Some(images);
+    document.images = images;
     document
 }
 
@@ -233,7 +233,7 @@ async fn a_confident_heuristic_verdict_costs_no_provider_request() {
     run(&mut doc, &config(&stub, Some(4))).await;
 
     assert_eq!(stub.requests(), 0, "a confident image must not reach the provider");
-    let images = doc.images.as_ref().expect("the processor restores the image vec");
+    let images = &doc.images;
     assert_eq!(images[0].image_kind, Some(ImageKind::Photograph));
     assert_eq!(
         images[0].kind_confidence,
@@ -250,7 +250,7 @@ async fn an_unsure_image_is_sent_once_and_its_verdict_is_written_back() {
     run(&mut doc, &config(&stub, Some(4))).await;
 
     assert_eq!(stub.requests(), 1, "an unsure image is classified exactly once");
-    let images = doc.images.as_ref().expect("the processor restores the image vec");
+    let images = &doc.images;
     assert_eq!(
         images[0].image_kind,
         Some(ImageKind::Logo),
@@ -273,7 +273,7 @@ async fn a_provider_failure_keeps_the_heuristic_kind_and_warns() {
     run(&mut doc, &config(&stub, Some(4))).await;
 
     assert!(stub.requests() >= 1, "the unsure image was sent");
-    let images = doc.images.as_ref().expect("the processor restores the image vec");
+    let images = &doc.images;
     assert_eq!(
         images[0].image_kind,
         Some(ImageKind::Diagram),
@@ -311,7 +311,8 @@ async fn every_pending_image_is_classified_without_exceeding_the_concurrency_bou
         "llm.max_concurrency bounds in-flight classification calls; saw {}",
         stub.max_in_flight()
     );
-    let images = doc.images.as_ref().expect("the processor restores the image vec");
+    let images = &doc.images;
+    assert!(!images.is_empty(), "the document carries images");
     assert!(
         images.iter().all(|image| image.image_kind == Some(ImageKind::Logo)),
         "every image carries the model's verdict"

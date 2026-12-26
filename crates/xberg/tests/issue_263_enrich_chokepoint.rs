@@ -145,7 +145,7 @@ async fn enrich_captioning_preserves_the_documents_images() {
 
     let mut extraction = ExtractedDocument::default();
     extraction.content = "one reference-only image".to_string();
-    extraction.images = Some(vec![ExtractedImage::default()]);
+    extraction.images = vec![ExtractedImage::default()];
 
     let config = EnrichmentConfig {
         captioning: Some(CaptioningEnrichmentConfig {
@@ -160,11 +160,7 @@ async fn enrich_captioning_preserves_the_documents_images() {
 
     assert_eq!(enriched.captions, Some(vec![String::new()]));
 
-    let images = enriched
-        .extraction
-        .images
-        .as_ref()
-        .expect("the image list must be restored on the document");
+    let images = &enriched.extraction.images;
     assert_eq!(images.len(), 1);
     assert_eq!(images[0].caption, None, "an empty-data image costs no VLM call");
     assert!(

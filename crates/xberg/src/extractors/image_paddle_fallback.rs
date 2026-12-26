@@ -218,7 +218,6 @@ fn tesseract_words(primary: &ExtractedDocument) -> impl Iterator<Item = &crate::
     primary
         .ocr_elements
         .iter()
-        .flatten()
         .filter(|element| element.level == OcrElementLevel::Word)
 }
 

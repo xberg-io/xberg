@@ -1113,6 +1113,50 @@ mod docling_async_limits {
     }
 }
 
+async fn error_response(request: Request<Body>) -> (StatusCode, serde_json::Value, serde_json::Value) {
+    let response = create_router(ExtractionConfig::default())
+        .oneshot(request)
+        .await
+        .expect("Failed to send HTTP request");
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let mut error: serde_json::Value = serde_json::from_slice(&body).expect("Failed to deserialize error response");
+    (status, error["code"].take(), error["message"].take())
+}
+
+/// The config parses, so only `ExtractionConfig::validate` can refuse it.
+#[tokio::test]
+async fn a_config_that_fails_validation_gets_the_same_error_on_process_as_on_extract() {
+    let config = r#"{"max_concurrent_extractions":0}"#;
+    let extract = Request::builder()
+        .method("POST")
+        .uri("/v2/extract")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"inputs":[{{"text":"Hello","mime_type":"text/plain"}}],"config":{config}}}"#
+        )))
+        .expect("Failed to create HTTP request body");
+    let process = Request::builder()
+        .method("PUT")
+        .uri("/process")
+        .header("content-type", "text/plain")
+        .header("X-Config", config)
+        .body(Body::from("Hello"))
+        .expect("Failed to create HTTP request body");
+
+    let expected = error_response(extract).await;
+    let actual = error_response(process).await;
+
+    assert_eq!(expected.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        expected.2,
+        "Validation error: max_concurrent_extractions must be greater than zero"
+    );
+    assert_eq!(actual, expected);
+}
+
 fn create_router(config: ExtractionConfig) -> axum::Router {
     xberg::api::router(config, xberg::ServerConfig::default()).expect("valid server configuration")
 }

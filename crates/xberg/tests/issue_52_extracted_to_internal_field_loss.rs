@@ -56,7 +56,7 @@ fn source_document() -> ExtractedDocument {
         total_tokens: Some(42),
         ..Default::default()
     }];
-    result.pages = Some(vec![PageContent {
+    result.pages = vec![PageContent {
         page_number: 3,
         content: "page three".to_string(),
         tables: Vec::new(),
@@ -72,12 +72,12 @@ fn source_document() -> ExtractedDocument {
         geometry: None,
         viewports: Vec::new(),
         image_preprocessing: None,
-    }]);
-    result.ocr_elements = Some(vec![OcrElement {
+    }];
+    result.ocr_elements = vec![OcrElement {
         text: "ocr token".to_string(),
         page_number: 4,
         ..Default::default()
-    }]);
+    }];
     result
 }
 
@@ -159,5 +159,5 @@ fn should_keep_copying_the_fields_that_already_worked() {
     let doc = InternalDocument::from(source_document());
 
     assert_eq!(doc.mime_type, "application/pdf");
-    assert_eq!(doc.pre_rendered_content.as_deref(), Some("body text"));
+    assert_eq!(doc.supplied_content.as_deref(), Some("body text"));
 }

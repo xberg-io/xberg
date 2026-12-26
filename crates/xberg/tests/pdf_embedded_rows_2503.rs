@@ -52,7 +52,7 @@ async fn embedded_markdown_preserves_table_rows_and_native_heading() {
                 table[4] = "Water service......... 26 61,656 (3,409)";
             }
             let expect_placeholder = inject_placeholders && !ocr_text_only;
-            for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+            for text in [&result.content, &result.pages[0].content] {
                 assert_table(text, table, psm, inject_placeholders, expect_placeholder);
             }
         }
@@ -103,7 +103,7 @@ async fn embedded_markdown_keeps_recognized_96_dpi_table_rows() {
         let [result] = batch.results.as_slice() else {
             panic!("expected one extraction");
         };
-        for text in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+        for text in [&result.content, &result.pages[0].content] {
             assert_eq!(text.matches(HEADING).count(), 1);
             assert_eq!(
                 text.lines()
@@ -147,7 +147,7 @@ async fn embedded_html_preserves_stock_rows_and_native_heading() {
         let [result] = batch.results.as_slice() else {
             panic!("expected one extraction")
         };
-        let [page] = result.pages.as_deref().unwrap() else {
+        let [page] = result.pages.as_slice() else {
             panic!("expected one page")
         };
         let mut rows = TABLE;
@@ -218,7 +218,7 @@ async fn embedded_html_keeps_owned_96_dpi_stock_rows() {
         let [result] = batch.results.as_slice() else {
             panic!("one result")
         };
-        let [page] = result.pages.as_deref().unwrap() else {
+        let [page] = result.pages.as_slice() else {
             panic!("one page");
         };
         let expected: String = std::iter::once(HEADING)

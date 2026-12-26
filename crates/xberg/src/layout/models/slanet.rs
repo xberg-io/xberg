@@ -528,7 +528,7 @@ mod tests {
         use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
 
         let test = "an_explicit_provider_that_cannot_build_is_not_retried_on_cpu";
-        if crate::ort_discovery::test_ort_environment(test).is_none() {
+        if crate::inference::discovery::test_ort_environment(test).is_none() {
             return;
         }
         let cuda = AccelerationConfig {

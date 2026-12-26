@@ -174,13 +174,15 @@ fn parse_pdf(text: &str) -> Option<String> {
         ..Default::default()
     };
     if let Some((hour, after)) = digits(rest, 2) {
-        let (minute, after) = digits(after, 2)?;
         date.hour = hour;
-        date.minute = minute;
         rest = after;
-        if let Some((second, after)) = digits(rest, 2) {
-            date.second = second;
+        if let Some((minute, after)) = digits(rest, 2) {
+            date.minute = minute;
             rest = after;
+            if let Some((second, after)) = digits(rest, 2) {
+                date.second = second;
+                rest = after;
+            }
         }
     }
     let zone: String = rest.chars().filter(|c| *c != '\'').collect();
@@ -401,6 +403,8 @@ mod tests {
             ("20240315", "2024-03-15T00:00:00Z"),
             ("20240315.103000", "2024-03-15T10:30:00Z"),
             ("D:20240315", "2024-03-15T00:00:00Z"),
+            ("D:2023011512", "2023-01-15T12:00:00Z"),
+            ("D:2023011512+01'00'", "2023-01-15T12:00:00+01:00"),
             ("D:20240315103000Z", "2024-03-15T10:30:00Z"),
             ("D:20240315103000+01'00'", "2024-03-15T10:30:00+01:00"),
             ("D:202403151030-05'30'", "2024-03-15T10:30:00-05:30"),
@@ -440,6 +444,7 @@ mod tests {
             "15 March 2024 revision 2",
             "15 Mar 2024 10:30:00 +0000 UTC)",
             "D:2024",
+            "D:20230115123",
             "0000-01-01",
         ] {
             assert_eq!(normalize_document_date(raw), None, "{raw:?}");
