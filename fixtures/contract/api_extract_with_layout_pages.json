@@ -6,7 +6,29 @@
 		"topic": "contract",
 		"title": "Extract with layout on chosen pages",
 		"description": "extract_with_layout_pages with no pages reads the text layer of a PDF",
-		"side_effects": "safe"
+		"side_effects": "safe",
+		"coverage_exceptions": {
+			"wasm": {
+				"reason": "Browser and mobile bindings leave out layout detection; the C# generator types an empty u32 page list as a class list",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			},
+			"swift": {
+				"reason": "Browser and mobile bindings leave out layout detection; the C# generator types an empty u32 page list as a class list",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			},
+			"dart": {
+				"reason": "Browser and mobile bindings leave out layout detection; the C# generator types an empty u32 page list as a class list",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			},
+			"kotlin_android": {
+				"reason": "Browser and mobile bindings leave out layout detection; the C# generator types an empty u32 page list as a class list",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			},
+			"csharp": {
+				"reason": "Browser and mobile bindings leave out layout detection; the C# generator types an empty u32 page list as a class list",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			}
+		}
 	},
 	"tags": [
 		"contract",

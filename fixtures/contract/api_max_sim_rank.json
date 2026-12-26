@@ -6,7 +6,13 @@
 		"topic": "contract",
 		"title": "Rank documents with MaxSim",
 		"description": "max_sim_rank returns one match for each document",
-		"side_effects": "safe"
+		"side_effects": "safe",
+		"coverage_exceptions": {
+			"wasm": {
+				"reason": "max_sim is excluded from browser bindings",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			}
+		}
 	},
 	"tags": [
 		"contract",

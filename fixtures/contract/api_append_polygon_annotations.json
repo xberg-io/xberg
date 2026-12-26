@@ -6,7 +6,17 @@
 		"topic": "contract",
 		"title": "Add several polygon annotations to a PDF",
 		"description": "append_polygon_annotations returns the PDF with every annotation appended to it",
-		"side_effects": "safe"
+		"side_effects": "safe",
+		"coverage_exceptions": {
+			"swift": {
+				"reason": "The Swift binding has no function that appends an annotation",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			},
+			"c": {
+				"reason": "The generator cannot write a C example for a function that returns bytes through output parameters",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			}
+		}
 	},
 	"tags": [
 		"contract",

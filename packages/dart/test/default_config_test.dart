@@ -6,7 +6,9 @@ void main() {
   tearDownAll(xberg.RustLib.dispose);
 
   test('an ExtractionConfig with no arguments is the default', () async {
-    final fromEmptyJson = await xberg.createExtractionConfigFromJson(json: '{}');
+    final fromEmptyJson = await xberg.createExtractionConfigFromJson(
+      json: '{}',
+    );
 
     expect(xberg.ExtractionConfig(), equals(fromEmptyJson));
   });
