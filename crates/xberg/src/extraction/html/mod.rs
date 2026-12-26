@@ -41,8 +41,6 @@ pub(crate) mod structure;
 mod types;
 
 pub use converter::convert_html_to_markdown;
-#[cfg(feature = "office")]
-pub(crate) use converter::convert_html_to_markdown_text;
 #[cfg(test)]
 pub(crate) use converter::convert_html_to_markdown_with_tables;
 #[cfg(feature = "email")]

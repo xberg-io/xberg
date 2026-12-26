@@ -534,7 +534,11 @@ fn derive_observed(
     }
     let mut observer = SurfaceCapture {
         remaining_tag_proof: crate::extractors::security::SecurityLimits::default().max_iterations,
-        html_heading_sources: html_heading_sources(&doc, unsupported_delimiters),
+        html_heading_sources: html_heading_sources(
+            &doc,
+            matches!(output_format, crate::core::config::OutputFormat::Markdown),
+            unsupported_delimiters,
+        ),
         ..Default::default()
     };
     let document = super::super::derive(
@@ -550,6 +554,7 @@ fn derive_observed(
 
 fn html_heading_sources(
     doc: &crate::types::internal::InternalDocument,
+    markdown_output: bool,
     (unsupported_superscript, unsupported_subscript): (bool, bool),
 ) -> Option<Vec<HtmlHeadingSource>> {
     use crate::types::{document_structure::AnnotationKind, internal::ElementKind};
@@ -569,8 +574,6 @@ fn html_heading_sources(
                 .zip(&html.headers)
                 .all(|((level, _), header)| level == header.level)
     });
-    let pre_rendered_markdown =
-        doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("markdown");
     let unpaired_metadata = !same_order && headers.is_some_and(|html| !html.headers.is_empty());
     let sources = headings
         .enumerate()
@@ -580,7 +583,7 @@ fn html_heading_sources(
                 .map(|html| &html.headers[index].text)
                 .filter(|text| **text != element.text)
                 .cloned();
-            let unsupported_markdown_delimiter = pre_rendered_markdown
+            let unsupported_markdown_delimiter = markdown_output
                 && element.annotations.iter().any(|annotation| {
                     (unsupported_superscript && matches!(annotation.kind, AnnotationKind::Superscript))
                         || (unsupported_subscript && matches!(annotation.kind, AnnotationKind::Subscript))

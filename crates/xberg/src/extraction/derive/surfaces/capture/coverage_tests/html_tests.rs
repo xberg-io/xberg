@@ -125,7 +125,7 @@ async fn unchanged_untrusted_html_hashes_do_not_grant_source_authority_2361() {
     let mut builder = InternalDocumentBuilder::new("test");
     builder.push_paragraph("Jane Doe and Jane Doe end", vec![], None, None);
     let mut document = builder.build();
-    document.pre_rendered_content = Some("<p>Jane Doe and Jane <u>Doe</u> end</p>".into());
+    document.supplied_content = Some("<p>Jane Doe and Jane <u>Doe</u> end</p>".into());
     document.metadata.output_format = Some("html".into());
     let mut result = crate::extraction::derive::derive_with_surfaces(document, false, OutputFormat::Html, true);
     let before = serde_json::to_value(&*result).unwrap();

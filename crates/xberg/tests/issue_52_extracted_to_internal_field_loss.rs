@@ -159,5 +159,5 @@ fn should_keep_copying_the_fields_that_already_worked() {
     let doc = InternalDocument::from(source_document());
 
     assert_eq!(doc.mime_type, "application/pdf");
-    assert_eq!(doc.pre_rendered_content.as_deref(), Some("body text"));
+    assert_eq!(doc.supplied_content.as_deref(), Some("body text"));
 }

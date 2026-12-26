@@ -72,7 +72,7 @@ async fn should_not_cache_markdown_before_spine_image_ocr_runs() {
         .await
         .expect("EPUB extraction must succeed");
 
-    assert!(doc.pre_rendered_content.is_none());
+    assert!(doc.supplied_content.is_none());
     assert_eq!(doc.images.len(), 1);
 }
 
@@ -101,47 +101,6 @@ async fn should_not_read_image_bytes_nobody_asked_for() {
     })
     .await;
     assert_eq!(&asked.images[0].data[..], b"\x89PNG");
-}
-
-/// The join the extractor wrote before the fragments were streamed into one buffer.
-fn joined_then_trimmed(fragments: &[String]) -> String {
-    fragments
-        .join("\n\n")
-        .lines()
-        .map(|line| line.trim_end())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-#[test]
-fn should_join_fragments_like_the_two_pass_join() {
-    let fragments = |parts: &[&str]| parts.iter().map(|part| (*part).to_string()).collect::<Vec<_>>();
-    for case in [
-        fragments(&["one  \ntwo\t", "three   ", "", "four \u{a0}\r\nfive\r"]),
-        fragments(&["", "", "only"]),
-        fragments(&["trailing blank   \n   \n", "next"]),
-        fragments(&["a\u{2003}", "\u{2003}b", "c \r d"]),
-        fragments(&[]),
-        fragments(&["  "]),
-    ] {
-        let expected = joined_then_trimmed(&case);
-        let joined = join_fragments_trimming_line_ends(case.clone());
-        assert_eq!(joined.trim_end(), expected.trim_end(), "fragments {case:?}");
-        assert!(joined.lines().all(|line| line == line.trim_end()), "fragments {case:?}");
-    }
-}
-
-#[test]
-fn should_trim_trailing_newlines_in_place() {
-    let text = String::from("chapter\r\n\n");
-    let pointer = text.as_ptr();
-    let trimmed = trim_trailing_newlines(text);
-    assert_eq!(trimmed, "chapter");
-    assert_eq!(
-        trimmed.as_ptr(),
-        pointer,
-        "the chapter text is cut where it is, not copied"
-    );
 }
 
 #[test]
@@ -378,10 +337,7 @@ async fn should_report_header_rows_and_carry_the_same_text_in_content_and_elemen
     let headers: Vec<bool> = document.tables.iter().map(|table| table.has_header).collect();
     assert_eq!(headers, [true, false]);
 
-    let rendered = document
-        .pre_rendered_content
-        .clone()
-        .unwrap_or_else(|| crate::rendering::render_markdown(&document));
+    let rendered = crate::rendering::render_markdown(&document);
     for word in ["Stock list", "Name", "Bolt", "Nut"] {
         assert_eq!(rendered.matches(word).count(), 1, "{word} in {rendered:?}");
         let in_elements = document.elements.iter().filter(|e| e.text.contains(word)).count();
@@ -639,15 +595,84 @@ async fn should_render_the_same_words_from_the_converter_and_from_the_elements()
         ..ExtractionConfig::default()
     };
 
-    let mut document = EpubExtractor::new()
+    let document = EpubExtractor::new()
         .extract_content(&epub, "application/epub+zip", &config)
         .await
         .expect("EPUB extraction must succeed");
 
-    let converted = document.pre_rendered_content.take().expect("converted Markdown");
-    document.metadata.output_format = None;
-    let from_elements = crate::extraction::derive::derive_extraction_result(document, false, OutputFormat::Plain);
-    assert_eq!(words(&converted), words(&from_elements.content));
+    let (converted, _, _) =
+        crate::extraction::html::convert_html_to_text_checking_images(chapter, None, Some(OutputFormat::Markdown))
+            .expect("conversion must succeed");
+    let from_elements = crate::rendering::render_markdown(&document);
+    assert_eq!(words(&converted), words(&from_elements));
+}
+
+fn element_texts(document: &InternalDocument) -> Vec<&str> {
+    document.elements.iter().map(|element| element.text.as_str()).collect()
+}
+
+#[tokio::test]
+async fn should_leave_page_chrome_out_of_markdown_only_by_default() {
+    let body = "<header>Running head</header><nav><p>Links</p></nav><p>Body</p>";
+
+    let markdown = extract_chapter(body, &uncached(OutputFormat::Markdown)).await;
+    let plain = extract_chapter(body, &ExtractionConfig::default()).await;
+
+    assert_eq!(element_texts(&markdown), ["Body"]);
+    assert_eq!(element_texts(&plain), ["Running head", "Links", "Body"]);
+}
+
+#[tokio::test]
+async fn should_apply_the_callers_html_options_to_every_output() {
+    let config = ExtractionConfig {
+        html_options: Some(html_to_markdown_rs::ConversionOptions {
+            exclude_selectors: vec![".ad".to_string()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let document = extract_chapter(r#"<div class="ad"><div>Buy</div><p>now</p></div><p>Kept</p>"#, &config).await;
+
+    assert_eq!(element_texts(&document), ["Kept"]);
+}
+
+#[tokio::test]
+async fn should_not_bring_back_a_chapter_that_is_left_out_whole() {
+    let document = extract_chapter("<nav><p>Links</p></nav>", &uncached(OutputFormat::Markdown)).await;
+
+    assert_eq!(element_texts(&document), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn should_keep_rules_and_task_boxes_for_markdown() {
+    let document = extract_chapter(
+        r#"<p>a</p><hr/><ul><li><input type="checkbox" checked="checked"/>done</li><li><input type="checkbox"/>open</li></ul>"#,
+        &uncached(OutputFormat::Markdown),
+    )
+    .await;
+
+    assert!(document.elements[1].is_thematic_break(), "{:?}", document.elements);
+    let tasks: Vec<(&str, bool)> = document
+        .elements
+        .iter()
+        .filter_map(|element| Some((element.text.as_str(), element.task_state()?)))
+        .collect();
+    assert_eq!(tasks, [("done", true), ("open", false)]);
+}
+
+#[tokio::test]
+async fn should_write_an_equation_in_its_sentence_and_record_it() {
+    let document = extract_chapter(
+        r#"<h2><em>Title</em></h2><p>See <math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math> now.</p>"#,
+        &uncached(OutputFormat::Markdown),
+    )
+    .await;
+
+    assert_eq!(element_texts(&document), ["Title", "See $x$ now."]);
+    assert_eq!(document.elements[0].annotations, [crate::types::builder::italic(0, 5)]);
+    let formulas: Vec<&str> = document.recorded_formulas.iter().map(|f| f.latex.as_str()).collect();
+    assert_eq!(formulas, ["x"]);
 }
 
 fn epub_with_body(body: &str) -> Vec<u8> {

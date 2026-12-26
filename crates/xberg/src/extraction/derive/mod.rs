@@ -328,6 +328,11 @@ fn process_document_element(
         stack.pop();
     }
 
+    // The public structure has no node for a thematic break.
+    if elem.is_thematic_break() {
+        return;
+    }
+
     pop_stack_to_depth(stack, elem.depth);
     let content = element_to_node_content(&mut doc.elements[elem_idx], &doc.tables, &doc.images);
     let annotations = std::mem::take(&mut doc.elements[elem_idx].annotations);
@@ -935,7 +940,7 @@ fn parse_metadata_entries(text: &str) -> Vec<(String, String)> {
 ///
 /// A document produced by `From<ExtractedDocument> for InternalDocument` has no element
 /// tree, so `render_plain` yields nothing. Its already-extracted text lives in
-/// `pre_rendered_content` and must be returned verbatim rather than dropped. Only the
+/// `supplied_content` and must be returned verbatim rather than dropped. Only the
 /// empty rendering falls back, so a document that does have elements always wins.
 ///
 /// The element spans say where each element is in `content`. They are `None` when `content`
@@ -947,9 +952,9 @@ fn derive_content_and_mime_type(
 ) -> (String, Cow<'static, str>, Option<crate::rendering::ElementSpans>) {
     let rendering = crate::rendering::render_plain_with_spans(doc);
     let annotation_separator = rendering.annotation_separator;
-    let (content, spans) = match (rendering.text.is_empty(), doc.pre_rendered_content.as_ref()) {
+    let (content, spans) = match (rendering.text.is_empty(), doc.supplied_content.as_ref()) {
         (false, _) => (rendering.text, Some(rendering.spans)),
-        (true, Some(pre_rendered)) => (pre_rendered.clone(), None),
+        (true, Some(supplied)) => (supplied.clone(), None),
         (true, None) => (rendering.text, None),
     };
 
@@ -961,7 +966,7 @@ fn derive_content_and_mime_type(
 
     if doc.source_format == "pdf"
         && matches!(output_format, crate::core::config::OutputFormat::Markdown)
-        && !(doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("markdown"))
+        && !(doc.supplied_content.is_some() && doc.metadata.output_format.as_deref() == Some("markdown"))
     {
         observer.formatted_plain_annotation_separator(annotation_separator);
     }
@@ -969,7 +974,7 @@ fn derive_content_and_mime_type(
 }
 
 /// Pre-render or render `doc` in `output_format`, reusing an already-matching
-/// `doc.pre_rendered_content` instead of re-rendering. `None` for `Plain`, since plain
+/// `doc.supplied_content` instead of re-rendering. `None` for `Plain`, since plain
 /// content is carried separately as `content`.
 fn compute_formatted_content_observed(
     plugins: &crate::plugins::set::PluginSet,
@@ -985,14 +990,14 @@ fn compute_formatted_content_observed(
     let withheld_picture_text = doc.withheld_picture_text.take();
     // A foreign-language extractor returns an `ExtractedDocument` with no element tree and often
     // no `metadata.output_format`. `From<ExtractedDocument>` stashes its content in
-    // `pre_rendered_content`; without an element tree or a requested format to render from, that
+    // `supplied_content`; without an element tree or a requested format to render from, that
     // content is the whole result and must be returned rather than replaced by an empty render.
     if !matches!(output_format, crate::core::config::OutputFormat::Plain)
         && doc.elements.is_empty()
         && doc.metadata.output_format.is_none()
-        && doc.pre_rendered_content.is_some()
+        && doc.supplied_content.is_some()
     {
-        return (doc.pre_rendered_content.take(), None);
+        return (doc.supplied_content.take(), None);
     }
     let (formatted_content, formatted_pages) = match output_format {
         crate::core::config::OutputFormat::Plain => (None, None),
@@ -1002,8 +1007,8 @@ fn compute_formatted_content_observed(
             None,
         ),
         crate::core::config::OutputFormat::Markdown => {
-            if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("markdown") {
-                let Some(text) = doc.pre_rendered_content.take() else {
+            if doc.supplied_content.is_some() && doc.metadata.output_format.as_deref() == Some("markdown") {
+                let Some(text) = doc.supplied_content.take() else {
                     return (None, None);
                 };
                 if plain_from_ir {
@@ -1017,8 +1022,8 @@ fn compute_formatted_content_observed(
         }
         crate::core::config::OutputFormat::Djot => surfaces::derive_djot(doc, observer, plain_from_ir, page_of_element),
         crate::core::config::OutputFormat::Html => {
-            if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("html") {
-                let Some(text) = doc.pre_rendered_content.take() else {
+            if doc.supplied_content.is_some() && doc.metadata.output_format.as_deref() == Some("html") {
+                let Some(text) = doc.supplied_content.take() else {
                     return (None, None);
                 };
                 observer.formatted_html(&text, false);
@@ -1035,21 +1040,20 @@ fn compute_formatted_content_observed(
             }
         }
         crate::core::config::OutputFormat::Json => {
-            let content = if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("json")
-            {
-                doc.pre_rendered_content.take()
+            let content = if doc.supplied_content.is_some() && doc.metadata.output_format.as_deref() == Some("json") {
+                doc.supplied_content.take()
             } else {
                 Some(crate::rendering::render_json(doc))
             };
             (content, None)
         }
         crate::core::config::OutputFormat::DocTags => {
-            let content =
-                if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("doctags") {
-                    doc.pre_rendered_content.take()
-                } else {
-                    Some(crate::rendering::render_doctags(doc))
-                };
+            let content = if doc.supplied_content.is_some() && doc.metadata.output_format.as_deref() == Some("doctags")
+            {
+                doc.supplied_content.take()
+            } else {
+                Some(crate::rendering::render_doctags(doc))
+            };
             (content, None)
         }
         format @ crate::core::config::OutputFormat::Custom(_) => (

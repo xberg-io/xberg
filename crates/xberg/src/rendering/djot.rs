@@ -4,7 +4,8 @@ use std::borrow::Cow;
 
 use crate::types::annotations::PdfAnnotation;
 use crate::types::document_structure::AnnotationKind;
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal::{ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, InternalElement};
+use crate::types::render_settings::{RenderCodeBlockStyle, RenderSettings, RenderUrlEscapeStyle};
 
 use super::common::{
     FootnoteCollector, NestingKind, RenderState, admonition_body_ends, annotated_math, annotation_display_text,
@@ -14,6 +15,7 @@ use super::common::{
     render_nested_annotated_text, render_table_djot, safe_image_url, safe_link_url,
 };
 use super::comrak_bridge::{fill_inline_images, image_ocr_content, marked_sentence, stands_in_sentence};
+use super::style::{bullet, front_matter, indent_step, percent_encode_url, wrap_djot};
 
 mod inert;
 
@@ -34,9 +36,16 @@ fn render_djot_inner(
     doc: &InternalDocument,
     page_of_element: Option<&[Option<u32>]>,
 ) -> (String, Option<super::paged::PageSegments>) {
+    let escaped = with_escaped_urls(doc);
+    let doc: &InternalDocument = &escaped;
+    let settings = &doc.render_settings;
     let footnotes = FootnoteCollector::new(doc);
     let mut state = RenderState::default();
     let mut out = String::with_capacity(doc.elements.len() * 80);
+    if let Some(front) = front_matter(settings, &doc.metadata) {
+        out.push_str(&front);
+        out.push('\n');
+    }
     // Where the text of the last block written ends, while that block can take an inline
     // footnote marker. A `FootnoteRef` follows the block that cites it.
     let mut inline_block_end: Option<usize> = None;
@@ -91,7 +100,7 @@ fn render_djot_inner(
                         push_with_bq(&mut out, "\n", bq_depth);
                     }
                     last_item_depth = state.list_depth();
-                    push_list_item(&mut out, elem, ordered, &mut state, bq_depth);
+                    push_list_item(&mut out, elem, ordered, &mut state, bq_depth, settings);
                 }
                 ElementKind::Table { table_index } => push_table(&mut out, doc, table_index, bq_depth),
                 ElementKind::Image { image_index } => {
@@ -114,7 +123,7 @@ fn render_djot_inner(
                     push_with_bq(&mut out, &admonition_opening(elem, fence), bq_depth);
                     open_admonitions.push((fence, bq_depth));
                 }
-                _ => push_block(&mut out, elem, bq_depth, &doc.source_format),
+                _ => push_block(&mut out, elem, bq_depth, &doc.source_format, settings),
             }
 
             if matches!(elem.kind, ElementKind::ListItem { .. }) {
@@ -181,13 +190,33 @@ fn render_djot_inner(
     }
 }
 
+/// `doc`, with its link destinations percent-encoded when the settings ask for that.
+fn with_escaped_urls(doc: &InternalDocument) -> Cow<'_, InternalDocument> {
+    if doc.render_settings.url_escape_style != RenderUrlEscapeStyle::Percent {
+        return Cow::Borrowed(doc);
+    }
+    let mut escaped = doc.clone();
+    for annotation in escaped.elements.iter_mut().flat_map(|elem| elem.annotations.iter_mut()) {
+        if let AnnotationKind::Link { url, .. } = &mut annotation.kind {
+            *url = percent_encode_url(url).into_owned();
+        }
+    }
+    Cow::Owned(escaped)
+}
+
 /// Write an element whose markup depends on nothing but the element itself. Ends of containers,
 /// definitions written after the body and page breaks write nothing.
 ///
 /// A raw block is source markup and is written as it is, as in the Markdown renderer. HTML output
 /// escapes it, except internal page markers and, when the extraction config allows raw HTML, blocks
 /// in the html format. ~keep
-fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize, source_format: &str) {
+fn push_block(
+    out: &mut String,
+    elem: &InternalElement,
+    bq_depth: usize,
+    source_format: &str,
+    settings: &RenderSettings,
+) {
     let block = match elem.kind {
         ElementKind::Title => format!("# {}\n\n", render_djot_heading_text(&elem.text, &elem.annotations)),
         ElementKind::Heading { level } => {
@@ -200,8 +229,9 @@ fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize, source_
             text.push_str(&escape_djot_label(&attributes));
             format!("{} {}\n\n", hashes, text)
         }
-        ElementKind::Paragraph => return push_paragraph(out, elem, bq_depth),
-        ElementKind::Code => code_block(elem),
+        ElementKind::Paragraph if elem.is_thematic_break() => "---\n\n".to_string(),
+        ElementKind::Paragraph => return push_paragraph(out, elem, bq_depth, settings),
+        ElementKind::Code => code_block(elem, settings),
         ElementKind::Formula => formula_block(&elem.text),
         ElementKind::Slide { number: _ } => slide_block(elem),
         ElementKind::DefinitionTerm => format!("{}\n", render_djot_annotated(&elem.text, &elem.annotations)),
@@ -237,7 +267,7 @@ fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize, source_
     push_with_bq(out, &block, bq_depth);
 }
 
-fn push_paragraph(out: &mut String, elem: &InternalElement, bq_depth: usize) {
+fn push_paragraph(out: &mut String, elem: &InternalElement, bq_depth: usize, settings: &RenderSettings) {
     if let Some(lines) =
         crate::rendering::common::marked_row_lines(&elem.text, &elem.annotations, elem.attributes.as_ref())
     {
@@ -246,18 +276,72 @@ fn push_paragraph(out: &mut String, elem: &InternalElement, bq_depth: usize) {
             push_with_bq(out, &block, bq_depth);
         }
     } else {
-        let text = render_djot_sentence(elem);
+        let text = render_djot_lines(elem, settings, "");
         push_with_bq(out, &format!("{text}\n\n"), bq_depth);
     }
 }
 
-/// A code block whose fence no backtick run in the code can close.
-fn code_block(elem: &InternalElement) -> String {
-    let fence = "`".repeat((longest_run(&elem.text, '`') + 1).max(3));
+/// The text of a paragraph or list item: its hard line breaks when the settings keep them, else its
+/// sentence, wrapped when the settings ask for that. `indent` leads each continuation line.
+fn render_djot_lines(elem: &InternalElement, settings: &RenderSettings, indent: &str) -> String {
+    let wrapped = |text: String| {
+        if settings.wrap {
+            wrap_djot(&text, settings.wrap_width, indent.len(), indent)
+        } else {
+            text
+        }
+    };
+    let breaks = settings.djot_hard_breaks
+        && elem.text.contains('\n')
+        && elem
+            .attributes
+            .as_ref()
+            .is_some_and(|attributes| attributes.contains_key(HARD_LINE_BREAKS_ATTRIBUTE))
+        && marked_sentence(&elem.text, &elem.annotations, elem.attributes.as_ref()).is_none();
+    if !breaks {
+        return wrapped(render_djot_sentence(elem));
+    }
+    let mut start = 0;
+    let lines: Vec<String> = elem
+        .text
+        .split('\n')
+        .map(|line| {
+            let end = start + line.len();
+            // The part of each annotation that falls on this line.
+            let annotations: Vec<_> = elem
+                .annotations
+                .iter()
+                .filter_map(|annotation| {
+                    let from = (annotation.start as usize).max(start);
+                    let to = (annotation.end as usize).min(end);
+                    (from < to).then(|| crate::types::document_structure::TextAnnotation {
+                        start: (from - start) as u32,
+                        end: (to - start) as u32,
+                        kind: annotation.kind.clone(),
+                    })
+                })
+                .collect();
+            start = end + 1;
+            wrapped(render_djot_annotated(line, &annotations))
+        })
+        .collect();
+    lines.join(&format!("\\\n{indent}"))
+}
+
+/// A code block whose fence no run in the code can close.
+fn code_block(elem: &InternalElement, settings: &RenderSettings) -> String {
+    let delimiter = match settings.code_block_style {
+        RenderCodeBlockStyle::Tildes => '~',
+        RenderCodeBlockStyle::Backticks | RenderCodeBlockStyle::Indented => '`',
+    };
+    let fence = delimiter
+        .to_string()
+        .repeat((longest_run(&elem.text, delimiter) + 1).max(3));
     // Whitespace or a backtick in the language would end the opening fence line's info string,
     // and a leading `=` would make the fence a raw block of that format.
     let language: String = get_language(elem)
-        .unwrap_or("")
+        .filter(|language| !language.is_empty())
+        .unwrap_or(&settings.code_language)
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '`')
         .collect();
@@ -360,7 +444,14 @@ fn render_djot_sentence(elem: &InternalElement) -> String {
         Some((inline, annotations)) => fill_inline_images(
             &render_djot_annotated(&inline.text, &annotations),
             &inline.images,
-            |image| image_markup(&image.alt, safe_image_url(&image.url).unwrap_or_default()),
+            |image| {
+                let url = safe_image_url(&image.url).unwrap_or_default();
+                let markup = image_markup(&image.alt, url, image.title.as_deref());
+                match image.link.as_ref().and_then(|(link, _)| safe_link_url(link)) {
+                    Some(link) => format!("[{markup}]({})", escape_djot_destination(link)),
+                    None => markup,
+                }
+            },
         ),
         None => render_djot_annotated(&elem.text, &elem.annotations),
     }
@@ -437,22 +528,35 @@ fn metadata_block(text: &str) -> String {
     block
 }
 
-fn push_list_item(out: &mut String, elem: &InternalElement, ordered: bool, state: &mut RenderState, bq_depth: usize) {
-    let list_depth = state.list_depth();
-    let indent = "  ".repeat(list_depth.saturating_sub(1));
-    let text = render_djot_sentence(elem);
+fn push_list_item(
+    out: &mut String,
+    elem: &InternalElement,
+    ordered: bool,
+    state: &mut RenderState,
+    bq_depth: usize,
+    settings: &RenderSettings,
+) {
+    let depth = state.list_depth().saturating_sub(1);
+    let indent = indent_step(settings.list_indent, 2).repeat(depth);
+    let text = render_djot_lines(elem, settings, &format!("{indent}  "));
+    let bullet = bullet(settings, depth);
     let source_label = elem.list_item_source_label().filter(|label| !label.is_empty());
     let mut block = String::with_capacity(indent.len() + text.len() + 8);
     block.push_str(&indent);
     if ordered {
         block.push_str(&djot_ordered_marker(state.next_list_number(), source_label));
     } else if let Some(label) = source_label {
-        block.push_str("- ");
+        block.push(bullet);
+        block.push(' ');
         block.push_str(&escape_djot_label(label));
         block.push(' ');
     } else {
-        block.push_str("- ");
+        block.push(bullet);
+        block.push(' ');
     };
+    if let Some(checked) = elem.task_state() {
+        block.push_str(if checked { "[x] " } else { "[ ] " });
+    }
     block.push_str(&text);
     block.push('\n');
     push_with_bq(out, &block, bq_depth);
@@ -478,9 +582,13 @@ fn push_table(out: &mut String, doc: &InternalDocument, table_index: u32, bq_dep
     }
 }
 
-fn image_markup(description: &str, url: &str) -> String {
+fn image_markup(description: &str, url: &str, title: Option<&str>) -> String {
+    let title = title
+        .filter(|title| !title.is_empty())
+        .map(|title| format!(" \"{}\"", escape_djot_title(title)))
+        .unwrap_or_default();
     format!(
-        "![{}]({})",
+        "![{}]({}{title})",
         escape_djot_literal(description),
         escape_djot_destination(url)
     )
@@ -514,7 +622,13 @@ fn push_image(
         })
         .unwrap_or_default();
     if !stands_in_sentence(elem) {
-        push_with_bq(out, &format!("{}\n\n", image_markup(desc, &url)), bq_depth);
+        let url = if doc.render_settings.url_escape_style == RenderUrlEscapeStyle::Percent {
+            percent_encode_url(&url)
+        } else {
+            Cow::Borrowed(url.as_str())
+        };
+        let markup = image_markup(desc, &url, elem.image_title());
+        push_with_bq(out, &format!("{markup}\n\n"), bq_depth);
     }
 
     if elem.should_render_image_ocr()
@@ -1153,6 +1267,10 @@ fn render_djot_inline_with(
         &|span, kind| {
             if let Some((literal, display)) = annotated_math(span, kind) {
                 Some(render_djot_math(literal, display))
+            } else if let Some(picture) = crate::types::internal::annotated_picture(kind)
+                && let Some(url) = safe_image_url(&picture.url)
+            {
+                Some(image_markup(&picture.alt, url, picture.title.as_deref()))
             } else if matches!(kind, AnnotationKind::Code) {
                 Some(span_markup(span, kind))
             } else {

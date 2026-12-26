@@ -636,7 +636,7 @@ async fn run_captioning_prepass(
     // side, dropping added images and mis-pairing the rest.
     doc.images = std::mem::take(&mut caption_result.images);
     if description_changed {
-        doc.pre_rendered_content = None;
+        doc.supplied_content = None;
     }
     doc.metadata = std::mem::take(&mut caption_result.metadata);
     doc.uris = std::mem::take(&mut caption_result.uris);
@@ -890,11 +890,6 @@ async fn run_pipeline_impl(
     } else {
         config
     };
-    #[cfg(feature = "redaction")]
-    let replace_html_djot = builtin_extractor == Some(BuiltinExtractor::Html)
-        && config.output_format == crate::core::config::OutputFormat::Djot
-        && crate::extraction::derive::surfaces::has_structured_html_djot_prerender(&doc);
-
     (doc.ocr_text_only, doc.append_ocr_text) = image_ocr_text_rendering(config);
     doc.escape_markdown = config.escape_markdown;
     doc.include_watermarks = config
@@ -1244,11 +1239,6 @@ async fn run_pipeline_impl(
         .as_ref()
         .is_some_and(|snapshot| snapshot.builtin_redaction().is_some())
         && (config.redaction.is_some() || crate::text::redaction::external::external_redaction_is_scoped());
-
-    #[cfg(feature = "redaction")]
-    if replace_html_djot && capture_redaction && execution::should_processor_run(&pp_config, "redaction") {
-        doc.pre_rendered_content = None;
-    }
 
     #[cfg(feature = "html")]
     let styled_html_prerender: Option<(String, Option<String>)> = match config.html_output.as_ref() {

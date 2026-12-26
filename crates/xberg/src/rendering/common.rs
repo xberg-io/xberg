@@ -152,7 +152,8 @@ pub(crate) fn sorted_inline_annotations<'a>(text: &str, annotations: &'a [TextAn
     sorted.sort_by_key(|annotation| {
         let priority = match &annotation.kind {
             AnnotationKind::Link { .. } => 0,
-            kind if kind.math_display().is_some() => 2,
+            // Formatting around a picture or an equation wraps it: each replaces its whole span. ~keep
+            kind if kind.math_display().is_some() || crate::types::internal::annotated_picture(kind).is_some() => 2,
             _ => 1,
         };
         (
@@ -165,12 +166,13 @@ pub(crate) fn sorted_inline_annotations<'a>(text: &str, annotations: &'a [TextAn
 }
 
 /// Kinds that add no inline markup of their own. Like the comrak bridge, an annotation
-/// nested inside one is dropped unless it is math.
+/// nested inside one is dropped unless it is math. A table cell's picture is markup of its own.
 pub(crate) fn is_transparent_annotation(kind: &AnnotationKind) -> bool {
     matches!(
         kind,
         AnnotationKind::Color { .. } | AnnotationKind::FontSize { .. } | AnnotationKind::Custom { .. }
     ) && kind.math_display().is_none()
+        && crate::types::internal::annotated_picture(kind).is_none()
 }
 
 pub(crate) fn render_nested_annotated_text(

@@ -14,8 +14,68 @@ use crate::types::TableCellAnnotation;
 use crate::types::builder::{self, DocumentStructureBuilder};
 use crate::types::document_structure::{AnnotationKind, DocumentStructure, NodeIndex, TextAnnotation};
 
+/// What `ConversionOptions` leave out of the walk.
+#[cfg_attr(not(feature = "office"), allow(dead_code))]
+mod selection;
 /// `<tag>` open/close dispatch, split out to keep this file under the line-count limit.
 mod tag_handlers;
+
+use selection::ContentSelection;
+
+/// The `RawBlock` format that stands for a thematic break, which `DocumentStructure` has no node
+/// for. Only [`build_document_structure_for_tree`] writes it.
+#[cfg(feature = "office")]
+pub(crate) const THEMATIC_BREAK_FORMAT: &str = "xberg.thematic-break";
+
+/// What an element tree asks of the walk beyond the default.
+#[cfg(feature = "office")]
+pub(crate) struct TreeOptions<'a> {
+    /// Leave out the elements that a conversion under these options would not write.
+    pub selection: Option<&'a html_to_markdown_rs::ConversionOptions>,
+    /// Keep what Markdown and Djot write: rules, task checkboxes, heading formatting and picture
+    /// titles.
+    pub markup: bool,
+    /// Write equations in the text they stand in, as `$...$`.
+    pub inline_math: bool,
+}
+
+/// The walk of a page for an element tree.
+#[cfg(feature = "office")]
+pub(crate) struct TreeWalk {
+    pub structure: DocumentStructure,
+    pub cell_marks: CellMarks,
+    /// The LaTeX of each equation written into text, in document order.
+    pub inline_formulas: Vec<String>,
+    /// Whether `selection` left anything out.
+    pub excluded: bool,
+}
+
+/// The structure and cell formatting of `html`, walked under `options`.
+#[cfg(feature = "office")]
+pub(crate) fn build_document_structure_for_tree(
+    html: &str,
+    limits: &SecurityLimits,
+    cancel: Option<&CancellationToken>,
+    options: &TreeOptions<'_>,
+) -> TreeWalk {
+    let mut builder = DocumentStructureBuilder::new().source_format("html");
+    let mut walker = HtmlWalker::new(html, &mut builder);
+    walker.limits = limits.clone();
+    walker.cancel = cancel.cloned();
+    walker.selection = options.selection.map(ContentSelection::new);
+    walker.markup = options.markup;
+    walker.inline_math = options.inline_math;
+    walker.walk();
+    let cell_marks = std::mem::take(&mut walker.cell_marks);
+    let inline_formulas = std::mem::take(&mut walker.inline_formulas);
+    let excluded = walker.excluded;
+    TreeWalk {
+        structure: builder.build(),
+        cell_marks,
+        inline_formulas,
+        excluded,
+    }
+}
 
 /// The inline formatting of table cells, which a `GridCell` cannot hold: for each table node
 /// that has any, one list per cell in the order of the grid's cells.
@@ -59,6 +119,7 @@ pub(crate) fn build_document_structure_within(
 /// Build a `DocumentStructure` and the formatting of its table cells from raw HTML. A table whose
 /// spans imply more than `limits.max_table_cells` cells keeps its text and drops the spans.
 /// Equations are converted under `limits` and are left out once `cancel` is cancelled.
+#[cfg(any(feature = "email", test))]
 pub(crate) fn build_document_structure_with_cells(
     html: &str,
     limits: &SecurityLimits,
@@ -229,6 +290,7 @@ struct DefListContext {
 #[derive(Debug)]
 struct FigureContext {
     img_alt: Option<String>,
+    img_title: Option<String>,
     img_src: Option<String>,
     img_width: Option<String>,
     img_height: Option<String>,
@@ -276,6 +338,20 @@ struct HtmlWalker<'a, 'b> {
     head_end: Option<usize>,
 
     pending_classes: Option<String>,
+    selection: Option<ContentSelection>,
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    excluded: bool,
+    markup: bool,
+    inline_math: bool,
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    inline_formulas: Vec<String>,
+    /// Whether `<body>` is open, and how many `<article>`, `<section>` and `<main>` are: a
+    /// `<header>` in the body and outside all three is the page's own.
+    in_body: bool,
+    sectioning_depth: usize,
+    /// The checkbox of the open list item.
+    task: Option<bool>,
     limits: SecurityLimits,
     /// Read by the equation conversion only.
     #[cfg_attr(not(feature = "office"), allow(dead_code))]
@@ -311,6 +387,14 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             missing_close_tags: Vec::new(),
             head_end: None,
             pending_classes: None,
+            selection: None,
+            excluded: false,
+            markup: false,
+            inline_math: false,
+            inline_formulas: Vec::new(),
+            in_body: false,
+            sectioning_depth: 0,
+            task: None,
             limits: SecurityLimits::default(),
             cancel: None,
         }
@@ -407,12 +491,79 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         let (tag_name, attrs_str) = split_tag_name(content);
         let tag_lower = tag_name.to_ascii_lowercase();
 
+        let is_self_closing = tag_content.ends_with('/');
+        if !is_closing && self.leaves_out(&tag_lower, attrs_str, is_self_closing) {
+            return;
+        }
+        match tag_lower.as_str() {
+            "body" => self.in_body = !is_closing,
+            "article" | "section" | "main" if is_closing => {
+                self.sectioning_depth = self.sectioning_depth.saturating_sub(1);
+            }
+            "article" | "section" | "main" if !is_self_closing => self.sectioning_depth += 1,
+            _ => {}
+        }
+        if !is_closing && self.preserve(&tag_lower, is_self_closing, tag_start) {
+            return;
+        }
+        // The tags that only end a paragraph still do when they are stripped. ~keep
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.strips(&tag_lower))
+            && !matches!(
+                tag_lower.as_str(),
+                "div" | "section" | "article" | "main" | "aside" | "header" | "footer" | "nav" | "details" | "summary"
+            )
+        {
+            return;
+        }
+
         if is_closing {
             self.handle_close_tag(&tag_lower, tag_start);
         } else {
-            let is_self_closing = tag_content.ends_with('/');
             self.handle_open_tag(&tag_lower, attrs_str, is_self_closing);
         }
+    }
+
+    /// Skip the element whose start tag was just read when the selection leaves it out.
+    fn leaves_out(&mut self, tag: &str, attrs: &str, is_self_closing: bool) -> bool {
+        let page_header = self.in_body && self.sectioning_depth == 0;
+        if !self
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.drops(tag, attrs, page_header))
+        {
+            return false;
+        }
+        self.excluded = true;
+        if !is_self_closing && !is_void_element(tag) {
+            self.pos += element_end(&self.src[self.pos..], tag);
+        }
+        true
+    }
+
+    /// Write a preserved element as the HTML it is. Inside a list item, a table or a code block
+    /// it is converted like any other, since a block of its own would leave that place.
+    fn preserve(&mut self, tag: &str, is_self_closing: bool, tag_start: usize) -> bool {
+        if !self.markup
+            || self.table.is_some()
+            || self.in_list_item
+            || self.pre_block.is_some()
+            || !self
+                .selection
+                .as_ref()
+                .is_some_and(|selection| selection.preserves(tag))
+        {
+            return false;
+        }
+        self.flush_paragraph();
+        if !is_self_closing && !is_void_element(tag) {
+            self.pos += element_end(&self.src[self.pos..], tag);
+        }
+        self.builder
+            .push_raw_block("html", &self.src[tag_start..self.pos], None);
+        true
     }
 
     /// Build a `TableGrid` from accumulated rows with colspan/rowspan support.
@@ -644,10 +795,19 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         self.in_list_item = false;
         let mut annotations = std::mem::take(&mut self.annotations);
         let text = normalize_annotated_whitespace(&self.list_item_text, &mut annotations);
+        let task = self.task.take();
         if !text.is_empty()
             && let Some(list_idx) = self.list_stack.last().map(|ctx| ctx.node_idx)
         {
             let item_idx = self.builder.push_list_item(list_idx, &text, annotations, None);
+            if let Some(checked) = task {
+                let state = if checked { "checked" } else { "unchecked" };
+                let attributes = AHashMap::from_iter([(
+                    crate::types::internal::TASK_STATE_ATTRIBUTE.to_string(),
+                    state.to_string(),
+                )]);
+                self.builder.set_attributes(item_idx, attributes);
+            }
             if let Some(ctx) = self.list_stack.last_mut() {
                 ctx.last_item_idx = Some(item_idx);
             }
@@ -678,6 +838,61 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             self.dt_text.clear();
         }
     }
+}
+
+fn is_void_element(tag: &str) -> bool {
+    matches!(
+        tag,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
+/// The offset in `html`, which follows a start tag of `tag`, just past the end tag that closes it,
+/// or `html.len()` when none does.
+fn element_end(html: &str, tag: &str) -> usize {
+    let mut depth = 1usize;
+    let mut from = 0;
+    while let Some(offset) = html[from..].find('<') {
+        let start = from + offset;
+        if html[start..].starts_with("<!--") {
+            let Some(end) = html[start..].find("-->") else {
+                break;
+            };
+            from = start + end + 3;
+            continue;
+        }
+        let Some(end) = html[start..].find('>') else {
+            break;
+        };
+        let raw = &html[start + 1..start + end];
+        from = start + end + 1;
+        let closing = raw.starts_with('/');
+        let content = raw.strip_prefix('/').unwrap_or(raw).trim_end_matches('/').trim();
+        if !split_tag_name(content).0.eq_ignore_ascii_case(tag) {
+            continue;
+        }
+        if closing {
+            depth -= 1;
+            if depth == 0 {
+                return from;
+            }
+        } else if !raw.ends_with('/') {
+            depth += 1;
+        }
+    }
+    html.len()
 }
 
 /// Split a tag body into (name, rest-of-attributes).
