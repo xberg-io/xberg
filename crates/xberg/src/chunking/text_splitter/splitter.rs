@@ -386,6 +386,11 @@ where
         {
             end = earlier;
         }
+        if let Some(earlier) = start_of_cut_mark(self.text, start, end)
+            && earlier > self.prev_item_end
+        {
+            end = earlier;
+        }
         let chunk = self.text.get(start..end)?;
         self.chunk_stats.update_max_chunk_size(end - start);
 
@@ -723,6 +728,26 @@ where
 /// as a mark, so typographic bullets and quotes are covered along with ASCII punctuation.
 fn is_mark_only(text: &str) -> bool {
     !text.trim().is_empty() && lacks_content(text)
+}
+
+/// Where the last line of the chunk `start..end` starts, when that line must go to the next chunk: it
+/// holds only the mark of a list item, or the opening mark of a line that goes on after `end` (a heading
+/// or quote marker, a table pipe). The mark belongs with the text that follows it.
+fn start_of_cut_mark(text: &str, start: usize, end: usize) -> Option<usize> {
+    let chunk = text.get(start..end)?.trim_end();
+    let line_start = start + chunk.rfind('\n')? + 1;
+    let mark = text[line_start..start + chunk.len()].trim_start();
+    let number = mark.strip_suffix(['.', ')']).unwrap_or_default();
+    let is_item_mark =
+        matches!(mark, "-" | "*" | "+") || (!number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()));
+    let rest = &text[start + chunk.len()..];
+    let rest_of_line = rest.split('\n').next().unwrap_or_default();
+    let is_cut = if is_item_mark {
+        !lacks_content(rest)
+    } else {
+        !mark.is_empty() && lacks_content(mark) && !lacks_content(rest_of_line)
+    };
+    (is_cut && !lacks_content(&text[start..line_start])).then_some(line_start)
 }
 
 /// How a chunk is rebuilt after the previous attempt produced only marks.

@@ -4432,6 +4432,38 @@ mod tests {
         }
     }
 
+    /// A block of labelled figures at the foot of each page, with other figures on each page (#5157).
+    #[test]
+    fn figures_under_labels_repeated_on_each_page_stay() {
+        let page_heights = vec![792.0_f32; 6];
+        let mut pages: Vec<Vec<PdfParagraph>> = (0..6)
+            .map(|page| {
+                let (counted, present) = (102 + 37 * page, 107 + 37 * page);
+                vec![make_margin_body(&format!(
+                    "Households counted {counted} Volunteers present {present}"
+                ))]
+            })
+            .collect();
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
+        assert!(pages.iter().flatten().all(|para| !para.is_page_furniture));
+    }
+
+    #[test]
+    fn a_running_line_with_a_counter_and_a_fixed_number_is_still_removed() {
+        let page_heights = vec![792.0_f32; 6];
+        let mut pages: Vec<Vec<PdfParagraph>> = (0..6)
+            .map(|page| {
+                vec![make_margin_body(&format!(
+                    "Survey report 2024 sheet {} of the district",
+                    12 + page
+                ))]
+            })
+            .collect();
+        mark_cross_page_repeating_text(&mut pages, &band_frames(&page_heights), false, false);
+        assert!(!pages[0][0].is_page_furniture, "the first one stays");
+        assert!(pages[1..].iter().flatten().all(|para| para.is_page_furniture));
+    }
+
     /// 2026-14578 prints `NNNNN Federal Register / Vol. 91 ...` atop every page, its page number
     /// on alternate sides, and a `VerDate ... Frm 000NN` slug at the foot with a per-page frame
     /// number: no two pages carry the same characters, so exact and word-set keys never repeat.

@@ -446,6 +446,7 @@ fn apply_ocr_text_list_fallback_classifies_unclassified_numbered_and_bulleted_pa
         ocr_paragraph("2. Land Use: Live/Work Townhomes"),
         ocr_paragraph("- a dash-bulleted item"),
         ocr_paragraph("• a bullet-marked item"),
+        ocr_paragraph("54. 529"),
     ];
 
     apply_ocr_text_list_fallback(&mut paragraphs);
@@ -454,6 +455,7 @@ fn apply_ocr_text_list_fallback_classifies_unclassified_numbered_and_bulleted_pa
     assert!(paragraphs[1].is_list_item, "numbered marker '2.' must be recovered");
     assert!(paragraphs[2].is_list_item, "dash marker '- ' must be recovered");
     assert!(paragraphs[3].is_list_item, "bullet marker must be recovered");
+    assert!(!paragraphs[4].is_list_item, "a number of a table is no list item");
 }
 
 /// A GENUINE numbered-section heading is left untouched even though it shares

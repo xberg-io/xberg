@@ -771,6 +771,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** a page whose render lost a Type0 glyph keeps its native text when OCR reads no word, number or math and currency sign beyond it, instead of mixing the same broken words from OCR into the page.
 - **pdf:** OCR page rendering, rasterization and the render-admission hook run off the extraction task, so `extraction_timeout_secs` returns near its limit instead of waiting for a slow render or hook, and a render that never returns no longer holds the extraction open (#4844).
 - **jats, docbook, fictionbook:** a self-closed empty table cell (`<td/>`, `<th/>` or `<entry/>`) keeps its column instead of being dropped, which moved the cells after it one column to the left. The cache version moves to 227.
+- **pdf:** a line that repeats on a page is no longer removed because a table elsewhere on the page holds the same words (#5101).
 - **pdf:** a scanned PDF stopped by `extraction_timeout_secs` while slow pages are still being drawn keeps the pages it already read and returns near the limit with the warning naming the first unread page; building the document from the finished OCR pages no longer waits on the shared thread pool held by the abandoned draws (#4968).
 - **pdf:** a scanned page whose hidden text layer holds only symbols is read by OCR under the default configuration, instead of returning the symbols. A page counts as one when letters and digits are under a tenth of its characters and one symbol stands for the letters of its words, so a page that masks words with one symbol is read too; `ocr_near_empty_fallback: false` stops the read (#4815).
 - **pdf:** a line number of a court transcript that stands in the top or bottom margin of the page is no longer dropped while the other numbers stay. A number that is tagged as a layout artifact is body text in a margin when it continues a column of line numbers in the body: at the same left or right edge, on the row that its value gives. Other layout text in a margin still follows `include_headers` and `include_footers` (#5021).
@@ -990,6 +991,10 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** improved stream reading and the recovery of damaged files.
 - **pdf:** images inside Forms report where the page paints them.
 - **pdf:** headers and footers that differ in amounts or other figures that are not page counters are no longer removed as running furniture.
+- **ocr:** a colour page that has to be enlarged for OCR and does not fit the memory limit in colour is enlarged in gray. The small print of a large scanned page was garbled with the default limit (#5151).
+- **ocr:** a slightly tilted scan no longer prints words and table cells twice (#5153).
+- **pdf:** Markdown keeps the figures at the foot of a page when their labels repeat on each page (#5157).
+- **pdf:** a run of four or more short lines that each end in an end mark keeps each line on its own (#4609).
 - **pdf:** table stitching keeps the rows, cell annotations, cell styles and header flag of multi-row table fragments, and no longer pulls text far below a table into its last row.
 - **pdf:** page furniture is placed on the header or footer layer by its position on the page, also on offset, tall and OCR pages.
 - **pdf:** lists split out of a paragraph keep bold and italic text, and each item has its own bounding box.
@@ -1481,6 +1486,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** Markdown writes the raised and the lowered mark of one base without a space between them.
 - **pdf:** text whose letter spacing is as wide as its word gaps keeps its words apart, and a word drawn as several runs at kerned letter pairs (`T` + `o`) stays whole in text and in table cells (#4623).
 - **pdf:** two columns below a full-width table are read by their own gutter instead of the gaps of the table, so the lines of the columns no longer mix, and a heading centred above them stays whole (#5009).
+- **pdf:** a hyphen at the end of a line no longer joins that line to the other column of the page.
+- **chunking:** the mark or number of a list item stays in the chunk of its text, so a chunk no longer ends in a bare `-` and takes the page of the next item (#5122).
 
 ### Security
 

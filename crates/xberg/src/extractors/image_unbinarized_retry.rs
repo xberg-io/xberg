@@ -739,7 +739,7 @@ fn median(values: &mut [f64]) -> f64 {
     }
 }
 
-fn sample_anchors(anchors: &[(f64, f64)]) -> Vec<(f64, f64)> {
+fn sample_anchors<T: Copy>(anchors: &[T]) -> Vec<T> {
     if anchors.len() <= MAX_FIT_ANCHORS {
         return anchors.to_vec();
     }
@@ -1053,6 +1053,18 @@ fn numbers_disagree(known: &Word, candidate: &Word) -> bool {
     is_number(&known.key) && is_number(&candidate.key) && known.key != candidate.key
 }
 
+/// Whether the candidate is the start or the end of a number that `known` prints whole, read on its own.
+///
+/// Its box is then as much narrower as it has fewer characters. A shorter number that fills the place of the
+/// longer one is another reading of it and no piece.
+fn is_piece_of_number(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
+    let (whole, piece) = (word_chars(known) as f64, word_chars(candidate) as f64);
+    numbers_disagree(known, candidate)
+        && (known.key.starts_with(&candidate.key) || known.key.ends_with(&candidate.key))
+        && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE
+        && mapped.width() * whole <= known.bounds.width() * (piece + 0.5)
+}
+
 /// Whether `known` already occupies the place `candidate` maps to, whatever either reads there.
 ///
 /// Two reads of one printed word may disagree on its text; adding the second reading beside the
@@ -1065,6 +1077,9 @@ fn numbers_disagree(known: &Word, candidate: &Word) -> bool {
 fn word_shares_place(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
     if candidate.key.is_empty() {
         return known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE;
+    }
+    if is_piece_of_number(known, candidate, mapped) {
+        return true;
     }
     let same_word = known.key == candidate.key;
     if known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE {
@@ -1172,6 +1187,23 @@ fn better_word_at_place<'a>(existing: &'a [Word], candidate: &Word, mapped: &Box
 
 fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bool {
     existing.iter().any(|known| word_shares_place(known, candidate, mapped))
+}
+
+/// Whether a line other than `own_line` holds the candidate word at its place. Word boxes taller than the
+/// text put words of two close rows into one candidate line. Only boxes that lie on each other count here:
+/// rows can be closer than the tolerance for shifted boxes, and equal numbers stand above each other.
+fn printed_on_another_line(lines: &[TextLine], own_line: usize, candidate: &Word, mapped: &BoxBounds) -> bool {
+    let holds = |line: &TextLine| {
+        line.words.iter().any(|known| {
+            (known.key == candidate.key && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE)
+                || is_piece_of_number(known, candidate, mapped)
+        })
+    };
+    !holds(&lines[own_line])
+        && lines
+            .iter()
+            .enumerate()
+            .any(|(index, line)| index != own_line && holds(line))
 }
 
 /// The candidate number as another reading of a number of `line`. It takes the box of the first
@@ -1471,6 +1503,7 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_fi
     }
     let table_cells = table_cell_locations(&primary.tables, &primary_lines);
     let frames = raster_size(primary).zip(raster_size(candidate));
+    let (candidate_lines, frames) = turn::align(&primary_lines, candidate_lines, frames);
     let matches = match_candidate_lines(&primary_lines, &candidate_lines, frames);
     let fit = estimate_fit(&primary_lines, &candidate_lines, &matches, frames);
     let mut changes = Vec::new();
@@ -1481,7 +1514,7 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_fi
         match matches[candidate_index] {
             Some(primary_index) => {
                 if let Some(change) = merge_line(
-                    (primary_index, &primary_lines[primary_index]),
+                    (primary_index, &primary_lines),
                     (candidate_index, candidate_line),
                     fit,
                     table_cells[primary_index].clone(),
@@ -1639,12 +1672,13 @@ fn place_second_readings(
 }
 
 fn merge_line(
-    (primary_index, primary_line): (usize, &TextLine),
+    (primary_index, primary_lines): (usize, &[TextLine]),
     (candidate_index, candidate_line): (usize, &TextLine),
     fit: WordFit,
     table_cell: Option<TableCellLocation>,
     second_readings: &mut Vec<SecondReading>,
 ) -> Option<LineChange> {
+    let primary_line = &primary_lines[primary_index];
     let replaces_conflicts = table_cell.is_some();
     let mut added = Vec::new();
     let mut replaced: BTreeMap<usize, ReplacedWord> = BTreeMap::new();
@@ -1658,6 +1692,9 @@ fn merge_line(
             && !replaced.contains_key(&replacement.primary_word_index)
         {
             replaced.insert(replacement.primary_word_index, replacement);
+            continue;
+        }
+        if printed_on_another_line(primary_lines, primary_index, candidate_word, &mapped) {
             continue;
         }
         if let Some(reading) = second_reading(primary_index, primary_line, candidate_index, candidate_word, mapped) {
@@ -1855,6 +1892,8 @@ fn annotate_new_line_anchors(new_lines: &mut [NewLine], matches: &[Option<usize>
 
 #[path = "image_unbinarized_retry/apply.rs"]
 mod apply;
+#[path = "image_unbinarized_retry/turn.rs"]
+mod turn;
 
 #[cfg(test)]
 #[path = "image_unbinarized_retry/tests.rs"]

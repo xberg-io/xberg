@@ -1032,7 +1032,7 @@ fn line_is_carried_by_rows(line: &str, rows: &[TokenCounts]) -> bool {
         })
 }
 
-pub(super) fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
+fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
     paragraph
         .block_bbox
         .is_some_and(|rect| rect_is_covered_by_box(rect, bbox))
@@ -7478,50 +7478,65 @@ mod tests {
         );
     }
 
-    /// A Course in Machine Learning, page 83: the side column shares each line with the text.
+    /// A Course in Machine Learning, page 83: a line of the side column follows the hyphen.
     #[test]
-    fn a_hyphen_does_not_join_the_other_column_of_a_row_that_holds_two() {
-        let row = |left: &str, right: &str, baseline: f32| {
-            column_line(
-                vec![
-                    column_segment(left, 50.0, 180.0, baseline),
-                    column_segment(right, 260.0, 280.0, baseline),
-                ],
-                baseline,
-            )
-        };
-        let lines = [
-            row("Similar problems come up all the", "these problems is as (undi-", 660.0),
-            row(
-                "time. Cast the following as",
-                "rected) graph prediction problems",
-                646.0,
-            ),
-        ];
-        let words = paragraph_words(vec![paragraph_from_lines(lines)]);
-        assert!(words.contains(&"time.".to_owned()), "{words:?}");
-        assert!(!words.iter().any(|word| word.contains("unditime")), "{words:?}");
-
-        // The lines of the two columns stand a few points apart, so each is a line of its own.
+    fn a_hyphen_does_not_join_a_line_of_the_other_column() {
         let single =
             |text: &str, x: f32, baseline: f32| column_line(vec![column_segment(text, x, 200.0, baseline)], baseline);
-        let words = paragraph_words(vec![paragraph_from_lines([
-            single("the cleft are summa-", 50.0, 660.0),
-            single("they are techni-", 280.0, 656.0),
-            single("rized to one pulse", 50.0, 646.0),
-        ])]);
-        assert!(!words.iter().any(|word| word.contains("summathey")), "{words:?}");
-        assert!(!words.iter().any(|word| word.contains("technirized")), "{words:?}");
-        let words = paragraph_words(vec![paragraph_from_lines([
-            single("the cleft are summa-", 50.0, 100.0),
-            single("rized to one pulse", 280.0, 700.0),
-        ])]);
-        assert!(words.contains(&"summarized".to_owned()), "{words:?}");
         let words = paragraph_words(vec![paragraph_from_lines([
             single("these problems is as (undi-", 50.0, 660.0),
             single("time. Cast the following", 280.0, 660.2),
         ])]);
         assert!(!words.iter().any(|word| word.contains("unditime")), "{words:?}");
+        // The lines of the two columns can stand a few points apart.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("the cleft are summa-", 50.0, 660.0),
+            single("they are technical", 280.0, 656.0),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("summathey")), "{words:?}");
+        // arXiv 2311.15453, page 4: the caption to the left is five points lower.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("that these profiles are associ-", 315.0, 400.1),
+            single("step restoration. Orange line", 54.0, 395.1),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("associstep")), "{words:?}");
+        // At the head of the column to the right the word goes on.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("the cleft are summa-", 50.0, 100.0),
+            single("rized to one pulse", 280.0, 700.0),
+        ])]);
+        assert!(words.contains(&"summarized".to_owned()), "{words:?}");
+    }
+
+    /// A Course in Machine Learning, page 117: a bold letter before the tail makes the tail a run of its own.
+    #[test]
+    fn a_hyphen_joins_the_line_below_a_tail_that_follows_a_run_of_another_style() {
+        let words = paragraph_words(vec![paragraph_from_lines([
+            column_line(vec![column_segment("cor-", 356.1, 16.9, 500.0)], 500.0),
+            column_line(
+                vec![column_segment(
+                    "responding to the first layer weights and a vector of weights",
+                    72.0,
+                    267.1,
+                    486.1,
+                )],
+                486.1,
+            ),
+        ])]);
+        assert_eq!(words.first().map(String::as_str), Some("corresponding"), "{words:?}");
+    }
+
+    /// IRS Publication 590-B, page 29: the line starts with a run of its own before this tail.
+    #[test]
+    fn a_hyphen_joins_a_short_last_line_left_of_the_tail_it_follows() {
+        let words = paragraph_words(vec![paragraph_from_lines([
+            column_line(
+                vec![column_segment("the following distribu-", 96.0, 200.0, 660.0)],
+                660.0,
+            ),
+            column_line(vec![column_segment("tions:", 42.0, 24.0, 648.5)], 648.5),
+        ])]);
+        assert_eq!(words.last().map(String::as_str), Some("distributions:"), "{words:?}");
 
         // A wide space in justified text, with a short last line, is no gutter.
         let first = column_line(

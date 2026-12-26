@@ -571,6 +571,46 @@ fn a_layer_yields_to_ocr_only_when_nearly_disjoint_from_it() {
 }
 
 #[test]
+fn a_long_layer_that_lacks_most_of_its_page_yields_to_ocr() {
+    use super::layer_judgement::ocr_supersedes_disjoint_layer as supersedes;
+
+    let words = |prefix: &str, range: std::ops::Range<usize>| range.map(|n| format!("{prefix}{n}")).collect::<Vec<_>>();
+    let layer = |right: usize, wrong: usize| [words("page", 0..right), words("junk", 0..wrong)].concat().join(" ");
+    let read = words("page", 0..1000).join(" ");
+    assert!(supersedes(&layer(250, 250), &read), "25% of the page, half of it wrong");
+    assert!(!supersedes(&layer(251, 250), &read), "more than 25% of the page");
+    assert!(
+        !supersedes(&layer(250, 125), &read),
+        "two thirds of the layer are right"
+    );
+    assert!(
+        !supersedes(&layer(250, 0), &read),
+        "a right layer of one part of the page stays"
+    );
+    assert!(!supersedes(&layer(80, 80), &read), "160 words are too few to judge");
+}
+
+#[test]
+fn the_size_of_a_layer_counts_its_letters_and_not_table_marks_or_glued_words() {
+    use super::layer_judgement::{layer_is_page_sized as sized, ocr_supersedes_disjoint_layer as supersedes};
+
+    let numbers = (1000..2200).map(|n| n.to_string()).collect::<Vec<_>>();
+    let table = numbers
+        .chunks(4)
+        .map(|row| format!("| {} |", row.join(" | ")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let glued = numbers.chunks(5).map(|run| run.join(".")).collect::<Vec<_>>().join(" ");
+    assert!(sized(&glued, &table));
+    let label = numbers[..100].join(" ");
+    assert!(!sized(&label, &table), "a label of a twelfth of the page is no page");
+
+    let wide = vec!["|"; super::MAX_OPERATORS + 1].join(" ") + " " + &table;
+    let junk = (0..40).map(|n| format!("junk{n}")).collect::<Vec<_>>().join(" ");
+    assert!(supersedes(&junk, &wide), "table marks are no words");
+}
+
+#[test]
 fn disjointness_compares_normalized_words_of_a_layer_with_enough_words() {
     use super::layer_judgement::ocr_supersedes_disjoint_layer as supersedes;
 

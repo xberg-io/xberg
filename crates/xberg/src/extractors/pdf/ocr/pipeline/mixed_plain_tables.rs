@@ -14,7 +14,85 @@ pub(super) fn render_transcript_tables_as_plain(
         })
         .collect();
     record_typed_table_occurrences(accepted, document, page, &mut groups);
-    splice_unambiguous_tables(accepted, blocks, &groups)
+    splice_unambiguous_tables(
+        accepted,
+        blocks,
+        &groups,
+        &TableOwnedLines::of(accepted, document, page),
+    )
+}
+
+/// The transcript can hold the lines of a table twice: as the table and as the read's text lines, which
+/// page assembly drops because the table covers them. Such a line has all its words in the page's tables,
+/// and no element of the page carries it. ~keep
+struct TableOwnedLines<'a> {
+    cell_words: ahash::AHashSet<&'a str>,
+    element_words: String,
+}
+
+impl<'a> TableOwnedLines<'a> {
+    /// The most bytes that one page may search for its lines.
+    const MAX_SEARCH_BYTES: usize = 64 * 1024 * 1024;
+
+    fn of(accepted: &str, document: &'a crate::types::internal::InternalDocument, page: u32) -> Self {
+        let mut element_words = String::from(" ");
+        for element in &document.elements {
+            if element.page.is_none_or(|element_page| element_page == page) {
+                push_spaced_words(&element.text, &mut element_words);
+            }
+        }
+        let within_budget = accepted
+            .lines()
+            .count()
+            .checked_mul(element_words.len())
+            .is_some_and(|bytes| bytes <= Self::MAX_SEARCH_BYTES);
+        let tables = document
+            .tables
+            .iter()
+            .filter(|table| within_budget && table.page_number == page);
+        Self {
+            cell_words: tables
+                .flat_map(|table| table.cells.iter().flatten())
+                .flat_map(|cell| cell.split_whitespace())
+                .collect(),
+            element_words,
+        }
+    }
+
+    fn holds(&self, line: &str) -> bool {
+        if self.cell_words.is_empty() || line.trim().is_empty() {
+            return false;
+        }
+        let words = markdown_plain_words(line);
+        if words.is_empty() || !words.iter().all(|word| self.cell_words.contains(word.as_str())) {
+            return false;
+        }
+        let mut spaced = String::from(" ");
+        push_spaced_words(&words.join(" "), &mut spaced);
+        !self.element_words.contains(&spaced)
+    }
+
+    /// `prose` without the lines that only repeat the page's tables.
+    fn without_repeats(&self, prose: &str) -> String {
+        let mut kept = String::with_capacity(prose.len());
+        let mut dropped = false;
+        for line in prose.split_inclusive('\n') {
+            if self.holds(line) {
+                dropped = true;
+            } else if !(dropped && line.trim().is_empty() && (kept.trim().is_empty() || kept.ends_with("\n\n"))) {
+                kept.push_str(line);
+                dropped &= line.trim().is_empty();
+            }
+        }
+        kept
+    }
+}
+
+fn push_spaced_words(text: &str, words: &mut String) {
+    for word in text.split_whitespace() {
+        words.push_str(word);
+        words.push(' ');
+    }
 }
 
 /// Plain-text words of the accepted Markdown transcript, without inline markup.
@@ -314,6 +392,7 @@ fn splice_unambiguous_tables(
     accepted: &str,
     blocks: Vec<(std::ops::Range<usize>, TableKey)>,
     groups: &ahash::AHashMap<TableKey, TranscriptTableGroup>,
+    owned: &TableOwnedLines<'_>,
 ) -> Option<String> {
     let mut plain = String::new();
     let mut offset = 0;
@@ -345,7 +424,7 @@ fn splice_unambiguous_tables(
         }
         let source = &accepted[range.clone()];
         let body = source.trim_end_matches(['\r', '\n']);
-        plain.push_str(&accepted[offset..range.start]);
+        plain.push_str(&owned.without_repeats(&accepted[offset..range.start]));
         plain.push_str(rendered.strip_suffix('\n').unwrap_or(&rendered));
         plain.push_str(&source[body.len()..]);
         offset = range.end;
@@ -353,7 +432,7 @@ fn splice_unambiguous_tables(
     if offset == 0 {
         return None;
     }
-    plain.push_str(&accepted[offset..]);
+    plain.push_str(&owned.without_repeats(&accepted[offset..]));
     Some(plain)
 }
 
