@@ -91,11 +91,7 @@ async fn run_extractive(
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
     let _ = config;
 
-    let language = result
-        .detected_languages
-        .as_ref()
-        .and_then(|langs| langs.first())
-        .map(String::as_str);
+    let language = result.detected_languages.first().map(String::as_str);
 
     let summarize = crate::text::summarization::textrank::summarize;
     let summary_text = crate::core::runtime::offload_cpu(
@@ -276,7 +272,7 @@ mod tests {
         let mut result = ExtractedDocument {
             content: PARAGRAPH.to_string(),
             mime_type: Cow::Borrowed("text/plain"),
-            detected_languages: Some(vec!["en".to_string()]),
+            detected_languages: vec!["en".to_string()],
             ..Default::default()
         };
 
@@ -347,7 +343,7 @@ mod tests {
             .expect("a failed summary is a warning");
 
         assert!(result.summary.is_none());
-        let usage = result.llm_usage.expect("the failed request was billed");
+        let usage = result.llm_usage;
         assert_eq!(usage.len(), 1);
         assert_eq!(usage[0].source, "summarisation_abstractive");
         assert_eq!(usage[0].total_tokens, Some(14));

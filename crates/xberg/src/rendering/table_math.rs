@@ -84,10 +84,7 @@ pub(crate) fn drop_invalid_cached_annotations(document: &mut ExtractedDocument) 
         .flatten()
         .flat_map(|page| page.tables.iter_mut());
     drop_invalid_shared_annotations(document.tables.iter_mut().chain(page_tables));
-    drop_invalid_nested_annotations(
-        document.images.iter_mut().flatten(),
-        document.children.iter_mut().flatten(),
-    );
+    drop_invalid_nested_annotations(document.images.iter_mut().flatten(), document.children.iter_mut());
 }
 
 /// [`drop_invalid_cached_annotations`] for a structured document read back from a cache.

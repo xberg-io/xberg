@@ -85,11 +85,11 @@ impl PostProcessor for Mutate {
                 };
                 nested.metadata.output_format = Some("html".into());
                 if matches!(self.edit, Edit::LateInjectArchiveHtml) {
-                    result.children = Some(vec![crate::types::ArchiveEntry {
+                    result.children = vec![crate::types::ArchiveEntry {
                         path: "child".into(),
                         mime_type: "text/html".into(),
                         result: Box::new(nested),
-                    }]);
+                    }];
                 } else {
                     result.images = Some(vec![crate::types::ExtractedImage {
                         ocr_result: Some(Box::new(nested)),

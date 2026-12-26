@@ -1010,7 +1010,7 @@ fn account_xobject_structured_output(
     for formula in &result.formulas {
         budget.account_text(formula.latex.len())?;
     }
-    for usage in result.llm_usage.iter().flatten() {
+    for usage in result.llm_usage.iter() {
         budget.account_text(usage.model.len())?;
         budget.account_text(usage.source.len())?;
         if let Some(finish_reason) = &usage.finish_reason {
@@ -1074,7 +1074,7 @@ async fn collect_xobject_recovery_result(
             .saturating_add(metadata.resize_error.as_ref().map_or(0, String::len));
         context.budget.growth.check_additional(size)?;
     }
-    outcome.llm_usage.extend(result.llm_usage.take().unwrap_or_default());
+    outcome.llm_usage.append(&mut result.llm_usage);
     let judged = judge_xobject_read(&result, used_proven_source_dpi, page_idx, context.proven_read, outcome);
     let rejected = judged.as_ref().is_some_and(|(verdict, _)| verdict.trim().is_empty());
     let has_output = !result.content.trim().is_empty() || !result.tables.is_empty() || !result.formulas.is_empty();

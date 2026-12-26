@@ -937,7 +937,7 @@ async fn test_pipeline_with_chunking() {
     };
 
     let processed = run_pipeline(doc, &config).await.unwrap();
-    let chunks = processed.chunks.as_ref().expect("chunks should be present");
+    let chunks = processed.chunks.as_slice();
     assert!(chunks.len() > 1);
 }
 
@@ -955,7 +955,7 @@ async fn test_pipeline_without_chunking() {
     };
 
     let processed = run_pipeline(doc, &config).await.unwrap();
-    assert!(processed.chunks.is_none());
+    assert!(processed.chunks.is_empty());
 }
 
 #[tokio::test]
@@ -1055,7 +1055,7 @@ async fn test_pipeline_with_all_features() {
     let processed = run_pipeline_with_isolated_registry(doc, &config, state).await.unwrap();
     #[cfg(feature = "quality")]
     assert!(processed.quality_score.is_some());
-    assert!(processed.chunks.is_some());
+    assert!(!processed.chunks.is_empty());
 }
 
 #[tokio::test]
@@ -1507,7 +1507,7 @@ async fn test_middle_postprocessors_run_after_explicit_chunking() {
         async fn process(&self, result: &mut ExtractedDocument, _config: &ExtractionConfig) -> Result<()> {
             result.metadata.additional.insert(
                 Cow::Borrowed(CHUNK_MARKER),
-                serde_json::json!(result.chunks.as_ref().is_some_and(|chunks| !chunks.is_empty())),
+                serde_json::json!(!result.chunks.is_empty()),
             );
             Ok(())
         }
@@ -1587,7 +1587,7 @@ async fn captioning_prepass_keeps_redaction_and_chunks_consistent() {
                 source: Cow::Borrowed("captioning"),
                 message: Cow::Borrowed("synthetic caption warning"),
             });
-            result.llm_usage.get_or_insert_default().push(crate::types::LlmUsage {
+            result.llm_usage.push(crate::types::LlmUsage {
                 model: "synthetic-caption-model".to_string(),
                 source: "captioning".to_string(),
                 ..Default::default()
@@ -1688,8 +1688,7 @@ async fn captioning_prepass_keeps_redaction_and_chunks_consistent() {
 
     let chunk_text = processed
         .chunks
-        .as_ref()
-        .expect("chunking must produce chunks")
+        .as_slice()
         .iter()
         .map(|chunk| chunk.content.as_str())
         .collect::<Vec<_>>()
@@ -1714,8 +1713,7 @@ async fn captioning_prepass_keeps_redaction_and_chunks_consistent() {
     assert_eq!(
         processed
             .llm_usage
-            .as_ref()
-            .expect("prepass must preserve LLM usage")
+            .as_slice()
             .iter()
             .map(|usage| usage.source.as_str())
             .collect::<Vec<_>>(),
@@ -2764,8 +2762,8 @@ async fn test_chunking_populates_page_numbers_for_pdf() {
         .await
         .unwrap();
 
-    assert!(result.chunks.is_some(), "Chunks should be produced");
-    let chunks = result.chunks.as_ref().unwrap();
+    assert!(!result.chunks.is_empty(), "Chunks should be produced");
+    let chunks = result.chunks.as_slice();
     assert!(!chunks.is_empty(), "Should have at least one chunk");
 
     let chunks_with_pages = chunks.iter().filter(|c| c.metadata.first_page.is_some()).count();
@@ -2817,7 +2815,7 @@ async fn test_pipeline_chunks_content_matches_output_format_markdown() {
         &result.content[..result.content.len().min(120)]
     );
 
-    let chunks = result.chunks.expect("chunks must be produced");
+    let chunks = result.chunks;
     assert!(!chunks.is_empty(), "at least one chunk must be produced");
     let all_chunk_content: String = chunks.iter().map(|c| c.content.as_str()).collect::<Vec<_>>().join("\n");
     assert!(
@@ -2861,7 +2859,7 @@ async fn should_give_semantic_chunks_of_plain_output_the_heading_of_the_document
 
         let result = run_pipeline(doc, &config).await.unwrap();
 
-        let chunks = result.chunks.expect("chunks must be produced");
+        let chunks = result.chunks;
         assert_eq!(chunks.len(), 1, "{chunks:#?}");
         assert_eq!(chunks[0].metadata.heading_path, ["Section"], "overlap {overlap}");
     }
@@ -4692,7 +4690,7 @@ mod offloaded_chunk_embedding {
         })
         .unwrap();
 
-        let chunks = processed.unwrap().chunks.expect("chunks");
+        let chunks = processed.unwrap().chunks;
         assert_eq!(chunks[0].embedding, Some(vec![1.0, 0.0]));
         let threads = threads.lock().unwrap();
         assert_eq!(threads.len(), 1);
@@ -4712,7 +4710,7 @@ mod offloaded_chunk_embedding {
 
         let output = output.expect("the document is returned within the grace period");
         assert_eq!(output.results.len(), 1);
-        let chunks = output.results[0].chunks.as_ref().expect("chunks");
+        let chunks = output.results[0].chunks.as_slice();
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].embedding, Some(vec![1.0, 0.0]));
     }
@@ -4981,7 +4979,7 @@ mod waiting_for_an_inference_permit {
                 !sources.is_empty() && sources.iter().all(|source| *source == "time_limit"),
                 "{chunker_type:?}: {sources:?}"
             );
-            assert!(document.chunks.iter().flatten().all(|chunk| chunk.embedding.is_none()));
+            assert!(document.chunks.iter().all(|chunk| chunk.embedding.is_none()));
         }
     }
 }

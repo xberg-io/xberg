@@ -64,8 +64,11 @@ async fn test_extract_file_basic() {
 
     assert_text_content(&result.content, "Hello, Xberg!");
     assert_eq!(result.mime_type, "text/plain");
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result.tables.is_empty(), "Text file should not have tables");
 }
 
@@ -86,7 +89,10 @@ async fn test_extract_file_with_mime_override() {
 
     assert_eq!(result.mime_type, "text/plain");
     assert!(!result.content.is_empty(), "Should extract content");
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
 }
 
 /// Test extraction of multiple file types.
@@ -119,9 +125,9 @@ async fn test_extract_multiple_file_types() {
             "Content should not be empty for {}",
             filename
         );
-        assert!(result.chunks.is_none(), "Chunks should be None for {}", filename);
+        assert!(result.chunks.is_empty(), "Chunks should be None for {}", filename);
         assert!(
-            result.detected_languages.is_none(),
+            result.detected_languages.is_empty(),
             "Language detection not enabled for {}",
             filename
         );
@@ -157,8 +163,11 @@ async fn test_extract_bytes_various_mime_types() {
             "Content should not be empty for {}",
             mime_type
         );
-        assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-        assert!(result.detected_languages.is_none(), "Language detection not enabled");
+        assert!(
+            result.chunks.is_empty(),
+            "Chunks should be None without chunking config"
+        );
+        assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     }
 }
 
@@ -197,8 +206,11 @@ async fn test_batch_extract_file_concurrency() {
             "Content should contain file number"
         );
         assert_eq!(result.mime_type, "text/plain", "MIME type should be text/plain");
-        assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-        assert!(result.detected_languages.is_none(), "Language detection not enabled");
+        assert!(
+            result.chunks.is_empty(),
+            "Chunks should be None without chunking config"
+        );
+        assert!(result.detected_languages.is_empty(), "Language detection not enabled");
         assert!(results.errors.is_empty(), "Should not have errors");
     }
 }
@@ -246,8 +258,11 @@ async fn test_batch_extract_bytes_concurrency() {
             i
         );
         assert_eq!(result.mime_type, "text/plain", "MIME type should be text/plain");
-        assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-        assert!(result.detected_languages.is_none(), "Language detection not enabled");
+        assert!(
+            result.chunks.is_empty(),
+            "Chunks should be None without chunking config"
+        );
+        assert!(result.detected_languages.is_empty(), "Language detection not enabled");
         assert!(results.errors.is_empty(), "Should not have errors");
     }
 }
@@ -501,8 +516,11 @@ async fn test_pipeline_execution() {
     let result = successful_single_result(&output);
     assert_text_content(&result.content, "pipeline content");
     assert_eq!(result.mime_type, "text/plain");
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
 }
 
 /// Test extraction with OCR config (placeholder test for Phase 2).
@@ -552,11 +570,11 @@ async fn test_extraction_with_chunking_config() {
     let result = successful_single_result(&output);
 
     assert!(
-        result.chunks.is_some(),
+        !result.chunks.is_empty(),
         "Chunks should be populated when chunking enabled"
     );
 
-    let chunks = result.chunks.as_ref().expect("Operation failed");
+    let chunks = result.chunks.as_slice();
     assert!(chunks.len() > 1, "Should have multiple chunks for long content");
 
     for chunk in chunks {

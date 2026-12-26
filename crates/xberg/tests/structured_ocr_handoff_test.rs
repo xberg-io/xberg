@@ -59,12 +59,12 @@ impl OcrBackend for StructuredBackend {
             Some("recursive-metadata") => recursive_metadata_fixture(&mut result, config),
             Some("review-empty") => result.document.as_mut().unwrap().nodes.clear(),
             Some("review-metadata") => {
-                result.llm_usage = Some(vec![serde_json::from_value(serde_json::json!({"model": "fixture-ocr", "source": "ocr", "input_tokens": 3, "output_tokens": 4, "total_tokens": 7})).unwrap()]);
+                result.llm_usage = vec![serde_json::from_value(serde_json::json!({"model": "fixture-ocr", "source": "ocr", "input_tokens": 3, "output_tokens": 4, "total_tokens": 7})).unwrap()];
                 result.metadata.additional.insert("producer_note".into(), serde_json::json!("retained"));
                 result.processing_warnings.push(serde_json::from_value(serde_json::json!({"source": "fixture", "message": "Backend fixture warning"})).unwrap());
             }
             Some("review-annotations") => {
-                result.annotations = Some(vec![serde_json::from_value(serde_json::json!({"annotation_type": "text", "content": "unsupported backend note", "page_number": 1})).unwrap()]);
+                result.annotations = vec![serde_json::from_value(serde_json::json!({"annotation_type": "text", "content": "unsupported backend note", "page_number": 1})).unwrap()];
             }
             Some("review-work-limit") => {
                 result.document.as_mut().unwrap().relationships = (0..33).map(|_| serde_json::from_value(serde_json::json!({"source": 2, "target": 1, "kind": "caption"})).unwrap()).collect();
@@ -201,10 +201,10 @@ fn recursive_metadata_fixture(result: &mut ExtractedDocument, config: &OcrConfig
         )
         .unwrap(),
     );
-    result.llm_usage = Some(vec![
+    result.llm_usage = vec![
         serde_json::from_value(serde_json::json!({"model": "fixture-ocr", "source": "ocr", "total_tokens": 7}))
             .unwrap(),
-    ]);
+    ];
     #[cfg(feature = "tree-sitter")]
     if owner == "code" {
         let data = match shape {
@@ -313,7 +313,7 @@ async fn recursive_metadata_json_flat_and_boundary_controls() {
                 );
                 let result = &output.results[0];
                 assert_eq!(result.content.matches(TABLE).count(), 1);
-                assert_eq!(result.llm_usage.as_ref().unwrap()[0].total_tokens, Some(7));
+                assert_eq!(result.llm_usage.as_slice()[0].total_tokens, Some(7));
                 assert!(
                     result
                         .processing_warnings
@@ -397,7 +397,7 @@ async fn recursive_metadata_code_tree_limits_and_controls() {
             .unwrap();
             assert!(output.errors.is_empty(), "{pipeline}/{shape}: {:?}", output.errors);
             assert_eq!(output.results[0].content.matches(TABLE).count(), 1);
-            assert_eq!(output.results[0].llm_usage.as_ref().unwrap()[0].total_tokens, Some(7));
+            assert_eq!(output.results[0].llm_usage.as_slice()[0].total_tokens, Some(7));
             assert!(
                 output.results[0]
                     .processing_warnings
@@ -511,8 +511,8 @@ async fn upstream_review_metadata_and_structured_payload_validation() {
         assert!(output.errors.is_empty(), "{:?}", output.errors);
         let result = &output.results[0];
         assert_eq!(result.metadata.additional.get("producer_note").unwrap(), "retained");
-        assert_eq!(result.llm_usage.as_ref().unwrap().len(), 1);
-        assert_eq!(result.llm_usage.as_ref().unwrap()[0].total_tokens, Some(7));
+        assert_eq!(result.llm_usage.as_slice().len(), 1);
+        assert_eq!(result.llm_usage.as_slice()[0].total_tokens, Some(7));
         assert!(
             result
                 .processing_warnings

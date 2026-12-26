@@ -2592,17 +2592,17 @@ mod tests {
     async fn a_long_poor_read_that_holds_a_link_is_not_read_again() {
         let mut primary = inverted_primary();
         primary.content = "zzq ".repeat(1025);
-        primary.uris = Some(vec![crate::types::ExtractedUri {
+        primary.uris = vec![crate::types::ExtractedUri {
             url: "https://example.com".into(),
             label: None,
             page: None,
             kind: crate::types::uri::UriKind::Hyperlink,
-        }]);
+        }];
         let content = primary.content.clone();
         let (result, reads) = run_block_retry(primary, RecognitionRecovery::TableOrProse).await;
         assert_eq!(reads, 0, "a text-only read would drop the link");
         assert_eq!(result.content, content);
-        assert!(result.uris.is_some());
+        assert!(!result.uris.is_empty());
     }
 
     #[tokio::test]

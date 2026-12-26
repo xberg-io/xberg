@@ -39,10 +39,7 @@ async fn should_extract_the_embedded_word_table_as_a_child_attributed_to_its_sli
         "the slide's own title must still be there: {}",
         document.content
     );
-    let children = document
-        .children
-        .as_ref()
-        .expect("the embedded Word object must be extracted as a child");
+    let children = document.children.as_slice();
     assert_eq!(children.len(), 1, "{children:?}");
     let child = &children[0];
     assert_eq!(child.path, "slide2/oleObject1.bin");
@@ -83,5 +80,5 @@ async fn should_not_recurse_into_embedded_objects_when_archive_depth_is_zero() {
     let result = xberg::extract(input(), &config).await.expect("extract");
     let document = result.results.first().expect("one document");
 
-    assert!(document.children.is_none(), "{:?}", document.children);
+    assert!(document.children.is_empty(), "{:?}", document.children);
 }

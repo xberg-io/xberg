@@ -188,7 +188,7 @@ async fn should_preserve_url_and_text_of_hyperlink_wrapping_styled_span_issue_94
         "text:a wrapping a styled text:span must not drop the link text"
     );
 
-    let uris = result.uris.expect("expected uris to be populated");
+    let uris = result.uris;
     assert!(
         uris.iter().any(|u| u.url == "https://example.com/page"
             && u.label.as_deref() == Some("our site")

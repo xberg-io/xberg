@@ -303,7 +303,7 @@ fn should_redact_every_text_field_and_populate_the_report() {
     let name = "Zarnak Quorlim";
     let mut output = document(&format!("{name} signed. Witness: {name}."));
     output.formatted_content = Some(format!("# {name}\n\nSigned by {name}."));
-    output.chunks = Some(vec![chunk(&format!("{name} signed."))]);
+    output.chunks = vec![chunk(&format!("{name} signed."))];
     output.tables = vec![std::sync::Arc::new(Table {
         cells: vec![vec!["Signatory".into(), name.into()]],
         page_number: 1,
@@ -319,10 +319,7 @@ fn should_redact_every_text_field_and_populate_the_report() {
         output.formatted_content.as_deref(),
         Some(format!("# {MASK}\n\nSigned by {MASK}.").as_str())
     );
-    assert_eq!(
-        output.chunks.as_ref().expect("chunks")[0].content,
-        format!("{MASK} signed.")
-    );
+    assert_eq!(output.chunks.as_slice()[0].content, format!("{MASK} signed."));
     assert_eq!(output.tables[0].cells[0][1], MASK);
     assert_eq!(
         xberg::table_to_markdown(&output.tables[0]),

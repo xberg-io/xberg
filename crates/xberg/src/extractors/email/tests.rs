@@ -706,6 +706,35 @@ fn should_report_html_mail_table_headers_and_share_one_cell_limit() {
     assert!(matches!(error, crate::XbergError::Security { .. }), "{error:?}");
 }
 
+#[test]
+fn should_keep_the_formatting_of_html_mail_table_cells() {
+    let result = crate::types::EmailExtractionResult {
+        subject: None,
+        from_email: None,
+        to_emails: vec![],
+        cc_emails: vec![],
+        bcc_emails: vec![],
+        date: None,
+        message_id: None,
+        plain_text: None,
+        html_content: Some("<table><tr><td>a</td><td><i>b</i></td></tr></table>".to_string()),
+        content: String::new(),
+        attachments: vec![],
+        metadata: std::collections::HashMap::new(),
+    };
+
+    let document = EmailExtractor::build_internal_document(&result, &SecurityLimits::default(), None).unwrap();
+
+    assert_eq!(
+        document.tables[0].cell_annotations,
+        [crate::types::TableCellAnnotation {
+            row: 0,
+            col: 1,
+            annotation: crate::types::builder::italic(0, 1),
+        }]
+    );
+}
+
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[tokio::test]
 async fn extract_path_matches_extract_content() {

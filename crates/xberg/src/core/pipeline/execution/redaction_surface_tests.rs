@@ -433,7 +433,7 @@ async fn element_output_is_built_from_the_redacted_result() {
         .await
         .unwrap();
 
-    assert!(result.elements.as_ref().is_some_and(|elements| !elements.is_empty()));
+    assert!(!result.elements.is_empty());
     let serialized = serde_json::to_string(&result).unwrap();
     assert!(!serialized.contains("secret"), "{serialized}");
 }

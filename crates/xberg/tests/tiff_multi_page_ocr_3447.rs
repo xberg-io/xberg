@@ -300,7 +300,7 @@ fn a_frame_that_cannot_be_decoded_is_reported_and_the_other_frames_are_still_rea
     assert!(pages[0].content.to_ascii_uppercase().contains("HELLO"));
     assert!(pages[1].content.is_empty(), "the undecodable frame is a blank page");
     assert!(pages[2].content.to_ascii_uppercase().contains("ESPRESSO"));
-    let failures = result.ocr_page_failures.as_ref().expect("failure recorded");
+    let failures = result.ocr_page_failures.as_slice();
     assert_eq!(failures.iter().map(|failure| failure.page).collect::<Vec<_>>(), vec![2]);
 }
 
@@ -330,7 +330,7 @@ fn chunks_report_the_frame_pages_they_span() {
         ..Default::default()
     });
     let result = extract_bytes_document_blocking(&tiff, "image/tiff", &config).expect("OCR must not error");
-    let chunks = result.chunks.as_ref().expect("chunks");
+    let chunks = result.chunks.as_slice();
     let hello = chunks
         .iter()
         .find(|chunk| chunk.content.to_ascii_uppercase().contains("HELLO"))
@@ -360,6 +360,6 @@ fn an_undecodable_first_frame_does_not_fail_the_frames_after_it() {
     assert!(pages[0].content.is_empty());
     assert!(pages[1].content.contains("1172"));
     assert!(pages[2].content.to_ascii_uppercase().contains("ESPRESSO"));
-    let failures = result.ocr_page_failures.as_ref().expect("failure recorded");
+    let failures = result.ocr_page_failures.as_slice();
     assert_eq!(failures.iter().map(|failure| failure.page).collect::<Vec<_>>(), vec![1]);
 }

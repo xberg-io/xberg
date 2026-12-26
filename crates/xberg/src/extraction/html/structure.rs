@@ -7,14 +7,38 @@
 
 use ahash::AHashMap;
 
+use super::{decode_attribute, named_entity_char};
 use crate::cancellation::CancellationToken;
 use crate::extractors::security::SecurityLimits;
-use super::{decode_attribute, named_entity_char};
+use crate::types::TableCellAnnotation;
 use crate::types::builder::{self, DocumentStructureBuilder};
 use crate::types::document_structure::{AnnotationKind, DocumentStructure, NodeIndex, TextAnnotation};
 
 /// `<tag>` open/close dispatch, split out to keep this file under the line-count limit.
 mod tag_handlers;
+
+/// The inline formatting of table cells, which a `GridCell` cannot hold: for each table node
+/// that has any, one list per cell in the order of the grid's cells.
+pub(crate) type CellMarks = AHashMap<u32, Vec<Vec<TextAnnotation>>>;
+
+/// The records of one table's [`CellMarks`], with `positions` naming where each cell of the grid
+/// was placed, in the order of the grid's cells.
+pub(crate) fn cell_annotation_records(
+    marks: &[Vec<TextAnnotation>],
+    positions: &[(u32, u32)],
+) -> Vec<TableCellAnnotation> {
+    positions
+        .iter()
+        .zip(marks)
+        .flat_map(|(&(row, col), annotations)| {
+            annotations.iter().map(move |annotation| TableCellAnnotation {
+                row,
+                col,
+                annotation: annotation.clone(),
+            })
+        })
+        .collect()
+}
 
 /// Build a `DocumentStructure` from raw HTML under the default table cell limit.
 #[cfg(test)]
@@ -22,20 +46,31 @@ pub(crate) fn build_document_structure(html: &str) -> DocumentStructure {
     build_document_structure_within(html, &SecurityLimits::default(), None)
 }
 
-/// Build a `DocumentStructure` from raw HTML. A table whose spans imply more than
-/// `limits.max_table_cells` cells keeps its text and drops the spans. Equations are converted
-/// under `limits` and are left out once `cancel` is cancelled.
+/// [`build_document_structure_with_cells`] without the cell formatting.
+#[cfg(test)]
 pub(crate) fn build_document_structure_within(
     html: &str,
     limits: &SecurityLimits,
     cancel: Option<&CancellationToken>,
 ) -> DocumentStructure {
+    build_document_structure_with_cells(html, limits, cancel).0
+}
+
+/// Build a `DocumentStructure` and the formatting of its table cells from raw HTML. A table whose
+/// spans imply more than `limits.max_table_cells` cells keeps its text and drops the spans.
+/// Equations are converted under `limits` and are left out once `cancel` is cancelled.
+pub(crate) fn build_document_structure_with_cells(
+    html: &str,
+    limits: &SecurityLimits,
+    cancel: Option<&CancellationToken>,
+) -> (DocumentStructure, CellMarks) {
     let mut builder = DocumentStructureBuilder::new().source_format("html");
     let mut walker = HtmlWalker::new(html, &mut builder);
     walker.limits = limits.clone();
     walker.cancel = cancel.cloned();
     walker.walk();
-    builder.build()
+    let cell_marks = std::mem::take(&mut walker.cell_marks);
+    (builder.build(), cell_marks)
 }
 
 /// Tracks the kind of inline formatting active at a given byte offset.
@@ -70,6 +105,8 @@ struct PreBlock {
 #[derive(Debug)]
 struct CellMeta {
     text: String,
+    /// Byte ranges into `text`.
+    annotations: Vec<TextAnnotation>,
     col_span: u32,
     row_span: u32,
     is_header: bool,
@@ -81,6 +118,9 @@ struct TableAccumulator {
     rows: Vec<Vec<CellMeta>>,
     current_row: Vec<CellMeta>,
     current_cell: String,
+    /// The open cell's inline spans, apart from the walker's so that none crosses a cell.
+    inline_stack: Vec<InlineSpan>,
+    annotations: Vec<TextAnnotation>,
     current_col_span: u32,
     current_row_span: u32,
     current_is_header: bool,
@@ -95,6 +135,8 @@ impl TableAccumulator {
             rows: Vec::new(),
             current_row: Vec::new(),
             current_cell: String::new(),
+            inline_stack: Vec::new(),
+            annotations: Vec::new(),
             current_col_span: 1,
             current_row_span: 1,
             current_is_header: false,
@@ -118,6 +160,8 @@ impl TableAccumulator {
 
     fn open_cell(&mut self, col_span: u32, row_span: u32, is_header: bool) {
         self.current_cell = String::new();
+        self.inline_stack.clear();
+        self.annotations.clear();
         self.current_col_span = col_span;
         self.current_row_span = row_span;
         self.current_is_header = is_header;
@@ -126,8 +170,17 @@ impl TableAccumulator {
 
     fn close_cell(&mut self) {
         if self.in_cell {
+            let mut annotations = std::mem::take(&mut self.annotations);
+            let text = normalize_annotated_whitespace(&self.current_cell, &mut annotations)
+                .replace('\x02', " ")
+                .replace('\x03', "\t");
+            // A renderer refuses the whole table's records over one empty range.
+            annotations.retain(|annotation| annotation.start < annotation.end);
+            self.current_cell.clear();
+            self.inline_stack.clear();
             self.current_row.push(CellMeta {
-                text: std::mem::take(&mut self.current_cell),
+                text,
+                annotations,
                 col_span: self.current_col_span,
                 row_span: self.current_row_span,
                 is_header: self.current_is_header,
@@ -196,6 +249,7 @@ struct HtmlWalker<'a, 'b> {
     in_pre: bool,
     pre_block: Option<PreBlock>,
     table: Option<TableAccumulator>,
+    cell_marks: CellMarks,
     /// Number of `<table>` elements open inside the accumulated table. A nested
     /// table is flattened into the enclosing cell instead of replacing the
     /// enclosing table.
@@ -240,6 +294,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             in_pre: false,
             pre_block: None,
             table: None,
+            cell_marks: CellMarks::default(),
             nested_table_depth: 0,
             list_stack: Vec::new(),
             in_list_item: false,
@@ -290,7 +345,13 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         let decoded = decode_entities(raw);
 
         if let Some(ref mut table) = self.table {
-            table.push_text(&decoded);
+            // A cell's whitespace is collapsed when it closes. These stand-ins keep the lines and
+            // indentation of code, each one byte so that annotation offsets hold.
+            if self.in_pre {
+                table.push_text(&decoded.replace('\n', "\x01").replace(' ', "\x02").replace('\t', "\x03"));
+            } else {
+                table.push_text(&decoded);
+            }
             return;
         }
 
@@ -355,7 +416,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
     }
 
     /// Build a `TableGrid` from accumulated rows with colspan/rowspan support.
-    fn emit_table_with_spans(&mut self, rows: &[Vec<CellMeta>]) {
+    fn emit_table_with_spans(&mut self, rows: &[Vec<CellMeta>]) -> NodeIndex {
         use crate::types::document_structure::{GridCell, TableGrid};
 
         let num_rows = rows.len() as u32;
@@ -363,8 +424,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         let has_spans = rows.iter().any(|r| r.iter().any(|c| c.col_span > 1 || c.row_span > 1));
 
         if !has_spans {
-            self.emit_table_without_spans(rows);
-            return;
+            return self.emit_table_without_spans(rows);
         }
 
         let max_cols = self.limits.max_table_cells / rows.len().max(1);
@@ -391,8 +451,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
 
         // A grid wider than the cell limit keeps every cell's text and drops the spans. ~keep
         if cols as usize > max_cols {
-            self.emit_table_without_spans(rows);
-            return;
+            return self.emit_table_without_spans(rows);
         }
 
         let grid = TableGrid {
@@ -400,43 +459,86 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             cols,
             cells: grid_cells,
         };
-        self.builder.push_table(grid, None, None);
+        self.builder.push_table(grid, None, None)
     }
 
     /// Push the cells of `rows` as they are written, one per column.
-    fn emit_table_without_spans(&mut self, rows: &[Vec<CellMeta>]) {
+    fn emit_table_without_spans(&mut self, rows: &[Vec<CellMeta>]) -> NodeIndex {
         let simple: Vec<Vec<String>> = rows
             .iter()
             .map(|r| r.iter().map(|c| c.text.clone()).collect())
             .collect();
         let has_header = rows.first().is_some_and(|row| row.iter().any(|cell| cell.is_header));
-        self.builder.push_table_from_cells(&simple, None, has_header);
+        self.builder.push_table_from_cells(&simple, None, has_header)
+    }
+
+    /// The inline spans, the finished annotations and the current offset of whichever text is
+    /// being written: a table cell, a list item or a paragraph.
+    fn inline_target(&mut self) -> (&mut Vec<InlineSpan>, &mut Vec<TextAnnotation>, u32) {
+        if let Some(table) = self.table.as_mut() {
+            let end = table.current_cell.len() as u32;
+            return (&mut table.inline_stack, &mut table.annotations, end);
+        }
+        let end = if self.in_list_item {
+            self.list_item_text.len()
+        } else {
+            self.text_buf.len()
+        };
+        (&mut self.inline_stack, &mut self.annotations, end as u32)
+    }
+
+    /// Keep the words of adjacent blocks in one table cell apart.
+    fn separate_cell_blocks(&mut self, tag: &str) {
+        if let Some(table) = self.table.as_mut()
+            && matches!(
+                tag,
+                "p" | "div"
+                    | "section"
+                    | "blockquote"
+                    | "pre"
+                    | "ul"
+                    | "ol"
+                    | "li"
+                    | "dt"
+                    | "dd"
+                    | "h1"
+                    | "h2"
+                    | "h3"
+                    | "h4"
+                    | "h5"
+                    | "h6"
+                    | "article"
+                    | "main"
+                    | "aside"
+                    | "header"
+                    | "footer"
+                    | "nav"
+                    | "details"
+                    | "summary"
+                    | "figure"
+                    | "figcaption"
+                    | "hr"
+            )
+        {
+            table.push_text(" ");
+        }
     }
 
     fn push_inline(&mut self, kind: InlineKind) {
-        let offset = if self.in_list_item {
-            self.list_item_text.len() as u32
-        } else {
-            self.text_buf.len() as u32
-        };
-        self.inline_stack.push(InlineSpan {
+        let (stack, _, offset) = self.inline_target();
+        stack.push(InlineSpan {
             kind,
             text_start: offset,
         });
     }
 
     fn pop_inline(&mut self, expected: InlineKind) {
-        let idx = self
-            .inline_stack
+        let (stack, annotations, end) = self.inline_target();
+        let idx = stack
             .iter()
             .rposition(|s| std::mem::discriminant(&s.kind) == std::mem::discriminant(&expected));
         if let Some(i) = idx {
-            let span = self.inline_stack.remove(i);
-            let end = if self.in_list_item {
-                self.list_item_text.len() as u32
-            } else {
-                self.text_buf.len() as u32
-            };
+            let span = stack.remove(i);
             if end > span.text_start {
                 let annotation = match span.kind {
                     InlineKind::Bold => builder::bold(span.text_start, end),
@@ -461,28 +563,21 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
                     },
                     InlineKind::Link { .. } => unreachable!("Links handled separately by pop_inline_link"),
                 };
-                self.annotations.push(annotation);
+                annotations.push(annotation);
             }
         }
     }
 
     fn pop_inline_link(&mut self) {
-        let idx = self
-            .inline_stack
-            .iter()
-            .rposition(|s| matches!(s.kind, InlineKind::Link { .. }));
+        let (stack, annotations, end) = self.inline_target();
+        let idx = stack.iter().rposition(|s| matches!(s.kind, InlineKind::Link { .. }));
         if let Some(i) = idx {
-            let span = self.inline_stack.remove(i);
-            let end = if self.in_list_item {
-                self.list_item_text.len() as u32
-            } else {
-                self.text_buf.len() as u32
-            };
+            let span = stack.remove(i);
             if end > span.text_start
                 && let InlineKind::Link { href, title } = span.kind
             {
                 let annotation = builder::link(span.text_start, end, &href, title.as_deref());
-                self.annotations.push(annotation);
+                annotations.push(annotation);
             }
         }
     }

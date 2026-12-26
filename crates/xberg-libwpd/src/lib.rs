@@ -28,6 +28,10 @@
 #![allow(unsafe_code, reason = "libwpd is reached only through its C++ shim")]
 #![cfg_attr(test, allow(clippy::print_stdout, clippy::print_stderr))]
 
+/// Hash of this crate's sources, which `xberg` mixes into its extraction cache keys.
+#[doc(hidden)]
+pub const SOURCE_HASH: &str = env!("XBERG_SOURCE_HASH");
+
 mod dto;
 mod error;
 

@@ -71,7 +71,7 @@ async fn test_chunk_embedding_that_outlasts_the_limit_returns_its_chunks_without
     let result = extract_uri_document(&path, None, &config(limit.as_secs(), true))
         .await
         .unwrap_or_else(|error| panic!("expected a result with the chunks, got {error}"));
-    let chunks = result.chunks.as_deref().expect("the chunks are kept");
+    let chunks = result.chunks.as_slice();
     assert!(!chunks.is_empty());
     assert!(
         chunks.iter().all(|chunk| chunk.embedding.is_none()),

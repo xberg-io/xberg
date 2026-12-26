@@ -27,6 +27,10 @@
 #![cfg_attr(test, allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro))]
 #![allow(clippy::too_many_arguments)]
 
+/// Hash of this crate's sources, which `xberg` mixes into its extraction cache keys.
+#[doc(hidden)]
+pub const SOURCE_HASH: &str = env!("XBERG_SOURCE_HASH");
+
 #[cfg(any(feature = "trocr", feature = "glm-ocr"))]
 #[doc(hidden)]
 pub mod artifacts;

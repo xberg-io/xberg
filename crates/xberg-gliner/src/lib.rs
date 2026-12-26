@@ -13,6 +13,10 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 #![cfg_attr(test, allow(clippy::print_stdout, clippy::print_stderr))]
 
+/// Hash of this crate's sources, which `xberg` mixes into its extraction cache keys.
+#[doc(hidden)]
+pub const SOURCE_HASH: &str = env!("XBERG_SOURCE_HASH");
+
 #[cfg(feature = "candle")]
 pub mod candle;
 mod config;

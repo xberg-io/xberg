@@ -167,7 +167,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **errors:** an error from a post-processor becomes a processing warning unless the processor declares `FailurePolicy::Fatal`; before, `Plugin`, `Io` and `LockPoisoned` errors failed the extraction. Redaction is fatal. NER model failures now warn, and processors written in a host language always warn. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#errors-and-security-limits))
 - **errors:** the timeout error message starts with `Timed out after` instead of `Extraction timed out after`. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#errors-and-security-limits))
 - **redaction:** `RedactionFinding` has a new `surface` field that names the field of a finding outside `content`; its `start` and `end` count within that field. Redacted values in structured fields are returned as strings. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#redaction))
-- **results:** `detected_language_confidences`, `pdf_page_coordinate_frames`, `ocr_page_coordinate_frames`, `extracted_keywords`, `page_classifications`, `PageContent::layout_regions`, `PageContent::viewports` and `ExtractedImage::qr_codes` are `Vec<T>` instead of `Option<Vec<T>>`; an empty collection, including `tables`, is omitted from serialized results, and `ElementMetadata` no longer writes `null` values or an empty `additional` (#5091).
+- **results:** `detected_languages`, `chunks`, `elements`, `annotations`, `children`, `uris`, `revisions`, `llm_usage`, `entities`, `ocr_page_failures`, `detected_language_confidences`, `pdf_page_coordinate_frames`, `ocr_page_coordinate_frames`, `extracted_keywords`, `page_classifications`, `PageContent::layout_regions`, `PageContent::viewports` and `ExtractedImage::qr_codes` are `Vec<T>` instead of `Option<Vec<T>>`; an empty collection, including `tables`, is omitted from serialized results, and `ElementMetadata` no longer writes `null` values or an empty `additional` (#5091).
 
 #### Rust API
 
@@ -673,6 +673,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Engine, cache, configuration and errors
 
+- **cache:** the extraction cache follows a hash of the sources of `xberg` and its linked workspace crates, so published, vendored and Docker builds retire old entries without a version bump. Entries of earlier builds are no longer read. (#5065)
 - **perf (cache):** the extraction cache key hashes caller-supplied `tessdata_bytes` once per shared map instead of on every request (#3873).
 - **perf (bytes):** the shared-bytes hand-off (`extract_shared`) now reaches extractors on the engine's bytes route: the registry wrapper and the otel `InstrumentedExtractor` forward it, and a public plugin receives the caller's `Bytes` handle instead of a copy. DOCX now overrides `extract_shared` (its inherent method of that name shadowed the trait's, so uploads copied the package). (#3809, #3816)
 - **engine-cache:** every in-memory model engine cache (dense, static, sparse and late-interaction embeddings, rerankers, tokenizers, GLiNER and Candle NER, Whisper, Candle OCR) now keeps at most 2 engines and drops the least recently used one, instead of growing with every distinct model, path or revision a request names. This is a behaviour change: a process that alternates between more than 2 models per cache reloads them; raise the bound with the new `xberg::set_engine_cache_limits(Some(n))`, or lift it with `None`. The per-family `set_engine_cache_limit` setters stay. A caller still holding an evicted engine keeps using it. The per-file download and publish lock maps also drop locks nobody holds. (#3856)
@@ -702,6 +703,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Build, packaging and deployment
 
+- **deps:** `ort` is pinned to `=2.0.0-rc.15`. (#5086)
+- **xberg-libwpd:** the crate declares `MIT AND MPL-2.0 AND BSD-3-Clause AND BSL-1.0` and ships those licence texts. (#5086)
 - **docker:** the musl release builds take their compiler and ONNX Runtime from the pinned Alpine 3.24 repositories instead of Alpine edge.
 - **homebrew:** the formula loads ONNX Runtime from the `onnxruntime` formula (set `ORT_DYLIB_PATH` to use another), no longer depends on `libheif`, and declares all licences of its contents.
 - **deps:** The `transcription` feature no longer depends on the `mel_spec` crate: the log-mel front end is now implemented in-tree (`crates/xberg/src/transcription/mel.rs`, on `realfft`). It keeps `mel_spec`'s symmetric Hann window and zero padding, so it agrees with `mel_spec` to ~4e-5 on the log-mel values; that is parity with `mel_spec`, not with the reference Whisper front end (periodic Hann window, reflect padding). This removes the duplicate `image` 0.24 / `png` 0.17 / `tiff` 0.9 / `gif` 0.13 / `ndarray` 0.16 trees from `Cargo.lock`. No public API change; only builds that depended on `xberg` pulling `mel_spec` transitively are affected. (#3873)
@@ -1117,6 +1120,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Document formats
 
+- **epub, email:** tables keep bold, italics, code, scripts, underline, strikethrough, highlight and links inside their cells; line and paragraph breaks in a cell no longer join words, and EPUB table links are listed in `uris`. (#5078)
 - **odp:** a slide's header, footer and fixed date text, the alternative text of its objects, text written on a picture and numbered paragraphs are no longer lost; the text of plain shapes, which LibreOffice makes from PPTX shapes, is read (#5137).
 - **odp:** comments placed on a slide are read under `include_comments` as ODT comments are, the target of a linked shape or frame is listed with the document's links, and the alternative text of objects in speaker notes and master pages is no longer lost. Header and footer text is on the header and footer content layers, so `include_headers` and `include_footers` set to `false` remove it; without a content filter the output keeps it.
 - **docbook:** a file with more than about 1,000 paragraphs, titles or table cells is no longer refused as nested too deep.
@@ -1372,6 +1376,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Server, API and CLI
 
+- **cli:** an empty or blank `RUST_LOG` counts as unset, so the CLI logs at `info`. (#5133)
 - **server:** `/admin/cache/warm` and the MCP `cache_warm` tool reject an unknown embedding preset before they download any model.
 - **cli:** the npm and PyPI launchers download the CLI of their own release version, verify it against an embedded checksum and install the whole archive. Paths with spaces work on Windows.
 - **cli:** the launcher in the musl CLI archive works when it is run through a symlink.
@@ -1410,7 +1415,6 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **runtime:** a forked child (gunicorn `--preload`, `multiprocessing` with the fork start method) builds its own Tokio runtime on first use instead of waiting forever on the parent's, which has no worker threads after `fork`.
 - **runtime:** a forked child runs xberg's parallel stages (PDF pages, OCR and render batches, PDF image and OCR JPEG decoding, embedding normalisation) on a Rayon pool of its own instead of waiting forever on the parent's global pool, which has no worker threads after `fork`; the concurrency guide lists what still needs xberg loaded after the fork (#3849).
 - **engine:** a batch that mixes http(s) URLs with files or bytes runs the shared-URL group and the per-item group concurrently instead of one after the other.
-- **cache:** a test pins a hash of the committed expected PDF Markdown (`crates/xberg/tests/fixtures/pdf/regression_pages/*.md`) to `CACHE_SCHEMA_VERSION`, so a change of extraction output fails until the version is bumped and the new hash recorded, and a second test fails when a version bump and its `Invalidate` doc line do not come together (#3946).
 - **cache:** result-cache entries are written to a temporary file in the cache directory and renamed into place, so another process sharing the cache (Python multiprocessing workers, replicas on a shared volume) reads the old entry or the new one and never a partially written one. (#3810)
 - **cache:** the metadata sidecar next to a result-cache entry, which holds the source-file size and modification time and the TTL, is written through a temporary file and renamed into place, so a concurrent reader never sees a truncated sidecar.
 - **async:** NER and Whisper models load on the blocking pool.

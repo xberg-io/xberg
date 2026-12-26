@@ -16,6 +16,8 @@ keywords = ["pdf", "text-extraction", "pdf-parser", "pdf-rendering", "document-p
 categories = ["parsing", "text-processing"]
 autotests = false
 include = [
+  "/build.rs",
+  "/source_hash.rs",
   "/src/**",
   "/Cargo.toml",
   "/Cargo.lock",

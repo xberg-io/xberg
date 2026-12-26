@@ -499,7 +499,7 @@ async fn a_tokenizer_of_an_isolated_set_sizes_the_chunks_of_its_engine() {
         .await
         .unwrap();
 
-    let chunks = output.results[0].chunks.as_ref().expect("the document is chunked");
+    let chunks = output.results[0].chunks.as_slice();
     assert_eq!(chunks.len(), 1);
     assert_eq!(chunks[0].metadata.token_count, Some(5));
 }
@@ -554,7 +554,7 @@ async fn an_embedding_backend_of_an_isolated_set_embeds_the_chunks_of_its_engine
         .await
         .unwrap();
 
-    let embedding_of = |output: &ExtractionResult| output.results[0].chunks.as_ref().unwrap()[0].embedding.clone();
+    let embedding_of = |output: &ExtractionResult| output.results[0].chunks.as_slice()[0].embedding.clone();
     assert_eq!(embedding_of(&own), Some(vec![0.25, 0.75]));
     assert_eq!(embedding_of(&default), None);
 }

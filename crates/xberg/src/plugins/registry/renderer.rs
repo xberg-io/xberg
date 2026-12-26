@@ -45,9 +45,7 @@ impl RegisteredRenderer {
         let mut result = crate::extraction::derive::derive_renderer_input(doc.clone());
         // Lent to the result for the call, so that it is not cloned a second time. ~keep
         result.internal_document = Some(std::mem::replace(doc, InternalDocument::new("")));
-        result.elements = Some(crate::extraction::transform::transform_extraction_result_to_elements(
-            &result,
-        ));
+        result.elements = crate::extraction::transform::transform_extraction_result_to_elements(&result);
         let rendered = self.renderer.render_result(&result);
         if let Some(lent) = result.internal_document.take() {
             *doc = lent;

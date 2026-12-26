@@ -9,6 +9,7 @@ use crate::types::{BoundingBox, ExtractedDocument, OcrElement, OcrElementLevel, 
 
 use super::caption_grid_proof::{CaptionPaintProof, MAX_ELEMENTS, certify_figure_caption_rows};
 use super::rendering::PageBoxPt;
+use crate::extractors::pdf::reconcile::span_edit::SpanEdit;
 
 pub(super) struct CaptionRewrite {
     grid: String,
@@ -221,7 +222,9 @@ impl CaptionRewrite {
             .then_some(start..end)
     }
 
-    pub(super) fn apply(&self, document: &mut InternalDocument, text: &mut String, page: u32) -> Option<()> {
+    /// The edits that write the caption as prose in place of its grid, or `None` when the read
+    /// no longer holds the grid as certified.
+    pub(super) fn edits(&self, document: &InternalDocument, text: &str, page: u32) -> Option<Vec<SpanEdit>> {
         let range = self.grid_range(text)?;
         let mut candidates = document.tables.iter().enumerate().filter(|(_, table)| self.owns(table));
         let (index, table) = candidates.next()?;
@@ -259,35 +262,63 @@ impl CaptionRewrite {
         }
         let flattened = crate::rendering::common::render_table_plain(&table.cells);
         let plain = flattened.strip_suffix('\n')?.to_owned();
-        text.replace_range(range, &self.prose);
-        document.tables.remove(index);
-        let node = &mut document.elements[owner];
-        node.kind = ElementKind::Paragraph;
-        node.text = plain;
         // A table's box is in user space; a text box of an OCR read starts at the MediaBox corner. ~keep
         let (x, y) = self.page_origin;
-        node.bbox = Some(BoundingBox {
-            x0: self.bounds.x0 - x,
-            y0: self.bounds.y0 - y,
-            x1: self.bounds.x1 - x,
-            y1: self.bounds.y1 - y,
-        });
-        for element in &mut document.elements {
-            if let ElementKind::Table { table_index } = &mut element.kind
-                && *table_index as usize > index
-            {
-                *table_index -= 1;
-            }
-        }
-        Some(())
+        Some(vec![
+            SpanEdit::Text {
+                range,
+                replacement: self.prose.clone(),
+            },
+            SpanEdit::TableAsParagraph {
+                table: index,
+                element: owner,
+                text: plain,
+                bbox: BoundingBox {
+                    x0: self.bounds.x0 - x,
+                    y0: self.bounds.y0 - y,
+                    x1: self.bounds.x1 - x,
+                    y1: self.bounds.y1 - y,
+                },
+            },
+        ])
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extractors::pdf::reconcile::span_edit::{self, ReadSurfaces};
     use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
     use crate::types::internal::InternalElement;
+
+    fn apply(rewrite: &CaptionRewrite, document: &mut InternalDocument, text: &mut String, page: u32) -> Option<()> {
+        let edits = rewrite.edits(document, text, page)?;
+        span_edit::apply(
+            ReadSurfaces {
+                text,
+                words: None,
+                document: Some(document),
+            },
+            edits,
+        );
+        Some(())
+    }
+
+    #[test]
+    fn a_certified_caption_grid_becomes_one_text_edit_and_one_paragraph_edit() {
+        let (document, caption, page) = document();
+        let edits = caption.edits(&document, &page, 9).expect("the grid is certified");
+        let start = page.find(&caption.grid).expect("the page holds the grid");
+        assert!(matches!(
+            edits.as_slice(),
+            [
+                SpanEdit::Text { range, replacement },
+                SpanEdit::TableAsParagraph { table: 0, bbox, .. },
+            ] if *range == (start..start + caption.grid.len())
+                && *replacement == caption.prose
+                && *bbox == caption.bounds
+        ));
+    }
 
     #[test]
     fn caching_does_not_change_whether_a_caption_can_be_rewritten() {
@@ -365,7 +396,7 @@ mod tests {
         let (mut doc, proof, mut page) = document();
         let initial = crate::rendering::render_plain(&doc);
         let invoice = serde_json::to_value(&doc.tables[1]).unwrap();
-        assert!(proof.apply(&mut doc, &mut page, 9).is_some());
+        assert!(apply(&proof, &mut doc, &mut page, 9).is_some());
         assert_eq!(page, "Before\n\nFigure 4: A caption\nContinues here.\n\nAfter");
         assert_eq!(crate::rendering::render_plain(&doc), initial);
         assert_eq!(doc.tables.len(), 1);
@@ -392,7 +423,7 @@ mod tests {
             doc.tables[0].bounding_box = Some(proof.bounds);
             doc.elements[0].bbox = Some(proof.bounds);
 
-            assert!(proof.apply(&mut doc, &mut page, 9).is_some());
+            assert!(apply(&proof, &mut doc, &mut page, 9).is_some());
 
             let paragraph = BoundingBox {
                 x0: 5.0,
@@ -616,7 +647,7 @@ mod tests {
             doc.elements[0].bbox.as_mut().unwrap().x0 += node_dx;
             let original = serde_json::to_value(&doc).unwrap();
             let original_page = page.clone();
-            assert!(proof.apply(&mut doc, &mut page, 9).is_none());
+            assert!(apply(&proof, &mut doc, &mut page, 9).is_none());
             assert_eq!(serde_json::to_value(&doc).unwrap(), original);
             assert_eq!(page, original_page);
         }
@@ -638,7 +669,7 @@ mod tests {
             }
             let original = serde_json::to_value(&doc).unwrap();
             let original_page = page.clone();
-            assert!(proof.apply(&mut doc, &mut page, 9).is_none());
+            assert!(apply(&proof, &mut doc, &mut page, 9).is_none());
             assert_eq!(serde_json::to_value(&doc).unwrap(), original);
             assert_eq!(page, original_page);
         }
@@ -656,7 +687,7 @@ mod tests {
             }
             let original = serde_json::to_value(&doc).unwrap();
             let original_page = page.clone();
-            assert!(proof.apply(&mut doc, &mut page, 9).is_none());
+            assert!(apply(&proof, &mut doc, &mut page, 9).is_none());
             assert_eq!(serde_json::to_value(&doc).unwrap(), original);
             assert_eq!(page, original_page);
         }

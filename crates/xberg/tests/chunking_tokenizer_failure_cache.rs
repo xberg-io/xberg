@@ -97,8 +97,7 @@ async fn a_result_chunked_while_the_tokenizer_failed_is_not_served_from_the_cach
     assert!(
         degraded
             .chunks
-            .as_ref()
-            .unwrap()
+            .as_slice()
             .iter()
             .all(|c| c.metadata.token_count.is_none())
     );
@@ -140,8 +139,7 @@ async fn a_result_chunked_while_the_tokenizer_failed_is_not_served_from_the_cach
     assert!(
         healed
             .chunks
-            .as_ref()
-            .unwrap()
+            .as_slice()
             .iter()
             .all(|c| c.metadata.token_count.is_some())
     );

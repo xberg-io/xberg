@@ -50,7 +50,6 @@ async fn a_rejected_read_records_its_page_failure_beside_a_retained_read() {
         page_failures.push(
             document
                 .ocr_page_failures
-                .unwrap_or_default()
                 .into_iter()
                 .map(|failure| (failure.page, failure.recovered, failure.error))
                 .collect::<Vec<_>>(),
@@ -267,10 +266,7 @@ async fn a_public_partial_recovery_exposes_the_unrecovered_page_record() {
         "unprojected page words are not adopted"
     );
     assert!(!calls.lock().unwrap().is_empty(), "actual backend transport must fire");
-    let failures = result.results[0]
-        .ocr_page_failures
-        .as_ref()
-        .expect("public typed failure surface");
+    let failures = result.results[0].ocr_page_failures.as_slice();
     assert_eq!(failures.len(), 1);
     assert_eq!((failures[0].page, failures[0].recovered), (2, false));
 }

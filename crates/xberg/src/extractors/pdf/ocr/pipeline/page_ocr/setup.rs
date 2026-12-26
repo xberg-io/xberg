@@ -206,7 +206,7 @@ pub(super) async fn prepare<'a>(
         });
         let backend_elements = result.ocr_elements.unwrap_or_default();
         let ocr_elements = filter_public_ocr_elements(&backend_elements, base_ocr_config);
-        let llm_usage = result.llm_usage.unwrap_or_default();
+        let llm_usage = result.llm_usage;
         let formulas = result.formulas;
         let page_texts = if let Some(pages) = result.pages {
             pages.into_iter().map(|p| p.content).collect()

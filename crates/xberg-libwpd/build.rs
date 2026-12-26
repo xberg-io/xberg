@@ -23,6 +23,8 @@
     clippy::print_stderr,
     reason = "build scripts report to cargo on stdout and stderr"
 )]
+mod source_hash;
+
 // Host-side gate: this `cfg` mirrors the `[target.'cfg(...)'.build-dependencies]`
 // block in Cargo.toml, which Cargo resolves against the host, so the module only
 // exists where `cc`/`flate2`/`tar`/`sha2` are available. Whether we *do*
@@ -356,8 +358,27 @@ mod build_libwpd {
     }
 }
 
+/// Publishes the hash of this crate's sources to its library as `XBERG_SOURCE_HASH`.
+fn emit_source_hash() {
+    const INPUTS: &[&str] = &[
+        "src",
+        "vendor",
+        "Cargo.toml",
+        "build.rs",
+        "build_target_flags.rs",
+        "build_wpd_patches.rs",
+        "source_hash.rs",
+    ];
+    for input in INPUTS {
+        println!("cargo::rerun-if-changed={input}");
+    }
+    let root = std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR unset");
+    let hash = source_hash::source_hash(std::path::Path::new(&root), INPUTS);
+    println!("cargo::rustc-env=XBERG_SOURCE_HASH={hash}");
+}
+
 fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
+    emit_source_hash();
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if matches!(build_libwpd::target_os().as_str(), "linux" | "macos" | "windows") {

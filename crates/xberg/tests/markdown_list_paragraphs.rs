@@ -27,7 +27,7 @@ async fn should_keep_paragraph_breaks_in_markdown_list_item_chunks() {
         let result = extract_bytes_document(markdown.as_bytes(), "text/markdown", &config)
             .await
             .expect("Markdown extraction should succeed");
-        let chunks = result.chunks.expect("Chunking should produce chunks");
+        let chunks = result.chunks;
 
         assert_eq!(chunks.len(), 1, "input: {markdown:?}");
         assert_eq!(

@@ -2212,7 +2212,7 @@ impl PaddleOcrBackend {
     fn build_extracted_document(recognized: ExtractedDocument, languages: &[String]) -> ExtractedDocument {
         ExtractedDocument {
             mime_type: Cow::Borrowed("text/plain"),
-            detected_languages: Some(to_iso639_3(languages)),
+            detected_languages: to_iso639_3(languages),
             ..recognized
         }
     }
@@ -2684,7 +2684,7 @@ mod tests {
     fn should_report_detected_languages_as_iso_639_3() {
         let document = PaddleOcrBackend::build_extracted_document(ExtractedDocument::default(), &["en".to_string()]);
 
-        assert_eq!(document.detected_languages, Some(vec!["eng".to_string()]));
+        assert_eq!(document.detected_languages, vec!["eng".to_string()]);
     }
 
     #[test]

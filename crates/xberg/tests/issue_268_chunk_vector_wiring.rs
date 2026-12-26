@@ -38,9 +38,7 @@ mod vectors_unset {
         let result = extract_bytes_document(text.as_bytes(), "text/plain", &config)
             .await
             .expect("extraction should succeed");
-        let chunks = result
-            .chunks
-            .expect("chunks should be produced when chunking is configured");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty(), "chunking must produce at least one chunk");
 
         for (i, chunk) in chunks.iter().enumerate() {
@@ -100,7 +98,7 @@ mod sparse_wiring_live {
         let result = extract_bytes_document(text, "text/plain", &config)
             .await
             .expect("extraction should succeed");
-        let chunks = result.chunks.expect("chunks should be produced");
+        let chunks = result.chunks;
         assert_eq!(
             chunks.len(),
             1,
@@ -162,7 +160,7 @@ mod late_interaction_wiring_live {
         let result = extract_bytes_document(text, "text/plain", &config)
             .await
             .expect("extraction should succeed");
-        let chunks = result.chunks.expect("chunks should be produced");
+        let chunks = result.chunks;
         assert_eq!(
             chunks.len(),
             1,

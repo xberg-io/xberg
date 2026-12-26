@@ -69,9 +69,21 @@ fn directive_target(directive: &str) -> Option<&str> {
 /// * `level_override` — explicit root-level string from a CLI flag (e.g. `"debug"`).
 ///   When `Some`, it replaces `RUST_LOG` entirely for the root level.
 pub fn build_env_filter(level_override: Option<&str>) -> EnvFilter {
+    let rust_log = std::env::var(EnvFilter::DEFAULT_ENV).ok();
+    build_env_filter_from(level_override, rust_log.as_deref())
+}
+
+/// [`build_env_filter`] with the value of `RUST_LOG` passed in.
+fn build_env_filter_from(level_override: Option<&str>, rust_log: Option<&str>) -> EnvFilter {
+    // An empty value parses to a filter without a default level, which silences every target.
+    // Nix's Rust builder exports `RUST_LOG=""`.
     let base = level_override
         .and_then(|level| EnvFilter::try_new(level).ok())
-        .or_else(|| EnvFilter::try_from_default_env().ok())
+        .or_else(|| {
+            rust_log
+                .filter(|value| !value.trim().is_empty())
+                .and_then(|value| EnvFilter::try_new(value).ok())
+        })
         .unwrap_or_else(|| EnvFilter::new("info"));
 
     let existing_targets: std::collections::HashSet<String> = base
@@ -247,6 +259,36 @@ mod tests {
         assert!(
             directives.contains("ureq=warn"),
             "ureq=warn must still be present after malformed override; got: {directives}"
+        );
+    }
+
+    #[test]
+    fn empty_or_blank_rust_log_is_treated_as_unset() {
+        for value in ["", "   "] {
+            let directives = filter_directives(&build_env_filter_from(None, Some(value)));
+            assert!(
+                directives.split(',').any(|directive| directive == "info"),
+                "RUST_LOG={value:?} must keep the info root level; got: {directives}"
+            );
+        }
+    }
+
+    #[test]
+    fn rust_log_sets_the_level_only_without_a_level_override() {
+        let from_env = filter_directives(&build_env_filter_from(None, Some("debug")));
+        assert!(
+            from_env.split(',').any(|directive| directive == "debug"),
+            "got: {from_env}"
+        );
+
+        let from_flag = filter_directives(&build_env_filter_from(Some("warn"), Some("debug")));
+        assert!(
+            from_flag.split(',').any(|directive| directive == "warn"),
+            "got: {from_flag}"
+        );
+        assert!(
+            !from_flag.split(',').any(|directive| directive == "debug"),
+            "got: {from_flag}"
         );
     }
 

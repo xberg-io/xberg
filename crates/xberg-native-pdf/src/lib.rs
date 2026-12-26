@@ -2,13 +2,8 @@
 #![allow(clippy::type_complexity)]
 #![allow(clippy::too_many_arguments)]
 #![allow(clippy::needless_range_loop)]
-#![allow(clippy::enum_variant_names)]
-#![allow(clippy::wrong_self_convention)]
 #![allow(clippy::explicit_counter_loop)]
-#![allow(clippy::doc_overindented_list_items)]
-#![allow(clippy::should_implement_trait)]
 #![allow(clippy::redundant_guards)]
-#![allow(clippy::regex_creation_in_loops)]
 #![allow(clippy::manual_find)]
 #![allow(clippy::match_like_matches_macro)]
 #![allow(clippy::collapsible_match)]
@@ -121,6 +116,10 @@ mod memcmpeq_shim {
         "jmp memcmp@PLT",
     );
 }
+
+/// Hash of this crate's sources, which `xberg` mixes into its extraction cache keys.
+#[doc(hidden)]
+pub const SOURCE_HASH: &str = env!("XBERG_SOURCE_HASH");
 
 // `doc(hidden)` modules are public for xberg, tests and fuzz targets; semver does not cover them. ~keep
 pub mod content;

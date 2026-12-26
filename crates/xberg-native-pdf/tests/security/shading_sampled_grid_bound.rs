@@ -130,7 +130,7 @@ fn devicen_smask_type0_pdf(dims: usize) -> Vec<u8> {
 /// only a gate under `overflow-checks` (on by default in the dev profile) —
 /// with them off the shift is masked to `<< 0` and uncapped code completes.
 /// The arity bound itself is gated unconditionally by the unit tests on
-/// `evaluate_type0_multi` in `rendering/page_renderer.rs`. ~keep
+/// `evaluate_type0_multi` in `rendering/function_eval.rs`. ~keep
 #[test]
 fn smask_bc_devicen_type0_with_64_input_dimensions_renders() {
     let doc = PdfDocument::from_bytes(devicen_smask_type0_pdf(64)).expect("synthetic PDF parses");

@@ -463,10 +463,7 @@ fn test_chunk_image_indices_are_valid_when_images_extracted() {
     let images = result.images.as_ref().expect("images must be Some");
     assert!(!images.is_empty(), "fixture must have extracted images");
 
-    let chunks = result
-        .chunks
-        .as_ref()
-        .expect("chunks must be Some when chunking is configured");
+    let chunks = result.chunks.as_slice();
     assert!(!chunks.is_empty(), "fixture must produce chunks");
 
     let chunks_with_images: Vec<_> = chunks.iter().filter(|c| !c.metadata.image_indices.is_empty()).collect();

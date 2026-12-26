@@ -105,7 +105,8 @@ nom-exif = { version = "3.8", default-features = false }
 num_cpus = "1.17.0"
 once_cell = "1.21.4"
 
-ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "api-24"] }
+# Exact pin: a caret requirement on a prerelease also accepts later release candidates, which change API.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-24"] }
 parking_lot = "0.13.0"
 # The `pdfium_<build>` feature selects a binding set. 0.9.8 has none for the pinned build 7678, so it
 # takes 7543, whose `FPDF_*` declarations 7678 provides unchanged (`mise run pdfium:check`).

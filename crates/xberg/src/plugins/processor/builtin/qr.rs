@@ -200,7 +200,7 @@ fn collect_payload_uris(result: &mut ExtractedDocument, payloads: &[String]) {
         return;
     }
 
-    let uris = result.uris.get_or_insert_with(Vec::new);
+    let uris = &mut result.uris;
     let mut dropped = 0usize;
     for payload in payloads.iter().filter(|payload| is_uri_payload(payload)) {
         let kind = classify_uri(payload);

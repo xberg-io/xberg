@@ -5436,9 +5436,7 @@ mod tests {
             crate::core::config::OutputFormat::Plain,
         );
 
-        let revisions = result
-            .revisions
-            .expect("revisions should be Some for a doc with track changes");
+        let revisions = result.revisions;
         assert_eq!(revisions.len(), 3, "expected 3 revisions (1 ins + 1 del + 1 rPrChange)");
     }
 
@@ -5463,7 +5461,7 @@ mod tests {
             crate::core::config::OutputFormat::Plain,
         );
 
-        let revisions = result.revisions.unwrap();
+        let revisions = result.revisions;
 
         let ins = revisions.iter().find(|r| r.kind == RevisionKind::Insertion).unwrap();
         assert_eq!(ins.author.as_deref(), Some("Alice"));
@@ -5502,7 +5500,7 @@ mod tests {
             crate::core::config::OutputFormat::Plain,
         );
 
-        let revisions = result.revisions.unwrap();
+        let revisions = result.revisions;
         let fmt = revisions.iter().find(|r| r.kind == RevisionKind::FormatChange).unwrap();
         assert!(fmt.delta.content.is_empty());
         assert!(fmt.delta.table_changes.is_empty());
@@ -5574,7 +5572,7 @@ mod tests {
             crate::core::config::OutputFormat::Plain,
         );
 
-        let revisions = result.revisions.unwrap();
+        let revisions = result.revisions;
         let ins = revisions.iter().find(|r| r.kind == RevisionKind::Insertion).unwrap();
         assert!(
             ins.delta
@@ -5606,7 +5604,7 @@ mod tests {
             crate::core::config::OutputFormat::Plain,
         );
 
-        let revisions = result.revisions.unwrap();
+        let revisions = result.revisions;
         let del = revisions
             .iter()
             .find(|r| r.kind == crate::types::revisions::RevisionKind::Deletion)
@@ -5641,7 +5639,7 @@ mod tests {
             crate::core::config::OutputFormat::Plain,
         );
 
-        let revisions = result.revisions.unwrap();
+        let revisions = result.revisions;
 
         let ins = revisions.iter().find(|r| r.kind == RevisionKind::Insertion).unwrap();
         assert!(
@@ -5692,7 +5690,7 @@ mod tests {
         );
 
         assert!(
-            result.revisions.is_none(),
+            result.revisions.is_empty(),
             "revisions should be None for a document without track-changes markup"
         );
     }

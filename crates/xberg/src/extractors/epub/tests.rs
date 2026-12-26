@@ -766,3 +766,66 @@ async fn should_place_emphasis_after_an_accented_letter_in_an_indented_paragraph
         .collect();
     assert_eq!(links, [("#n", Some("\u{e9}t\u{e9}"))]);
 }
+
+#[tokio::test]
+async fn should_keep_the_formatting_and_links_of_table_cells() {
+    use crate::types::TableCellAnnotation;
+    use crate::types::builder::{bold, link};
+
+    let document = extract_chapter(
+        r#"<table><tr><td colspan="2"><b>Head</b></td></tr><tr><td>a</td><td><a href="https://example.org/">site</a></td></tr></table>"#,
+        &ExtractionConfig::default(),
+    )
+    .await;
+
+    assert_eq!(document.tables[0].cells, [["Head", ""], ["a", "site"]]);
+    assert_eq!(
+        document.tables[0].cell_annotations,
+        [
+            TableCellAnnotation {
+                row: 0,
+                col: 0,
+                annotation: bold(0, 4),
+            },
+            TableCellAnnotation {
+                row: 1,
+                col: 1,
+                annotation: link(0, 4, "https://example.org/", None),
+            },
+        ]
+    );
+    let uris: Vec<&str> = document.uris.iter().map(|uri| uri.url.as_str()).collect();
+    assert_eq!(uris, ["https://example.org/"]);
+}
+
+#[tokio::test]
+async fn should_keep_cell_formatting_when_column_padding_is_undone() {
+    use crate::types::TableCellAnnotation;
+
+    let config = ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_table_cells: 6,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let document = extract_chapter(
+        concat!(
+            r#"<table><tr><td colspan="3">a</td></tr><tr><td><b>b</b></td></tr></table>"#,
+            "<table><tr><td>c</td><td>d</td></tr></table>"
+        ),
+        &config,
+    )
+    .await;
+
+    assert_eq!(document.tables[0].cells, [["a"], ["b"]]);
+    assert_eq!(
+        document.tables[0].cell_annotations,
+        [TableCellAnnotation {
+            row: 1,
+            col: 0,
+            annotation: crate::types::builder::bold(0, 1),
+        }]
+    );
+}

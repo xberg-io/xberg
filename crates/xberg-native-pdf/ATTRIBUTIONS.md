@@ -110,8 +110,9 @@ Arabic block, not Adobe data.
 
 ### Core 14 font metrics
 
-`src/fonts/font_dict.rs` hard-codes advance widths and ascent/descent values
-taken from Adobe's Core 14 AFM files, for fonts that do not supply their own.
+`src/fonts/std14_widths.rs` and `src/fonts/font_dict.rs` hard-code advance widths
+and ascent/descent values taken from Adobe's Core 14 AFM files, for fonts that do
+not supply their own.
 The AFM files themselves are not distributed with this crate. Their copyright
 notices and the terms from the `MustRead.html` that accompanies them are in
 `src/fonts/LICENSE-Adobe-Core14-AFM`, taken from

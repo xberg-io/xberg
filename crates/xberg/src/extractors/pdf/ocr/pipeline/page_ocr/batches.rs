@@ -301,7 +301,7 @@ mod tests {
             let read = format!("Sentence number {page} was read by {BACKEND}");
             assert!(document.content.contains(&read), "{:?}", document.content);
         }
-        assert!(document.ocr_page_failures.iter().flatten().next().is_none());
+        assert!(document.ocr_page_failures.is_empty());
         let timeouts: Vec<&str> = document
             .processing_warnings
             .iter()
@@ -463,7 +463,6 @@ mod tests {
         document
             .ocr_page_failures
             .iter()
-            .flatten()
             .filter(|failure| failure.error == super::TIME_LIMIT_UNREAD_PAGE_ERROR)
             .map(|failure| failure.page)
             .collect()
@@ -737,7 +736,6 @@ mod tests {
         let unread: Vec<u32> = document
             .ocr_page_failures
             .iter()
-            .flatten()
             .filter(|failure| failure.error == super::TIME_LIMIT_UNREAD_PAGE_ERROR)
             .map(|failure| failure.page)
             .collect();

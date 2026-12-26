@@ -47,7 +47,7 @@ fn assert_noisy_recovery(pipeline: bool, whole_document: bool, discard: bool) {
         .iter()
         .filter(|warning| warning.message.contains("was recovered from"))
         .count();
-    let failures = result.ocr_page_failures.as_ref().unwrap();
+    let failures = result.ocr_page_failures.as_slice();
     assert_eq!(failures.len(), if whole_document { 2 } else { 1 });
     if whole_document {
         assert_eq!((failures[0].page, failures[0].recovered), (1, false));
@@ -165,7 +165,7 @@ fn discarded_noisy_all_pages_pipeline_retry_reports_native_text_kept() {
 
     assert_eq!(result.content.trim(), "The original native words stay.");
     assert!(result.tables.is_empty());
-    let failures = result.ocr_page_failures.as_ref().unwrap();
+    let failures = result.ocr_page_failures.as_slice();
     assert_eq!(failures.len(), 2);
     assert_eq!((failures[0].page, failures[0].recovered), (1, false));
     assert_eq!(&failures[1..], recovered_page_two().as_slice());
@@ -203,7 +203,7 @@ fn all_pages_ocr_failure_without_an_embedded_image_reports_native_text_kept() {
 
     assert!(result.content.contains("word0 word1 word2 word3 word4"));
     assert!(result.content.contains(RECOVERED_WORD));
-    let failures = result.ocr_page_failures.as_ref().unwrap();
+    let failures = result.ocr_page_failures.as_slice();
     assert_eq!(
         failures.iter().find(|failure| failure.page == 1),
         Some(&OcrPageFailure {
@@ -249,7 +249,7 @@ fn all_pages_ocr_failure_with_empty_image_retry_reports_native_text_kept() {
 
     assert!(result.content.contains(RECOVERED_WORD));
     assert!(result.content.contains("The original native words stay."));
-    assert_eq!(result.ocr_page_failures, Some(recovered_page_two()));
+    assert_eq!(result.ocr_page_failures, recovered_page_two());
     let warnings: Vec<_> = result
         .processing_warnings
         .iter()
@@ -275,8 +275,8 @@ fn assert_discarded_retry_keeps_native(pipeline: bool) {
     );
     assert_eq!(result.content.trim(), "The original native words stay.");
     assert!(result.tables.is_empty());
-    let failures = result.ocr_page_failures.as_ref().unwrap();
-    assert_eq!(failures.as_slice(), recovered_page_two().as_slice());
+    let failures = result.ocr_page_failures.as_slice();
+    assert_eq!(failures, recovered_page_two().as_slice());
     assert_backend_failure_warning(&result);
     assert!(
         result

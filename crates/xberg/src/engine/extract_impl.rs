@@ -2617,13 +2617,13 @@ fn links_of_result(result: &ExtractedDocument, config: &ExtractionConfig) -> Vec
 
 fn urls_from_result(result: &ExtractedDocument) -> Vec<String> {
     let mut urls = Vec::new();
-    if let Some(uris) = &result.uris {
-        urls.extend(
-            uris.iter()
-                .filter(|uri| matches!(uri.kind, UriKind::Hyperlink | UriKind::Reference | UriKind::Citation))
-                .map(|uri| uri.url.clone()),
-        );
-    }
+    urls.extend(
+        result
+            .uris
+            .iter()
+            .filter(|uri| matches!(uri.kind, UriKind::Hyperlink | UriKind::Reference | UriKind::Citation))
+            .map(|uri| uri.url.clone()),
+    );
 
     static TEXT_URL_RE: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r#"https?://[^\s<>"')\]]+"#).expect("static URL regex is valid"));

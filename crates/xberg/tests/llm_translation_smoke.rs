@@ -60,5 +60,5 @@ async fn translation_writes_translated_content_and_records_usage() {
         translation.content != "Hello world. This is a test sentence.",
         "translation should differ from source",
     );
-    assert!(result.llm_usage.is_some(), "llm_usage should be populated");
+    assert!(!result.llm_usage.is_empty(), "llm_usage should be populated");
 }

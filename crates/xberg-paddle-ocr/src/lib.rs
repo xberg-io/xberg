@@ -29,6 +29,10 @@ compile_error!(
      Runtime) or `tract` (pure-Rust ONNX, for wasm32 / the Android x86_64 emulator)."
 );
 
+/// Hash of this crate's sources, which `xberg` mixes into its extraction cache keys.
+#[doc(hidden)]
+pub const SOURCE_HASH: &str = env!("XBERG_SOURCE_HASH");
+
 pub mod angle_net;
 pub mod base_net;
 pub(crate) mod constants;

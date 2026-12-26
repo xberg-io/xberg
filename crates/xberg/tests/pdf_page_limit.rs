@@ -159,7 +159,7 @@ fn parent_limit_does_not_truncate_an_attached_pdf() {
     request.pdf_page_limit = Some(1);
     let parent = run(request, &config("native")).unwrap();
     assert!(!parent.content.contains("Last page body"));
-    let children = parent.children.unwrap();
+    let children = parent.children;
     assert_eq!(children.len(), 1);
     let child = &children[0].result;
     assert!(child.content.contains("Last page body"));
@@ -186,7 +186,7 @@ fn bookmark_to_a_missing_page_dictionary_respects_its_position_in_kids() {
         let mut request = ExtractInput::from_bytes(bytes.clone(), "application/pdf", None);
         request.pdf_page_limit = Some(limit);
         let result = run(request, &config("native")).unwrap();
-        let uris = result.uris.unwrap_or_default();
+        let uris = result.uris;
         let links: Vec<_> = uris
             .iter()
             .filter(|uri| uri.label.as_deref() == Some("Second page"))

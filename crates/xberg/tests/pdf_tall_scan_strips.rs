@@ -419,11 +419,8 @@ fn assert_noisy_retry_read_is_a_page_failure(config: &ExtractionConfig) {
     let pages = document.pages.as_ref().expect("two original PDF pages");
     assert_eq!(pages.len(), 2);
     assert!(pages[1].content.trim().is_empty(), "{:?}", pages[1].content);
-    let failures = document
-        .ocr_page_failures
-        .as_ref()
-        .expect("the refused page is recorded");
-    let [failure] = failures.as_slice() else {
+    let failures = document.ocr_page_failures.as_slice();
+    let [failure] = failures else {
         panic!("expected one page failure, got {failures:?}");
     };
     assert_eq!(failure.page, 2);

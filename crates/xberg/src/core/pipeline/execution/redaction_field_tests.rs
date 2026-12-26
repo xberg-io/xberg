@@ -279,7 +279,7 @@ fn nested_document() -> ExtractedDocument {
             title: some(),
             ..Default::default()
         },
-        annotations: Some(vec![annotation()]),
+        annotations: vec![annotation()],
         ..Default::default()
     }
 }
@@ -486,7 +486,7 @@ fn maximal_document() -> ExtractedDocument {
             tables: 1,
             images: 1,
         },
-        detected_languages: Some(list()),
+        detected_languages: list(),
         detected_language_confidences: vec![LanguageConfidence {
             language: canary(),
             confidence: 1.0,
@@ -494,7 +494,7 @@ fn maximal_document() -> ExtractedDocument {
             script: canary(),
             reliable: true,
         }],
-        chunks: Some(vec![chunk()]),
+        chunks: vec![chunk()],
         images: Some(vec![image()]),
         pages: Some(vec![page()]),
         pdf_page_coordinate_frames: vec![PdfPageCoordinateFrame {
@@ -514,7 +514,7 @@ fn maximal_document() -> ExtractedDocument {
             unit: CoordinateUnit::Pixel,
             origin: CoordinateOrigin::TopLeft,
         }],
-        elements: Some(vec![Element {
+        elements: vec![Element {
             element_id: canary(),
             element_type: ElementType::NarrativeText,
             text: canary(),
@@ -525,7 +525,7 @@ fn maximal_document() -> ExtractedDocument {
                 element_index: Some(0),
                 additional: map(),
             },
-        }]),
+        }],
         ocr_elements: Some(vec![OcrElement {
             text: canary(),
             geometry: OcrBoundingGeometry::Rectangle {
@@ -559,19 +559,19 @@ fn maximal_document() -> ExtractedDocument {
             source: Cow::Borrowed(CANARY),
             message: Cow::Borrowed(CANARY),
         }],
-        annotations: Some(vec![annotation()]),
-        children: Some(vec![ArchiveEntry {
+        annotations: vec![annotation()],
+        children: vec![ArchiveEntry {
             path: canary(),
             mime_type: canary(),
             result: Box::new(nested_document()),
-        }]),
-        uris: Some(vec![ExtractedUri {
+        }],
+        uris: vec![ExtractedUri {
             url: canary(),
             label: some(),
             page: Some(1),
             kind: UriKind::Hyperlink,
-        }]),
-        revisions: Some(vec![DocumentRevision {
+        }],
+        revisions: vec![DocumentRevision {
             revision_id: canary(),
             author: some(),
             timestamp: some(),
@@ -595,10 +595,10 @@ fn maximal_document() -> ExtractedDocument {
                     to: some(),
                 }],
             },
-        }]),
+        }],
         structured_output: Some(json!({ "key": [CANARY] })),
         code_intelligence: Some(json!({ "key": CANARY })),
-        llm_usage: Some(vec![LlmUsage {
+        llm_usage: vec![LlmUsage {
             model: canary(),
             source: canary(),
             input_tokens: None,
@@ -606,8 +606,8 @@ fn maximal_document() -> ExtractedDocument {
             total_tokens: None,
             estimated_cost: None,
             finish_reason: some(),
-        }]),
-        entities: Some(vec![
+        }],
+        entities: vec![
             Entity {
                 category: EntityCategory::Person,
                 text: canary(),
@@ -622,7 +622,7 @@ fn maximal_document() -> ExtractedDocument {
                 end: CANARY.len() as u32,
                 confidence: None,
             },
-        ]),
+        ],
         summary: Some(DocumentSummary {
             text: canary(),
             strategy: SummaryStrategy::Extractive,
@@ -665,11 +665,11 @@ fn maximal_document() -> ExtractedDocument {
             max_length: None,
             tooltip: some(),
         }],
-        ocr_page_failures: Some(vec![OcrPageFailure {
+        ocr_page_failures: vec![OcrPageFailure {
             page: 1,
             error: canary(),
             recovered: false,
-        }]),
+        }],
         output_format_downgraded: false,
         formatted_content: some(),
         ocr_internal_document: Some(InternalDocument::new("test")),
@@ -1230,13 +1230,13 @@ async fn redaction_keeps_an_annotation_date_except_for_configured_terms() {
     // The 14 digits of this date pass the card number check.
     const DATE: &str = "D:20240115120006+01'00'";
     let document = ExtractedDocument {
-        annotations: Some(vec![PdfAnnotation {
+        annotations: vec![PdfAnnotation {
             modified: Some(DATE.to_string()),
             ..annotation()
-        }]),
+        }],
         ..Default::default()
     };
-    let modified = |document: &ExtractedDocument| document.annotations.as_ref().unwrap()[0].modified.clone();
+    let modified = |document: &ExtractedDocument| document.annotations.as_slice()[0].modified.clone();
 
     let mut by_default = document.clone();
     redact(&mut by_default, &RedactionConfig::default()).await.unwrap();

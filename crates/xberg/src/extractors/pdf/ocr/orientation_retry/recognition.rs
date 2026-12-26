@@ -96,9 +96,9 @@ fn plain_primary_but_for_tables(result: &ExtractedDocument, tables_allowed: bool
     !result.content.trim().is_empty()
         && result.formulas.is_empty()
         && result.document.is_none()
-        && result.elements.as_ref().is_none_or(Vec::is_empty)
-        && result.annotations.as_ref().is_none_or(Vec::is_empty)
-        && result.uris.as_ref().is_none_or(Vec::is_empty)
+        && result.elements.is_empty()
+        && result.annotations.is_empty()
+        && result.uris.is_empty()
         && result.form_fields.is_empty()
         && result.images.as_ref().is_none_or(Vec::is_empty)
         && result
@@ -502,7 +502,7 @@ fn half_turned_text(
     if !tabled_primary(original)
         || !candidate.formulas.is_empty()
         || candidate.document.is_some()
-        || candidate.elements.as_ref().is_some_and(|elements| !elements.is_empty())
+        || !candidate.elements.is_empty()
         || checked_words(candidate).is_none()
         || processed_ocr_layout_dimensions(&original.metadata) != processed_ocr_layout_dimensions(&candidate.metadata)
     {

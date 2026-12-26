@@ -2,7 +2,7 @@
 //! paragraph must rejoin without a space and without the marker.
 //!
 //! Byte 0xAD under WinAnsiEncoding decodes to U+00AD per this project's own
-//! encoding table (`src/fonts/font_dict.rs`) — written directly into the
+//! encoding table (`src/fonts/encoding_tables.rs`) — written directly into the
 //! content stream since a soft hyphen isn't representable in a `&str`
 //! literal source-encoded as UTF-8 the way a real justified-text PDF
 //! producer would emit it as a raw single byte.

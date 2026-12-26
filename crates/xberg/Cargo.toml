@@ -19,6 +19,7 @@ include = [
   "/LICENSE*",
   "/README*",
   "/build.rs",
+  "/source_hash.rs",
   "/stopwords/*.json",
   "!/src/candle_ocr/glm_ocr_backend/tests.rs",
   "!/src/core/config/llm/tests.rs",
@@ -1470,7 +1471,9 @@ opentelemetry_sdk = { version = "0.33", features = ["rt-tokio", "testing"], opti
 # `[features] cuda`/`tensorrt`) that callers must explicitly request together with a
 # matching CUDA/TensorRT-enabled ONNX Runtime build. `ort_discovery.rs` #[cfg]-gates the
 # corresponding EP construction code to match.
-ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "api-24"], optional = true }
+# `std` and `api-24` repeat the workspace entry because `scripts/ci/ruby/vendor-xberg-core.py`
+# replaces the inherited feature list with this one instead of merging them.
+ort = { workspace = true, features = ["std", "ndarray", "api-24"], optional = true }
 outlook-pst = { version = "1.2.0", optional = true }
 parking_lot = { workspace = true }
 pastey = "0.2"
@@ -1774,8 +1777,7 @@ ureq = { version = "3.6", default-features = false, features = ["rustls", "json"
 # feature set and resolve the CPU-only `download-binaries` prebuilt. See the comment on the
 # base `ort` dependency for why this must NOT be a blanket feature.
 [target.'cfg(target_os = "macos")'.dependencies.ort]
-version = "2.0.0-rc.15"
-default-features = false
+workspace = true
 features = ["coreml"]
 optional = true
 

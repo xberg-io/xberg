@@ -156,7 +156,7 @@ async fn should_list_and_name_every_member_when_all_are_encrypted() {
     assert!(!result.content.contains("=== "));
     assert!(!result.content.contains("Readable content."));
     assert!(!result.content.contains("Secret content."));
-    assert!(result.children.is_none());
+    assert!(result.children.is_empty());
     assert_eq!(result.processing_warnings.len(), 1);
     assert_eq!(result.processing_warnings[0].source, "archive");
     assert_eq!(

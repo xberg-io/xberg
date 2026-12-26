@@ -149,7 +149,7 @@ pub(crate) fn build_ocr_document(
         mime_type,
         metadata,
         tables: tables.into_iter().map(std::sync::Arc::new).collect(),
-        detected_languages: Some(to_iso639_3(&effective_languages(config))),
+        detected_languages: to_iso639_3(&effective_languages(config)),
         processing_warnings,
         ocr_internal_document,
         ..Default::default()
@@ -515,7 +515,7 @@ mod tests {
             Some(&serde_json::json!(1))
         );
         assert_eq!(doc.tables.len(), 1);
-        assert_eq!(doc.detected_languages, Some(vec!["deu".to_string()]));
+        assert_eq!(doc.detected_languages, vec!["deu".to_string()]);
         assert!(
             doc.processing_warnings.is_empty(),
             "auto_rotate defaults to false; no warning should be emitted, got: {:?}",
@@ -543,7 +543,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(doc.detected_languages, Some(vec!["eng".to_string()]));
+        assert_eq!(doc.detected_languages, vec!["eng".to_string()]);
     }
 
     /// #861: none of the four candle OCR backends (TrOCR, PaddleOCR-VL,

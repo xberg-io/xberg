@@ -170,14 +170,14 @@ pub struct ExtractedDocument {
 
     /// ISO 639-3 codes (`eng`, `deu`) of the languages of the document: the detected ones when
     /// language detection is configured, else the ones an OCR backend was asked to read.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub detected_languages: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detected_languages: Vec<String>,
 
     /// Structured per-language detection results: confidence, document share, script,
     /// and reliability, alongside the ISO-code-only `detected_languages` (#261).
     ///
     /// One entry per language in `detected_languages`, in the same order. Empty under
-    /// the same conditions that leave `detected_languages` unset: detection disabled, empty input
+    /// the same conditions that leave `detected_languages` empty: detection disabled, empty input
     /// text, or no language met the configured `min_confidence`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.1.0"))]
@@ -188,8 +188,8 @@ pub struct ExtractedDocument {
     /// When chunking configuration is provided, the content is split into
     /// overlapping chunks for efficient processing. Each chunk contains the text,
     /// optional embeddings (if enabled), and metadata about its position.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub chunks: Option<Vec<Chunk>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chunks: Vec<Chunk>,
 
     /// Extracted images from the document.
     ///
@@ -231,8 +231,8 @@ pub struct ExtractedDocument {
     /// When result_format is set to ElementBased, this field contains semantic
     /// elements with type classification, unique identifiers, and metadata for
     /// Unstructured-compatible element-based processing.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub elements: Option<Vec<Element>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<Element>,
 
     /// OCR elements with full spatial and confidence metadata.
     ///
@@ -315,40 +315,36 @@ pub struct ExtractedDocument {
     /// When annotation extraction is enabled via `PdfConfig::extract_annotations`,
     /// this field contains text notes, highlights, links, stamps, and other
     /// annotations found in PDF documents.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub annotations: Option<Vec<super::annotations::PdfAnnotation>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<super::annotations::PdfAnnotation>,
 
     /// Nested extraction results from archive contents.
     ///
     /// When extracting archives, each processable file inside produces its own
-    /// full extraction result. Set to `None` for non-archive formats.
+    /// full extraction result. Empty for non-archive formats.
     /// Use `max_archive_depth` in config to control recursion depth.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub children: Option<Vec<ArchiveEntry>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<ArchiveEntry>,
 
     /// URIs/links discovered during document extraction.
     ///
     /// Contains hyperlinks, image references, citations, email addresses, and
     /// other URI-like references found in the document. Always extracted when
     /// present in the source document.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub uris: Option<Vec<super::uri::ExtractedUri>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uris: Vec<super::uri::ExtractedUri>,
 
     /// Tracked changes embedded in the source document.
     ///
     /// Populated by per-format extractors that understand change-tracking
     /// metadata (DOCX `w:ins`/`w:del`/`w:rPrChange`, ODT `text:change-*`,
-    /// …). Every extractor defaults to `None` until its format-specific
+    /// …). Every extractor leaves it empty until its format-specific
     /// implementation is added. Extractors that do populate this field follow
     /// the "accepted-changes" convention: inserted text is present in
     /// `content`, deleted text is absent — the revision list is the separate
     /// audit trail.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub revisions: Option<Vec<super::revisions::DocumentRevision>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<super::revisions::DocumentRevision>,
 
     /// Structured extraction output from LLM-based JSON schema extraction.
     ///
@@ -377,18 +373,16 @@ pub struct ExtractedDocument {
     /// VLM OCR, structured extraction, or LLM embeddings run during
     /// the same extraction.
     ///
-    /// `None` when no LLM was used.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub llm_usage: Option<Vec<LlmUsage>>,
+    /// Empty when no LLM was used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub llm_usage: Vec<LlmUsage>,
 
     /// Named entities detected in `content` by the NER post-processor.
     ///
-    /// `None` when no NER backend is configured. Populated by the `xberg-gliner`
+    /// Empty when no NER backend is configured. Populated by the `xberg-gliner`
     /// ONNX backend or the LLM-driven backend (see `crates/xberg/src/text/ner/`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub entities: Option<Vec<super::entity::Entity>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<super::entity::Entity>,
 
     /// Summary of `content` produced by the summarisation post-processor.
     ///
@@ -457,12 +451,10 @@ pub struct ExtractedDocument {
     /// Pages whose OCR failed while extraction continued, in the order the failures were reported.
     ///
     /// A record with `recovered` set means the document still has content for that page
-    /// from native text or from embedded images. Xberg-produced results use `None` when
-    /// no page failed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
+    /// from native text or from embedded images. Empty when no page failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.3.7"))]
-    pub ocr_page_failures: Option<Vec<OcrPageFailure>>,
+    pub ocr_page_failures: Vec<OcrPageFailure>,
 
     /// `true` when the requested output format could not be returned, so `content` holds plain
     /// text instead and `metadata.output_format` reads `plain`. `processing_warnings` says why.
@@ -1226,9 +1218,9 @@ mod tests {
             "tables": []
         }"#;
         let omitted: ExtractedDocument = serde_json::from_str(json).unwrap();
-        assert_eq!(
-            omitted.ocr_page_failures, None,
-            "omitted ocr_page_failures must default to None"
+        assert!(
+            omitted.ocr_page_failures.is_empty(),
+            "omitted ocr_page_failures must default to empty"
         );
         let serialized_empty = serde_json::to_value(&omitted).unwrap();
         assert!(
@@ -1254,7 +1246,7 @@ mod tests {
         ];
         let result = ExtractedDocument {
             content: "hello".to_string(),
-            ocr_page_failures: Some(failures.clone()),
+            ocr_page_failures: failures.clone(),
             ..Default::default()
         };
         let serialized = serde_json::to_value(&result).unwrap();
@@ -1270,7 +1262,7 @@ mod tests {
             "the records live in the typed field only"
         );
         let round_tripped: ExtractedDocument = serde_json::from_value(serialized).unwrap();
-        assert_eq!(round_tripped.ocr_page_failures, Some(failures));
+        assert_eq!(round_tripped.ocr_page_failures, failures);
     }
 
     #[test]

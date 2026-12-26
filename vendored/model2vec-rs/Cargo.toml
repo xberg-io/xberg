@@ -10,7 +10,7 @@ description = "Pure-Rust static (Model2Vec) embedding inference: a vendored, tri
 readme = "README.md"
 keywords = ["embeddings", "model2vec", "nlp"]
 categories = ["science", "text-processing"]
-include = ["/src/**", "/Cargo.toml", "/LICENSE", "/README.md", "/XBERG-PATCH.md"]
+include = ["/build.rs", "/source_hash.rs", "/src/**", "/Cargo.toml", "/LICENSE", "/README.md", "/XBERG-PATCH.md"]
 
 [features]
 default = []

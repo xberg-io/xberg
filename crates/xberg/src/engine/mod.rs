@@ -738,11 +738,11 @@ mod tests {
                 ocr_result: Some(Box::new(nested())),
                 ..Default::default()
             }]),
-            children: Some(vec![crate::types::ArchiveEntry {
+            children: vec![crate::types::ArchiveEntry {
                 path: "a.txt".to_string(),
                 mime_type: "text/plain".to_string(),
                 result: Box::new(nested()),
-            }]),
+            }],
             ..Default::default()
         });
 
@@ -751,7 +751,7 @@ mod tests {
 
         let result = &decoded.results[0];
         let image_result = result.images.as_ref().unwrap()[0].ocr_result.as_ref().unwrap();
-        let child_result = &result.children.as_ref().unwrap()[0].result;
+        let child_result = &result.children.as_slice()[0].result;
         for tables in [
             &result.tables,
             &result.pages.as_ref().unwrap()[0].tables,

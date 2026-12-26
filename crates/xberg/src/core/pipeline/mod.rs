@@ -536,7 +536,7 @@ struct CaptioningCarryOver {
     /// Content authored by the prepass processor, when it rewrote `content`.
     content: Option<String>,
     /// Named entities produced by the prepass processor.
-    entities: Option<Vec<crate::types::Entity>>,
+    entities: Vec<crate::types::Entity>,
 }
 
 impl CaptioningCarryOver {
@@ -544,7 +544,7 @@ impl CaptioningCarryOver {
         if let Some(content) = self.content {
             result.content = content;
         }
-        if self.entities.is_some() {
+        if !self.entities.is_empty() {
             result.entities = self.entities;
         }
     }
@@ -649,13 +649,13 @@ async fn run_captioning_prepass(
         doc.pre_rendered_content = None;
     }
     doc.metadata = std::mem::take(&mut caption_result.metadata);
-    doc.uris = caption_result.uris.take().unwrap_or_default();
+    doc.uris = std::mem::take(&mut caption_result.uris);
     doc.processing_warnings = std::mem::take(&mut caption_result.processing_warnings);
-    doc.llm_usage = caption_result.llm_usage.take();
+    doc.llm_usage = Some(std::mem::take(&mut caption_result.llm_usage)).filter(|usage| !usage.is_empty());
 
     Ok(CaptioningCarryOver {
         content: (caption_result.content != content_before).then(|| std::mem::take(&mut caption_result.content)),
-        entities: caption_result.entities.take(),
+        entities: std::mem::take(&mut caption_result.entities),
     })
 }
 
@@ -1307,8 +1307,8 @@ async fn run_pipeline_impl(
         not(target_arch = "wasm32")
     ))]
     whole_reads.put_back(result.images.as_mut());
-    if unlisted_annotations.is_some() {
-        result.annotations = unlisted_annotations;
+    if let Some(annotations) = unlisted_annotations {
+        result.annotations = annotations;
     }
     result.internal_document = doc_for_elements;
     let captioner_rewrote_content = captioning_carry_over.content.is_some();
@@ -1969,9 +1969,7 @@ fn discard_diverged_formatted_content(result: &mut ExtractedDocument, source: Op
 /// Transform to element-based output if requested by the config.
 fn apply_element_transform(result: &mut ExtractedDocument, config: &ExtractionConfig) {
     if config.result_format == crate::types::ResultFormat::ElementBased {
-        result.elements = Some(crate::extraction::transform::transform_extraction_result_to_elements(
-            result,
-        ));
+        result.elements = crate::extraction::transform::transform_extraction_result_to_elements(result);
     }
 }
 
@@ -2795,9 +2793,10 @@ fn remap_page_boundaries_after_nfc(result: &mut ExtractedDocument, unnormalized:
 /// to hold both, so the entity keeps its text and no offset lands inside a composed letter.
 #[cfg(feature = "quality")]
 fn remap_entity_spans_after_nfc(result: &mut ExtractedDocument, unnormalized: &str) {
-    let Some(entities) = result.entities.as_mut() else {
+    if result.entities.is_empty() {
         return;
-    };
+    }
+    let entities = &mut result.entities;
     let on_boundary = |offset: u32| unnormalized.is_char_boundary(offset as usize);
     let mut movable: Vec<_> = entities
         .iter_mut()
@@ -3224,7 +3223,7 @@ mod issue_4350_pipeline_annotation_tests {
         let result = run_pipeline(doc, &config).await.unwrap();
 
         assert!(!result.content.contains("Margin note"), "content: {:?}", result.content);
-        let annotations = result.annotations.expect("annotations must still be returned");
+        let annotations = result.annotations;
         assert_eq!(annotations[0].content.as_deref(), Some("Margin note"));
     }
 }
@@ -3278,7 +3277,7 @@ mod issue_213_chunk_offset_ordering_tests {
             "normalization must have shortened the content by at least one byte"
         );
 
-        let chunks = result.chunks.expect("chunks must be populated");
+        let chunks = result.chunks;
         assert_eq!(chunks.len(), 1);
         for chunk in &chunks {
             let slice = &result.content[chunk.metadata.byte_start..chunk.metadata.byte_end];
@@ -3501,7 +3500,7 @@ mod time_limit_vector_tests {
         };
         features::execute_chunking(&mut result, &trimmed, None).expect("chunking must succeed");
 
-        let chunks = result.chunks.expect("chunks are produced without vectors");
+        let chunks = result.chunks;
         assert!(chunks.len() > 1, "the text exceeds max_size, so it splits: {chunks:?}");
         assert!(chunks.iter().all(|chunk| chunk.embedding.is_none()));
         assert!(chunks.iter().all(|chunk| chunk.content.chars().count() <= 120));
@@ -3532,7 +3531,7 @@ mod time_limit_vector_tests {
 
         features::execute_chunking(&mut result, &config, None).expect("chunking must succeed");
 
-        let chunks = result.chunks.as_ref().expect("the chunks are kept");
+        let chunks = result.chunks.as_slice();
         assert!(!chunks.is_empty());
         assert!(chunks.iter().all(|chunk| chunk.embedding.is_none()));
         assert!(
@@ -3622,7 +3621,7 @@ mod time_limit_vector_tests {
             ..Default::default()
         };
         features::execute_chunking(&mut result, config, None).expect("chunking must succeed");
-        assert!(!result.chunks.as_ref().expect("the chunks are kept").is_empty());
+        assert!(!result.chunks.as_slice().is_empty());
         result
     }
 
@@ -3659,8 +3658,7 @@ mod time_limit_vector_tests {
         assert!(
             result
                 .chunks
-                .as_ref()
-                .unwrap()
+                .as_slice()
                 .iter()
                 .all(|chunk| chunk.sparse_embedding.is_none())
         );
@@ -3694,8 +3692,7 @@ mod time_limit_vector_tests {
         assert!(
             result
                 .chunks
-                .as_ref()
-                .unwrap()
+                .as_slice()
                 .iter()
                 .all(|chunk| chunk.late_interaction.is_none())
         );

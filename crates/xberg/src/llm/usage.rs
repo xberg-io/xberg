@@ -101,7 +101,7 @@ pub(crate) fn failed_caption_usage(error: &crate::XbergError) -> Option<LlmUsage
 /// Append an `LlmUsage` entry to an `ExtractedDocument`, lazily initializing the vec.
 pub(crate) fn push_llm_usage(result: &mut crate::ExtractedDocument, usage: Option<LlmUsage>) {
     if let Some(u) = usage {
-        result.llm_usage.get_or_insert_with(Vec::new).push(u);
+        result.llm_usage.push(u);
     }
 }
 

@@ -22,7 +22,7 @@ async fn should_preserve_brackets_in_link_labels_without_destinations() {
     ] {
         let result = extract_plain_markdown(source).await;
         assert_eq!(result.content, "their workflow[1][2] next", "source: {source}");
-        let uris = result.uris.expect("Link destinations should remain available");
+        let uris = result.uris;
         assert_eq!(uris.len(), 2);
         assert_eq!(uris[0].url, "https://example.com/#fn1");
         assert_eq!(uris[1].url, "https://example.com/#fn2");
@@ -45,7 +45,7 @@ async fn should_preserve_paragraph_boundaries_inside_list_items() {
 async fn should_keep_image_alt_text_inline_without_its_destination() {
     let result = extract_plain_markdown("alpha ![Logo](https://example.com/i.png) omega").await;
     assert_eq!(result.content, "alpha Logo omega");
-    let uris = result.uris.expect("Image destination should remain available");
+    let uris = result.uris;
     assert_eq!(uris.len(), 1);
     assert_eq!(uris[0].url, "https://example.com/i.png");
     assert_eq!(uris[0].label.as_deref(), Some("Logo"));
@@ -57,9 +57,7 @@ async fn should_omit_empty_linked_image_without_joining_or_doubling_words() {
     let source = "alpha [![](https://example.com/i.png)](https://example.com/x) omega";
     let result = extract_plain_markdown(source).await;
     assert_eq!(result.content, "alpha omega");
-    let uris = result
-        .uris
-        .expect("Image and link destinations should remain available");
+    let uris = result.uris;
     assert_eq!(uris.len(), 2);
     assert_eq!(uris[0].url, "https://example.com/i.png");
     assert_eq!(uris[1].url, "https://example.com/x");
@@ -100,7 +98,7 @@ async fn should_keep_explicit_markdown_link_syntax() {
 async fn should_keep_genuine_wikilinks_alongside_bracketed_standard_links() {
     let result = extract_plain_markdown("[[guide]] [[1]](https://example.com/#fn1) [[target|label]]").await;
     assert_eq!(result.content, "guide [1] label");
-    let uris = result.uris.expect("All link destinations should remain available");
+    let uris = result.uris;
     assert_eq!(
         uris.iter().map(|uri| uri.url.as_str()).collect::<Vec<_>>(),
         ["guide", "https://example.com/#fn1", "target"]
@@ -243,7 +241,7 @@ async fn should_preserve_image_representation_outside_list_text_buffers() {
     ] {
         let result = extract_plain_markdown(source).await;
         assert_eq!(result.content, expected, "source: {source}");
-        assert_eq!(result.uris.expect("The source has an image URI").len(), 1);
+        assert_eq!(result.uris.len(), 1);
     }
 }
 

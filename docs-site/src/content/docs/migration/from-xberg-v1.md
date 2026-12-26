@@ -598,9 +598,13 @@ Other changes to results:
 - In a diff, `metadata_changed` is a list of `MetadataChange { field, before, after }` (an added field has no `before`,
   a removed one no `after`), `TableDiff.to_index` is removed (use `from_index`) and `max_content_chars` counts
   characters.
-- `detected_language_confidences`, `pdf_page_coordinate_frames`, `ocr_page_coordinate_frames`, `extracted_keywords`,
-  `page_classifications`, `layout_regions`, `viewports` and `qr_codes` are plain lists: replace `Option` handling with an
-  empty check. JSON omits an empty list, `tables` included, and `null` for one of these fields no longer deserializes.
+- `detected_languages`, `chunks`, `elements`, `annotations`, `children`, `uris`, `revisions`, `llm_usage`, `entities`,
+  `ocr_page_failures`, `detected_language_confidences`, `pdf_page_coordinate_frames`, `ocr_page_coordinate_frames`,
+  `extracted_keywords`, `page_classifications`, `layout_regions`, `viewports` and `qr_codes` are plain lists: replace
+  `Option` handling with an empty check. JSON omits an empty list, `tables` included, and `null` for one of these fields
+  no longer deserializes. A result no longer tells a step that found nothing from a step that did not run.
+- Table cells of EPUB files and HTML emails have their white space collapsed and trimmed, and the tables carry
+  `cell_annotations`.
 - Two 1.x JSON keys are no longer read: `cleaned_text` of email results (use `content`) and `class` of layout regions
   (use `class_name`).
 

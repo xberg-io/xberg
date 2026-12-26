@@ -746,13 +746,63 @@ fn post_process_table_inner(
         return None;
     }
 
+    reject_prose_cells(&table, min_columns, layout_guided)?;
+
+    let HeaderSplit {
+        header_rows,
+        data_rows,
+        has_header,
+        record_key,
+    } = split_header_rows(&table, layout_guided)?;
+    let (mut processed, split_title_value_columns) = merge_header_rows(header_rows, data_rows)?;
+    fold_fragment_columns(
+        &mut processed,
+        split_title_value_columns,
+        layout_guided,
+        column_positions.as_deref_mut(),
+    )?;
+
+    prune_spurious_interior_column(&mut processed, layout_guided, column_positions.as_deref_mut());
+
+    if layout_guided {
+        fold_coincident_fragment_columns_left(&mut processed, column_positions.as_deref_mut());
+    }
+
+    // An OCR-split row-label tail (a word-group, or the number in `Item 1`) mints its own
+    // near-empty column that would otherwise trip the sparsity/asymmetry gates below and reject
+    // the entire table. Fold it into its left neighbour before those gates run (#1797, #1928).
+    // Scoped to the OCR path; layout-guided regions have their own stray-column cleanup. ~keep
+    if !layout_guided {
+        fold_sparse_label_tail_columns_left(&mut processed, column_positions);
+    }
+
+    reject_sparse_grid(&processed, layout_guided)?;
+    reject_list_or_word_grid(&processed, layout_guided)?;
+    reject_text_flow(&processed, layout_guided, definition_grid)?;
+    reject_content_asymmetry(&processed, layout_guided, definition_grid)?;
+    reject_wrapped_prose(&processed, definition_grid, record_key)?;
+    reject_prose_columns(&processed)?;
+    normalize_cells(&mut processed);
+
+    tracing::debug!(
+        target: "xberg::table_reconstruct",
+        rows = processed.len(),
+        cols = processed[0].len(),
+        "post_process_table_inner: accepted table"
+    );
+
+    Some((processed, has_header))
+}
+
+/// Reject a grid whose cells are too long to be table values, or that is too narrow.
+fn reject_prose_cells(table: &[Vec<String>], min_columns: usize, layout_guided: bool) -> Option<()> {
     let rejection_rows = table.len();
     let rejection_cols = table.first().map_or(0, Vec::len);
 
     let mut non_empty = 0usize;
     let mut long_cells = 0usize;
     let mut total_chars = 0usize;
-    for row in &table {
+    for row in table {
         for cell in row {
             let trimmed = cell.trim();
             if trimmed.is_empty() {
@@ -847,13 +897,26 @@ fn post_process_table_inner(
         return None;
     }
 
-    let record_key = record_key_column(&table, table.first().map_or(0, Vec::len));
-    let detected_start = find_data_start(&table, layout_guided);
+    Some(())
+}
+
+/// The rows of a candidate table, divided into its header block and its data.
+struct HeaderSplit {
+    header_rows: Vec<Vec<String>>,
+    data_rows: Vec<Vec<String>>,
+    has_header: bool,
+    record_key: Option<usize>,
+}
+
+fn split_header_rows(table: &[Vec<String>], layout_guided: bool) -> Option<HeaderSplit> {
+    let col_count = table.first().map_or(0, Vec::len);
+    let record_key = record_key_column(table, table.first().map_or(0, Vec::len));
+    let detected_start = find_data_start(table, layout_guided);
     // A record table's header is its leading label block: at least two rows that set two or more
     // cells across the table and hold no record identifier. A single row keeps the established
     // data-start scan. The rows below the block are data even when they fill one column (a
     // measure's cell continuing from the page above).
-    let record_header = record_key.map(|column| record_table_header_rows(&table, column));
+    let record_header = record_key.map(|column| record_table_header_rows(table, column));
     let data_start = match record_header {
         Some(rows) if (2..=MAX_RECORD_TABLE_HEADER_ROWS).contains(&rows) => rows,
         _ => detected_start,
@@ -864,7 +927,7 @@ fn post_process_table_inner(
     } else {
         Vec::new()
     };
-    let has_header = !header_rows.is_empty() || first_row_heads_the_values_below(&table);
+    let has_header = !header_rows.is_empty() || first_row_heads_the_values_below(table);
     let mut data_rows = table[data_start..].to_vec();
 
     if header_rows.len() > MAX_MERGED_HEADER_ROWS {
@@ -909,6 +972,20 @@ fn post_process_table_inner(
         data_rows = data_rows[1..].to_vec();
     }
 
+    Some(HeaderSplit {
+        header_rows,
+        data_rows,
+        has_header,
+        record_key,
+    })
+}
+
+/// Fuse the header block into one row above the data, and flag the columns that hold only
+/// the tail of a title.
+fn merge_header_rows(
+    header_rows: Vec<Vec<String>>,
+    data_rows: Vec<Vec<String>>,
+) -> Option<(Vec<Vec<String>>, Vec<bool>)> {
     let column_count = header_rows.first().or_else(|| data_rows.first()).map_or(0, Vec::len);
 
     if column_count == 0 {
@@ -928,7 +1005,7 @@ fn post_process_table_inner(
     // than a standalone column label. Geometry alone cannot distinguish "In thousands" from
     // "debit", and folding the latter silently moves its values under the next column (#2029).
     // ~keep
-    let mut split_title_value_columns: Vec<bool> = (0..column_count)
+    let split_title_value_columns: Vec<bool> = (0..column_count)
         .map(|column| {
             header_rows.len() >= 2
                 && column > 0
@@ -970,8 +1047,18 @@ fn post_process_table_inner(
         return None;
     }
 
+    Some((processed, split_title_value_columns))
+}
+
+/// Fold the empty, header-less and fragment columns into their neighbours.
+fn fold_fragment_columns(
+    processed: &mut [Vec<String>],
+    mut split_title_value_columns: Vec<bool>,
+    layout_guided: bool,
+    mut column_positions: Option<&mut Vec<u32>>,
+) -> Option<()> {
     let mut data_char_counts: Vec<usize> = (0..processed[0].len())
-        .map(|column| column_data_char_count(&processed, column))
+        .map(|column| column_data_char_count(processed, column))
         .collect();
     let mut total_data_chars: usize = data_char_counts.iter().sum();
     let mut col = 0;
@@ -1003,17 +1090,15 @@ fn post_process_table_inner(
         let drift_split_target = drift_fragment
             .then(|| {
                 let left = col.checked_sub(1).filter(|&neighbour| {
-                    columns_are_row_disjoint(&processed, neighbour, col)
-                        && column_reads_as_values(&processed, neighbour)
+                    columns_are_row_disjoint(processed, neighbour, col) && column_reads_as_values(processed, neighbour)
                 });
                 let right = (col + 1 < processed[0].len()).then_some(col + 1).filter(|&neighbour| {
-                    columns_are_row_disjoint(&processed, col, neighbour)
-                        && column_reads_as_values(&processed, neighbour)
+                    columns_are_row_disjoint(processed, col, neighbour) && column_reads_as_values(processed, neighbour)
                 });
                 left.or(right)
             })
             .flatten()
-            .filter(|_| column_reads_as_values(&processed, col));
+            .filter(|_| column_reads_as_values(processed, col));
         // ~keep The title column is the left neighbour, so it exists only when one does. Earlier
         // folds shift a flagged column left, and it can reach column 0 with its flag still set.
         let split_title_column = col
@@ -1032,7 +1117,7 @@ fn post_process_table_inner(
             && column_is_a_header_fragment(&header_text, col, processed[0].len(), empty_count, data_row_count);
 
         if data_empty {
-            merge_header_only_column(&mut processed, col, header_text, column_positions.as_deref_mut());
+            merge_header_only_column(processed, col, header_text, column_positions.as_deref_mut());
             total_data_chars -= data_char_counts.remove(col);
             split_title_value_columns.remove(col);
         } else if sparse_and_headerless || header_fragment || split_title_value_track {
@@ -1040,7 +1125,7 @@ fn post_process_table_inner(
             let previous_target_chars = data_char_counts[target_before_fold];
             let moved_chars = data_char_counts[col];
             fold_column_into_neighbour(
-                &mut processed,
+                processed,
                 col,
                 Some(target_before_fold),
                 split_title_column,
@@ -1053,7 +1138,7 @@ fn post_process_table_inner(
             };
             data_char_counts.remove(col);
             split_title_value_columns.remove(col);
-            let merged_chars = column_data_char_count(&processed, target_after_fold);
+            let merged_chars = column_data_char_count(processed, target_after_fold);
             data_char_counts[target_after_fold] = merged_chars;
             total_data_chars = total_data_chars - previous_target_chars - moved_chars + merged_chars;
         } else {
@@ -1083,20 +1168,10 @@ fn post_process_table_inner(
         return None;
     }
 
-    prune_spurious_interior_column(&mut processed, layout_guided, column_positions.as_deref_mut());
+    Some(())
+}
 
-    if layout_guided {
-        fold_coincident_fragment_columns_left(&mut processed, column_positions.as_deref_mut());
-    }
-
-    // An OCR-split row-label tail (a word-group, or the number in `Item 1`) mints its own
-    // near-empty column that would otherwise trip the sparsity/asymmetry gates below and reject
-    // the entire table. Fold it into its left neighbour before those gates run (#1797, #1928).
-    // Scoped to the OCR path; layout-guided regions have their own stray-column cleanup. ~keep
-    if !layout_guided {
-        fold_sparse_label_tail_columns_left(&mut processed, column_positions);
-    }
-
+fn reject_sparse_grid(processed: &[Vec<String>], layout_guided: bool) -> Option<()> {
     let data_row_count = processed.len() - 1;
     if data_row_count > 0 {
         for c in 0..processed[0].len() {
@@ -1134,36 +1209,38 @@ fn post_process_table_inner(
         }
     }
 
-    {
-        let total_data_cells = data_row_count * processed[0].len();
-        if total_data_cells > 0 {
-            let filled = processed[1..]
-                .iter()
-                .flat_map(|row| row.iter())
-                .filter(|cell| !cell.trim().is_empty())
-                .count();
-            let too_sparse = if layout_guided {
-                filled * 20 < total_data_cells * 3
-            } else {
-                filled * 5 < total_data_cells * 2
-            };
-            if too_sparse {
-                tracing::debug!(
-                    target: "xberg::table_reconstruct",
-                    reason = "overall_density",
-                    filled,
-                    total_data_cells,
-                    density = filled as f64 / total_data_cells as f64,
-                    limit = if layout_guided { 3.0 / 20.0 } else { 2.0 / 5.0 },
-                    rows = processed.len(),
-                    cols = processed[0].len(),
-                    "post_process_table_inner: rejected table"
-                );
-                return None;
-            }
+    let total_data_cells = data_row_count * processed[0].len();
+    if total_data_cells > 0 {
+        let filled = processed[1..]
+            .iter()
+            .flat_map(|row| row.iter())
+            .filter(|cell| !cell.trim().is_empty())
+            .count();
+        let too_sparse = if layout_guided {
+            filled * 20 < total_data_cells * 3
+        } else {
+            filled * 5 < total_data_cells * 2
+        };
+        if too_sparse {
+            tracing::debug!(
+                target: "xberg::table_reconstruct",
+                reason = "overall_density",
+                filled,
+                total_data_cells,
+                density = filled as f64 / total_data_cells as f64,
+                limit = if layout_guided { 3.0 / 20.0 } else { 2.0 / 5.0 },
+                rows = processed.len(),
+                cols = processed[0].len(),
+                "post_process_table_inner: rejected table"
+            );
+            return None;
         }
     }
 
+    Some(())
+}
+
+fn reject_list_or_word_grid(processed: &[Vec<String>], layout_guided: bool) -> Option<()> {
     // A candidate whose column 0 is bare list markers ("1.", "a)", "•") end to end — the
     // header row included — is an ordered/bulleted list, not a table: the marker is
     // line-numbering supplied by the source layout, not a discrete data value
@@ -1194,7 +1271,7 @@ fn post_process_table_inner(
         }
     }
 
-    let dense_numeric_grid = is_dense_numeric_grid(&processed);
+    let dense_numeric_grid = is_dense_numeric_grid(processed);
 
     if processed[0].len() >= 5 {
         let mut single_word_cells = 0usize;
@@ -1213,10 +1290,10 @@ fn post_process_table_inner(
             }
         }
         let threshold = if layout_guided { 85 } else { 70 };
-        let dense_scalar_grid = layout_guided && is_dense_scalar_grid(&processed);
+        let dense_scalar_grid = layout_guided && is_dense_scalar_grid(processed);
         if !dense_numeric_grid
             && !dense_scalar_grid
-            && !is_predominantly_numeric_short_grid(&processed)
+            && !is_predominantly_numeric_short_grid(processed)
             && non_empty_cells >= 6
             && single_word_cells * 100 > non_empty_cells * threshold
         {
@@ -1235,6 +1312,10 @@ fn post_process_table_inner(
         }
     }
 
+    Some(())
+}
+
+fn reject_text_flow(processed: &[Vec<String>], layout_guided: bool, definition_grid: bool) -> Option<()> {
     if processed[0].len() >= 2 {
         // The marker relaxation below applies only when column 0 has no header label of its
         // own. A header cell like "Line" or "#" means the punctuated numbers beneath it are
@@ -1291,88 +1372,95 @@ fn post_process_table_inner(
         }
     }
 
-    {
-        let num_cols = processed[0].len();
-        let col_char_counts: Vec<usize> = (0..num_cols)
-            .map(|c| {
-                processed[1..]
-                    .iter()
-                    .map(|row| row.get(c).map_or(0, |cell| cell.trim().len()))
-                    .sum()
-            })
-            .collect();
-        let total_chars_asym: usize = col_char_counts.iter().sum();
+    Some(())
+}
 
-        if total_chars_asym > 0 {
-            let (dominant_column, dominant_char_count) = col_char_counts
+fn reject_content_asymmetry(processed: &[Vec<String>], layout_guided: bool, definition_grid: bool) -> Option<()> {
+    let data_row_count = processed.len() - 1;
+    let num_cols = processed[0].len();
+    let col_char_counts: Vec<usize> = (0..num_cols)
+        .map(|c| {
+            processed[1..]
                 .iter()
-                .copied()
-                .enumerate()
-                .max_by_key(|&(_, count)| count)
-                .unwrap_or((0, 0));
-            let max_col_share = dominant_char_count as f64 / total_chars_asym as f64;
-            let dominant_threshold = if layout_guided { 0.92 } else { 0.85 };
-            let label_value_table = dominant_column == 0 && is_label_value_table(&processed);
-            // A definition grid's order column is short labels against single
-            // characters (`Credit Tier | x`, `Bad Debt Factor | =`), so it owns
-            // almost all the characters by construction; the caller established
-            // the label/value shape from geometry as well as text
-            // (xberg-io/xberg#3351).
-            if max_col_share > dominant_threshold && !label_value_table && !definition_grid {
-                tracing::debug!(
-                    target: "xberg::table_reconstruct",
-                    reason = "content_asymmetry_dominant_column",
-                    max_col_share,
-                    dominant_threshold,
-                    rows = processed.len(),
-                    cols = processed[0].len(),
-                    "post_process_table_inner: rejected table"
-                );
-                return None;
-            }
+                .map(|row| row.get(c).map_or(0, |cell| cell.trim().len()))
+                .sum()
+        })
+        .collect();
+    let total_chars_asym: usize = col_char_counts.iter().sum();
 
-            if !layout_guided {
-                for (c, &col_chars) in col_char_counts.iter().enumerate() {
-                    let char_share = col_chars as f64 / total_chars_asym as f64;
-                    let empty_in_col = processed[1..]
-                        .iter()
-                        .filter(|row| row.get(c).is_none_or(|cell| cell.trim().is_empty()))
-                        .count();
-                    let empty_ratio = empty_in_col as f64 / data_row_count as f64;
+    if total_chars_asym > 0 {
+        let (dominant_column, dominant_char_count) = col_char_counts
+            .iter()
+            .copied()
+            .enumerate()
+            .max_by_key(|&(_, count)| count)
+            .unwrap_or((0, 0));
+        let max_col_share = dominant_char_count as f64 / total_chars_asym as f64;
+        let dominant_threshold = if layout_guided { 0.92 } else { 0.85 };
+        let label_value_table = dominant_column == 0 && is_label_value_table(processed);
+        // A definition grid's order column is short labels against single
+        // characters (`Credit Tier | x`, `Bad Debt Factor | =`), so it owns
+        // almost all the characters by construction; the caller established
+        // the label/value shape from geometry as well as text
+        // (xberg-io/xberg#3351).
+        if max_col_share > dominant_threshold && !label_value_table && !definition_grid {
+            tracing::debug!(
+                target: "xberg::table_reconstruct",
+                reason = "content_asymmetry_dominant_column",
+                max_col_share,
+                dominant_threshold,
+                rows = processed.len(),
+                cols = processed[0].len(),
+                "post_process_table_inner: rejected table"
+            );
+            return None;
+        }
 
-                    // A column with its own non-empty header label (e.g. a bank statement's
-                    // "DEPOSIT", populated on only a minority of transaction rows) is a
-                    // legitimate, intentionally sparse column, not a stray annotation/footnote
-                    // fragment split from prose -- mirrors `prune_spurious_interior_column`'s
-                    // established rule elsewhere in this file (`header[column].trim().is_empty()`
-                    // gates eligibility there too), rather than introducing a new signal
-                    // (xberg-io/xberg#1649). ~keep
-                    let column_has_own_header = processed
-                        .first()
-                        .and_then(|header| header.get(c))
-                        .is_some_and(|cell| !cell.trim().is_empty());
-                    if column_is_a_sparse_fragment_for_ocr(col_chars, total_chars_asym, empty_in_col, data_row_count)
-                        && !column_has_own_header
-                    {
-                        tracing::debug!(
-                            target: "xberg::table_reconstruct",
-                            reason = "content_asymmetry_sparse_column",
-                            col = c,
-                            char_share,
-                            empty_ratio,
-                            char_share_limit = 0.15,
-                            empty_ratio_limit = 0.5,
-                            rows = processed.len(),
-                            cols = processed[0].len(),
-                            "post_process_table_inner: rejected table"
-                        );
-                        return None;
-                    }
+        if !layout_guided {
+            for (c, &col_chars) in col_char_counts.iter().enumerate() {
+                let char_share = col_chars as f64 / total_chars_asym as f64;
+                let empty_in_col = processed[1..]
+                    .iter()
+                    .filter(|row| row.get(c).is_none_or(|cell| cell.trim().is_empty()))
+                    .count();
+                let empty_ratio = empty_in_col as f64 / data_row_count as f64;
+
+                // A column with its own non-empty header label (e.g. a bank statement's
+                // "DEPOSIT", populated on only a minority of transaction rows) is a
+                // legitimate, intentionally sparse column, not a stray annotation/footnote
+                // fragment split from prose -- mirrors `prune_spurious_interior_column`'s
+                // established rule elsewhere in this file (`header[column].trim().is_empty()`
+                // gates eligibility there too), rather than introducing a new signal
+                // (xberg-io/xberg#1649). ~keep
+                let column_has_own_header = processed
+                    .first()
+                    .and_then(|header| header.get(c))
+                    .is_some_and(|cell| !cell.trim().is_empty());
+                if column_is_a_sparse_fragment_for_ocr(col_chars, total_chars_asym, empty_in_col, data_row_count)
+                    && !column_has_own_header
+                {
+                    tracing::debug!(
+                        target: "xberg::table_reconstruct",
+                        reason = "content_asymmetry_sparse_column",
+                        col = c,
+                        char_share,
+                        empty_ratio,
+                        char_share_limit = 0.15,
+                        empty_ratio_limit = 0.5,
+                        rows = processed.len(),
+                        cols = processed[0].len(),
+                        "post_process_table_inner: rejected table"
+                    );
+                    return None;
                 }
             }
         }
     }
 
+    Some(())
+}
+
+fn reject_wrapped_prose(processed: &[Vec<String>], definition_grid: bool, record_key: Option<usize>) -> Option<()> {
     if processed.len() > 3 && processed[0].len() >= 2 {
         let last_col = processed[0].len() - 1;
         let mut continuation_count = 0usize;
@@ -1396,7 +1484,7 @@ fn post_process_table_inner(
         }
         if eligible_transitions >= 3
             && continuation_count * 10 > eligible_transitions * 4
-            && !has_recurring_numeric_tracks(&processed)
+            && !has_recurring_numeric_tracks(processed)
         {
             tracing::debug!(
                 target: "xberg::table_reconstruct",
@@ -1417,7 +1505,7 @@ fn post_process_table_inner(
     // prose columns, not a table: a wrapped table cell continues in one column while the
     // others hold values (nougat_005 page 1 read its SUMMARY and INDICATORS columns as a
     // 16-row table, row by row). ~keep
-    if !definition_grid && !has_recurring_numeric_tracks(&processed) {
+    if !definition_grid && !has_recurring_numeric_tracks(processed) {
         // A record table restarts each wrapped cell at a key row and leaves the key column blank
         // on its continuation lines; its wraps are cells wrapping, not columns of running prose.
         // The Federal Register's measure tables restart on the `CMIT ID` column (xberg-io/xberg#3445).
@@ -1455,88 +1543,92 @@ fn post_process_table_inner(
         }
     }
 
-    {
-        let num_cols = processed[0].len();
-        let num_data_rows = processed.len() - 1;
-        if num_data_rows > 20 && num_cols <= 3 {
-            let total_data_cells = num_data_rows * num_cols;
-            let filled_cells = processed[1..]
-                .iter()
-                .flat_map(|row| row.iter())
-                .filter(|cell| !cell.trim().is_empty())
-                .count();
-            if total_data_cells > 0 && looks_like_prose_in_columns(&processed[1..], num_cols) {
-                tracing::debug!(
-                    target: "xberg::table_reconstruct",
-                    reason = "prose_in_columns_high_row_low_column",
-                    filled_cells,
-                    total_data_cells,
-                    fill_ratio = filled_cells as f64 / total_data_cells as f64,
-                    rows = processed.len(),
-                    cols = num_cols,
-                    "post_process_table_inner: rejected table"
-                );
-                return None;
-            }
+    Some(())
+}
+
+fn reject_prose_columns(processed: &[Vec<String>]) -> Option<()> {
+    let num_cols = processed[0].len();
+    let num_data_rows = processed.len() - 1;
+    if num_data_rows > 20 && num_cols <= 3 {
+        let total_data_cells = num_data_rows * num_cols;
+        let filled_cells = processed[1..]
+            .iter()
+            .flat_map(|row| row.iter())
+            .filter(|cell| !cell.trim().is_empty())
+            .count();
+        if total_data_cells > 0 && looks_like_prose_in_columns(&processed[1..], num_cols) {
+            tracing::debug!(
+                target: "xberg::table_reconstruct",
+                reason = "prose_in_columns_high_row_low_column",
+                filled_cells,
+                total_data_cells,
+                fill_ratio = filled_cells as f64 / total_data_cells as f64,
+                rows = processed.len(),
+                cols = num_cols,
+                "post_process_table_inner: rejected table"
+            );
+            return None;
         }
     }
 
-    {
-        let num_cols = processed[0].len();
-        let num_data_rows = processed.len() - 1;
-        if (3..=5).contains(&num_cols) && num_data_rows >= 5 {
-            let col_avg_lengths: Vec<f64> = (0..num_cols)
-                .map(|c| {
-                    let mut total_len = 0usize;
-                    let mut count = 0usize;
-                    for row in processed.iter().skip(1) {
-                        let cell = row.get(c).map(|s| s.trim()).unwrap_or("");
-                        if !cell.is_empty() {
-                            total_len += cell.len();
-                            count += 1;
-                        }
+    let num_cols = processed[0].len();
+    let num_data_rows = processed.len() - 1;
+    if (3..=5).contains(&num_cols) && num_data_rows >= 5 {
+        let col_avg_lengths: Vec<f64> = (0..num_cols)
+            .map(|c| {
+                let mut total_len = 0usize;
+                let mut count = 0usize;
+                for row in processed.iter().skip(1) {
+                    let cell = row.get(c).map(|s| s.trim()).unwrap_or("");
+                    if !cell.is_empty() {
+                        total_len += cell.len();
+                        count += 1;
                     }
-                    if count > 0 {
-                        total_len as f64 / count as f64
-                    } else {
-                        0.0
-                    }
-                })
-                .collect();
+                }
+                if count > 0 {
+                    total_len as f64 / count as f64
+                } else {
+                    0.0
+                }
+            })
+            .collect();
 
-            let text_col_avgs: Vec<f64> = col_avg_lengths.iter().copied().filter(|&avg| avg > 15.0).collect();
+        let text_col_avgs: Vec<f64> = col_avg_lengths.iter().copied().filter(|&avg| avg > 15.0).collect();
 
-            if text_col_avgs.len() >= 3 {
-                let min_avg = text_col_avgs.iter().copied().fold(f64::INFINITY, f64::min);
-                let max_avg = text_col_avgs.iter().copied().fold(0.0_f64, f64::max);
+        if text_col_avgs.len() >= 3 {
+            let min_avg = text_col_avgs.iter().copied().fold(f64::INFINITY, f64::min);
+            let max_avg = text_col_avgs.iter().copied().fold(0.0_f64, f64::max);
 
-                if min_avg > 0.0 && max_avg <= min_avg * 2.0 {
-                    let total_data_cells = num_data_rows * num_cols;
-                    let filled_cells = processed[1..]
-                        .iter()
-                        .flat_map(|row| row.iter())
-                        .filter(|cell| !cell.trim().is_empty())
-                        .count();
-                    let fill_rate = filled_cells as f64 / total_data_cells as f64;
-                    if fill_rate > 0.75 {
-                        tracing::debug!(
-                            target: "xberg::table_reconstruct",
-                            reason = "uniform_column_prose",
-                            min_avg,
-                            max_avg,
-                            fill_rate,
-                            fill_rate_limit = 0.75,
-                            rows = processed.len(),
-                            cols = num_cols,
-                            "post_process_table_inner: rejected table"
-                        );
-                        return None;
-                    }
+            if min_avg > 0.0 && max_avg <= min_avg * 2.0 {
+                let total_data_cells = num_data_rows * num_cols;
+                let filled_cells = processed[1..]
+                    .iter()
+                    .flat_map(|row| row.iter())
+                    .filter(|cell| !cell.trim().is_empty())
+                    .count();
+                let fill_rate = filled_cells as f64 / total_data_cells as f64;
+                if fill_rate > 0.75 {
+                    tracing::debug!(
+                        target: "xberg::table_reconstruct",
+                        reason = "uniform_column_prose",
+                        min_avg,
+                        max_avg,
+                        fill_rate,
+                        fill_rate_limit = 0.75,
+                        rows = processed.len(),
+                        cols = num_cols,
+                        "post_process_table_inner: rejected table"
+                    );
+                    return None;
                 }
             }
         }
     }
 
+    Some(())
+}
+
+fn normalize_cells(processed: &mut [Vec<String>]) {
     for cell in &mut processed[0] {
         let text = cell.trim().replace("  ", " ");
         *cell = text;
@@ -1548,10 +1640,10 @@ fn post_process_table_inner(
     // part code `HRE - HReco`). Row 0 already never reaches this loop, kept above (xberg-io/
     // xberg#1582). ~keep
     let numeric_columns: Vec<bool> = (0..processed[0].len())
-        .map(|col| column_is_numeric_for_normalization(&processed, col))
+        .map(|col| column_is_numeric_for_normalization(processed, col))
         .collect();
     let sign_columns: Vec<bool> = (0..processed[0].len())
-        .map(|col| next_column_holds_only_signed_numbers(&processed, col))
+        .map(|col| next_column_holds_only_signed_numbers(processed, col))
         .collect();
 
     for row in processed.iter_mut().skip(1) {
@@ -1570,15 +1662,6 @@ fn post_process_table_inner(
             }
         }
     }
-
-    tracing::debug!(
-        target: "xberg::table_reconstruct",
-        rows = processed.len(),
-        cols = processed[0].len(),
-        "post_process_table_inner: accepted table"
-    );
-
-    Some((processed, has_header))
 }
 
 fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {

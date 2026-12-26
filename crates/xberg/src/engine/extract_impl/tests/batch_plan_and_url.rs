@@ -240,7 +240,6 @@ async fn url_markdown_page_runs_through_pipeline_and_preserves_source_mime() {
     let uris: Vec<(&str, Option<&str>)> = result
         .uris
         .iter()
-        .flatten()
         .map(|uri| (uri.url.as_str(), uri.label.as_deref()))
         .collect();
     assert_eq!(
@@ -341,7 +340,6 @@ fn page_summary(result: &ExtractedDocument) -> (String, String, Vec<(String, Opt
         result
             .uris
             .iter()
-            .flatten()
             .map(|uri| (uri.url.clone(), uri.label.clone()))
             .collect(),
     )

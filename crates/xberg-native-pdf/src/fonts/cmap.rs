@@ -526,7 +526,7 @@ fn parse_escape_sequence(token: &str) -> Option<String> {
 /// # Arguments
 ///
 /// * `value` - A 32-bit value where the high 16 bits are the high surrogate
-///            and the low 16 bits are the low surrogate
+///   and the low 16 bits are the low surrogate
 ///
 /// # Returns
 ///

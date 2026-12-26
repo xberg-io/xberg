@@ -473,7 +473,7 @@ mod stage_tests {
             },
         };
         let mut result = crate::types::ExtractedDocument {
-            chunks: Some(vec![chunk]),
+            chunks: vec![chunk],
             ..Default::default()
         };
 

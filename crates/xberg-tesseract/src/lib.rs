@@ -174,6 +174,10 @@ macro_rules! ffi_extern {
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 
+/// Hash of this crate's sources, which `xberg` mixes into its extraction cache keys.
+#[doc(hidden)]
+pub const SOURCE_HASH: &str = env!("XBERG_SOURCE_HASH");
+
 pub use error::{Result, TesseractError};
 mod error;
 

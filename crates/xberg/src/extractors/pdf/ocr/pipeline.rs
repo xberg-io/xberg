@@ -4690,9 +4690,7 @@ impl MixedOcrContext<'_> {
         // After the undo: a read that was turned back has no word boxes left (see `undo_result_rotation`). ~keep
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         self.capture_band_redrawn_rows(page_idx, &extraction_result);
-        if let Some(usage) = extraction_result.llm_usage.take() {
-            self.accumulated_llm_usage.extend(usage);
-        }
+        self.accumulated_llm_usage.append(&mut extraction_result.llm_usage);
         let page_dims = retry_dpi.map(|_| (upright_width, upright_height)).or_else(|| {
             encoded
                 .iter()
@@ -6567,7 +6565,17 @@ impl MixedOcrContext<'_> {
             if let Some(text) = accepted_replacements.get_mut(&page)
                 && let Some(document) = self.structured_ocr_pages.get_mut(&page)
             {
-                rewrite.apply(document, text, page);
+                use crate::extractors::pdf::reconcile::span_edit;
+                if let Some(edits) = rewrite.edits(document, text, page) {
+                    span_edit::apply(
+                        span_edit::ReadSurfaces {
+                            text,
+                            words: None,
+                            document: Some(document),
+                        },
+                        edits,
+                    );
+                }
             }
         }
     }
@@ -10580,7 +10588,7 @@ fn recover_automatic_latin_rows(
     {
         return;
     }
-    super::layer_token_recovery::recover_latin_rows(
+    let edits = super::layer_token_recovery::recover_latin_rows(
         pdf,
         page_index,
         read,
@@ -10597,6 +10605,10 @@ fn recover_automatic_latin_rows(
             },
         },
     );
+    if let Some(edits) = edits {
+        use crate::extractors::pdf::reconcile::span_edit;
+        span_edit::apply(span_edit::ReadSurfaces::of(read), edits);
+    }
 }
 
 /// Clone an OCR config with word-level elements forced on for structure consumers.

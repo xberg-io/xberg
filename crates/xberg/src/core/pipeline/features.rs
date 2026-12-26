@@ -653,7 +653,7 @@ fn take_embedding_usage(result: &mut ExtractedDocument, memo: &EmbeddingMemo) {
     {
         let usages = memo.take_usage();
         if !usages.is_empty() {
-            result.llm_usage.get_or_insert_with(Vec::new).extend(usages);
+            result.llm_usage.extend(usages);
         }
     }
     #[cfg(not(feature = "embeddings"))]
@@ -675,11 +675,11 @@ fn attach_chunk_vectors(
 
     #[cfg(feature = "embeddings")]
     if let Some(ref embedding_config) = chunking_config.embedding
-        && let Some(ref mut chunks) = result.chunks
+        && !result.chunks.is_empty()
     {
         match crate::embeddings::generate_embeddings_for_chunks(
             config.plugins(),
-            chunks,
+            &mut result.chunks,
             embedding_config,
             &|| time_limit_reached(config),
             memo,
@@ -711,9 +711,9 @@ fn attach_chunk_vectors(
 
     #[cfg(feature = "sparse-embeddings")]
     if let Some(ref sparse_config) = chunking_config.sparse_embedding
-        && let Some(ref mut chunks) = result.chunks
+        && !result.chunks.is_empty()
     {
-        match crate::chunking::vectors::generate_sparse_vectors_for_chunks(chunks, sparse_config, &|| {
+        match crate::chunking::vectors::generate_sparse_vectors_for_chunks(&mut result.chunks, sparse_config, &|| {
             time_limit_reached(config)
         }) {
             Ok(true) => {}
@@ -742,11 +742,13 @@ fn attach_chunk_vectors(
 
     #[cfg(feature = "late-interaction")]
     if let Some(ref late_config) = chunking_config.late_interaction
-        && let Some(ref mut chunks) = result.chunks
+        && !result.chunks.is_empty()
     {
-        match crate::chunking::vectors::generate_late_interaction_vectors_for_chunks(chunks, late_config, &|| {
-            time_limit_reached(config)
-        }) {
+        match crate::chunking::vectors::generate_late_interaction_vectors_for_chunks(
+            &mut result.chunks,
+            late_config,
+            &|| time_limit_reached(config),
+        ) {
             Ok(true) => {}
             Ok(false) => report_stage_cut(
                 &mut result.processing_warnings,
@@ -809,13 +811,15 @@ pub(super) fn execute_chunking(
 }
 
 /// [`execute_chunking`] that shares already computed dense vectors through `memo`.
+/// Returns whether a chunker ran to the end, which an empty chunk list does not say.
 #[cfg(feature = "chunking")]
 fn execute_chunking_with_memo(
     result: &mut ExtractedDocument,
     config: &ExtractionConfig,
     heading_source_override: Option<&str>,
     memo: &EmbeddingMemo,
-) -> Result<()> {
+) -> Result<bool> {
+    let mut chunked_to_the_end = false;
     if let Some(ref chunking_config) = config.chunking {
         // Synchronous stage — `entered()` is safe here because no `.await` follows.
         #[cfg(feature = "otel")]
@@ -832,7 +836,7 @@ fn execute_chunking_with_memo(
                 }
             }
             crate::chunking::report_tokenizer_failure(&mut result.processing_warnings, failure_mark);
-            result.chunks = Some(code_chunks);
+            result.chunks = code_chunks;
 
             let resolved_config = chunking_config.resolve_preset();
 
@@ -856,7 +860,7 @@ fn execute_chunking_with_memo(
             }
             attach_chunk_vectors(result, &resolved_config, config, memo);
 
-            return Ok(());
+            return Ok(true);
         }
 
         let resolved_config = chunking_config.resolve_preset();
@@ -992,21 +996,19 @@ fn execute_chunking_with_memo(
 
         match chunked {
             Ok(chunking_result) => {
-                result.chunks = Some(chunking_result.chunks);
+                chunked_to_the_end = true;
+                result.chunks = chunking_result.chunks;
 
                 // `chunk_text_with_heading_source` resolves `heading_context` but never
                 // derives the binding-friendly `heading_path` breadcrumb from it — only
                 // `chunk_for_rag` and the code-chunk path did that (#256).
-                if let Some(ref mut chunks) = result.chunks {
-                    for chunk in chunks.iter_mut() {
-                        chunk.metadata.heading_path =
-                            crate::chunking::heading_path_from_context(&chunk.metadata.heading_context);
-                    }
+                for chunk in &mut result.chunks {
+                    chunk.metadata.heading_path =
+                        crate::chunking::heading_path_from_context(&chunk.metadata.heading_context);
                 }
 
-                if let Some(ref images) = result.images
-                    && let Some(ref mut chunks) = result.chunks
-                {
+                if let Some(ref images) = result.images {
+                    let chunks = &mut result.chunks;
                     // Page-addressable chunks (PDF, and any format with page boundaries):
                     // link an image when its page falls within the chunk's page range.
                     for chunk in chunks.iter_mut() {
@@ -1041,9 +1043,8 @@ fn execute_chunking_with_memo(
                     }
                 }
 
-                if let Some(ref structure) = result.document
-                    && let Some(ref mut chunks) = result.chunks
-                {
+                if let Some(ref structure) = result.document {
+                    let chunks = &mut result.chunks;
                     use crate::chunking::page_spans::RecordedRanges;
 
                     let map = result.plain_source_map.as_ref();
@@ -1079,7 +1080,7 @@ fn execute_chunking_with_memo(
     // Topic detection embeds before chunking can fail, so its usage is taken on every outcome.
     take_embedding_usage(result, memo);
 
-    Ok(())
+    Ok(chunked_to_the_end)
 }
 
 /// Chunks produced before Middle/Late post-processors run, so they can read `result.chunks`.
@@ -1198,8 +1199,8 @@ pub(super) fn execute_provisional_chunking(
         let vector_stages = split_chunk_vectors(config);
         let pass_config = vector_stages.as_ref().map_or(config, |split| &split.chunking_pass);
         let memo = EmbeddingMemo::default();
-        execute_chunking_with_memo(result, pass_config, heading_source_override, &memo)?;
-        let fingerprint = result.chunks.as_deref().map(chunk_fingerprints);
+        let chunked = execute_chunking_with_memo(result, pass_config, heading_source_override, &memo)?;
+        let fingerprint = chunked.then(|| chunk_fingerprints(&result.chunks));
         Ok(Some(ProvisionalChunks {
             fingerprint,
             vector_stages,
@@ -1232,38 +1233,39 @@ pub(super) fn execute_final_chunking(
     }
     #[cfg(feature = "chunking")]
     if let Some(provisional) = provisional {
-        let processed = result.chunks.take();
+        let mut processed = std::mem::take(&mut result.chunks);
         let pass_config = provisional
             .vector_stages
             .as_ref()
             .map_or(config, |split| &split.chunking_pass);
         let failure_mark = crate::chunking::tokenizer_failure_mark();
-        execute_chunking_with_memo(result, pass_config, heading_source_override, &provisional.memo)?;
+        let chunked = execute_chunking_with_memo(result, pass_config, heading_source_override, &provisional.memo)?;
         let final_pass_failed = crate::chunking::tokenizer_failure_since(failure_mark).is_some();
-        if let Some(mut processed) = processed {
+        // A provisional chunk list that a processor emptied is still the processor's answer.
+        if provisional.fingerprint.is_some() || !processed.is_empty() {
             // The warning says token_count is unset: counts the provisional pass measured must not stand beside it.
             if final_pass_failed {
                 for chunk in &mut processed {
                     chunk.metadata.token_count = None;
                 }
             }
-            match result.chunks.as_mut() {
-                Some(fresh) if provisional.fingerprint.as_deref() == Some(chunk_fingerprints(fresh).as_slice()) => {
-                    // Fresh chunking reads redacted content when anything was masked, so keep its
-                    // heading metadata even when processor edits let the provisional chunks stay.
-                    if redaction_masked {
-                        for (chunk, fresh_chunk) in processed.iter_mut().zip(fresh.iter()) {
-                            chunk.metadata.heading_context = fresh_chunk.metadata.heading_context.clone();
-                            chunk
-                                .metadata
-                                .heading_path
-                                .clone_from(&fresh_chunk.metadata.heading_path);
-                        }
+            if !chunked {
+                result.chunks = processed;
+            } else if provisional.fingerprint.as_deref() == Some(chunk_fingerprints(&result.chunks).as_slice()) {
+                // Fresh chunking reads redacted content when anything was masked, so keep its
+                // heading metadata even when processor edits let the provisional chunks stay.
+                if redaction_masked {
+                    for (chunk, fresh_chunk) in processed.iter_mut().zip(result.chunks.iter()) {
+                        chunk.metadata.heading_context = fresh_chunk.metadata.heading_context.clone();
+                        chunk
+                            .metadata
+                            .heading_path
+                            .clone_from(&fresh_chunk.metadata.heading_path);
                     }
-                    result.chunks = Some(processed);
                 }
-                Some(fresh) => carry_classifications(&processed, fresh),
-                None => result.chunks = Some(std::mem::take(&mut processed)),
+                result.chunks = processed;
+            } else {
+                carry_classifications(&processed, &mut result.chunks);
             }
         }
         if let Some(split) = provisional.vector_stages
@@ -1298,9 +1300,7 @@ pub(super) fn execute_language_detection(result: &mut ExtractedDocument, config:
 
         match crate::language_detection::detect_language_details(&result.content, lang_config) {
             Ok(details) => {
-                result.detected_languages = details
-                    .as_ref()
-                    .map(|details| details.iter().map(|detail| detail.language.clone()).collect());
+                result.detected_languages = details.iter().flatten().map(|detail| detail.language.clone()).collect();
                 result.detected_language_confidences = details.unwrap_or_default();
             }
             Err(e) => {
@@ -1350,9 +1350,7 @@ fn move_offsets_to_reduced_content(result: &mut ExtractedDocument) {
         );
     }
 
-    let Some(entities) = result.entities.as_mut() else {
-        return;
-    };
+    let entities = &mut result.entities;
     let mut order: Vec<usize> = (0..entities.len()).collect();
     order.sort_by_key(|&index| entities[index].start);
     let mut floor = 0;
@@ -1437,10 +1435,7 @@ pub(super) fn execute_token_reduction(
                 ..Default::default()
             };
 
-            let lang_owned = result
-                .detected_languages
-                .as_deref()
-                .and_then(|langs| langs.first().cloned());
+            let lang_owned = result.detected_languages.first().cloned();
             let lang_hint: Option<&str> = lang_owned.as_deref();
 
             let mut warnings: Vec<String> = Vec::new();
@@ -1512,7 +1507,7 @@ mod tests {
         };
         let mut result = ExtractedDocument {
             content: content.to_string(),
-            entities: Some(vec![entity("Bob Smith"), entity("Alice Johnson")]),
+            entities: vec![entity("Bob Smith"), entity("Alice Johnson")],
             ..Default::default()
         };
         let config = ExtractionConfig {
@@ -1526,7 +1521,7 @@ mod tests {
         execute_token_reduction(&mut result, &config, false).unwrap();
 
         assert!(result.content.len() < content.len(), "{}", result.content);
-        let entities = result.entities.expect("entities");
+        let entities = result.entities;
         assert_eq!(entities.len(), 2);
         for entity in &entities {
             let span = entity.start as usize..entity.end as usize;
@@ -1579,7 +1574,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, Some(&markdown)).unwrap();
 
-        let chunks = result.chunks.expect("chunks");
+        let chunks = result.chunks;
         let opening = chunks
             .iter()
             .find(|chunk| chunk.content.starts_with(heading))
@@ -1618,7 +1613,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, Some(&markdown)).unwrap();
 
-        let chunks = result.chunks.expect("chunks");
+        let chunks = result.chunks;
         let path_of = |needle: &str| {
             let chunk = chunks
                 .iter()
@@ -1670,7 +1665,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, Some(&markdown)).unwrap();
 
-        let chunks = result.chunks.expect("chunks");
+        let chunks = result.chunks;
         let second_page = chunks
             .iter()
             .find(|chunk| chunk.content.contains("Prose of"))
@@ -1704,7 +1699,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks");
+        let chunks = result.chunks;
         let last = chunks.last().expect("at least one chunk");
         assert!(
             last.metadata.byte_start >= 2,
@@ -1742,7 +1737,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks");
+        let chunks = result.chunks;
         let opening = chunks
             .iter()
             .find(|chunk| chunk.content.starts_with("## Organisation"))
@@ -1790,7 +1785,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks");
+        let chunks = result.chunks;
         let opening = chunks
             .iter()
             .find(|chunk| chunk.content.starts_with("## Organisation"))
@@ -2452,7 +2447,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         for chunk in &chunks {
             assert!(
@@ -2499,7 +2494,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         let all_content: String = chunks.iter().map(|c| c.content.as_str()).collect::<Vec<_>>().join(" ");
         assert!(
@@ -2527,7 +2522,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         assert_eq!(chunks[0].content, plain);
     }
@@ -2552,7 +2547,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         let all_content: String = chunks.iter().map(|c| c.content.as_str()).collect::<Vec<_>>().join("\n");
         assert!(
@@ -2577,7 +2572,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         for chunk in &chunks {
             assert!(
@@ -2601,7 +2596,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty(), "chunks must be non-empty");
         let has_provenance = chunks.iter().any(|c| c.metadata.first_page.is_some());
         assert!(
@@ -2627,9 +2622,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result
-            .chunks
-            .expect("chunks must be Some(...) — not null — for single-page with chunking configured");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty(), "chunks must be non-empty when content is present");
         let has_page_one = chunks.iter().any(|c| c.metadata.first_page == Some(1));
         assert!(
@@ -2668,7 +2661,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         for chunk in &chunks {
             assert!(
@@ -2712,7 +2705,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated for HTML output");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         let has_provenance = chunks.iter().any(|c| c.metadata.first_page.is_some());
         assert!(
@@ -2750,7 +2743,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must still be produced");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         for chunk in &chunks {
             assert_eq!(
@@ -2792,7 +2785,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated for Djot output");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         let has_provenance = chunks.iter().any(|c| c.metadata.first_page.is_some());
         assert!(
@@ -2829,7 +2822,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated");
+        let chunks = result.chunks;
         assert!(chunks.len() > 1, "small cap must produce multiple chunks");
         for chunk in &chunks {
             if chunk.metadata.first_page.is_some() {
@@ -2876,7 +2869,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be Some for plain single-page");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         for chunk in &chunks {
             assert_eq!(chunk.metadata.first_page, Some(1));
@@ -2896,9 +2889,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result
-            .chunks
-            .expect("chunks must be Some([]) not None for empty content");
+        let chunks = result.chunks;
         assert!(chunks.is_empty());
     }
 
@@ -2944,10 +2935,10 @@ mod tests {
     type ChunkSummary = (String, Option<u32>, Option<u32>, usize, usize);
 
     fn chunk_summary(result: &ExtractedDocument) -> Vec<ChunkSummary> {
+        assert!(!result.chunks.is_empty(), "chunks must be populated");
         result
             .chunks
-            .as_ref()
-            .expect("chunks must be populated")
+            .as_slice()
             .iter()
             .map(|c| {
                 (
@@ -3093,10 +3084,10 @@ mod tests {
 
     #[cfg(feature = "chunking")]
     fn body_chunks(result: &ExtractedDocument) -> Vec<(Option<u32>, Vec<String>)> {
+        assert!(!result.chunks.is_empty(), "chunks");
         result
             .chunks
-            .as_ref()
-            .expect("chunks")
+            .as_slice()
             .iter()
             .filter(|chunk| chunk.content.ends_with("pages."))
             .map(|chunk| (chunk.metadata.first_page, chunk.metadata.heading_path.clone()))
@@ -3155,7 +3146,8 @@ mod tests {
 
         execute_chunking(&mut result, &three_page_chunking_config(markdown), None).unwrap();
 
-        for chunk in result.chunks.as_ref().expect("chunks") {
+        assert!(!result.chunks.is_empty());
+        for chunk in &result.chunks {
             assert_eq!(chunk.metadata.first_page, None);
         }
     }
@@ -3192,7 +3184,8 @@ mod tests {
         .unwrap();
 
         assert!(result.plain_source_map.is_none());
-        for chunk in result.chunks.as_ref().expect("chunks") {
+        assert!(!result.chunks.is_empty());
+        for chunk in &result.chunks {
             assert!(!format!("{:?}", chunk.metadata.heading_context).contains("Zarnak"));
             assert!(
                 !chunk
@@ -3260,7 +3253,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         let has_populated_path = chunks
             .iter()
@@ -3317,7 +3310,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated");
+        let chunks = result.chunks;
         assert_eq!(
             chunks.len(),
             1,
@@ -3360,7 +3353,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be populated");
+        let chunks = result.chunks;
         assert!(chunks.len() > 1, "expected multiple chunks, got {}", chunks.len());
         for chunk in &chunks {
             assert!(
@@ -3413,7 +3406,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        assert!(result.chunks.is_some(), "code chunks must still be produced");
+        assert!(!result.chunks.is_empty(), "code chunks must still be produced");
         let warning = result
             .processing_warnings
             .iter()
@@ -3448,7 +3441,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        assert!(result.chunks.is_some(), "code chunks must still be produced");
+        assert!(!result.chunks.is_empty(), "code chunks must still be produced");
         assert_eq!(
             result.processing_warnings.len(),
             0,
@@ -3522,7 +3515,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("code chunks must be produced");
+        let chunks = result.chunks;
         assert_eq!(chunks.len(), 1);
         assert_eq!(
             chunks[0].metadata.token_count,
@@ -3590,7 +3583,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("code chunks must be produced");
+        let chunks = result.chunks;
         assert_eq!(chunks[0].metadata.token_count, None);
         assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
         assert!(result.processing_warnings[0].message.contains("failing-code-tokenizer"));
@@ -3633,7 +3626,7 @@ mod tests {
 
         execute_chunking(&mut result, &config, None).unwrap();
 
-        let chunks = result.chunks.expect("code chunks must be produced");
+        let chunks = result.chunks;
         assert_eq!(chunks.len(), 2);
         assert!(
             chunks.iter().all(|chunk| chunk.metadata.token_count.is_none()),
@@ -3691,7 +3684,7 @@ mod tests {
         ] {
             let result = chunk_twice_with_tokenizer(name, Some(""), &content, chunker_type);
 
-            let chunks = result.chunks.expect("chunks must still be produced");
+            let chunks = result.chunks;
             assert!(!chunks.is_empty());
             for chunk in &chunks {
                 assert_eq!(chunk.metadata.token_count, None, "{name}: {:?}", chunk.content);
@@ -3719,7 +3712,7 @@ mod tests {
             crate::chunking::ChunkerType::Text,
         );
 
-        let chunks = result.chunks.expect("chunks must be produced");
+        let chunks = result.chunks;
         assert!(chunks.len() > 1, "{chunks:?}");
         for chunk in &chunks {
             assert_eq!(chunk.metadata.token_count, None, "{:?}", chunk.content);
@@ -3790,12 +3783,12 @@ mod tests {
         };
 
         let provisional = execute_provisional_chunking(&mut result, &config, None, true).unwrap();
-        let counted = result.chunks.as_ref().expect("provisional chunks");
+        let counted = result.chunks.as_slice();
         assert!(counted.iter().all(|chunk| chunk.metadata.token_count.is_some()));
         broken.store(true, Ordering::SeqCst);
         execute_final_chunking(&mut result, &config, None, provisional, false).unwrap();
 
-        let chunks = result.chunks.expect("chunks must be produced");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         assert!(
             chunks.iter().all(|chunk| chunk.metadata.token_count.is_none()),
@@ -3889,7 +3882,8 @@ mod tests {
             "{:?}",
             healed.processing_warnings
         );
-        let chunks = healed.chunks.expect("chunks must be produced");
+        let chunks = healed.chunks;
+        assert!(!chunks.is_empty());
         assert!(chunks.iter().all(|chunk| chunk.metadata.token_count.is_some()));
     }
 
@@ -3909,7 +3903,8 @@ mod tests {
             "{:?}",
             result.processing_warnings
         );
-        let chunks = result.chunks.expect("chunks must be produced");
+        let chunks = result.chunks;
+        assert!(!chunks.is_empty());
         assert!(chunks.iter().all(|chunk| chunk.metadata.token_count.is_some()));
     }
 
@@ -3931,7 +3926,7 @@ mod tests {
         let provisional = execute_provisional_chunking(&mut result, &config, Some(heading_source), true)
             .expect("provisional chunking succeeds")
             .expect("provisional chunks are active");
-        let provisional_chunks = result.chunks.as_ref().expect("provisional chunks exist");
+        let provisional_chunks = result.chunks.as_slice();
         assert_eq!(provisional_chunks[0].metadata.heading_path, ["Contact Jane Doe"]);
 
         result.redaction_report = Some(crate::types::redaction::RedactionReport {
@@ -3940,7 +3935,8 @@ mod tests {
         });
         execute_final_chunking(&mut result, &config, None, Some(provisional), true).expect("final chunking succeeds");
 
-        let chunks = result.chunks.as_ref().expect("final chunks exist");
+        let chunks = result.chunks.as_slice();
+        assert!(!chunks.is_empty());
         assert!(
             chunks.iter().all(|chunk| chunk.metadata.heading_context.is_none()),
             "{:?}",
@@ -4148,7 +4144,7 @@ mod hosted_embedding_usage_tests {
 
     /// The usage entries, and how many requests the provider answered.
     async fn billed_and_sent(server: &MockServer, result: &ExtractedDocument) -> (Vec<Option<u64>>, usize) {
-        let usage = result.llm_usage.as_deref().unwrap_or_default();
+        let usage = result.llm_usage.as_slice();
         let requests = server.received_requests().await.expect("wire requests available");
         (usage.iter().map(|entry| entry.total_tokens).collect(), requests.len())
     }

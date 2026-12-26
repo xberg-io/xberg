@@ -112,7 +112,7 @@ fn compare_checked<E>(
         Vec::new()
     };
     let embedded_changes = if opts.include_embedded {
-        diff_embedded(a.children.as_deref(), b.children.as_deref(), opts, check)?
+        diff_embedded(&a.children, &b.children, opts, check)?
     } else {
         EmbeddedChanges::default()
     };
@@ -288,14 +288,11 @@ fn diff_metadata(a: &crate::types::metadata::Metadata, b: &crate::types::metadat
 }
 
 fn diff_embedded<E>(
-    a_children: Option<&[ArchiveEntry]>,
-    b_children: Option<&[ArchiveEntry]>,
+    a_entries: &[ArchiveEntry],
+    b_entries: &[ArchiveEntry],
     opts: &DiffOptions,
     check: &impl Fn() -> Result<(), E>,
 ) -> Result<EmbeddedChanges, E> {
-    let a_entries = a_children.unwrap_or(&[]);
-    let b_entries = b_children.unwrap_or(&[]);
-
     // An archive can hold one path more than once; the first entry is the one compared.
     let mut a_by_path: HashMap<&str, &ArchiveEntry> = HashMap::with_capacity(a_entries.len());
     for a_entry in a_entries {
@@ -526,11 +523,11 @@ mod tests {
     fn should_detect_added_embedded_child() {
         let a = empty_result();
         let mut b = empty_result();
-        b.children = Some(vec![ArchiveEntry {
+        b.children = vec![ArchiveEntry {
             path: "doc.txt".to_string(),
             mime_type: "text/plain".to_string(),
             result: Box::new(result_with_content("hello")),
-        }]);
+        }];
 
         let diff = compare(&a, &b, &DiffOptions::default());
         assert_eq!(diff.embedded_changes.added.len(), 1);
@@ -541,11 +538,11 @@ mod tests {
     #[test]
     fn should_detect_removed_embedded_child() {
         let mut a = empty_result();
-        a.children = Some(vec![ArchiveEntry {
+        a.children = vec![ArchiveEntry {
             path: "old.txt".to_string(),
             mime_type: "text/plain".to_string(),
             result: Box::new(result_with_content("old")),
-        }]);
+        }];
         let b = empty_result();
 
         let diff = compare(&a, &b, &DiffOptions::default());
@@ -564,7 +561,7 @@ mod tests {
 
     fn result_with_children(children: Vec<ArchiveEntry>) -> ExtractedDocument {
         ExtractedDocument {
-            children: Some(children),
+            children,
             ..Default::default()
         }
     }

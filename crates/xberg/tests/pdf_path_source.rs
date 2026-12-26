@@ -178,7 +178,7 @@ async fn pdf_path_with_embedded_files_keeps_attachment_discovery() {
         panic!("expected one PDF");
     };
     assert_eq!(document.content.trim(), "Path source");
-    let [child] = document.children.as_deref().unwrap() else {
+    let [child] = document.children.as_slice() else {
         panic!("expected one attachment");
     };
     assert_eq!(child.path, "attachment.txt");

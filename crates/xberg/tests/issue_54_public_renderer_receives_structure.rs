@@ -31,7 +31,7 @@ impl Renderer for StructureProbe {
         Ok(format!(
             "document={} elements={} content={}",
             result.document.is_some(),
-            result.elements.as_ref().map_or(0, Vec::len),
+            result.elements.len(),
             result.content,
         ))
     }

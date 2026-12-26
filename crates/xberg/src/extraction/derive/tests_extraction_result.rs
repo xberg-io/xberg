@@ -191,10 +191,10 @@ fn assert_final_page_slices(result: &ExtractedDocument, expected: &[String]) {
 }
 
 #[test]
-fn should_publish_no_ocr_page_failures_as_none_and_never_serialize_an_empty_list() {
+fn should_publish_no_ocr_page_failures_as_empty_and_never_serialize_them() {
     let result = derive_extraction_result(make_doc("pdf"), false, crate::core::config::OutputFormat::Plain);
 
-    assert_eq!(result.ocr_page_failures, None);
+    assert!(result.ocr_page_failures.is_empty());
     let serialized = serde_json::to_value(&result).unwrap();
     assert!(serialized.get("content").is_some());
     assert_eq!(serialized.get("ocr_page_failures"), None);
@@ -212,7 +212,7 @@ fn should_publish_ocr_page_failures_in_the_typed_field_only() {
 
     let result = derive_extraction_result(document, false, crate::core::config::OutputFormat::Plain);
 
-    assert_eq!(result.ocr_page_failures, Some(expected));
+    assert_eq!(result.ocr_page_failures, expected);
     assert!(!result.metadata.additional.contains_key("ocr_page_failures"));
 }
 

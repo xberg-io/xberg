@@ -75,9 +75,8 @@ impl Plugin for ElementTextRenderer {
 
 impl Renderer for ElementTextRenderer {
     fn render_result(&self, result: &ExtractedDocument) -> Result<String> {
-        let elements = result
-            .elements
-            .as_ref()
+        let elements = Some(&result.elements)
+            .filter(|elements| !elements.is_empty())
             .ok_or_else(|| XbergError::Other("renderer received a document with no elements".to_string()))?;
         Ok(elements.iter().map(|e| e.text.as_str()).collect::<Vec<_>>().join("\n"))
     }

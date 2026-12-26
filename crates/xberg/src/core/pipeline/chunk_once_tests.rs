@@ -41,7 +41,7 @@ impl PostProcessor for ChunkEditor {
                 .content
                 .push_str(" and a closing sentence that moves the last chunk");
         }
-        for chunk in result.chunks.iter_mut().flatten() {
+        for chunk in result.chunks.iter_mut() {
             if self.translate {
                 chunk.content = format!("[de] {}", chunk.content);
             } else {
@@ -106,7 +106,7 @@ async fn middle_stage_chunk_classifications_reach_the_result() {
     )
     .await;
 
-    let chunks = result.chunks.expect("chunking is configured");
+    let chunks = result.chunks;
     assert!(chunks.len() > 1, "fixture must produce several chunks");
     for chunk in &chunks {
         assert_eq!(
@@ -130,7 +130,7 @@ async fn middle_stage_chunk_text_edits_reach_the_result() {
     )
     .await;
 
-    let chunks = result.chunks.expect("chunking is configured");
+    let chunks = result.chunks;
     assert!(chunks.len() > 1, "fixture must produce several chunks");
     assert!(chunks.iter().all(|chunk| chunk.content.starts_with("[de] ")));
 }
@@ -147,7 +147,7 @@ async fn classifications_follow_their_text_when_content_changes_after_the_first_
     )
     .await;
 
-    let chunks = result.chunks.expect("chunking is configured");
+    let chunks = result.chunks;
     assert!(chunks.iter().any(|chunk| chunk.content.contains("closing sentence")));
     let (_appended, original) = chunks.split_last().expect("chunks exist");
     assert!(!original.is_empty());
@@ -238,7 +238,7 @@ mod vector_count {
     }
 
     fn assert_each_chunk_embedded_once(count: usize, result: ExtractedDocument) {
-        let chunks = result.chunks.expect("chunking is configured");
+        let chunks = result.chunks;
         assert!(chunks.len() > 1, "the document must be split");
         assert!(chunks.iter().all(|chunk| chunk.embedding.is_some()));
         let distinct: std::collections::HashSet<&str> = chunks.iter().map(|chunk| chunk.content.as_str()).collect();
@@ -300,7 +300,7 @@ mod vector_count {
         };
         let result = run_doc_with_processor(doc, processor, &config).await;
 
-        let chunks = result.chunks.expect("chunking is configured");
+        let chunks = result.chunks;
         let texts: Vec<&str> = chunks.iter().map(|chunk| chunk.content.as_str()).collect();
         assert_eq!(texts, functions);
         assert!(chunks.iter().all(|chunk| chunk.embedding == Some(vec![0.5; 3])));
@@ -402,7 +402,7 @@ mod vector_count {
     }
 
     fn assert_each_text_sent_once(sent: &[String], result: &ExtractedDocument) {
-        let chunks = result.chunks.as_deref().expect("chunking is configured");
+        let chunks = result.chunks.as_slice();
         assert_eq!(
             chunks.len(),
             2,

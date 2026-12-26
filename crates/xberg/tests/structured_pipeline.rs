@@ -132,10 +132,7 @@ async fn public_structured_extraction_populates_result_summary_and_errors() {
     assert_eq!(structured_output["vendor"].as_str(), Some("Acme Corp"));
     assert_eq!(structured_output["total"].as_str(), Some("$42.00"));
 
-    let usage = result
-        .llm_usage
-        .as_ref()
-        .expect("structured extraction should record LLM usage");
+    let usage = result.llm_usage.as_slice();
     assert!(
         usage.iter().any(|entry| entry.source == "structured_extraction"),
         "expected structured_extraction usage entry, got {:?}",

@@ -35,7 +35,7 @@ fn rewrite_references(document: &mut ExtractedDocument, names: &[String], prefix
     let shift = |offset: &mut usize| {
         *offset += prefix.len() * inserted.iter().filter(|position| **position < *offset).count();
     };
-    for chunk in document.chunks.iter_mut().flatten() {
+    for chunk in document.chunks.iter_mut() {
         shift(&mut chunk.metadata.byte_start);
         shift(&mut chunk.metadata.byte_end);
         insert_prefix(&mut chunk.content, names, prefix);
@@ -52,7 +52,7 @@ fn rewrite_references(document: &mut ExtractedDocument, names: &[String], prefix
     for page in document.pages.iter_mut().flatten() {
         insert_prefix(&mut page.content, names, prefix);
     }
-    for element in document.elements.iter_mut().flatten() {
+    for element in document.elements.iter_mut() {
         insert_prefix(&mut element.text, names, prefix);
     }
 }

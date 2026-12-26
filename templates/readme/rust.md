@@ -286,6 +286,23 @@ xberg = { version = "{{ version }}", features = ["pdf"] }
 
 No native libraries required. Works on all platforms including musl, Docker, and WASM.
 
+## Patched `sysinfo` is not part of the published crate
+
+This repository builds with a patched copy of `sysinfo` 0.39, which Xberg pulls in through `hf-hub` (model downloads).
+Cargo applies `[patch.crates-io]` only to the workspace that declares it, so a project that depends on `xberg` from
+crates.io gets upstream `sysinfo` without these two fixes:
+
+- on iOS, upstream 0.39 uses network APIs that iOS does not provide
+- on Linux, upstream 0.39 misses some cgroup memory limits, which are used to size download buffers
+
+To get both fixes, copy [`vendored/sysinfo`](https://github.com/xberg-io/xberg/tree/main/vendored/sysinfo) into your
+project and patch it in your workspace manifest:
+
+```toml
+[patch.crates-io]
+sysinfo = { path = "vendored/sysinfo" }
+```
+
 ## Documentation
 
 **[API Documentation](https://docs.rs/xberg)** – Complete API reference with examples

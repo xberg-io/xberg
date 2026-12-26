@@ -381,7 +381,7 @@ async fn hosted_chunk_embeddings_use_the_injected_client() {
         .await
         .expect("extraction succeeds");
 
-    let chunks = output.results[0].chunks.as_ref().expect("chunks");
+    let chunks = output.results[0].chunks.as_slice();
     assert_eq!(chunks[0].embedding, Some(vec![1.0, 0.0]));
     assert_eq!(client.sources(), ["embeddings"]);
 }
@@ -496,7 +496,7 @@ async fn llm_entity_recognition_uses_the_injected_client() {
         .await
         .expect("extraction succeeds");
 
-    let entities = output.results[0].entities.as_ref().expect("entities");
+    let entities = output.results[0].entities.as_slice();
     let texts: Vec<&str> = entities.iter().map(|entity| entity.text.as_str()).collect();
     assert_eq!(texts, ["Acme Corp"]);
     assert_eq!(client.sources(), ["ner"]);

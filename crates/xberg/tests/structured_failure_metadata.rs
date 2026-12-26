@@ -95,7 +95,7 @@ fn assert_safe(text: &str, server: &MockServer) {
 }
 
 fn assert_usage(output: &xberg::ExtractionResult, has_choices: bool, has_tokens: bool) {
-    let entries = output.results[0].llm_usage.as_ref().expect("attempt usage survives");
+    let entries = output.results[0].llm_usage.as_slice();
     assert_eq!(entries.len(), 1);
     assert_usage_fields(&entries[0], has_choices, has_tokens);
 }
@@ -160,7 +160,7 @@ async fn valid_json_cut_off_at_the_token_limit_fails_and_retains_attempt_usage()
     mount(&server, body).await;
     let output = run(&server, &config(&server)).await;
     assert_failed(&output, &server, "cut off at the token limit");
-    let usage = output.results[0].llm_usage.as_ref().expect("attempt usage survives");
+    let usage = output.results[0].llm_usage.as_slice();
     assert_eq!(usage.len(), 1);
     assert_eq!(usage[0].finish_reason.as_deref(), Some("length"));
     assert_eq!(usage[0].total_tokens, Some(29));
@@ -238,7 +238,7 @@ async fn invalid_schema_has_no_attempt_metadata_and_no_requests() {
     .await
     .expect("base extraction survives");
     assert_eq!(output.results.len(), 1);
-    assert!(output.results[0].llm_usage.is_none());
+    assert!(output.results[0].llm_usage.is_empty());
     assert_failed(&output, &server, "invalid structured extraction schema");
     assert_eq!(server.received_requests().await.expect("requests").len(), 0);
 }

@@ -408,7 +408,7 @@ fn token_source() -> DerivedResult {
     document.metadata.title = Some("CedarLane".into());
     let result = prepare(document);
     assert!(
-        result.uris.is_none(),
+        result.uris.is_empty(),
         "the abandoned link destination belongs only to formatted output"
     );
     result

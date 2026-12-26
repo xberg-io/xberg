@@ -36,6 +36,8 @@ use ocr_frame::move_ocr_boxes_to_user_space;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) mod ocr_frame;
 mod representation;
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(super) mod span_edit;
 mod table_continuation;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 mod table_replacement;

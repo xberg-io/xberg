@@ -829,7 +829,7 @@ fn detach_from_source(document: &mut InternalDocument, source: &std::ops::Range<
         if let Some(images) = document.images.as_mut() {
             detach_images(images, source);
         }
-        for child in document.children.iter_mut().flatten() {
+        for child in document.children.iter_mut() {
             detach_document(&mut child.result, source);
         }
     }
@@ -1781,6 +1781,264 @@ struct PageOcrLayoutContext<'a> {
     rendered_layout_pages: Vec<bool>,
 }
 
+/// What the layout pass ahead of OCR found. A field that is `None` leaves the caller's value as it
+/// was.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+#[derive(Default)]
+struct OcrLayoutPass {
+    layout: Option<(
+        Vec<std::sync::Arc<image::RgbImage>>,
+        Vec<crate::layout::DetectionResult>,
+    )>,
+    acceleration_override: Option<Option<crate::core::config::acceleration::AccelerationConfig>>,
+    raster_dpis: crate::pdf::render::OcrRasterDpis,
+    rendered_pages: Option<Vec<bool>>,
+    warning: Option<crate::types::ProcessingWarning>,
+    // `xberg_native_pdf` glyph-drop warnings captured while the layout pass rendered its pages (#353).
+    // Only this path has them: it is the only render call site routed through `spawn_blocking`.
+    glyph_drop_warnings: Vec<crate::types::ProcessingWarning>,
+    gate_decisions: OcrLayoutGateDecisions,
+}
+
+/// Run layout detection for OCR. A failure is logged and reported as a warning.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+async fn run_layout_pass_for_ocr(
+    content: &bytes::Bytes,
+    config: &ExtractionConfig,
+    layout_config: &crate::core::config::LayoutDetectionConfig,
+    layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+) -> OcrLayoutPass {
+    let thread_budget = config.thread_budget();
+    let default_security_limits = crate::extractors::security::SecurityLimits::default();
+    let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
+    match layout_runner::run_layout_for_ocr_with_pages(
+        content,
+        layout_config,
+        thread_budget,
+        security_limits,
+        config.images.as_ref(),
+        layout_pages,
+        pdf_reopen(config),
+        config.runtime.cancel_token.as_ref(),
+    )
+    .await
+    {
+        Ok((
+            layout_runner::LayoutAttempt {
+                output:
+                    layout_runner::LayoutRunOutput {
+                        data: Some((images, _, _, detections)),
+                        gate_decisions,
+                        raster_dpis,
+                        rendered_pages,
+                        ..
+                    },
+                acceleration_override,
+                warning,
+            },
+            glyph_drop_warnings,
+        )) => OcrLayoutPass {
+            layout: Some((images, detections)),
+            acceleration_override: Some(acceleration_override),
+            raster_dpis,
+            rendered_pages: Some(rendered_pages),
+            warning,
+            glyph_drop_warnings,
+            gate_decisions: layout_gate_metadata(gate_decisions.as_deref()),
+        },
+        Ok((
+            layout_runner::LayoutAttempt {
+                output:
+                    layout_runner::LayoutRunOutput {
+                        data: None,
+                        gate_decisions,
+                        ..
+                    },
+                acceleration_override: _,
+                warning,
+            },
+            glyph_drop_warnings,
+        )) => {
+            tracing::info!("OCR layout: layout gate skipped every page, continuing without layout assembly");
+            OcrLayoutPass {
+                warning,
+                glyph_drop_warnings,
+                gate_decisions: layout_gate_metadata(gate_decisions.as_deref()),
+                ..Default::default()
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                error = %error,
+                "OCR layout detection failed; continuing without layout assembly"
+            );
+            OcrLayoutPass {
+                warning: Some(layout_runner::layout_failure_warning(&error)),
+                ..Default::default()
+            }
+        }
+    }
+}
+
+/// Read the whole document through `pipeline` and build the OCR result from that run.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[allow(clippy::too_many_arguments)]
+async fn run_whole_document_ocr_pipeline(
+    content: &bytes::Bytes,
+    config: &ExtractionConfig,
+    path: Option<&std::path::Path>,
+    #[cfg_attr(not(paddle_ocr), allow(unused_variables))] ocr_config: &crate::core::config::OcrConfig,
+    pipeline: &crate::core::config::OcrPipelineConfig,
+    page_ocr_hints: Option<ocr::PageOcrHints>,
+    #[cfg(feature = "layout-detection")] prepared_layout_inputs: Option<&(
+        Vec<image::DynamicImage>,
+        Vec<crate::layout::DetectionResult>,
+    )>,
+    layout_report: (
+        OcrLayoutGateDecisions,
+        Option<crate::types::ProcessingWarning>,
+        Vec<crate::types::ProcessingWarning>,
+    ),
+) -> ocr::OcrRunResult<WholePageOcr> {
+    #[cfg_attr(not(feature = "formula-recognition"), allow(unused_mut))]
+    let (ocr_layout_gate_decisions, layout_warning, mut layout_glyph_drop_warnings) = layout_report;
+    #[cfg(feature = "layout-detection")]
+    let ocr_images = prepared_layout_inputs.map(|(images, _)| images.as_slice());
+    #[cfg(feature = "layout-detection")]
+    let layout_detections = prepared_layout_inputs.map(|(_, detections)| detections.as_slice());
+
+    #[cfg(paddle_ocr)]
+    // The synthesized classical pipeline is an automatic page-quality fallback. Running
+    // it here as one document lets a good page's score hide a bad page, so use the same
+    // page-local runner as selected-page OCR. Explicit pipelines retain their configured
+    // document scope because their stages may intentionally process the document. ~keep
+    if ocr::uses_default_ocr_pipeline(ocr_config)
+        && crate::plugins::registry::backend_is(&ocr_config.backend, crate::plugins::registry::TESSERACT)
+    {
+        let (text, tables, elements, document, usage, page_texts, rasters, formulas, preprocessing, confidence) =
+            Box::pin(ocr::extract_full_document_ocr_pipeline_per_page(
+                content,
+                config,
+                path,
+                page_ocr_hints,
+                #[cfg(feature = "layout-detection")]
+                prepared_layout_inputs,
+            ))
+            .await?;
+        #[cfg(feature = "formula-recognition")]
+        let (mut document, mut formulas, mut usage) = (document, formulas, usage);
+        #[cfg(feature = "formula-recognition")]
+        if let (Some((images, detections)), Some(context)) =
+            (prepared_layout_inputs, FormulaContext::new(config, content))
+        {
+            let warnings = recognize_pdf_formula_regions(
+                document.as_mut(),
+                &mut formulas,
+                images,
+                detections,
+                &context,
+                &mut usage,
+            )
+            .await?;
+            crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
+        }
+        return Ok(WholePageOcr {
+            text,
+            tables,
+            elements,
+            document,
+            llm_usage: usage,
+            page_texts,
+            page_rasters: rasters,
+            formulas,
+            preprocessing_by_page: preprocessing,
+            confidence_by_page: confidence,
+            layout_gate_audit: ocr_layout_gate_decisions,
+            layout_warning,
+            layout_render_warnings: layout_glyph_drop_warnings,
+            discarded_visible_native_page: false,
+        });
+    }
+
+    let (
+        mut text,
+        mut ocr_tables,
+        ocr_elements,
+        mut pipeline_doc,
+        llm_usage,
+        mut ocr_pts,
+        pipeline_rasters,
+        pipeline_formulas,
+        preprocessing,
+        pipeline_ocr_confidence,
+    ) = Box::pin(ocr::run_ocr_pipeline(
+        Some(content),
+        #[cfg(feature = "layout-detection")]
+        ocr_images,
+        #[cfg(not(feature = "layout-detection"))]
+        None,
+        #[cfg(feature = "layout-detection")]
+        layout_detections,
+        config,
+        pipeline,
+        path,
+        page_ocr_hints,
+    ))
+    .await?;
+    // GH#1892: the whole-document route repaired nothing, so `numeric_repair` was honoured for
+    // `force_ocr_pages` and silently ignored for `force_ocr` under one identical flag. Placed
+    // ahead of formula recognition on purpose -- see the function's own doc comment. ~keep
+    if ocr::numeric_repair_enabled(config) {
+        ocr::apply_numeric_repair_to_whole_document_ocr(
+            &mut text,
+            &mut ocr_pts,
+            pipeline_doc.as_mut(),
+            &mut ocr_tables,
+            config,
+        );
+    }
+    #[cfg(feature = "formula-recognition")]
+    let (mut pipeline_doc, mut pipeline_formulas, mut llm_usage) = (pipeline_doc, pipeline_formulas, llm_usage);
+    #[cfg(feature = "formula-recognition")]
+    if let (Some((images, detections)), Some(context)) = (prepared_layout_inputs, FormulaContext::new(config, content))
+    {
+        let warnings = recognize_pdf_formula_regions(
+            pipeline_doc.as_mut(),
+            &mut pipeline_formulas,
+            images,
+            detections,
+            &context,
+            &mut llm_usage,
+        )
+        .await?;
+        crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
+    }
+    Ok(WholePageOcr {
+        text,
+        tables: ocr_tables,
+        elements: ocr_elements,
+        document: pipeline_doc,
+        llm_usage,
+        page_texts: ocr_pts,
+        page_rasters: pipeline_rasters,
+        formulas: pipeline_formulas,
+        preprocessing_by_page: preprocessing,
+        confidence_by_page: pipeline_ocr_confidence,
+        layout_gate_audit: ocr_layout_gate_decisions,
+        layout_warning,
+        layout_render_warnings: layout_glyph_drop_warnings,
+        discarded_visible_native_page: false,
+    })
+}
+
 /// Run OCR with optional layout detection on PDF bytes.
 ///
 /// Reuses detections from native extraction when available. Otherwise, when
@@ -1804,21 +2062,12 @@ async fn run_ocr_with_layout_pages(
         #[cfg(all(feature = "pdf", feature = "layout-detection"))]
         mut rendered_layout_pages,
     } = context;
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    let mut layout_warning = None;
     #[cfg(not(all(feature = "pdf", feature = "layout-detection")))]
     let layout_warning = None;
 
-    // `xberg_native_pdf` glyph-drop warnings captured while the layout pass rendered
-    // its pages (#353); populated only on the layout-detection path, since
-    // that is the only render call site routed through `spawn_blocking`.
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    let mut layout_glyph_drop_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
     #[cfg(not(all(feature = "pdf", feature = "layout-detection")))]
     let layout_glyph_drop_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
 
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    let mut ocr_layout_gate_decisions: OcrLayoutGateDecisions = (None, None);
     #[cfg(not(all(feature = "pdf", feature = "layout-detection")))]
     let ocr_layout_gate_decisions: OcrLayoutGateDecisions = (None, None);
 
@@ -1827,87 +2076,39 @@ async fn run_ocr_with_layout_pages(
     let mut layout_acceleration_override = precomputed_layout_acceleration_override;
 
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    let mut layout_raster_dpis = crate::pdf::render::OcrRasterDpis::new();
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    let owned_layout = if precomputed_layout_detections.is_none() || precomputed_layout_images.is_none() {
-        if let Some(layout_config) = config.resolved_layout_config() {
-            let thread_budget = config.thread_budget();
-            let default_security_limits = crate::extractors::security::SecurityLimits::default();
-            let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-            match layout_runner::run_layout_for_ocr_with_pages(
-                content,
-                layout_config.as_ref(),
-                thread_budget,
-                security_limits,
-                config.images.as_ref(),
-                layout_pages,
-                pdf_reopen(config),
-                config.runtime.cancel_token.as_ref(),
-            )
-            .await
-            {
-                Ok((
-                    layout_runner::LayoutAttempt {
-                        output:
-                            layout_runner::LayoutRunOutput {
-                                data: Some(layout),
-                                gate_decisions,
-                                raster_dpis,
-                                rendered_pages,
-                                ..
-                            },
-                        acceleration_override,
-                        warning,
-                    },
-                    glyph_drop_warnings,
-                )) => {
-                    layout_acceleration_override = acceleration_override;
-                    layout_raster_dpis = raster_dpis;
-                    rendered_layout_pages = rendered_pages;
-                    layout_warning = warning;
-                    layout_glyph_drop_warnings = glyph_drop_warnings;
-                    ocr_layout_gate_decisions = layout_gate_metadata(gate_decisions.as_deref());
-                    Some(layout)
-                }
-                Ok((
-                    layout_runner::LayoutAttempt {
-                        output:
-                            layout_runner::LayoutRunOutput {
-                                data: None,
-                                gate_decisions,
-                                ..
-                            },
-                        acceleration_override: _,
-                        warning,
-                    },
-                    glyph_drop_warnings,
-                )) => {
-                    layout_warning = warning;
-                    layout_glyph_drop_warnings = glyph_drop_warnings;
-                    tracing::info!("OCR layout: layout gate skipped every page, continuing without layout assembly");
-                    ocr_layout_gate_decisions = layout_gate_metadata(gate_decisions.as_deref());
-                    None
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        error = %error,
-                        "OCR layout detection failed; continuing without layout assembly"
-                    );
-                    layout_warning = Some(layout_runner::layout_failure_warning(&error));
-                    None
-                }
-            }
-        } else {
-            None
-        }
+    let layout_pass = if (precomputed_layout_detections.is_none() || precomputed_layout_images.is_none())
+        && let Some(layout_config) = config.resolved_layout_config()
+    {
+        run_layout_pass_for_ocr(content, config, layout_config.as_ref(), layout_pages).await
     } else {
-        None
+        OcrLayoutPass::default()
     };
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    let OcrLayoutPass {
+        layout: owned_layout,
+        acceleration_override,
+        raster_dpis: layout_raster_dpis,
+        rendered_pages,
+        warning: layout_warning,
+        glyph_drop_warnings,
+        gate_decisions: ocr_layout_gate_decisions,
+    } = layout_pass;
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg_attr(not(feature = "formula-recognition"), allow(unused_mut))]
+    let mut layout_glyph_drop_warnings = glyph_drop_warnings;
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    if let Some(replacement) = acceleration_override {
+        layout_acceleration_override = replacement;
+    }
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    if let Some(pages) = rendered_pages {
+        rendered_layout_pages = pages;
+    }
 
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
     let layout_inputs = match (precomputed_layout_images, precomputed_layout_detections) {
         (Some(images), Some(detections)) => Some((images, detections)),
-        _ => owned_layout.map(|(images, _, _, detections)| (images, detections)),
+        _ => owned_layout,
     };
     #[cfg(all(not(feature = "pdf"), feature = "layout-detection"))]
     let layout_inputs = precomputed_layout_images.zip(precomputed_layout_detections);
@@ -2014,129 +2215,18 @@ async fn run_ocr_with_layout_pages(
     if let Some(pipeline) = ocr_config.effective_pipeline()
         && !has_accepted_first_pass
     {
-        #[cfg(paddle_ocr)]
-        // The synthesized classical pipeline is an automatic page-quality fallback. Running
-        // it here as one document lets a good page's score hide a bad page, so use the same
-        // page-local runner as selected-page OCR. Explicit pipelines retain their configured
-        // document scope because their stages may intentionally process the document. ~keep
-        if ocr::uses_default_ocr_pipeline(ocr_config)
-            && crate::plugins::registry::backend_is(&ocr_config.backend, crate::plugins::registry::TESSERACT)
-        {
-            let (text, tables, elements, document, usage, page_texts, rasters, formulas, preprocessing, confidence) =
-                Box::pin(ocr::extract_full_document_ocr_pipeline_per_page(
-                    content,
-                    config,
-                    path,
-                    page_ocr_hints,
-                    #[cfg(feature = "layout-detection")]
-                    prepared_layout_inputs.as_ref(),
-                ))
-                .await?;
-            #[cfg(feature = "formula-recognition")]
-            let (mut document, mut formulas, mut usage) = (document, formulas, usage);
-            #[cfg(feature = "formula-recognition")]
-            if let (Some((images, detections)), Some(context)) =
-                (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
-            {
-                let warnings = recognize_pdf_formula_regions(
-                    document.as_mut(),
-                    &mut formulas,
-                    images,
-                    detections,
-                    &context,
-                    &mut usage,
-                )
-                .await?;
-                crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
-            }
-            return Ok(WholePageOcr {
-                text,
-                tables,
-                elements,
-                document,
-                llm_usage: usage,
-                page_texts,
-                page_rasters: rasters,
-                formulas,
-                preprocessing_by_page: preprocessing,
-                confidence_by_page: confidence,
-                layout_gate_audit: ocr_layout_gate_decisions,
-                layout_warning,
-                layout_render_warnings: layout_glyph_drop_warnings,
-                discarded_visible_native_page: false,
-            });
-        }
-
-        let (
-            mut text,
-            mut ocr_tables,
-            ocr_elements,
-            mut pipeline_doc,
-            llm_usage,
-            mut ocr_pts,
-            pipeline_rasters,
-            pipeline_formulas,
-            preprocessing,
-            pipeline_ocr_confidence,
-        ) = Box::pin(ocr::run_ocr_pipeline(
-            Some(content),
-            #[cfg(feature = "layout-detection")]
-            ocr_images,
-            #[cfg(not(feature = "layout-detection"))]
-            None,
-            #[cfg(feature = "layout-detection")]
-            layout_detections,
+        return Box::pin(run_whole_document_ocr_pipeline(
+            content,
             config,
-            &pipeline,
             path,
+            ocr_config,
+            &pipeline,
             page_ocr_hints,
+            #[cfg(feature = "layout-detection")]
+            prepared_layout_inputs.as_ref(),
+            (ocr_layout_gate_decisions, layout_warning, layout_glyph_drop_warnings),
         ))
-        .await?;
-        // GH#1892: the whole-document route repaired nothing, so `numeric_repair` was honoured for
-        // `force_ocr_pages` and silently ignored for `force_ocr` under one identical flag. Placed
-        // ahead of formula recognition on purpose -- see the function's own doc comment. ~keep
-        if ocr::numeric_repair_enabled(config) {
-            ocr::apply_numeric_repair_to_whole_document_ocr(
-                &mut text,
-                &mut ocr_pts,
-                pipeline_doc.as_mut(),
-                &mut ocr_tables,
-                config,
-            );
-        }
-        #[cfg(feature = "formula-recognition")]
-        let (mut pipeline_doc, mut pipeline_formulas, mut llm_usage) = (pipeline_doc, pipeline_formulas, llm_usage);
-        #[cfg(feature = "formula-recognition")]
-        if let (Some((images, detections)), Some(context)) =
-            (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
-        {
-            let warnings = recognize_pdf_formula_regions(
-                pipeline_doc.as_mut(),
-                &mut pipeline_formulas,
-                images,
-                detections,
-                &context,
-                &mut llm_usage,
-            )
-            .await?;
-            crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
-        }
-        return Ok(WholePageOcr {
-            text,
-            tables: ocr_tables,
-            elements: ocr_elements,
-            document: pipeline_doc,
-            llm_usage,
-            page_texts: ocr_pts,
-            page_rasters: pipeline_rasters,
-            formulas: pipeline_formulas,
-            preprocessing_by_page: preprocessing,
-            confidence_by_page: pipeline_ocr_confidence,
-            layout_gate_audit: ocr_layout_gate_decisions,
-            layout_warning,
-            layout_render_warnings: layout_glyph_drop_warnings,
-            discarded_visible_native_page: false,
-        });
+        .await;
     }
 
     let (

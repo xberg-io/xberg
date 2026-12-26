@@ -66,5 +66,5 @@ async fn classification_single_label_yields_an_allowed_label() {
         labels.iter().any(|l| ["invoice", "memo", "purchase_order"].contains(l)),
         "returned label must be one of the configured options, got {labels:?}",
     );
-    assert!(result.llm_usage.is_some(), "llm_usage should be populated");
+    assert!(!result.llm_usage.is_empty(), "llm_usage should be populated");
 }

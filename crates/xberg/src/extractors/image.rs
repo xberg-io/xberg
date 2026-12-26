@@ -4719,7 +4719,7 @@ impl ImageExtractor {
             };
             doc.metadata = ocr_metadata;
             doc.formulas = ocr_formulas;
-            doc.llm_usage = ocr_llm_usage;
+            doc.llm_usage = Some(ocr_llm_usage).filter(|usage| !usage.is_empty());
             doc.processing_warnings = processing_warnings;
             Self::mark_ocr_extraction(&mut doc);
 
@@ -4838,7 +4838,7 @@ impl ImageExtractor {
             let mut doc = build_image_ocr_document(ocr_internal_document, &ocr_content);
             doc.metadata = ocr_metadata;
             doc.formulas = ocr_formulas;
-            doc.llm_usage = ocr_llm_usage;
+            doc.llm_usage = Some(ocr_llm_usage).filter(|usage| !usage.is_empty());
             doc.processing_warnings = processing_warnings;
             Self::mark_ocr_extraction(&mut doc);
             doc.prebuilt_ocr_elements = ocr_elements;

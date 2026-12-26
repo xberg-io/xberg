@@ -125,7 +125,7 @@ mod automatic_paddle {
             "uniform raster must not trigger the automatic Paddle stage: {:?}",
             result.processing_warnings
         );
-        assert!(result.ocr_page_failures.as_ref().is_none_or(Vec::is_empty));
+        assert!(result.ocr_page_failures.is_empty());
     }
 
     #[tokio::test]

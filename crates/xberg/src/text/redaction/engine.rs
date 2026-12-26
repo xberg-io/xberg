@@ -333,7 +333,7 @@ async fn redact_counted(
             }
             .await;
             if !usages.is_empty() {
-                result.llm_usage.get_or_insert_with(Vec::new).extend(usages);
+                result.llm_usage.extend(usages);
             }
             detected?
         }
@@ -370,7 +370,6 @@ fn annotation_text(result: &ExtractedDocument) -> (String, Vec<usize>) {
     for field in result
         .annotations
         .iter()
-        .flatten()
         .flat_map(|annotation| {
             [
                 annotation.author.as_deref(),
@@ -537,7 +536,7 @@ fn reject_nested_markup(doc: &ExtractedDocument, depth: usize, remaining: &mut u
         ));
     }
     let images = doc.images.as_deref().unwrap_or_default();
-    let children = doc.children.as_deref().unwrap_or_default();
+    let children = doc.children.as_slice();
     *remaining = remaining
         .checked_sub(images.len())
         .and_then(|n| n.checked_sub(children.len()))
@@ -603,7 +602,7 @@ fn verify_table_text_readable(doc: &ExtractedDocument, limits: &SecurityLimits, 
         return Ok(());
     }
     let images = doc.images.as_deref().unwrap_or_default();
-    let children = doc.children.as_deref().unwrap_or_default();
+    let children = doc.children.as_slice();
     let nested = images
         .iter()
         .filter_map(|image| image.ocr_result.as_deref())
@@ -1409,12 +1408,10 @@ impl<'a> RedactionPass<'a> {
         self.redact_chunks(doc, escape_tails.as_deref(), content_edits.as_deref());
 
         self.surface = Some("entities");
-        if let Some(entities) = doc.entities.as_mut() {
-            for entity in entities.iter_mut() {
-                self.redact_in_place(&mut entity.text);
-                if let EntityCategory::Custom(label) = &mut entity.category {
-                    self.redact_in_place(label);
-                }
+        for entity in doc.entities.iter_mut() {
+            self.redact_in_place(&mut entity.text);
+            if let EntityCategory::Custom(label) = &mut entity.category {
+                self.redact_in_place(label);
             }
         }
 
@@ -1449,9 +1446,7 @@ impl<'a> RedactionPass<'a> {
         escape_tails: Option<&[usize]>,
         content_edits: Option<&[Edit]>,
     ) {
-        let Some(chunks) = doc.chunks.as_mut() else {
-            return;
-        };
+        let chunks = &mut doc.chunks;
         if self.config.preserve_offsets && content_edits.is_none() && !chunks.is_empty() {
             crate::core::diagnostics::push_warning(
                 &mut doc.processing_warnings,
@@ -1510,7 +1505,7 @@ impl<'a> RedactionPass<'a> {
         self.redact_processing_warnings(doc, incoming_warnings);
 
         self.surface = Some("ocr_page_failures");
-        for failure in doc.ocr_page_failures.iter_mut().flatten() {
+        for failure in doc.ocr_page_failures.iter_mut() {
             self.redact_in_place(&mut failure.error);
         }
 
@@ -1649,13 +1644,11 @@ impl<'a> RedactionPass<'a> {
     /// Rewrite semantic elements, OCR elements, and formula source.
     fn redact_elements(&mut self, doc: &mut ExtractedDocument) {
         self.surface = Some("elements");
-        if let Some(elements) = doc.elements.as_mut() {
-            for element in elements.iter_mut() {
-                self.redact_in_place(&mut element.text);
-                self.redact_optional(&mut element.metadata.filename);
-                for value in element.metadata.additional.values_mut() {
-                    self.redact_in_place(value);
-                }
+        for element in doc.elements.iter_mut() {
+            self.redact_in_place(&mut element.text);
+            self.redact_optional(&mut element.metadata.filename);
+            for value in element.metadata.additional.values_mut() {
+                self.redact_in_place(value);
             }
         }
         self.surface = Some("ocr_elements");
@@ -1717,10 +1710,7 @@ impl<'a> RedactionPass<'a> {
     /// Rewrite tracked-change text: the diff lines carry the document body
     /// verbatim, so an unredacted revision hands back what `content` just hid.
     fn redact_revisions(&mut self, doc: &mut ExtractedDocument) {
-        let Some(revisions) = doc.revisions.as_mut() else {
-            return;
-        };
-        for revision in revisions.iter_mut() {
+        for revision in doc.revisions.iter_mut() {
             self.redact_optional(&mut revision.author);
             self.redact_optional(&mut revision.timestamp);
             if let Some(RevisionAnchor::Sheet { name, .. }) = revision.anchor.as_mut() {
@@ -1766,12 +1756,10 @@ impl<'a> RedactionPass<'a> {
         }
 
         self.nested_surface = outer.or(Some("children"));
-        if let Some(children) = doc.children.as_mut() {
-            for child in children.iter_mut() {
-                self.redact_in_place(&mut child.path);
-                if depth < MAX_NESTED_DOCUMENT_DEPTH {
-                    self.redact_document(&mut child.result, depth + 1);
-                }
+        for child in doc.children.iter_mut() {
+            self.redact_in_place(&mut child.path);
+            if depth < MAX_NESTED_DOCUMENT_DEPTH {
+                self.redact_document(&mut child.result, depth + 1);
             }
         }
         self.nested_surface = outer;
@@ -1780,24 +1768,20 @@ impl<'a> RedactionPass<'a> {
     /// Rewrite URIs, annotations, form fields, and extracted keywords.
     fn redact_references(&mut self, doc: &mut ExtractedDocument) {
         self.surface = Some("uris");
-        if let Some(uris) = doc.uris.as_mut() {
-            for uri in uris.iter_mut() {
-                self.redact_in_place(&mut uri.url);
-                self.redact_optional(&mut uri.label);
-            }
+        for uri in doc.uris.iter_mut() {
+            self.redact_in_place(&mut uri.url);
+            self.redact_optional(&mut uri.label);
         }
 
         self.surface = Some("annotations");
-        if let Some(annotations) = doc.annotations.as_mut() {
-            for annotation in annotations.iter_mut() {
-                self.redact_optional(&mut annotation.content);
-                self.redact_optional(&mut annotation.author);
-                self.redact_optional(&mut annotation.subject);
-                self.redact_optional(&mut annotation.marked_text);
-                self.redact_raw_date(&mut annotation.modified);
-                self.redact_optional(&mut annotation.color);
-                self.redact_measure(annotation.measure.as_mut());
-            }
+        for annotation in doc.annotations.iter_mut() {
+            self.redact_optional(&mut annotation.content);
+            self.redact_optional(&mut annotation.author);
+            self.redact_optional(&mut annotation.subject);
+            self.redact_optional(&mut annotation.marked_text);
+            self.redact_raw_date(&mut annotation.modified);
+            self.redact_optional(&mut annotation.color);
+            self.redact_measure(annotation.measure.as_mut());
         }
 
         self.surface = Some("form_fields");
@@ -2201,7 +2185,7 @@ impl<'a> RedactionPass<'a> {
 
 /// When the chunks of `doc` were cut from a JSON rendering, the [`escape_tail`] of each.
 fn chunk_escape_tails(doc: &ExtractedDocument) -> Option<Vec<usize>> {
-    let chunks = doc.chunks.as_deref()?;
+    let chunks = &doc.chunks;
     let rendering = [Some(doc.content.as_str()), doc.formatted_content.as_deref()]
         .into_iter()
         .flatten()
@@ -2268,7 +2252,7 @@ fn move_content_offsets(doc: &mut ExtractedDocument, edits: Option<&[Edit]>) {
     let boundaries = doc.metadata.pages.as_mut().map(|pages| &mut pages.boundaries);
     let Some(edits) = edits else {
         let mut removed = false;
-        for entity in doc.entities.iter_mut().flatten() {
+        for entity in doc.entities.iter_mut() {
             (entity.start, entity.end) = (0, 0);
             removed = true;
         }
@@ -2284,7 +2268,7 @@ fn move_content_offsets(doc: &mut ExtractedDocument, edits: Option<&[Edit]>) {
         }
         return;
     };
-    for entity in doc.entities.iter_mut().flatten() {
+    for entity in doc.entities.iter_mut() {
         entity.start = moved_offset(edits, entity.start as usize, false) as u32;
         entity.end = moved_offset(edits, entity.end as usize, true) as u32;
     }
@@ -2771,7 +2755,7 @@ mod tests {
     #[test]
     fn annotation_text_holds_every_annotation_field_read_by_ner() {
         let document = ExtractedDocument {
-            annotations: Some(vec![crate::types::PdfAnnotation {
+            annotations: vec![crate::types::PdfAnnotation {
                 annotation_type: crate::types::PdfAnnotationType::Highlight,
                 content: Some("content".to_string()),
                 page_number: 1,
@@ -2785,7 +2769,7 @@ mod tests {
                 vertices: None,
                 ink_list: None,
                 measure: None,
-            }]),
+            }],
             ..Default::default()
         };
 
@@ -3506,12 +3490,12 @@ mod tests {
                 geometry: None,
                 viewports: Vec::new(),
             }]),
-            uris: Some(vec![ExtractedUri {
+            uris: vec![ExtractedUri {
                 url: format!("mailto:{email}"),
                 label: Some(email.into()),
                 page: None,
                 kind: UriKind::Email,
-            }]),
+            }],
             form_fields: vec![PdfFormField {
                 name: "applicant_email".into(),
                 full_name: "form.applicant_email".into(),
@@ -3557,7 +3541,7 @@ mod tests {
         {
             leaks.push("page.tables");
         }
-        let uri = &doc.uris.as_ref().unwrap()[0];
+        let uri = &doc.uris.as_slice()[0];
         if uri.url.contains(email) || uri.label.as_deref().unwrap_or("").contains(email) {
             leaks.push("uris");
         }
@@ -4102,10 +4086,10 @@ mod tests {
         };
         let mut doc = ExtractedDocument {
             content: "alice@example.com met Bob".to_string(),
-            entities: Some(vec![
+            entities: vec![
                 entity(EntityCategory::Email, "alice@example.com", 0, 17),
                 entity(EntityCategory::Custom("visitor".into()), "Bob", 22, 25),
-            ]),
+            ],
             ..Default::default()
         };
         doc.metadata.pages = Some(crate::types::PageStructure {
@@ -4118,7 +4102,7 @@ mod tests {
         redact_with_entities(&mut doc, &RedactionConfig::default(), &[]).expect("redaction must succeed");
 
         assert_eq!(doc.content, "[REDACTED] met Bob");
-        let spans: Vec<(u32, u32)> = doc.entities.iter().flatten().map(|e| (e.start, e.end)).collect();
+        let spans: Vec<(u32, u32)> = doc.entities.iter().map(|e| (e.start, e.end)).collect();
         assert_eq!(spans, [(0, 10), (15, 18)]);
         let pages: Vec<(usize, usize)> = doc
             .metadata
@@ -4158,7 +4142,7 @@ mod tests {
             };
             let mut doc = ExtractedDocument {
                 content: "alice@example.com\nsecond chunk".to_string(),
-                chunks: Some(vec![chunk("alice@example.com", 0, 17), chunk("second chunk", 18, 30)]),
+                chunks: vec![chunk("alice@example.com", 0, 17), chunk("second chunk", 18, 30)],
                 ..Default::default()
             };
             let config = RedactionConfig {
@@ -4171,7 +4155,6 @@ mod tests {
             let ranges: Vec<(usize, usize)> = doc
                 .chunks
                 .iter()
-                .flatten()
                 .map(|chunk| (chunk.metadata.byte_start, chunk.metadata.byte_end))
                 .collect();
             assert_eq!(ranges, expected, "preserve_offsets = {preserve_offsets}");
@@ -4393,7 +4376,7 @@ mod tests {
 
         redact(&mut document, &config).await.expect("redaction succeeds");
 
-        let usage = document.llm_usage.expect("the request was billed");
+        let usage = document.llm_usage;
         let billed: Vec<(&str, Option<u64>)> = usage
             .iter()
             .map(|usage| (usage.source.as_str(), usage.total_tokens))
@@ -4429,7 +4412,7 @@ mod tests {
             .await
             .expect_err("the reply is not the requested JSON");
 
-        let usage = document.llm_usage.expect("the request was billed");
+        let usage = document.llm_usage;
         let billed: Vec<(&str, Option<u64>)> = usage
             .iter()
             .map(|usage| (usage.source.as_str(), usage.total_tokens))

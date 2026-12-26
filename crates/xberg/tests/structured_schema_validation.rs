@@ -144,10 +144,7 @@ async fn strict_output_accepts_valid_values_and_null() {
         let output = run_case(schema(), &format!("```json\n{value}\n```"), true).await;
         assert_eq!(output.results[0].structured_output, Some(value));
         assert!(output.results[0].processing_warnings.is_empty());
-        assert_eq!(
-            output.results[0].llm_usage.as_ref().expect("usage")[0].total_tokens,
-            Some(15)
-        );
+        assert_eq!(output.results[0].llm_usage.as_slice()[0].total_tokens, Some(15));
     }
 }
 

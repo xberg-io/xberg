@@ -84,10 +84,7 @@ async fn run_captioning_against_pdf(model: &str, api_key: String) {
         images.len()
     );
 
-    let usage = result
-        .llm_usage
-        .as_ref()
-        .expect("expected llm_usage to be populated by the captioning processor");
+    let usage = result.llm_usage.as_slice();
     assert!(
         usage.iter().any(|u| u.source == "captioning" || u.source == "vlm_ocr"),
         "expected at least one usage entry sourced from captioning, got {:?}",
@@ -127,14 +124,14 @@ async fn captioning_post_processor_is_noop_without_images() {
         .process(&mut result, &cfg)
         .await
         .expect("processor must succeed on result without images");
-    assert!(result.llm_usage.is_none(), "no images means no usage rows");
+    assert!(result.llm_usage.is_empty(), "no images means no usage rows");
 
     result.images = Some(Vec::new());
     CaptioningProcessor
         .process(&mut result, &cfg)
         .await
         .expect("processor must succeed on result with empty images vec");
-    assert!(result.llm_usage.is_none(), "no images means no usage rows");
+    assert!(result.llm_usage.is_empty(), "no images means no usage rows");
 }
 
 /// Deterministic check: an LLM failure on every image (no API key + a

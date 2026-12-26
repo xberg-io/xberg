@@ -31,7 +31,7 @@ async fn the_links_and_html_metadata_of_a_url_page_pass_through_the_pipeline() {
 
     let result = result_from_scrape_page(scrape, &redacting_config(), 0).await.unwrap();
 
-    assert_eq!(result.uris.as_ref().map(Vec::len), Some(1));
+    assert_eq!(result.uris.len(), 1);
     assert!(matches!(
         result.metadata.format,
         Some(crate::types::FormatMetadata::Html(ref html)) if html.author.is_some()

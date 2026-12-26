@@ -1245,3 +1245,50 @@ fn should_place_annotations_on_the_collapsed_text_of_paragraphs_and_list_items()
         ]
     );
 }
+
+#[test]
+fn should_carry_the_inline_formatting_and_word_breaks_of_table_cells() {
+    let html = concat!(
+        "<table><tr>",
+        r#"<td> <b>Bold</b> and <a href="https://example.org/">link</a> </td>"#,
+        "<td><p>one</p><p><em>two</em><br>three</p></td>",
+        "</tr></table>"
+    );
+
+    let (doc, marks) = build_document_structure_with_cells(html, &SecurityLimits::default(), None);
+
+    let NodeContent::Table { grid } = &doc.nodes[0].content else {
+        panic!("expected a table, got {:?}", doc.nodes[0].content);
+    };
+    let texts: Vec<&str> = grid.cells.iter().map(|cell| cell.content.as_str()).collect();
+    assert_eq!(texts, ["Bold and link", "one two three"]);
+    assert_eq!(
+        marks[&0],
+        [
+            vec![builder::bold(0, 4), builder::link(9, 13, "https://example.org/", None),],
+            vec![builder::italic(4, 7)],
+        ]
+    );
+}
+
+#[test]
+fn should_keep_apart_the_words_of_sectioning_elements_in_a_table_cell() {
+    let doc = build_document_structure(
+        "<table><tr><td><header>one</header><aside>two</aside><hr/>three<footer>four</footer></td></tr></table>",
+    );
+
+    let NodeContent::Table { grid } = &doc.nodes[0].content else {
+        panic!("expected a table, got {:?}", doc.nodes[0].content);
+    };
+    assert_eq!(grid.cells[0].content, "one two three four");
+}
+
+#[test]
+fn should_keep_the_indentation_of_preformatted_code_in_a_table_cell() {
+    let doc = build_document_structure("<table><tr><td><pre>if a:\n    b\n\tc</pre></td></tr></table>");
+
+    let NodeContent::Table { grid } = &doc.nodes[0].content else {
+        panic!("expected a table, got {:?}", doc.nodes[0].content);
+    };
+    assert_eq!(grid.cells[0].content, "if a:\n    b\n\tc");
+}

@@ -5,6 +5,7 @@ use super::*;
 
 impl HtmlWalker<'_, '_> {
     pub(super) fn handle_open_tag(&mut self, tag: &str, attrs_str: &str, is_self_closing: bool) {
+        self.separate_cell_blocks(tag);
         match tag {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => self.handle_open_heading(attrs_str),
             "p" => self.handle_open_p(attrs_str),
@@ -65,7 +66,9 @@ impl HtmlWalker<'_, '_> {
     }
 
     fn handle_open_br(&mut self) {
-        if self.in_pre || self.pre_block.is_some() {
+        if let Some(table) = self.table.as_mut() {
+            table.push_text(if self.in_pre { "\x01" } else { " " });
+        } else if self.in_pre || self.pre_block.is_some() {
             if let Some(ref mut pre) = self.pre_block {
                 pre.text.push('\n');
             }
@@ -404,6 +407,7 @@ impl HtmlWalker<'_, '_> {
     }
 
     pub(super) fn handle_close_tag(&mut self, tag: &str, _tag_start: usize) {
+        self.separate_cell_blocks(tag);
         match tag {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => self.handle_close_heading(tag),
             "p" => {
@@ -522,7 +526,16 @@ impl HtmlWalker<'_, '_> {
             table.close_cell();
             table.close_row();
             if !table.rows.is_empty() {
-                self.emit_table_with_spans(&table.rows);
+                let index = self.emit_table_with_spans(&table.rows);
+                if table.rows.iter().flatten().any(|cell| !cell.annotations.is_empty()) {
+                    let marks = table
+                        .rows
+                        .iter()
+                        .flatten()
+                        .map(|cell| cell.annotations.clone())
+                        .collect();
+                    self.cell_marks.insert(index.0, marks);
+                }
             }
         }
     }

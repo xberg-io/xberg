@@ -554,10 +554,7 @@ fn should_report_detected_languages_as_iso_639_3() {
         &OcrConfig::default(),
     );
 
-    assert_eq!(
-        result.detected_languages,
-        Some(vec!["cmn".to_string(), "eng".to_string()])
-    );
+    assert_eq!(result.detected_languages, vec!["cmn".to_string(), "eng".to_string()]);
 }
 
 #[test]

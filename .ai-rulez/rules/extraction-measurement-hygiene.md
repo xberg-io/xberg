@@ -38,8 +38,8 @@ own nested `language`, or configs score each other's cached output. The nested `
 required in its own right: the outer `OcrConfig.language` is read _only_ when `tesseract_config` is
 `None`, so supplying the table without a language silently falls back to English.
 
-**Cross-binary cache leakage is already prevented** — the cache key folds in `XBERG_BUILD_ID`, a
-per-build git identifier, so entries written by one build are unreachable from another. Do not
+**Cross-binary cache leakage is already prevented** — the cache key folds in a hash of the sources and
+`XBERG_BUILD_ID`, a per-build git identifier, so builds of different sources cannot read each other's entries. Do not
 assume it; if a run depends on it, prove it in both directions, and first prove the cache was live
 at all (a second run must be measurably faster and write no new entries). "No leak" and "the cache
 never ran" render identically.

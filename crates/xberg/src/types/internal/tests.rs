@@ -281,7 +281,7 @@ fn should_preserve_ocr_page_failures_across_public_internal_conversion() {
     let public = crate::types::ExtractedDocument {
         content: "partial text".to_string(),
         mime_type: "application/pdf".into(),
-        ocr_page_failures: Some(vec![expected.clone()]),
+        ocr_page_failures: vec![expected.clone()],
         ..Default::default()
     };
 
@@ -290,7 +290,7 @@ fn should_preserve_ocr_page_failures_across_public_internal_conversion() {
 
     let round_tripped = crate::types::ExtractedDocument::from(internal);
     assert!(!round_tripped.metadata.additional.contains_key("ocr_page_failures"));
-    assert_eq!(round_tripped.ocr_page_failures, Some(vec![expected]));
+    assert_eq!(round_tripped.ocr_page_failures, vec![expected]);
 }
 
 #[test]

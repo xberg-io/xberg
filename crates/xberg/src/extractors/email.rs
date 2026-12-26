@@ -83,12 +83,13 @@ impl EmailExtractor {
             .as_deref()
             .filter(|html| crate::extraction::html::enforce_html_element_cap(html, limits).is_ok());
         if let Some(html) = html_body {
-            let html_doc = crate::extraction::html::structure::build_document_structure_within(html, limits, cancel);
+            let (html_doc, cell_marks) =
+                crate::extraction::html::structure::build_document_structure_with_cells(html, limits, cancel);
             // One budget for every table of the message.
             let mut table_budget = SecurityBudget::from_limits(limits).with_cancel(cancel);
             for (idx, node) in html_doc.nodes.iter().enumerate() {
                 if node.parent.is_none() {
-                    process_node(&html_doc, idx, &mut builder, &mut table_budget)?;
+                    process_node(&html_doc, &cell_marks, idx, &mut builder, &mut table_budget)?;
                 }
             }
         } else {
@@ -395,11 +396,12 @@ fn inlinable_source(
 fn process_children(
     doc: &crate::types::document_structure::DocumentStructure,
     children: &[crate::types::document_structure::NodeIndex],
+    cell_marks: &crate::extraction::html::structure::CellMarks,
     builder: &mut InternalDocumentBuilder,
     budget: &mut SecurityBudget,
 ) -> Result<()> {
     for child_idx in children {
-        process_node(doc, child_idx.0 as usize, builder, budget)?;
+        process_node(doc, cell_marks, child_idx.0 as usize, builder, budget)?;
     }
     Ok(())
 }
@@ -418,24 +420,31 @@ fn parent_list_is_ordered(
 
 fn push_grid_table(
     grid: &crate::types::document_structure::TableGrid,
+    marks: Option<&Vec<Vec<crate::types::document_structure::TextAnnotation>>>,
     builder: &mut InternalDocumentBuilder,
     budget: &mut SecurityBudget,
 ) -> Result<()> {
-    let rows = crate::extraction::grid_flatten::flatten_positioned_cells(
+    let (rows, placed) = crate::extraction::grid_flatten::flatten_positioned_cells_with_roles(
         grid.rows as usize,
         grid.cells
             .iter()
-            .map(|c| (c.row, c.row_span, c.col_span, c.content.clone())),
+            .map(|c| (c.row, c.row_span, c.col_span, c.is_header, c.content.clone())),
         budget,
     )?;
     let has_header = grid.cells.iter().any(|c| c.row == 0 && c.is_header);
     builder.push_table_from_cells_with_header(&rows, has_header, None, None, None);
+    if let Some(marks) = marks {
+        let positions: Vec<(u32, u32)> = placed.cells.iter().map(|cell| (cell.row, cell.col)).collect();
+        let records = crate::extraction::html::structure::cell_annotation_records(marks, &positions);
+        builder.set_last_table_cell_annotations(crate::rendering::table_math::validated_annotations(&rows, records));
+    }
     Ok(())
 }
 
 /// Recursively process a `DocumentNode` and its children into the `InternalDocumentBuilder`.
 fn process_node(
     doc: &crate::types::document_structure::DocumentStructure,
+    cell_marks: &crate::extraction::html::structure::CellMarks,
     node_idx: usize,
     builder: &mut InternalDocumentBuilder,
     budget: &mut SecurityBudget,
@@ -456,15 +465,17 @@ fn process_node(
             }
             crate::types::NodeContent::List { ordered } => {
                 builder.push_list(*ordered);
-                process_children(doc, &node.children, builder, budget)?;
+                process_children(doc, &node.children, cell_marks, builder, budget)?;
                 builder.end_list();
             }
             crate::types::NodeContent::ListItem { text } => {
                 let ordered = parent_list_is_ordered(doc, node);
                 builder.push_list_item(text.as_str(), ordered, node.annotations.clone(), None, None);
-                process_children(doc, &node.children, builder, budget)?;
+                process_children(doc, &node.children, cell_marks, builder, budget)?;
             }
-            crate::types::NodeContent::Table { grid } => push_grid_table(grid, builder, budget)?,
+            crate::types::NodeContent::Table { grid } => {
+                push_grid_table(grid, cell_marks.get(&(node_idx as u32)), builder, budget)?;
+            }
             crate::types::NodeContent::Code { text, language } => {
                 builder.push_code(text.as_str(), language.as_deref(), None, None);
             }
@@ -477,17 +488,17 @@ fn process_node(
             crate::types::NodeContent::MetadataBlock { .. } | crate::types::NodeContent::RawBlock { .. } => {}
             crate::types::NodeContent::Quote => {
                 builder.push_quote_start();
-                process_children(doc, &node.children, builder, budget)?;
+                process_children(doc, &node.children, cell_marks, builder, budget)?;
                 builder.push_quote_end();
             }
             crate::types::NodeContent::Group { label, .. } => {
                 builder.push_group_start(label.as_deref(), None);
-                process_children(doc, &node.children, builder, budget)?;
+                process_children(doc, &node.children, cell_marks, builder, budget)?;
                 builder.push_group_end();
             }
             crate::types::NodeContent::Admonition { kind, title } => {
                 builder.push_admonition(kind, title.as_deref(), None);
-                process_children(doc, &node.children, builder, budget)?;
+                process_children(doc, &node.children, cell_marks, builder, budget)?;
             }
             crate::types::NodeContent::Image { description, .. } => {
                 let text = description.as_deref().unwrap_or("[Image]");

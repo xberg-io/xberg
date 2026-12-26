@@ -538,7 +538,7 @@ async fn a_partly_failed_chunk_classification_is_not_cached() {
         "the partial result must not be served from the cache"
     );
     assert!(warnings(&second).is_empty(), "{:?}", warnings(&second));
-    let chunks = second.chunks.as_deref().unwrap_or_default();
+    let chunks = second.chunks.as_slice();
     assert_eq!(chunks.len(), 2);
     assert!(
         chunks.iter().all(|chunk| !chunk.metadata.classifications.is_empty()),
@@ -780,7 +780,7 @@ async fn a_truncated_structured_answer_is_a_warning_without_output() {
         "{:?}",
         document.processing_warnings
     );
-    let usage = document.llm_usage.as_deref().expect("the cut reply was billed");
+    let usage = document.llm_usage.as_slice();
     assert_eq!(usage.len(), 1);
     assert_eq!(usage[0].total_tokens, Some(14));
 }

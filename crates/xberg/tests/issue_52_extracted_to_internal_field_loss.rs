@@ -20,7 +20,7 @@ fn source_document() -> ExtractedDocument {
     let mut result = ExtractedDocument::default();
     result.content = "body text".to_string();
     result.mime_type = Cow::Borrowed("application/pdf");
-    result.annotations = Some(vec![PdfAnnotation {
+    result.annotations = vec![PdfAnnotation {
         annotation_type: PdfAnnotationType::Highlight,
         content: Some("a highlighted note".to_string()),
         page_number: 7,
@@ -34,28 +34,28 @@ fn source_document() -> ExtractedDocument {
         vertices: None,
         ink_list: None,
         measure: None,
-    }]);
-    result.uris = Some(vec![ExtractedUri {
+    }];
+    result.uris = vec![ExtractedUri {
         url: "https://example.com/a".to_string(),
         label: Some("Example".to_string()),
         page: Some(2),
         kind: UriKind::Hyperlink,
-    }]);
-    result.children = Some(vec![ArchiveEntry {
+    }];
+    result.children = vec![ArchiveEntry {
         path: "inner/report.txt".to_string(),
         mime_type: "text/plain".to_string(),
         result: Box::new(ExtractedDocument::default()),
-    }]);
+    }];
     result.processing_warnings = vec![ProcessingWarning {
         source: Cow::Borrowed("chunking"),
         message: Cow::Borrowed("chunk stage skipped"),
     }];
-    result.llm_usage = Some(vec![LlmUsage {
+    result.llm_usage = vec![LlmUsage {
         model: "openai/gpt-4o".to_string(),
         source: "vlm_ocr".to_string(),
         total_tokens: Some(42),
         ..Default::default()
-    }]);
+    }];
     result.pages = Some(vec![PageContent {
         page_number: 3,
         content: "page three".to_string(),

@@ -41,7 +41,7 @@ async fn extract_elements() -> Vec<xberg::Element> {
     let document = helpers::extract_bytes_document(&corpus_document(), "application/msword", &config)
         .await
         .expect("DOC extraction should succeed");
-    document.elements.expect("element-based format yields elements")
+    document.elements
 }
 
 #[tokio::test]
@@ -79,7 +79,7 @@ async fn a_document_without_list_bindings_still_gets_one_element_per_word_paragr
     let document = helpers::extract_bytes_document(&std::fs::read(&path).unwrap(), "application/msword", &config)
         .await
         .expect("DOC extraction should succeed");
-    let elements = document.elements.expect("elements");
+    let elements = document.elements;
 
     assert_eq!(
         elements.len(),

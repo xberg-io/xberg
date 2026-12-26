@@ -538,7 +538,7 @@ async fn should_render_inline_markup_in_markdown_table_cells() {
             .any(|record| matches!(record.annotation.kind, xberg::types::AnnotationKind::Code)),
         "table code annotation missing: {table:?}"
     );
-    let uris = result.uris.as_deref().expect("table link should be recorded in uris");
+    let uris = result.uris.as_slice();
     assert!(
         uris.iter()
             .any(|uri| uri.url == "https://example.com/guide" && uri.label.as_deref() == Some("the guide")),
@@ -566,7 +566,7 @@ async fn should_record_a_markdown_table_link_in_uris_without_a_paragraph_link() 
         "table link lost: {}",
         result.content
     );
-    let uris = result.uris.as_deref().expect("table link should be recorded in uris");
+    let uris = result.uris.as_slice();
     assert!(
         uris.iter()
             .any(|uri| uri.url == "https://example.com/table-only" && uri.label.as_deref() == Some("the guide")),

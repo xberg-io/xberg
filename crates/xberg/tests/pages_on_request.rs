@@ -101,7 +101,7 @@ fn chunk_page_ranges_survive_when_pages_are_not_requested() {
 
         // Chunking forces extract_pages through normalization, so pages are returned here.
         assert!(result.pages.is_some(), "{fixture}: chunking requests pages");
-        let chunks = result.chunks.as_ref().expect("chunks");
+        let chunks = result.chunks.as_slice();
         assert!(!chunks.is_empty(), "{fixture}: chunks");
         for chunk in chunks {
             assert!(

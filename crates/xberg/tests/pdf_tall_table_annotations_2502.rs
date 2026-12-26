@@ -105,8 +105,8 @@ async fn guide_tables_and_real_annotations_survive_paired_reads() {
             serde_json::to_value(&enabled.tables).unwrap(),
             serde_json::to_value(&injected.tables).unwrap()
         );
-        assert!(enabled.annotations.is_none());
-        let [note] = injected.annotations.as_deref().expect("injected note must survive OCR") else {
+        assert!(enabled.annotations.is_empty());
+        let [note] = injected.annotations.as_slice() else {
             panic!("expected exactly one source annotation");
         };
         assert_eq!(note.content.as_deref(), Some(NOTE));

@@ -1130,8 +1130,8 @@ fn compute_registry_formatted_content(
 }
 
 /// Warn about any URI dropped at `InternalDocument::MAX_URIS`, then deduplicate and
-/// return the kept URIs (`None` when there are none).
-fn derive_uris(doc: &mut InternalDocument) -> Option<Vec<crate::types::uri::ExtractedUri>> {
+/// return the kept URIs.
+fn derive_uris(doc: &mut InternalDocument) -> Vec<crate::types::uri::ExtractedUri> {
     // #76: `push_uri` caps collection at `InternalDocument::MAX_URIS` and silently
     // discarded the rest, so a document with more links than the cap was
     // indistinguishable from one that genuinely has exactly `MAX_URIS`. Name the
@@ -1154,13 +1154,9 @@ fn derive_uris(doc: &mut InternalDocument) -> Option<Vec<crate::types::uri::Extr
         );
     }
 
-    if doc.uris.is_empty() {
-        None
-    } else {
-        let mut seen = ahash::AHashSet::with_capacity(doc.uris.len());
-        doc.uris.retain(|uri| seen.insert((uri.url.clone(), uri.kind)));
-        Some(std::mem::take(&mut doc.uris))
-    }
+    let mut seen = ahash::AHashSet::with_capacity(doc.uris.len());
+    doc.uris.retain(|uri| seen.insert((uri.url.clone(), uri.kind)));
+    std::mem::take(&mut doc.uris)
 }
 
 /// `code_intelligence` is documented (types/extraction.rs) as carrying the full
@@ -1402,13 +1398,13 @@ fn derive(
         ocr_page_coordinate_frames,
         document,
         processing_warnings: std::mem::take(&mut doc.processing_warnings),
-        annotations: std::mem::take(&mut doc.annotations),
-        children: std::mem::take(&mut doc.children),
+        annotations: doc.annotations.take().unwrap_or_default(),
+        children: doc.children.take().unwrap_or_default(),
         uris,
-        llm_usage: std::mem::take(&mut doc.llm_usage),
-        revisions: std::mem::take(&mut doc.revisions),
+        llm_usage: doc.llm_usage.take().unwrap_or_default(),
+        revisions: doc.revisions.take().unwrap_or_default(),
         form_fields: std::mem::take(&mut doc.form_fields),
-        ocr_page_failures: Some(std::mem::take(&mut doc.ocr_page_failures)).filter(|failures| !failures.is_empty()),
+        ocr_page_failures: std::mem::take(&mut doc.ocr_page_failures),
         formulas,
         code_intelligence,
         formatted_content,

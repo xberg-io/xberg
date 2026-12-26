@@ -94,7 +94,7 @@ fn annotations_in_content_false_keeps_them_in_the_structured_field_only() {
             "{format:?}: {:?}",
             result.content
         );
-        let annotations = result.annotations.expect("annotations must still be returned");
+        let annotations = result.annotations;
         assert_eq!(annotations.len(), 1, "{format:?}: {annotations:?}");
         assert_eq!(annotations[0].content.as_deref(), Some(LINK), "{format:?}");
     }

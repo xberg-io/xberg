@@ -2,7 +2,7 @@
 //!
 //! The premise under test: `tests/extraction/table_cell_word_seam.rs`'s ambiguous-gap
 //! fixture declares its space glyph (code 32) at 170/1000 em, narrower than
-//! real Helvetica's 278/1000 em (`fonts/font_dict.rs`'s Standard-14 table).
+//! real Helvetica's 278/1000 em (`fonts/std14_widths.rs`'s Standard-14 table).
 //! The question was whether that unrealistic width is what makes the
 //! fragmented-word case ("Cre"/"d"/"it" + " < 21 500 euros", drawn as four
 //! `Tm`+`Tj` show ops) glue correctly today, i.e. whether a realistic font

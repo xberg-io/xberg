@@ -15,6 +15,7 @@ categories = ["external-ffi-bindings", "computer-vision", "text-processing"]
 build = "build.rs"
 links = "xberg_tesseract"
 include = [
+  "/source_hash.rs",
   "/src/**",
   "/Cargo.toml",
   "/Cargo.lock",

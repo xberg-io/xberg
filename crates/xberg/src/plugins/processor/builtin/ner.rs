@@ -73,10 +73,10 @@ impl PostProcessor for NerProcessor {
         #[cfg(not(all(feature = "tokio-runtime", any(feature = "ner-onnx", feature = "ner-candle-backend"))))]
         let detected = detection.await;
         if !usages.is_empty() {
-            result.llm_usage.get_or_insert_with(Vec::new).extend(usages);
+            result.llm_usage.extend(usages);
         }
 
-        result.entities = Some(detected?);
+        result.entities = detected?;
         Ok(())
     }
 
@@ -210,7 +210,7 @@ mod tests {
             .await
             .expect("detection succeeds");
 
-        let usage = result.llm_usage.expect("the request was billed");
+        let usage = result.llm_usage;
         let billed: Vec<(&str, Option<u64>)> = usage
             .iter()
             .map(|usage| (usage.source.as_str(), usage.total_tokens))
@@ -246,7 +246,7 @@ mod tests {
             .await
             .expect_err("the reply is not the requested JSON");
 
-        let usage = result.llm_usage.expect("the request was billed");
+        let usage = result.llm_usage;
         let billed: Vec<(&str, Option<u64>)> = usage
             .iter()
             .map(|usage| (usage.source.as_str(), usage.total_tokens))

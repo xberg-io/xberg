@@ -642,7 +642,7 @@ mod tests {
         let start = rendering.find("Met").expect("present");
         let mut doc = ExtractedDocument {
             content: rendering.to_string(),
-            chunks: Some(vec![chunk(&rendering[start..], start)]),
+            chunks: vec![chunk(&rendering[start..], start)],
             ..Default::default()
         };
         let config = RedactionConfig {
@@ -653,10 +653,7 @@ mod tests {
         redact_with_entities(&mut doc, &config, &[person(r#"Jane "JD" Doe"#), person("Zarnak")])
             .expect("redaction must succeed");
 
-        assert_eq!(
-            doc.chunks.expect("chunks")[0].content,
-            r#"Met [REDACTED]\n[REDACTED]"}]}"#
-        );
+        assert_eq!(doc.chunks[0].content, r#"Met [REDACTED]\n[REDACTED]"}]}"#);
     }
 
     #[test]
@@ -665,7 +662,7 @@ mod tests {
         let start = rendering.find("nZarnak").expect("present");
         let mut doc = ExtractedDocument {
             content: rendering.to_string(),
-            chunks: Some(vec![chunk(&rendering[start..], start)]),
+            chunks: vec![chunk(&rendering[start..], start)],
             ..Default::default()
         };
         let config = RedactionConfig {
@@ -675,7 +672,7 @@ mod tests {
 
         redact_with_entities(&mut doc, &config, &[person("Zarnak")]).expect("redaction must succeed");
 
-        assert_eq!(doc.chunks.expect("chunks")[0].content, r#"n[REDACTED]"}]}"#);
+        assert_eq!(doc.chunks[0].content, r#"n[REDACTED]"}]}"#);
     }
 
     #[test]
@@ -685,7 +682,7 @@ mod tests {
         let end = rendering.len() - 4;
         let mut doc = ExtractedDocument {
             content: rendering.to_string(),
-            chunks: Some(vec![chunk(&rendering[start..end], start)]),
+            chunks: vec![chunk(&rendering[start..end], start)],
             ..Default::default()
         };
         let config = RedactionConfig {
@@ -695,7 +692,7 @@ mod tests {
 
         redact_with_entities(&mut doc, &config, &[]).expect("redaction must succeed");
 
-        assert_eq!(doc.chunks.expect("chunks")[0].content, r#"\t[A\"B_1]"#);
+        assert_eq!(doc.chunks[0].content, r#"\t[A\"B_1]"#);
     }
 
     #[test]

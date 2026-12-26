@@ -81,7 +81,7 @@ mod issue_126_jats_figure_captions_graphics {
         assert!(extraction.content.contains("Preceding paragraph text."));
         assert!(extraction.content.contains("Following paragraph text."));
 
-        let uris = extraction.uris.expect("expected extracted URIs for the figure graphic");
+        let uris = extraction.uris;
         let image_uri = uris
             .iter()
             .find(|u| u.url == "images/fig1.png")
@@ -133,9 +133,7 @@ mod issue_126_jats_figure_captions_graphics {
         assert!(extraction.content.contains("images/first.png"));
         assert!(extraction.content.contains("images/second.png"));
 
-        let uris = extraction
-            .uris
-            .expect("expected extracted URIs for both figure graphics");
+        let uris = extraction.uris;
         assert_eq!(
             uris.iter().filter(|u| u.kind == UriKind::Image).count(),
             2,
@@ -181,7 +179,7 @@ mod issue_126_jats_figure_captions_graphics {
             .await
             .expect("JATS extraction should succeed");
 
-        let uris = extraction.uris.expect("expected extracted URIs for the figure graphic");
+        let uris = extraction.uris;
         let image_uri = uris
             .iter()
             .find(|u| u.url == "images/uncaptioned.png")

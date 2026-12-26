@@ -112,7 +112,7 @@ fn source_document(site: SourceSite) -> DerivedResult {
     }
     let result = derive_with_surfaces(builder.build(), false, OutputFormat::Markdown, true);
     if matches!(site, SourceSite::AnnotationAuthor) {
-        let annotations = result.annotations.as_ref().expect("actual structured annotation");
+        let annotations = result.annotations.as_slice();
         assert_eq!(annotations.len(), 1);
         assert_eq!(annotations[0].author.as_deref(), Some(SOURCE_TAGS));
     }

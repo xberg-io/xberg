@@ -294,11 +294,11 @@ pub(crate) fn build_vlm_result(
         processing_warnings,
         content: text,
         mime_type: Cow::Borrowed("text/plain"),
-        llm_usage: usage.map(|u| vec![u]),
+        llm_usage: usage.into_iter().collect(),
         formulas,
         metadata,
         tables: tables.into_iter().map(std::sync::Arc::new).collect(),
-        detected_languages: Some(crate::text::language_codes::to_iso639_3(&languages)),
+        detected_languages: crate::text::language_codes::to_iso639_3(&languages),
         ocr_internal_document,
         ..Default::default()
     })
@@ -758,7 +758,7 @@ mod tests {
         let result = super::build_vlm_result("text".to_string(), None, &[], vec!["de".to_string()], false, None)
             .expect("plain response");
 
-        assert_eq!(result.detected_languages, Some(vec!["deu".to_string()]));
+        assert_eq!(result.detected_languages, vec!["deu".to_string()]);
     }
 
     /// Regression test for issue #179: `process_image` must populate

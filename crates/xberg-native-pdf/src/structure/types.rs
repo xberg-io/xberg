@@ -279,6 +279,8 @@ pub enum StructType {
 
 impl StructType {
     /// Parse structure type from string (e.g., "/P" -> StructType::P)
+    // Public API: the name stays, and parsing cannot fail.
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s {
             "Document" => Self::Document,

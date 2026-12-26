@@ -128,7 +128,7 @@ async fn mixed_language_document_reports_exact_proportions_and_ordering() {
     // structured `detected_language_confidences` list, in the same order.
     assert_eq!(
         result.detected_languages,
-        Some(details.iter().map(|d| d.language.clone()).collect::<Vec<_>>()),
+        details.iter().map(|d| d.language.clone()).collect::<Vec<_>>(),
         "detected_languages must mirror detected_language_confidences order exactly"
     );
 }
@@ -150,7 +150,7 @@ async fn single_language_extraction_reports_one_confidence_per_detected_language
         .expect("extraction failed");
 
     let details = result.detected_language_confidences;
-    assert_eq!(result.detected_languages, Some(vec!["eng".to_string()]));
+    assert_eq!(result.detected_languages, vec!["eng".to_string()]);
     assert_eq!(details.len(), 1, "{details:?}");
     assert_eq!(details[0].language, "eng");
     assert!(
@@ -165,6 +165,6 @@ async fn extraction_without_language_detection_reports_no_languages() {
         .await
         .expect("extraction failed");
 
-    assert_eq!(result.detected_languages, None);
+    assert!(result.detected_languages.is_empty());
     assert!(result.detected_language_confidences.is_empty());
 }

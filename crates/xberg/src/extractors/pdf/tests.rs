@@ -8150,7 +8150,7 @@ async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
             .any(|node| node.content.text().is_some_and(|text| text.contains(&stale_page_one)))
     );
 
-    let chunks = result.chunks.as_ref().expect("chunking must run");
+    let chunks = result.chunks.as_slice();
     let ocr_chunks: Vec<_> = chunks.iter().filter(|chunk| chunk.content.contains(OCR_TEXT)).collect();
     assert_eq!(ocr_chunks.len(), 1, "chunks must not duplicate OCR text");
     assert_eq!(ocr_chunks[0].metadata.first_page, Some(1));
@@ -8232,7 +8232,7 @@ async fn test_scanned_page_strategy_automatically_routes_only_the_scan_to_ocr() 
     assert_eq!(ocr_nodes.len(), 1);
     assert_eq!(ocr_nodes[0].page, Some(2));
 
-    let chunks = result.chunks.as_ref().expect("automatic mixed chunking must run");
+    let chunks = result.chunks.as_slice();
     let ocr_chunks: Vec<_> = chunks.iter().filter(|chunk| chunk.content.contains(OCR_TEXT)).collect();
     assert_eq!(ocr_chunks.len(), 1, "automatic chunks must not duplicate OCR text");
     assert_eq!(ocr_chunks[0].metadata.first_page, Some(2));
@@ -8284,7 +8284,7 @@ async fn route_level_failure_records_each_scanned_page() {
                 result.processing_warnings
             )
         });
-    let failures = result.ocr_page_failures.as_deref().unwrap_or_default();
+    let failures = result.ocr_page_failures.as_slice();
     assert_eq!(failures.len(), 1, "only the scanned page is recorded: {failures:?}");
     let failure = &failures[0];
     assert_eq!(failure.page, 2);
@@ -8340,7 +8340,7 @@ async fn targeted_fallback_failure_records_each_selected_page() {
                 result.processing_warnings
             )
         });
-    let failures = result.ocr_page_failures.as_deref().unwrap_or_default();
+    let failures = result.ocr_page_failures.as_slice();
     assert_eq!(failures.len(), 1, "only the selected page is recorded: {failures:?}");
     let failure = &failures[0];
     assert_eq!(failure.page, 2);
@@ -12101,7 +12101,6 @@ mod unread_page_blank_flag_tests {
         let unread: Vec<u32> = result
             .ocr_page_failures
             .iter()
-            .flatten()
             .filter(|failure| failure.error == ocr::TIME_LIMIT_UNREAD_PAGE_ERROR)
             .map(|failure| failure.page)
             .collect();
@@ -12271,7 +12270,6 @@ mod unread_page_blank_flag_tests {
         let unread: Vec<u32> = result
             .ocr_page_failures
             .iter()
-            .flatten()
             .filter(|failure| failure.error == ocr::TIME_LIMIT_UNREAD_PAGE_ERROR)
             .map(|failure| failure.page)
             .collect();

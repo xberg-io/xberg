@@ -251,7 +251,7 @@ impl EpubExtractor {
         let mut table_limit_reached = false;
         let mut table_count = 0usize;
         // Each table that column placement padded, by index, with its rows as written.
-        let mut padded_tables: Vec<(usize, Vec<Vec<String>>)> = Vec::new();
+        let mut padded_tables: Vec<PaddedTable> = Vec::new();
         let spine_count = spine_documents.len();
         for (index, spine_doc) in spine_documents.iter_mut().enumerate() {
             if budget.step().is_err() {
@@ -296,11 +296,12 @@ impl EpubExtractor {
             }
 
             let default_limits = SecurityLimits::default();
-            let chapter_structure = crate::extraction::html::structure::build_document_structure_within(
-                sanitized,
-                config.security_limits.as_ref().unwrap_or(&default_limits),
-                config.runtime.cancel_token.as_ref(),
-            );
+            let (chapter_structure, cell_marks) =
+                crate::extraction::html::structure::build_document_structure_with_cells(
+                    sanitized,
+                    config.security_limits.as_ref().unwrap_or(&default_limits),
+                    config.runtime.cancel_token.as_ref(),
+                );
 
             if chapter_structure.nodes.is_empty() {
                 let chapter_title =
@@ -383,15 +384,19 @@ impl EpubExtractor {
                             collect_annotation_uris(&node.annotations, text, &mut builder);
                         }
                         NodeContent::Table { grid } => {
-                            let placed = crate::extraction::grid_flatten::flatten_positioned_cells(
+                            let placed = crate::extraction::grid_flatten::flatten_positioned_cells_with_roles(
                                 grid.rows as usize,
                                 grid.cells
                                     .iter()
-                                    .map(|c| (c.row, c.row_span, c.col_span, c.content.clone())),
+                                    .map(|c| (c.row, c.row_span, c.col_span, c.is_header, c.content.clone())),
                                 budget,
                             );
-                            let cells = match placed {
-                                Ok(cells) => cells,
+                            let (cells, positions) = match placed {
+                                Ok((cells, placed)) => {
+                                    let positions: Vec<(u32, u32)> =
+                                        placed.cells.iter().map(|cell| (cell.row, cell.col)).collect();
+                                    (cells, positions)
+                                }
                                 Err(error @ SecurityError::TooManyCells { .. }) => {
                                     if !table_limit_reached {
                                         table_limit_reached = true;
@@ -402,18 +407,31 @@ impl EpubExtractor {
                                             )),
                                         });
                                     }
-                                    cells_as_written(grid)
+                                    (cells_as_written(grid), positions_as_written(grid))
                                 }
                                 Err(error) => return Err(error.into()),
                             };
                             if !cells.is_empty() {
+                                let marks = cell_marks.get(&(node_index as u32)).map_or(&[][..], Vec::as_slice);
+                                let records = |cells: &[Vec<String>], positions: &[(u32, u32)]| {
+                                    crate::rendering::table_math::validated_annotations(
+                                        cells,
+                                        crate::extraction::html::structure::cell_annotation_records(marks, positions),
+                                    )
+                                };
+                                let annotations = records(&cells, &positions);
                                 let as_written = cells_as_written(grid);
                                 if grid_size(&cells) > grid_size(&as_written) {
-                                    padded_tables.push((table_count, as_written));
+                                    let written = records(&as_written, &positions_as_written(grid));
+                                    padded_tables.push((table_count, as_written, written));
                                 }
                                 table_count += 1;
                                 let has_header = grid.cells.iter().any(|cell| cell.row == 0 && cell.is_header);
                                 builder.push_table_from_cells_with_header(&cells, has_header, None, None, None);
+                                builder.set_last_table_cell_annotations(annotations);
+                                for (annotations, cell) in marks.iter().zip(&grid.cells) {
+                                    collect_annotation_uris(annotations, &cell.content, &mut builder);
+                                }
                             }
                         }
                         NodeContent::Code { text, language } => {
@@ -597,15 +615,15 @@ fn grid_size(rows: &[Vec<String>]) -> usize {
     rows.len() * rows.iter().map(Vec::len).max().unwrap_or(0)
 }
 
+/// A table padded by its spans: its index, and its rows and cell annotations as written.
+#[cfg(feature = "office")]
+type PaddedTable = (usize, Vec<Vec<String>>, Vec<crate::types::TableCellAnnotation>);
+
 /// Placing cells under their columns pads a table to the columns its spans cover, which can take the
 /// finished document past `max_table_cells`. Every padded table gets its rows back as written then,
 /// so a book whose written cells fit the limit still extracts.
 #[cfg(feature = "office")]
-fn unpad_tables_over_limit(
-    doc: &mut InternalDocument,
-    padded_tables: Vec<(usize, Vec<Vec<String>>)>,
-    config: &ExtractionConfig,
-) {
+fn unpad_tables_over_limit(doc: &mut InternalDocument, padded_tables: Vec<PaddedTable>, config: &ExtractionConfig) {
     let default_limits = SecurityLimits::default();
     let limits = config.security_limits.as_ref().unwrap_or(&default_limits);
     let Err(error) = crate::extractors::security::enforce_table_cell_limit(doc, limits) else {
@@ -614,9 +632,10 @@ fn unpad_tables_over_limit(
     if padded_tables.is_empty() {
         return;
     }
-    for (index, rows) in padded_tables {
+    for (index, rows, cell_annotations) in padded_tables {
         if let Some(table) = doc.tables.get_mut(index) {
             table.cells = rows;
+            table.cell_annotations = cell_annotations;
         }
     }
     doc.processing_warnings.push(ProcessingWarning {
@@ -637,6 +656,23 @@ fn cells_as_written(grid: &crate::types::document_structure::TableGrid) -> Vec<V
         }
     }
     rows
+}
+
+/// Where [`cells_as_written`] puts each cell, in the order of the grid's cells.
+#[cfg(feature = "office")]
+fn positions_as_written(grid: &crate::types::document_structure::TableGrid) -> Vec<(u32, u32)> {
+    let mut widths = vec![0u32; grid.rows as usize];
+    grid.cells
+        .iter()
+        .map(|cell| match widths.get_mut(cell.row as usize) {
+            Some(width) => {
+                let position = (cell.row, *width);
+                *width += 1;
+                position
+            }
+            None => (cell.row, u32::MAX),
+        })
+        .collect()
 }
 
 /// The fragments joined by blank lines with each line's trailing whitespace dropped, written once

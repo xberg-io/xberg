@@ -252,7 +252,7 @@ async fn should_recover_visible_annotation_text_when_native_page_body_is_empty()
         .expect("one input must yield one extracted document");
 
     assert_eq!(document.content, EXPECTED_TEXT);
-    assert!(document.annotations.is_none());
+    assert!(document.annotations.is_empty());
     let fallback_warnings: Vec<_> = document
         .processing_warnings
         .iter()
@@ -261,10 +261,7 @@ async fn should_recover_visible_annotation_text_when_native_page_body_is_empty()
     assert_eq!(fallback_warnings.len(), 1);
     assert_eq!(fallback_warnings[0].message, FALLBACK_WARNING_MESSAGE);
     assert!(
-        document
-            .elements
-            .as_deref()
-            .is_some_and(|elements| elements.iter().any(|element| element.text == EXPECTED_TEXT)),
+        document.elements.iter().any(|element| element.text == EXPECTED_TEXT),
         "recovered annotation text must be represented in document elements: {:?}",
         document.elements
     );
@@ -289,7 +286,7 @@ async fn should_not_include_free_text_annotation_when_native_body_is_non_empty()
         .expect("one input must yield one extracted document");
 
     assert_eq!(document.content, BODY_TEXT);
-    assert!(document.annotations.is_none());
+    assert!(document.annotations.is_empty());
     assert!(
         !document
             .processing_warnings
@@ -400,7 +397,7 @@ async fn should_recover_visible_contents_when_normal_appearance_is_absent() {
     .expect("FreeText without an appearance stream must succeed");
 
     assert_eq!(result.results[0].content, EXPECTED_TEXT);
-    assert!(result.results[0].annotations.is_none());
+    assert!(result.results[0].annotations.is_empty());
 }
 
 #[tokio::test]
@@ -421,10 +418,7 @@ async fn should_recover_annotation_into_its_exact_page_and_element() {
         .pages
         .as_deref()
         .expect("element-based extraction must return pages");
-    let elements = document
-        .elements
-        .as_deref()
-        .expect("element-based extraction must return elements");
+    let elements = document.elements.as_slice();
 
     assert_eq!(document.content, SECOND_PAGE_TEXT);
     assert_eq!(pages.len(), 2);
@@ -460,7 +454,7 @@ async fn should_recover_annotation_into_its_exact_page_and_element() {
         .expect("per-page metadata must be retained");
     assert_eq!(metadata_pages[0].is_blank, Some(true));
     assert_eq!(metadata_pages[1].is_blank, Some(false));
-    assert!(document.annotations.is_none());
+    assert!(document.annotations.is_empty());
 }
 
 #[tokio::test]
@@ -479,7 +473,7 @@ async fn should_not_recover_annotation_outside_crop_box() {
     let document = result.results.first().expect("one document must be returned");
 
     assert_eq!(document.content, "");
-    assert!(document.annotations.is_none());
+    assert!(document.annotations.is_empty());
     assert!(
         document
             .processing_warnings
@@ -530,7 +524,7 @@ async fn should_recover_blank_page_annotation_in_mixed_native_document() {
 
     assert!(document.content.contains(BODY_TEXT));
     assert!(document.content.contains(SECOND_PAGE_TEXT));
-    assert!(document.elements.is_none());
+    assert!(document.elements.is_empty());
 }
 
 #[tokio::test]
@@ -548,10 +542,7 @@ async fn should_preserve_explicit_annotation_extraction_on_blank_body() {
     .await
     .expect("explicit annotation extraction must succeed");
     let document = &result.results[0];
-    let annotations = document
-        .annotations
-        .as_deref()
-        .expect("annotation output must be present");
+    let annotations = document.annotations.as_slice();
 
     assert_eq!(annotations.len(), 1);
     assert_eq!(annotations[0].content.as_deref(), Some(EXPECTED_TEXT));
@@ -571,7 +562,7 @@ async fn should_emit_identical_annotation_text_once_on_each_page() {
     )
     .await
     .expect("identical annotations on separate pages must succeed");
-    let elements = result.results[0].elements.as_deref().expect("elements must be present");
+    let elements = result.results[0].elements.as_slice();
     let matching: Vec<_> = elements
         .iter()
         .filter(|element| element.text == EXPECTED_TEXT)
@@ -684,7 +675,7 @@ async fn should_route_scanned_page_to_ocr_despite_long_free_text_annotation() {
     );
     assert!(document.content.contains(LONG_ANNOTATION_TEXT));
     assert_eq!(document.content.matches(LONG_ANNOTATION_TEXT).count(), 1);
-    assert!(document.annotations.is_none());
+    assert!(document.annotations.is_empty());
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -872,9 +863,7 @@ async fn should_not_duplicate_exact_annotation_already_present_in_ocr_text() {
     assert_eq!(
         document
             .elements
-            .as_deref()
-            .into_iter()
-            .flatten()
+            .iter()
             .filter(|element| element.metadata.page_number == Some(1) && element.text.trim() == TOTAL_TEXT)
             .count(),
         1
@@ -948,9 +937,7 @@ async fn should_not_duplicate_annotation_line_inside_structured_ocr_element() {
     assert_eq!(
         document
             .elements
-            .as_deref()
-            .into_iter()
-            .flatten()
+            .iter()
             .filter(|element| {
                 element.metadata.page_number == Some(1)
                     && element.text.lines().any(|line| line.trim() == HEADER_TEXT)
@@ -975,7 +962,7 @@ async fn assert_annotation_is_excluded(annotation: AnnotationOptions<'_>) {
         .expect("one input must yield one extracted document");
 
     assert_eq!(document.content, "");
-    assert!(document.annotations.is_none());
+    assert!(document.annotations.is_empty());
     assert!(
         document
             .processing_warnings

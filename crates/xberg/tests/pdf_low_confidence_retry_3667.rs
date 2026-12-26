@@ -121,8 +121,7 @@ fn assert_kept(document: &ExtractedDocument) {
     assert!(
         document
             .ocr_page_failures
-            .as_deref()
-            .unwrap_or_default()
+            .as_slice()
             .iter()
             .all(|failure| failure.recovered),
         "{:?}",

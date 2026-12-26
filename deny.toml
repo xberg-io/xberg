@@ -48,6 +48,8 @@ confidence-threshold = 0.8
 exceptions = [
   { allow = ["MPL-2.0"], crate = "cbindgen" },
   { allow = ["MPL-2.0"], crate = "option-ext" },
+  # The crate compiles and ships the vendored libwpd and librevenge sources under their MPL-2.0 arm.
+  { allow = ["MPL-2.0"], crate = "xberg-libwpd" },
   # colored is pulled transitively by hf-xet (hf-hub 1.0's Xet transfer backend).
   # MPL-2.0 is file-level weak copyleft; merely linking it imposes no obligation
   # on xberg. Unavoidable while on hf-hub 1.0. ~keep

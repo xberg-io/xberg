@@ -137,7 +137,7 @@ async fn concurrent_extractions_keep_their_combined_batch_size_within_the_page_p
 
     for document in [first, second] {
         let document = document.expect("both extractions finish");
-        assert!(document.ocr_page_failures.iter().flatten().next().is_none());
+        assert!(document.ocr_page_failures.is_empty());
     }
     assert_eq!(backend.calls.load(Ordering::SeqCst), 9, "one read per page");
     assert_eq!(backend.high_water.load(Ordering::SeqCst), 2);
@@ -169,7 +169,7 @@ async fn concurrent_page_selections_keep_their_combined_batch_size_within_the_pa
 
     for document in [first, second] {
         let document = document.expect("both extractions finish");
-        assert!(document.ocr_page_failures.iter().flatten().next().is_none());
+        assert!(document.ocr_page_failures.is_empty());
     }
     assert_eq!(backend.calls.load(Ordering::SeqCst), 9, "one read per page");
     assert_eq!(backend.high_water.load(Ordering::SeqCst), 2);

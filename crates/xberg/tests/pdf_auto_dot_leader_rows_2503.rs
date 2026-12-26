@@ -427,7 +427,7 @@ fn psm6_html_keeps_element_output_flattened() {
         panic!("one source page");
     };
     assert_eq!(page.content.trim(), flattened);
-    assert!(html.elements.as_ref().is_some_and(|elements| !elements.is_empty()));
+    assert!(!html.elements.is_empty());
 }
 
 #[test]

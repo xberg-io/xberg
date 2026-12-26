@@ -2,6 +2,7 @@ use super::region_snapshot::{PixelRect, RegionSnapshot, RgbaSnapshot, mask_cover
 use super::{PageRenderer, is_paint_operator};
 use crate::content::GraphicsState;
 use crate::content::operators::Operator;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::Object;
@@ -42,6 +43,63 @@ pub(super) fn page_is_knockout(doc: &PdfDocument, page_num: usize) -> bool {
             );
             false
         }
+    }
+}
+
+/// What [`PageRenderer::painting_text_shows`] tracks of the state `q` saves.
+#[derive(Clone, Copy)]
+struct ShowState {
+    mode: Option<u8>,
+    font_paints: bool,
+}
+
+/// The text shows of one content stream that certainly paint.
+struct ShowCount<'a> {
+    doc: &'a PdfDocument,
+    resources: &'a Object,
+    /// The `q` operators open after the last operator read.
+    depth: usize,
+    /// Whether each open marked-content section is an optional-content layer, which may be excluded.
+    layers: Vec<bool>,
+    shows: usize,
+}
+
+impl<'op> ContentVisitor<&'op Operator> for ShowCount<'_> {
+    type State = ShowState;
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, state: &mut ShowState, depth: usize, operator: &'op Operator) -> bool {
+        let depth_before = std::mem::replace(&mut self.depth, depth);
+        match operator {
+            // No `q` was open for this `Q`, so nothing is known of the state after it. ~keep
+            Operator::RestoreState if depth_before == 0 => {
+                *state = ShowState {
+                    mode: None,
+                    font_paints: false,
+                };
+            }
+            Operator::Tr { render } => state.mode = Some(*render),
+            Operator::Tf { font, .. } => state.font_paints = font_is_not_type3(self.doc, self.resources, font),
+            Operator::SetExtGState { dict_name } => {
+                if let Some(type3) = ext_g_state_font_is_type3(self.doc, self.resources, dict_name) {
+                    state.font_paints = !type3;
+                }
+            }
+            Operator::BeginMarkedContent { .. } => self.layers.push(false),
+            Operator::BeginMarkedContentDict { tag, .. } => self.layers.push(tag == "OC"),
+            Operator::EndMarkedContent => {
+                self.layers.pop();
+            }
+            operator if super::is_text_show_operator(operator) => {
+                self.shows += usize::from(
+                    !self.layers.contains(&true)
+                        && state.font_paints
+                        && matches!(state.mode, Some(0 | 1 | 2 | 4 | 5 | 6)),
+                );
+            }
+            _ => {}
+        }
+        true
     }
 }
 
@@ -624,51 +682,21 @@ impl PageRenderer {
         if self.text_ink_suppressed {
             return 0;
         }
-        #[derive(Clone, Copy)]
-        struct TextState {
-            mode: Option<u8>,
-            font_paints: bool,
-        }
-        let mut state = TextState {
+        let mut walk = ContentWalk::new(ShowState {
             mode: initial_text_mode,
             font_paints: false,
+        });
+        let mut count = ShowCount {
+            doc,
+            resources,
+            depth: 0,
+            layers: Vec::new(),
+            shows: 0,
         };
-        let mut saved: Vec<TextState> = Vec::new();
-        // Whether each open marked-content section is an optional-content layer, which may be excluded.
-        let mut layers: Vec<bool> = Vec::new();
-        let mut shows = 0;
         for operator in operators {
-            match operator {
-                Operator::SaveState => saved.push(state),
-                Operator::RestoreState => {
-                    state = saved.pop().unwrap_or(TextState {
-                        mode: None,
-                        font_paints: false,
-                    });
-                }
-                Operator::Tr { render } => state.mode = Some(*render),
-                Operator::Tf { font, .. } => state.font_paints = font_is_not_type3(doc, resources, font),
-                Operator::SetExtGState { dict_name } => {
-                    if let Some(type3) = ext_g_state_font_is_type3(doc, resources, dict_name) {
-                        state.font_paints = !type3;
-                    }
-                }
-                Operator::BeginMarkedContent { .. } => layers.push(false),
-                Operator::BeginMarkedContentDict { tag, .. } => layers.push(tag == "OC"),
-                Operator::EndMarkedContent => {
-                    layers.pop();
-                }
-                operator if super::is_text_show_operator(operator) => {
-                    shows += usize::from(
-                        !layers.contains(&true)
-                            && state.font_paints
-                            && matches!(state.mode, Some(0 | 1 | 2 | 4 | 5 | 6)),
-                    );
-                }
-                _ => {}
-            }
+            walk.step(&mut count, operator);
         }
-        shows
+        count.shows
     }
 
     /// How many path paints build a path that the pass then charges a page-sized surface for: the

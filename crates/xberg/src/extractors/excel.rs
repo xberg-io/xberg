@@ -2526,7 +2526,7 @@ mod tests {
         let pages = document.pages.as_ref().expect("chunking implies per-page output");
         assert_eq!(pages.len(), 1);
         assert!(pages[0].content.contains("Hello"), "{:?}", pages[0].content);
-        let chunks = document.chunks.as_ref().expect("chunks");
+        let chunks = document.chunks.as_slice();
         assert!(!chunks.is_empty());
         for chunk in chunks {
             assert!(chunk.content.contains("Hello"));
@@ -2641,7 +2641,7 @@ mod tests {
                     pages[2].content
                 );
                 if chunked {
-                    let chunks = document.chunks.as_ref().unwrap();
+                    let chunks = document.chunks.as_slice();
                     assert!(
                         chunks.iter().any(|chunk| chunk.metadata.first_page == Some(3)),
                         "{format:?}: no chunk on the third sheet"

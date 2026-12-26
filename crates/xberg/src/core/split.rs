@@ -312,18 +312,15 @@ fn sub_document_for_range(
     }
 
     let mut processing_warnings = warnings.to_vec();
-    let chunks = source.chunks.as_ref().map(|chunks| {
-        let (chunks, dropped) = split_chunks(chunks, start, end, &image_index_map, &content, span.as_ref());
-        if dropped > 0 {
-            processing_warnings.push(ProcessingWarning {
-                source: Cow::Borrowed("split:chunking"),
-                message: Cow::Owned(format!(
-                    "{dropped} chunk(s) could not be located in this segment and were dropped"
-                )),
-            });
-        }
-        chunks
-    });
+    let (chunks, dropped) = split_chunks(&source.chunks, start, end, &image_index_map, &content, span.as_ref());
+    if dropped > 0 {
+        processing_warnings.push(ProcessingWarning {
+            source: Cow::Borrowed("split:chunking"),
+            message: Cow::Owned(format!(
+                "{dropped} chunk(s) could not be located in this segment and were dropped"
+            )),
+        });
+    }
 
     let counts = DocumentCounts {
         pages: pages.len(),
@@ -358,10 +355,10 @@ fn sub_document_for_range(
         } else {
             Vec::new()
         },
-        entities: is_first.then(|| source.entities.clone()).flatten(),
-        llm_usage: is_first.then(|| source.llm_usage.clone()).flatten(),
+        entities: if is_first { source.entities.clone() } else { Vec::new() },
+        llm_usage: if is_first { source.llm_usage.clone() } else { Vec::new() },
         redaction_report: is_first.then(|| source.redaction_report.clone()).flatten(),
-        revisions: is_first.then(|| source.revisions.clone()).flatten(),
+        revisions: if is_first { source.revisions.clone() } else { Vec::new() },
         // Page-attributed collections: filtered to `range`.
         images,
         pages: source.pages.is_some().then_some(pages),
@@ -371,30 +368,17 @@ fn sub_document_for_range(
         ocr_page_coordinate_frames: filter_by_page(&source.ocr_page_coordinate_frames, start, end, |frame| {
             frame.page_number
         }),
-        elements: source
-            .elements
-            .as_ref()
-            .map(|elements| filter_by_optional_page(elements, start, end, |element| element.metadata.page_number)),
+        elements: filter_by_optional_page(&source.elements, start, end, |element| element.metadata.page_number),
         ocr_elements: source
             .ocr_elements
             .as_ref()
             .map(|elements| filter_by_page(elements, start, end, |element| element.page_number)),
-        annotations: source
-            .annotations
-            .as_ref()
-            .map(|items| filter_by_page(items, start, end, |item| item.page_number)),
-        uris: source
-            .uris
-            .as_ref()
-            .map(|items| filter_by_optional_page(items, start, end, |item| item.page)),
+        annotations: filter_by_page(&source.annotations, start, end, |item| item.page_number),
+        uris: filter_by_optional_page(&source.uris, start, end, |item| item.page),
         page_classifications: filter_by_page(&source.page_classifications, start, end, |item| item.page_number),
         formulas: filter_by_optional_page(&source.formulas, start, end, |formula| formula.page),
         form_fields: filter_by_optional_page(&source.form_fields, start, end, |field| field.page),
-        ocr_page_failures: source
-            .ocr_page_failures
-            .as_ref()
-            .map(|items| filter_by_page(items, start, end, |failure| failure.page))
-            .filter(|items| !items.is_empty()),
+        ocr_page_failures: filter_by_page(&source.ocr_page_failures, start, end, |failure| failure.page),
         chunks,
         // Pipeline-internal/transient fields: not part of the enrichment contract, left default.
         ..Default::default()
@@ -472,7 +456,7 @@ fn document_page_spans(source: &ExtractedDocument) -> Option<Vec<PageBoundary>> 
         let range = chunk.metadata.byte_start..chunk.metadata.byte_end;
         source.content.get(range) == Some(chunk.content.as_str())
     };
-    if !source.chunks.as_ref()?.iter().any(indexes_content) {
+    if !source.chunks.iter().any(indexes_content) {
         return None;
     }
     #[cfg(feature = "chunking")]
@@ -920,12 +904,12 @@ mod tests {
         );
         let mut chunks: Vec<Chunk> = (1..).zip(page_texts).map(|(n, text)| chunk(at(text), n, n)).collect();
         chunks.push(chunk(at(page_texts[0]).start + 6..at(page_texts[1]).start + 4, 1, 2));
-        doc.chunks = Some(chunks);
+        doc.chunks = chunks;
         doc
     }
 
     fn assert_offsets_index_content(document: &ExtractedDocument) {
-        for chunk in document.chunks.as_ref().expect("chunks") {
+        for chunk in document.chunks.as_slice() {
             assert_eq!(
                 document.content.get(chunk.metadata.byte_start..chunk.metadata.byte_end),
                 Some(chunk.content.as_str())
@@ -934,7 +918,7 @@ mod tests {
     }
 
     fn chunk_texts(document: &ExtractedDocument) -> Vec<&str> {
-        let chunks = document.chunks.as_ref().expect("chunks");
+        let chunks = document.chunks.as_slice();
         chunks.iter().map(|chunk| chunk.content.as_str()).collect()
     }
 
@@ -955,7 +939,7 @@ mod tests {
         assert_eq!(chunk_texts(&segments[1]), vec!["second page body", "seco"]);
         assert_eq!(chunk_texts(&segments[2]), vec!["third page body"]);
         for segment in &segments[..2] {
-            let straddler = &segment.chunks.as_ref().expect("chunks")[1];
+            let straddler = &segment.chunks.as_slice()[1];
             assert_eq!(straddler.embedding, None);
             assert_eq!(straddler.metadata.token_count, None);
         }
@@ -974,15 +958,13 @@ mod tests {
             page(2, "Two\n\nbeta"),
             page(3, "Three\n\ngamma"),
         ]);
-        doc.chunks = Some(
-            (1..)
-                .zip(texts)
-                .map(|(n, text)| {
-                    let start = content.find(text).expect("the content holds the chunk");
-                    chunk_of(content, start..start + text.len(), n, n)
-                })
-                .collect(),
-        );
+        doc.chunks = (1..)
+            .zip(texts)
+            .map(|(n, text)| {
+                let start = content.find(text).expect("the content holds the chunk");
+                chunk_of(content, start..start + text.len(), n, n)
+            })
+            .collect();
 
         for (n, text) in (1..).zip(texts) {
             let segment = sub_document_for_range(&doc, &(n..=n), false, &[]).document;
@@ -1032,22 +1014,20 @@ mod tests {
             page(2, "second page body"),
             page(3, "third page body"),
         ]);
-        doc.chunks = Some(
-            (1..)
-                .zip(texts)
-                .map(|(n, text)| {
-                    let start = content.find(text).expect("the content holds the chunk");
-                    chunk_of(content, start..start + text.len(), n, n)
-                })
-                .collect(),
-        );
+        doc.chunks = (1..)
+            .zip(texts)
+            .map(|(n, text)| {
+                let start = content.find(text).expect("the content holds the chunk");
+                chunk_of(content, start..start + text.len(), n, n)
+            })
+            .collect();
 
         for (n, text) in (1..).zip(texts) {
             let segment = sub_document_for_range(&doc, &(n..=n), false, &[]).document;
 
             assert_eq!(segment.content, text);
             assert_eq!(chunk_texts(&segment), vec![text]);
-            assert_eq!(segment.chunks.as_ref().expect("chunks")[0].embedding, Some(vec![0.5]));
+            assert_eq!(segment.chunks.as_slice()[0].embedding, Some(vec![0.5]));
             assert!(segment.processing_warnings.is_empty());
         }
     }
@@ -1063,7 +1043,7 @@ mod tests {
             page(2, "missing words"),
             page(3, "third page body"),
         ]);
-        doc.chunks = Some(vec![chunk_of(content, 0..15, 1, 1)]);
+        doc.chunks = vec![chunk_of(content, 0..15, 1, 1)];
 
         let segment = sub_document_for_range(&doc, &(2..=2), false, &[]).document;
 
@@ -1091,7 +1071,7 @@ mod tests {
         );
         // A range with a page the source does not hold cannot be sliced out of the content.
         doc.pages.as_mut().expect("pages").truncate(2);
-        let chunks = doc.chunks.as_mut().expect("chunks");
+        let chunks = &mut doc.chunks;
         chunks.remove(2);
         chunks[0].content = "not in any page".to_string();
 
@@ -1460,20 +1440,16 @@ mod enrichment_preservation_tests {
                 tables: 2,
                 images: 2,
             },
-            detected_languages: Some(vec!["en".to_string(), "de".to_string()]),
-            chunks: Some(vec![
+            detected_languages: vec!["en".to_string(), "de".to_string()],
+            chunks: vec![
                 chunk("page 1", Some((1, 2)), vec![0], vec![1, 2]),
                 chunk("page 3", Some((3, 4)), vec![1], vec![3, 4]),
                 chunk("page 5", Some((5, 6)), Vec::new(), vec![5, 6]),
                 chunk("text", None, Vec::new(), Vec::new()),
-            ]),
+            ],
             images: Some(vec![image(0, Some(2)), image(1, Some(4))]),
             pages: Some((1..=6).map(page).collect()),
-            elements: Some(vec![
-                element("e1", Some(1)),
-                element("e2", Some(4)),
-                element("e3", None),
-            ]),
+            elements: vec![element("e1", Some(1)), element("e2", Some(4)), element("e3", None)],
             ocr_elements: Some(vec![ocr_element("o3", 3), ocr_element("o6", 6)]),
             document: Some(DocumentStructure {
                 nodes: Vec::new(),
@@ -1500,28 +1476,28 @@ mod enrichment_preservation_tests {
                 warning("chunking", "tokenizer fallback"),
                 warning("language_detection", "low confidence"),
             ],
-            annotations: Some(vec![annotation(1), annotation(4)]),
-            children: Some(vec![ArchiveEntry {
+            annotations: vec![annotation(1), annotation(4)],
+            children: vec![ArchiveEntry {
                 path: "inner.txt".to_string(),
                 mime_type: "text/plain".to_string(),
                 result: Box::new(ExtractedDocument::default()),
-            }]),
-            uris: Some(vec![
+            }],
+            uris: vec![
                 uri("https://one.example", Some(1)),
                 uri("https://six.example", Some(6)),
                 uri("https://pageless.example", None),
-            ]),
-            revisions: Some(vec![DocumentRevision {
+            ],
+            revisions: vec![DocumentRevision {
                 revision_id: "r1".to_string(),
                 author: Some("Ada".to_string()),
                 timestamp: None,
                 kind: RevisionKind::Insertion,
                 anchor: None,
                 delta: RevisionDelta::default(),
-            }]),
+            }],
             structured_output: Some(serde_json::json!({ "invoice_total": 42 })),
             code_intelligence: Some(serde_json::json!({ "functions": 3 })),
-            llm_usage: Some(vec![LlmUsage {
+            llm_usage: vec![LlmUsage {
                 model: "gpt-test".to_string(),
                 source: "vlm-ocr".to_string(),
                 input_tokens: Some(11),
@@ -1529,14 +1505,14 @@ mod enrichment_preservation_tests {
                 total_tokens: Some(16),
                 estimated_cost: Some(0.25),
                 finish_reason: Some("stop".to_string()),
-            }]),
-            entities: Some(vec![Entity {
+            }],
+            entities: vec![Entity {
                 category: EntityCategory::Person,
                 text: "Ada".to_string(),
                 start: 0,
                 end: 3,
                 confidence: Some(0.9),
-            }]),
+            }],
             summary: Some(DocumentSummary {
                 text: "a summary".to_string(),
                 strategy: SummaryStrategy::Extractive,
@@ -1570,7 +1546,7 @@ mod enrichment_preservation_tests {
             }),
             formulas: vec![formula("e=mc^2", 2), formula("a+b", 6)],
             form_fields: vec![form_field("f3", Some(3)), form_field("fnone", None)],
-            ocr_page_failures: Some(vec![
+            ocr_page_failures: vec![
                 OcrPageFailure {
                     page: 2,
                     error: "backend timed out".to_string(),
@@ -1581,7 +1557,7 @@ mod enrichment_preservation_tests {
                     error: "recognition failed".to_string(),
                     recovered: false,
                 },
-            ]),
+            ],
             ..Default::default()
         }
     }
@@ -1602,20 +1578,13 @@ mod enrichment_preservation_tests {
     }
 
     fn uri_urls(document: &ExtractedDocument) -> Vec<&str> {
-        document
-            .uris
-            .as_ref()
-            .expect("uris must survive the split")
-            .iter()
-            .map(|item| item.url.as_str())
-            .collect()
+        document.uris.as_slice().iter().map(|item| item.url.as_str()).collect()
     }
 
     fn element_texts(document: &ExtractedDocument) -> Vec<&str> {
         document
             .elements
-            .as_ref()
-            .expect("elements must survive the split")
+            .as_slice()
             .iter()
             .map(|item| item.text.as_str())
             .collect()
@@ -1628,8 +1597,7 @@ mod enrichment_preservation_tests {
     fn chunk_contents(document: &ExtractedDocument) -> Vec<&str> {
         document
             .chunks
-            .as_ref()
-            .expect("chunks must survive the split")
+            .as_slice()
             .iter()
             .map(|item| item.content.as_str())
             .collect()
@@ -1647,7 +1615,7 @@ mod enrichment_preservation_tests {
             assert_eq!(out.extraction_method, Some(ExtractionMethod::Native), "segment {index}");
             assert_eq!(
                 out.detected_languages,
-                Some(vec!["en".to_string(), "de".to_string()]),
+                vec!["en".to_string(), "de".to_string()],
                 "segment {index}"
             );
             assert_eq!(out.quality_score, Some(0.75), "segment {index}");
@@ -1686,10 +1654,7 @@ mod enrichment_preservation_tests {
             assert_eq!(structure.source_format.as_deref(), Some("pdf"));
             assert_eq!(structure.node_types, vec!["paragraph".to_string()]);
 
-            let children = out
-                .children
-                .as_ref()
-                .unwrap_or_else(|| panic!("children on segment {index}"));
+            let children = &out.children;
             assert_eq!(children.len(), 1);
             assert_eq!(children[0].path, "inner.txt");
             assert_eq!(children[0].mime_type, "text/plain");
@@ -1719,7 +1684,7 @@ mod enrichment_preservation_tests {
 
         let first = &segments[0].document;
 
-        let entities = first.entities.as_ref().expect("entities on the first segment");
+        let entities = first.entities.as_slice();
         assert_eq!(entities.len(), 1);
         assert_eq!(entities[0].category, EntityCategory::Person);
         assert_eq!(entities[0].text, "Ada");
@@ -1736,14 +1701,14 @@ mod enrichment_preservation_tests {
         assert_eq!(report.findings[0].category, PiiCategory::Email);
         assert_eq!(report.findings[0].replacement_token, "[REDACTED]");
 
-        let usage = first.llm_usage.as_ref().expect("llm usage on first segment");
+        let usage = first.llm_usage.as_slice();
         assert_eq!(usage.len(), 1);
         assert_eq!(usage[0].model, "gpt-test");
         assert_eq!(usage[0].source, "vlm-ocr");
         assert_eq!(usage[0].total_tokens, Some(16));
         assert_eq!(usage[0].estimated_cost, Some(0.25));
 
-        let revisions = first.revisions.as_ref().expect("revisions on first segment");
+        let revisions = first.revisions.as_slice();
         assert_eq!(revisions.len(), 1);
         assert_eq!(revisions[0].revision_id, "r1");
         assert_eq!(revisions[0].kind, RevisionKind::Insertion);
@@ -1758,13 +1723,13 @@ mod enrichment_preservation_tests {
 
         for (index, split) in segments.iter().enumerate().skip(1) {
             let out = &split.document;
-            assert_eq!(out.entities, None, "segment {index} must not duplicate entities");
+            assert!(out.entities.is_empty(), "segment {index} must not duplicate entities");
             assert_eq!(
                 out.redaction_report, None,
                 "segment {index} must not duplicate the redaction report"
             );
-            assert!(out.llm_usage.is_none(), "segment {index} must not duplicate llm usage");
-            assert!(out.revisions.is_none(), "segment {index} must not duplicate revisions");
+            assert!(out.llm_usage.is_empty(), "segment {index} must not duplicate llm usage");
+            assert!(out.revisions.is_empty(), "segment {index} must not duplicate revisions");
             assert!(
                 out.extracted_keywords.is_empty(),
                 "segment {index} must not duplicate keywords"
@@ -1806,8 +1771,7 @@ mod enrichment_preservation_tests {
         assert_eq!(
             first
                 .annotations
-                .as_ref()
-                .expect("annotations")
+                .as_slice()
                 .iter()
                 .map(|a| a.page_number)
                 .collect::<Vec<_>>(),
@@ -1846,8 +1810,7 @@ mod enrichment_preservation_tests {
         assert_eq!(
             second
                 .annotations
-                .as_ref()
-                .expect("annotations")
+                .as_slice()
                 .iter()
                 .map(|a| a.page_number)
                 .collect::<Vec<_>>(),
@@ -1883,7 +1846,7 @@ mod enrichment_preservation_tests {
             vec![6u32]
         );
         assert_eq!(third.images.as_ref().expect("images").len(), 0);
-        assert_eq!(third.annotations.as_ref().expect("annotations").len(), 0);
+        assert_eq!(third.annotations.as_slice().len(), 0);
         assert_eq!(
             third.formulas.iter().map(|f| f.latex.as_str()).collect::<Vec<_>>(),
             vec!["a+b"]
@@ -1939,7 +1902,7 @@ mod enrichment_preservation_tests {
         assert_eq!(chunk_contents(&segments[2].document), vec!["page 5", "text"]);
 
         for (index, split) in segments.iter().enumerate() {
-            let chunks = split.document.chunks.as_ref().expect("chunks");
+            let chunks = split.document.chunks.as_slice();
             assert_eq!(
                 chunks.iter().map(|c| c.metadata.chunk_index).collect::<Vec<_>>(),
                 vec![0usize, 1],
@@ -1960,36 +1923,26 @@ mod enrichment_preservation_tests {
         }
 
         assert_eq!(
-            segments[0].document.chunks.as_ref().expect("chunks")[0]
-                .metadata
-                .page_spans,
+            segments[0].document.chunks.as_slice()[0].metadata.page_spans,
             vec![PageSpan { page: 1, bbox: None }, PageSpan { page: 2, bbox: None }]
         );
         assert_eq!(
-            segments[1].document.chunks.as_ref().expect("chunks")[0]
-                .metadata
-                .page_spans,
+            segments[1].document.chunks.as_slice()[0].metadata.page_spans,
             vec![PageSpan { page: 3, bbox: None }, PageSpan { page: 4, bbox: None }]
         );
 
         // `image_indices` are indices into the segment's own `images` vector.
         assert_eq!(
-            segments[0].document.chunks.as_ref().expect("chunks")[0]
-                .metadata
-                .image_indices,
+            segments[0].document.chunks.as_slice()[0].metadata.image_indices,
             vec![0u32]
         );
         assert_eq!(
-            segments[1].document.chunks.as_ref().expect("chunks")[0]
-                .metadata
-                .image_indices,
+            segments[1].document.chunks.as_slice()[0].metadata.image_indices,
             vec![0u32],
             "the page-4 image is at split-local index 0 in segment 3..=4"
         );
         assert_eq!(
-            segments[2].document.chunks.as_ref().expect("chunks")[0]
-                .metadata
-                .image_indices,
+            segments[2].document.chunks.as_slice()[0].metadata.image_indices,
             Vec::<u32>::new()
         );
     }
@@ -2001,7 +1954,7 @@ mod enrichment_preservation_tests {
         // in every segment, so it still occupies split-local index 0 in segment 1..=2 and
         // the page-2 image lands at split-local index 1.
         source.images = Some(vec![image(7, None), image(0, Some(2)), image(1, Some(4))]);
-        source.chunks = Some(vec![chunk("page 1", Some((1, 2)), vec![1], vec![1, 2])]);
+        source.chunks = vec![chunk("page 1", Some((1, 2)), vec![1], vec![1, 2])];
 
         let split = segment(&source, 1..=2, true);
         let images = split.document.images.as_ref().expect("images");
@@ -2011,7 +1964,7 @@ mod enrichment_preservation_tests {
             "the page-less image is kept alongside the page-2 image"
         );
 
-        let chunks = split.document.chunks.as_ref().expect("chunks");
+        let chunks = split.document.chunks.as_slice();
         assert_eq!(
             chunks[0].metadata.image_indices,
             vec![1u32],
@@ -2055,7 +2008,7 @@ mod enrichment_preservation_tests {
         );
         assert_eq!(out.tables.len(), 2);
         assert_eq!(out.images.as_ref().expect("images").len(), 2);
-        assert_eq!(out.annotations.as_ref().expect("annotations").len(), 2);
+        assert_eq!(out.annotations.as_slice().len(), 2);
         assert_eq!(out.formulas.len(), 2);
         assert_eq!(out.ocr_elements.as_ref().expect("ocr elements").len(), 2);
         assert_eq!(out.page_classifications.len(), 2);
@@ -2066,7 +2019,7 @@ mod enrichment_preservation_tests {
         assert_eq!(form_field_names(out), vec!["f3", "fnone"]);
         assert_eq!(element_texts(out), vec!["e1", "e2", "e3"]);
 
-        let chunks = out.chunks.as_ref().expect("chunks");
+        let chunks = out.chunks.as_slice();
         assert_eq!(chunk_contents(out), vec!["page 1", "page 3", "page 5", "text"]);
         assert_eq!(
             chunks.iter().map(|c| c.metadata.chunk_index).collect::<Vec<_>>(),
@@ -2077,21 +2030,21 @@ mod enrichment_preservation_tests {
             vec![4usize; 4]
         );
 
-        assert_eq!(out.detected_languages, Some(vec!["en".to_string(), "de".to_string()]));
+        assert_eq!(out.detected_languages, vec!["en".to_string(), "de".to_string()]);
         assert_eq!(out.quality_score, Some(0.75));
         assert_eq!(out.summary.as_ref().expect("summary").text, "a summary");
         assert_eq!(out.translation.as_ref().expect("translation").target_lang, "de");
-        assert_eq!(out.entities.as_ref().expect("entities").len(), 1);
+        assert_eq!(out.entities.as_slice().len(), 1);
         assert_eq!(
             out.redaction_report.as_ref().expect("redaction report").total_redacted,
             1
         );
-        assert_eq!(out.llm_usage.as_ref().expect("llm usage").len(), 1);
-        assert_eq!(out.revisions.as_ref().expect("revisions").len(), 1);
+        assert_eq!(out.llm_usage.as_slice().len(), 1);
+        assert_eq!(out.revisions.as_slice().len(), 1);
         assert_eq!(out.structured_output, Some(serde_json::json!({ "invoice_total": 42 })));
-        assert_eq!(out.children.as_ref().expect("children").len(), 1);
+        assert_eq!(out.children.as_slice().len(), 1);
         assert_eq!(out.processing_warnings.len(), 2);
-        assert_eq!(out.ocr_page_failures.as_ref().expect("ocr page failures").len(), 2);
+        assert_eq!(out.ocr_page_failures.as_slice().len(), 2);
         assert_eq!(out.extracted_keywords.len(), 1);
     }
 
@@ -2114,7 +2067,7 @@ mod enrichment_preservation_tests {
         );
         assert_eq!(out.tables.len(), 0);
         assert_eq!(out.images.as_ref().expect("images").len(), 0);
-        assert_eq!(out.annotations.as_ref().expect("annotations").len(), 0);
+        assert_eq!(out.annotations.as_slice().len(), 0);
         assert_eq!(out.formulas.len(), 0);
         assert_eq!(out.ocr_elements.as_ref().expect("ocr elements").len(), 0);
         assert_eq!(out.page_classifications.len(), 0);
@@ -2126,28 +2079,28 @@ mod enrichment_preservation_tests {
 
         // The 5..=6 chunk overlaps this range; its page spans are trimmed to page 5.
         assert_eq!(chunk_contents(out), vec!["page 5", "text"]);
-        let chunks = out.chunks.as_ref().expect("chunks");
+        let chunks = out.chunks.as_slice();
         assert_eq!(chunks[0].metadata.page_spans, vec![PageSpan { page: 5, bbox: None }]);
         assert_eq!(chunks[0].metadata.chunk_index, 0);
         assert_eq!(chunks[0].metadata.total_chunks, 2);
 
         // Whole-document enrichment is still present; first-segment-only lists are not.
-        assert_eq!(out.detected_languages, Some(vec!["en".to_string(), "de".to_string()]));
+        assert_eq!(out.detected_languages, vec!["en".to_string(), "de".to_string()]);
         assert_eq!(out.quality_score, Some(0.75));
         assert_eq!(out.summary.as_ref().expect("summary").text, "a summary");
         assert_eq!(out.processing_warnings.len(), 2);
         assert!(!out.metadata.additional.contains_key("ocr_page_failures"));
         assert_eq!(
             out.ocr_page_failures,
-            Some(vec![OcrPageFailure {
+            vec![OcrPageFailure {
                 page: 5,
                 error: "recognition failed".to_string(),
                 recovered: false,
-            }])
+            }]
         );
         let without_failures = segment(&source, 3..=4, false);
-        assert_eq!(without_failures.document.ocr_page_failures, None);
-        assert_eq!(out.entities, None);
-        assert!(out.llm_usage.is_none());
+        assert!(without_failures.document.ocr_page_failures.is_empty());
+        assert!(out.entities.is_empty());
+        assert!(out.llm_usage.is_empty());
     }
 }

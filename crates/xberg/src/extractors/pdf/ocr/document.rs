@@ -6159,7 +6159,7 @@ mod public_ocr_handoff_tests {
         assert_eq!(derived.tables.len(), 1);
         assert_eq!(derived.images.as_ref().unwrap().len(), 1);
         assert_eq!(
-            derived.annotations.as_ref().unwrap()[0].content.as_deref(),
+            derived.annotations.as_slice()[0].content.as_deref(),
             Some("Native review note")
         );
         let structure = derived.document.unwrap();

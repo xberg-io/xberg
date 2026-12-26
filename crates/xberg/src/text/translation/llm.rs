@@ -166,7 +166,7 @@ pub async fn translate_result(result: &mut ExtractedDocument, config: &Translati
     *result = working;
 
     if !usages.is_empty() {
-        result.llm_usage.get_or_insert_with(Vec::new).extend(usages);
+        result.llm_usage.extend(usages);
     }
 
     Ok(())
@@ -189,11 +189,9 @@ async fn translate_document(
         None
     };
 
-    if let Some(chunks) = result.chunks.as_mut() {
-        for chunk in chunks.iter_mut() {
-            let translated = translate_segment(config, &chunk.content, false, "translation_chunk", usages).await?;
-            chunk.content = translated;
-        }
+    for chunk in result.chunks.iter_mut() {
+        let translated = translate_segment(config, &chunk.content, false, "translation_chunk", usages).await?;
+        chunk.content = translated;
     }
 
     super::fields::translate_secondary_fields(result, config, usages).await?;
@@ -289,7 +287,7 @@ mod tests {
         };
         let mut result = ExtractedDocument {
             content: "body".to_string(),
-            chunks: Some(vec![chunk("first"), chunk("second")]),
+            chunks: vec![chunk("first"), chunk("second")],
             ..Default::default()
         };
 
@@ -298,20 +296,10 @@ mod tests {
             .expect_err("the third request fails");
 
         assert_eq!(result.content, "body");
-        let chunks: Vec<&str> = result
-            .chunks
-            .iter()
-            .flatten()
-            .map(|chunk| chunk.content.as_str())
-            .collect();
+        let chunks: Vec<&str> = result.chunks.iter().map(|chunk| chunk.content.as_str()).collect();
         assert_eq!(chunks, ["first", "second"]);
         assert!(result.translation.is_none());
-        let sources: Vec<String> = result
-            .llm_usage
-            .expect("two calls were billed")
-            .into_iter()
-            .map(|usage| usage.source)
-            .collect();
+        let sources: Vec<String> = result.llm_usage.into_iter().map(|usage| usage.source).collect();
         assert_eq!(sources, ["translation_content", "translation_chunk"]);
     }
 
@@ -390,7 +378,7 @@ mod tests {
         assert_eq!(result.content, "body");
         assert_eq!(result.tables[0].cells[0][0], "cell");
         assert!(result.translation.is_none());
-        assert_eq!(result.llm_usage.expect("the cut call was billed").len(), 1);
+        assert_eq!(result.llm_usage.len(), 1);
     }
 
     /// Regression test for xberg-io/xberg#254: `translate_result` used to

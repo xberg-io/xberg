@@ -299,17 +299,13 @@ async fn run_stages(enriched: &mut EnrichedResult, config: &EnrichmentConfig) ->
             .detect_with_usage(&enriched.extraction.content, &cfg.categories, &[], &mut usages)
             .await;
         if !usages.is_empty() {
-            enriched
-                .extraction
-                .llm_usage
-                .get_or_insert_with(Vec::new)
-                .extend(usages);
+            enriched.extraction.llm_usage.extend(usages);
         }
         let detected = detected?;
         // `ExtractedDocument::entities` is the field the API schema, the bindings, and every
         // serializing consumer read. Without this write-back the detected entities existed
         // only in `EnrichedResult` and were invisible downstream (#263). ~keep
-        enriched.extraction.entities = Some(detected.clone());
+        enriched.extraction.entities = detected.clone();
         enriched.entities = Some(detected);
     }
 
@@ -352,7 +348,7 @@ async fn caption_images_onto(
     ) {
         extraction.images = Some(images);
         if !usages.is_empty() {
-            extraction.llm_usage.get_or_insert_with(Vec::new).extend(usages);
+            extraction.llm_usage.extend(usages);
         }
     }
 
@@ -484,7 +480,7 @@ mod tests {
             .expect_err("the reply has no content");
 
         assert_eq!(extraction.images.expect("images are kept").len(), 1);
-        let usage = extraction.llm_usage.expect("the failed request was billed");
+        let usage = extraction.llm_usage;
         assert_eq!(usage.len(), 1);
         assert_eq!(usage[0].source, "captioning");
         assert_eq!(usage[0].total_tokens, Some(14));
@@ -519,7 +515,7 @@ mod ner_tests {
 
         let enriched = enrich(extraction, &config).await.expect("detection succeeds");
 
-        let usage = enriched.extraction.llm_usage.expect("the request was billed");
+        let usage = enriched.extraction.llm_usage;
         let billed: Vec<(&str, Option<u64>)> = usage
             .iter()
             .map(|usage| (usage.source.as_str(), usage.total_tokens))

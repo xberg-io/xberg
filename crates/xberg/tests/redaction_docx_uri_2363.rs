@@ -71,8 +71,7 @@ async fn extract_docx(bytes: &[u8], format: OutputFormat, redact: bool) -> Extra
 fn labels(result: &ExtractedDocument) -> Vec<&str> {
     result
         .uris
-        .as_ref()
-        .expect("actual extracted hyperlinks")
+        .as_slice()
         .iter()
         .map(|uri| {
             assert_eq!(uri.url, TARGET);

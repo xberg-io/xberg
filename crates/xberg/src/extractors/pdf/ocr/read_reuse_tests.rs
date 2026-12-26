@@ -923,7 +923,7 @@ fn nested_oversized_reads() -> Vec<(&'static str, ExtractedDocument)> {
             "child ArchiveEntry formatted_content",
             ExtractedDocument {
                 content: "tiny".to_string(),
-                children: Some(vec![child_entry()]),
+                children: vec![child_entry()],
                 ..Default::default()
             },
         ),

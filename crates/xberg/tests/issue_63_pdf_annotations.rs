@@ -165,10 +165,7 @@ fn test_previously_collapsed_subtypes_round_trip_as_distinct_variants() {
     let result = extract_bytes_document_blocking(&pdf, "application/pdf", &config)
         .expect("PDF with annotations must extract successfully");
 
-    let annotations = result
-        .annotations
-        .as_ref()
-        .expect("annotation extraction was enabled, so annotations must be Some");
+    let annotations = result.annotations.as_slice();
 
     let expected: &[(&str, PdfAnnotationType)] = &[
         ("Ink", PdfAnnotationType::Ink),
@@ -219,7 +216,7 @@ fn test_highlight_captures_marked_text_via_quad_points_and_metadata() {
     let result = extract_bytes_document_blocking(&pdf, "application/pdf", &config)
         .expect("PDF with annotations must extract successfully");
 
-    let annotations = result.annotations.as_ref().expect("annotations must be Some");
+    let annotations = result.annotations.as_slice();
     let highlight = annotations
         .iter()
         .find(|a| a.annotation_type == PdfAnnotationType::Highlight)

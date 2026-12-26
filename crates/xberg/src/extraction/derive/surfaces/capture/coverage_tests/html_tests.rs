@@ -91,7 +91,7 @@ async fn html_rebuild_does_not_spend_tokens_on_abandoned_link_destinations_2361(
     document.metadata.title = Some("CedarLane".into());
     let mut result = crate::extraction::derive::derive_with_surfaces(document, false, OutputFormat::Html, true);
     assert!(result.formatted_content.as_ref().unwrap().contains("CypressVale"));
-    assert!(result.uris.is_none());
+    assert!(result.uris.is_empty());
     let mut rule = config("JaneDoe", RedactionStrategy::TokenReplace);
     rule.custom_terms
         .extend(["AlderReed", "CypressVale", "CedarLane"].map(|term| RedactionTerm::labeled("person", term)));
@@ -235,11 +235,11 @@ fn serialized_parent_with_nested_text(html: bool, image: bool) -> ExtractedDocum
             ..Default::default()
         }]);
     } else {
-        parent.children = Some(vec![crate::types::ArchiveEntry {
+        parent.children = vec![crate::types::ArchiveEntry {
             path: "doc".into(),
             mime_type: "text/plain".into(),
             result: Box::new(child),
-        }]);
+        }];
     }
     serde_json::from_value(serde_json::to_value(parent).unwrap()).unwrap()
 }
@@ -276,7 +276,7 @@ async fn nested_plain_children_keep_existing_literal_redaction() {
         let child = if image {
             parent.images.as_ref().unwrap()[0].ocr_result.as_deref().unwrap()
         } else {
-            &*parent.children.as_ref().unwrap()[0].result
+            &*parent.children.as_slice()[0].result
         };
         assert_eq!(child.content, "[REDACTED] end");
         assert_eq!(parent.redaction_report.unwrap().total_redacted, 2);

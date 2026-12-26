@@ -271,7 +271,7 @@ async fn forced_ocr_keeps_native_text_when_escalation_is_refused_and_local_ocr_f
     assert!(sent.is_empty());
     assert!(!result.content.contains(LOCAL_TEXT));
     assert_unselected_pages_retained(&result, &sent);
-    assert_eq!(result.ocr_page_failures, None, "native text covers every page");
+    assert!(result.ocr_page_failures.is_empty(), "native text covers every page");
     assert!(result.processing_warnings.iter().any(|warning| {
         warning.source == "ocr_pipeline" && warning.message.starts_with("VLM escalation skipped for pages 1-3:")
     }));

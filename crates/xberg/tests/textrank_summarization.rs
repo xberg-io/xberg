@@ -136,7 +136,7 @@ async fn extractive_processor_populates_extractive_summary() {
     let mut result = ExtractedDocument::default();
     result.content = ML_PARAGRAPH.to_string();
     result.mime_type = Cow::Borrowed("text/plain");
-    result.detected_languages = Some(vec!["en".to_string()]);
+    result.detected_languages = vec!["en".to_string()];
 
     processor.process(&mut result, &config).await.unwrap();
 

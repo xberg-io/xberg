@@ -121,10 +121,7 @@ async fn test_docx_element_based_result_format_preserves_order() {
         .await
         .expect("DOCX extraction should succeed");
 
-    let elements = result
-        .elements
-        .as_deref()
-        .expect("ElementBased result must have elements");
+    let elements = result.elements.as_slice();
     assert!(!elements.is_empty(), "Must have at least one element");
 
     let first_heading_pos = elements

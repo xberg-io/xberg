@@ -191,11 +191,8 @@ fn explicit_pipeline_discards_the_retry_read_when_the_caller_asks_and_says_why()
         "{:?}",
         document.processing_warnings
     );
-    let failures = document
-        .ocr_page_failures
-        .as_ref()
-        .expect("the refused page is recorded");
-    let [failure] = failures.as_slice() else {
+    let failures = document.ocr_page_failures.as_slice();
+    let [failure] = failures else {
         panic!("expected one page failure, got {failures:?}");
     };
     assert_eq!(failure.page, 2);
@@ -316,7 +313,7 @@ fn the_baseline_scan_now_renders_within_the_budget_instead_of_being_retried() {
         );
     }
     assert!(
-        document.ocr_page_failures.as_ref().is_none_or(Vec::is_empty),
+        document.ocr_page_failures.is_empty(),
         "{:?}",
         document.ocr_page_failures
     );

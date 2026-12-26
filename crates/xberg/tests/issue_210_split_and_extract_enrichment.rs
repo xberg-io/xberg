@@ -78,10 +78,7 @@ fn split_config() -> SplitConfig {
 async fn should_repeat_detected_languages_on_every_segment_when_split_into_three() {
     let Some(bytes) = read_fixture() else { return };
     let whole = whole_document(&bytes).await;
-    let expected = whole
-        .detected_languages
-        .clone()
-        .expect("precondition: language detection must populate the whole document");
+    let expected = whole.detected_languages.clone();
     assert!(
         !expected.is_empty(),
         "precondition: the fixture must yield at least one detected language"
@@ -94,8 +91,7 @@ async fn should_repeat_detected_languages_on_every_segment_when_split_into_three
 
     for (index, segment) in segments.iter().enumerate() {
         assert_eq!(
-            segment.document.detected_languages.as_ref(),
-            Some(&expected),
+            segment.document.detected_languages, expected,
             "segment {index} must carry the whole-document detected languages"
         );
     }
@@ -130,10 +126,7 @@ async fn should_attach_extracted_keywords_to_the_first_segment_only_when_split_i
 async fn should_partition_chunks_by_page_and_renumber_them_per_segment() {
     let Some(bytes) = read_fixture() else { return };
     let whole = whole_document(&bytes).await;
-    let whole_chunks = whole
-        .chunks
-        .as_ref()
-        .expect("precondition: chunking must populate the whole document");
+    let whole_chunks = whole.chunks.as_slice();
     assert!(
         !whole_chunks.is_empty(),
         "precondition: the fixture must produce at least one chunk"
@@ -158,9 +151,7 @@ async fn should_partition_chunks_by_page_and_renumber_them_per_segment() {
             .map(|chunk| chunk.content.as_str())
             .collect();
 
-        let actual = segment.document.chunks.as_ref().unwrap_or_else(|| {
-            panic!("segment {index} must carry chunks");
-        });
+        let actual = &segment.document.chunks;
         assert_eq!(
             actual.len(),
             expected.len(),
@@ -328,8 +319,8 @@ async fn should_preserve_enrichment_when_document_splits_into_one_segment() {
     assert_eq!(only.detected_languages, whole.detected_languages);
     assert_eq!(only.extracted_keywords, whole.extracted_keywords);
     assert_eq!(
-        only.chunks.as_ref().map(Vec::len),
-        whole.chunks.as_ref().map(Vec::len),
+        only.chunks.len(),
+        whole.chunks.len(),
         "a single segment covering the whole document must keep every chunk"
     );
     assert_eq!(only.tables.len(), whole.tables.len());

@@ -71,8 +71,9 @@ toolchain.
 
 ## Licensing
 
-This crate is MIT. libwpd and librevenge are used under their MPL-2.0 arm, and
+The code of this crate is MIT (`LICENSE`). libwpd and librevenge are used under their MPL-2.0 arm, and
 their unmodified source archives are redistributed under `vendor/`. librevenge's
 OLE2 reader (`RVNGOLEStream`) is derived from POLE and carries a BSD-3-Clause
 notice, and the boost headers are BSL-1.0. MPL-2.0 is file-level copyleft and
-permits static linking into a differently-licensed larger work.
+permits static linking into a differently-licensed larger work. The texts are in `LICENSE-MPL-2.0`,
+`LICENSE-BSD-3-Clause` and `LICENSE-BSL-1.0`.

@@ -1625,7 +1625,7 @@ mod tests {
         let (output, _) = run_json_batch_sync(inputs, &ExtractionConfig::default()).unwrap();
         let results = output.results;
 
-        assert!(results[0].chunks.is_none());
-        assert!(results[1].chunks.as_ref().is_some_and(|chunks| chunks.len() > 1));
+        assert!(results[0].chunks.is_empty());
+        assert!(results[1].chunks.len() > 1);
     }
 }

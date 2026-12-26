@@ -23,11 +23,11 @@ async fn test_csv_basic_extraction() {
 
     assert_eq!(extraction.mime_type, "text/csv");
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -63,11 +63,11 @@ async fn test_csv_with_headers() {
         .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -114,11 +114,11 @@ async fn test_csv_custom_delimiter() {
         .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -149,11 +149,11 @@ async fn test_tsv_file() {
 
     assert_eq!(extraction.mime_type, "text/tab-separated-values");
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -186,11 +186,11 @@ async fn test_csv_quoted_fields() {
         .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -224,11 +224,11 @@ async fn test_csv_special_characters() {
         .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -264,11 +264,11 @@ async fn test_csv_large_file() {
         .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -363,11 +363,11 @@ async fn test_csv_headers_only() {
         .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -396,11 +396,11 @@ async fn test_csv_blank_lines() {
         .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");
@@ -426,11 +426,11 @@ async fn test_csv_numeric_data() {
         .expect("CSV extraction");
 
     assert!(
-        extraction.chunks.is_none(),
+        extraction.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
     assert!(
-        extraction.detected_languages.is_none(),
+        extraction.detected_languages.is_empty(),
         "Language detection not enabled"
     );
     assert!(!extraction.tables.is_empty(), "CSV should produce table structures");

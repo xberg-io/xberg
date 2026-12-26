@@ -833,7 +833,6 @@ async fn should_list_the_address_of_a_link_in_a_footnote_citation_or_anonymous_r
             let uris: Vec<(&str, Option<&str>)> = result
                 .uris
                 .iter()
-                .flatten()
                 .map(|uri| (uri.url.as_str(), uri.label.as_deref()))
                 .collect();
             assert_eq!(uris, [(url, Some(label))], "{output_format:?}: {rst}");

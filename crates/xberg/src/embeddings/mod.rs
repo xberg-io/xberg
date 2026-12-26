@@ -62,7 +62,7 @@
 //!
 //! let output = extract(ExtractInput::from_uri("document.pdf"), &config).await?;
 //! let result = output.results.into_iter().next().expect("one input yields one result");
-//! for chunk in result.chunks.unwrap() {
+//! for chunk in result.chunks {
 //!     if let Some(embedding) = chunk.embedding {
 //!         println!("Chunk has {} dimension embedding", embedding.len());
 //!     }

@@ -914,7 +914,7 @@ fn a_gs_does_not_copy_a_large_ext_g_state_font_value() {
 #[test]
 fn only_text_that_certainly_paints_a_side_raises_the_floor() {
     let show = "(M) Tj (M) Tj";
-    let cases: [(&str, Option<u8>, usize); 14] = [
+    let cases: [(&str, Option<u8>, usize); 15] = [
         ("BT /F1 8 Tf 0 Tr (M) Tj (M) Tj ET", Some(0), 2),
         ("BT /F1 8 Tf (M) Tj ET", Some(0), 1),
         ("BT /F1 8 Tf (M) Tj ET", None, 0),
@@ -929,6 +929,8 @@ fn only_text_that_certainly_paints_a_side_raises_the_floor() {
         ("BT /F3 8 Tf (M) Tj ET", Some(0), 0),
         ("BT /F9 8 Tf (M) Tj ET", Some(0), 0),
         ("BT (M) Tj ET", Some(0), 0),
+        // An unmatched `Q` leaves the mode unknown.
+        ("Q BT /F1 8 Tf (M) Tj ET", Some(0), 0),
     ];
     for (content, initial, expected) in cases {
         assert_eq!(

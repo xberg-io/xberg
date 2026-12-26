@@ -125,7 +125,7 @@ impl OcrBackend for MockVlmBackend {
             .push(config.vlm_config.as_ref().map(|llm| llm.model.clone()));
         Ok(ExtractedDocument {
             content: VLM_TRANSCRIPTION.to_string(),
-            detected_languages: Some(config.effective_languages()),
+            detected_languages: config.effective_languages(),
             ..Default::default()
         })
     }

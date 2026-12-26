@@ -65,13 +65,13 @@ impl OcrBackend for RichOcrBackend {
             cells: vec![vec!["a".to_string(), "b".to_string()]],
             ..Default::default()
         })];
-        document.detected_languages = Some(vec!["eng".to_string()]);
-        document.llm_usage = Some(vec![LlmUsage {
+        document.detected_languages = vec!["eng".to_string()];
+        document.llm_usage = vec![LlmUsage {
             model: "stub/vlm".to_string(),
             source: "image_ocr".to_string(),
             total_tokens: Some(42),
             ..Default::default()
-        }]);
+        }];
         document.processing_warnings = vec![ProcessingWarning {
             source: Cow::Borrowed(BACKEND_NAME),
             message: Cow::Borrowed(WARNING_MESSAGE),
@@ -150,12 +150,12 @@ async fn embedded_image_ocr_result_keeps_every_backend_field() {
         "OCR metadata must survive the merge"
     );
 
-    assert_eq!(ocr.detected_languages.as_deref(), Some(["eng".to_string()].as_slice()));
+    assert_eq!(ocr.detected_languages, ["eng".to_string()]);
 
     assert_eq!(ocr.processing_warnings.len(), 1);
     assert_eq!(ocr.processing_warnings[0].message.as_ref(), WARNING_MESSAGE);
 
-    let usage = ocr.llm_usage.as_ref().expect("VLM cost data must survive the merge");
+    let usage = ocr.llm_usage.as_slice();
     assert_eq!(usage.len(), 1);
     assert_eq!(usage[0].model, "stub/vlm");
     assert_eq!(usage[0].total_tokens, Some(42));

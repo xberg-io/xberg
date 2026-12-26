@@ -823,12 +823,14 @@ traineddata = "traineddata"
   "function-too-long",
   "nesting-too-deep",
 ]
+"crates/xberg-native-pdf/src/fonts/encoding_tables.rs" = ["function-too-long"]
 "crates/xberg-native-pdf/src/fonts/font_dict.rs" = [
   "cyclomatic-complexity",
   "file-too-long",
   "function-too-long",
   "nesting-too-deep",
 ]
+"crates/xberg-native-pdf/src/fonts/std14_widths.rs" = ["function-too-long"]
 "crates/xberg-native-pdf/src/functions/mod.rs" = ["cyclomatic-complexity", "function-too-long", "nesting-too-deep"]
 "crates/xberg-native-pdf/src/parser.rs" = ["function-too-long", "nesting-too-deep"]
 "crates/xberg-native-pdf/src/pipeline/reading_order/xycut/tests.rs" = ["file-too-long", "function-too-long"]
@@ -837,6 +839,7 @@ traineddata = "traineddata"
   "file-too-long",
   "function-too-long",
 ]
+"crates/xberg-native-pdf/src/rendering/function_eval.rs" = ["cyclomatic-complexity", "function-too-long"]
 "crates/xberg-native-pdf/src/rendering/mesh_shading.rs" = ["file-too-long", "function-too-long", "too-many-parameters"]
 "crates/xberg-native-pdf/src/rendering/page_renderer.rs" = [
   "cyclomatic-complexity",
@@ -858,6 +861,7 @@ traineddata = "traineddata"
   "too-many-parameters",
 ]
 "crates/xberg-native-pdf/src/rendering/sidecar.rs" = ["file-too-long", "function-too-long"]
+"crates/xberg-native-pdf/src/rendering/smask_transfer.rs" = ["function-too-long"]
 "crates/xberg-native-pdf/src/rendering/text_rasterizer.rs" = [
   "cyclomatic-complexity",
   "file-too-long",
@@ -879,6 +883,7 @@ traineddata = "traineddata"
   "nesting-too-deep",
   "too-many-parameters",
 ]
+"crates/xberg-native-pdf/src/structure/spatial_table_detector/horizontal_rules.rs" = ["cyclomatic-complexity", "function-too-long"]
 "crates/xberg-native-pdf/src/structure/table_extractor.rs" = ["file-too-long", "function-too-long", "nesting-too-deep"]
 "crates/xberg-native-pdf/src/structure/traversal.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg-native-pdf/src/xref.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
@@ -3255,7 +3260,6 @@ fields_optional = [
   "results[0].metadata.format.excel.sheet_count",
   "results[0].metadata.format.excel.sheet_names",
   "results[0].metadata.output_format",
-  "results[0].elements",
   "results[0].document",
   "results[0].quality_score",
   "results[0].summary",
@@ -3275,16 +3279,12 @@ fields_optional = [
   "metadata.tags",
   "metadata.document_version",
   "metadata.abstract_text",
-  "chunks",
   "images",
   "pages",
-  "elements",
   "ocr_elements",
   "document",
   "extraction_method",
-  "detected_languages",
   "quality_score",
-  "annotations",
   "translation",
   "redaction_report",
 ]

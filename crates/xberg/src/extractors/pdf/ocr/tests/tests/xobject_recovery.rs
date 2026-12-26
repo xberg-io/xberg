@@ -625,24 +625,24 @@ async fn xobject_recovery_rejects_oversized_structured_text() {
             ..Default::default()
         },
         ExtractedDocument {
-            llm_usage: Some(vec![LlmUsage {
+            llm_usage: vec![LlmUsage {
                 model: oversized.clone(),
                 ..Default::default()
-            }]),
+            }],
             ..Default::default()
         },
         ExtractedDocument {
-            llm_usage: Some(vec![LlmUsage {
+            llm_usage: vec![LlmUsage {
                 source: oversized.clone(),
                 ..Default::default()
-            }]),
+            }],
             ..Default::default()
         },
         ExtractedDocument {
-            llm_usage: Some(vec![LlmUsage {
+            llm_usage: vec![LlmUsage {
                 finish_reason: Some(oversized.clone()),
                 ..Default::default()
-            }]),
+            }],
             ..Default::default()
         },
         ExtractedDocument {

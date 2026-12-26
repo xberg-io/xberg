@@ -34,6 +34,8 @@ pub struct TableFormatConfig {
 
 impl TableFormatConfig {
     /// Create a standard markdown table configuration.
+    // Public API under this name.
+    #[allow(clippy::should_implement_trait)]
     pub fn default() -> Self {
         Self {
             include_header_separator: true,

@@ -21,7 +21,7 @@ fn location(content: &str, text: &str) -> Entity {
 }
 
 fn mentions(result: &ExtractedDocument) -> Vec<Option<&str>> {
-    let entities = result.entities.as_deref().unwrap_or_default();
+    let entities = result.entities.as_slice();
     entities
         .iter()
         .map(|e| result.content.get(e.start as usize..e.end as usize))
@@ -34,11 +34,9 @@ fn nfc_moves_entity_spans_with_the_text_they_name() {
         let mut result = ExtractedDocument {
             content: DECOMPOSED.to_string(),
             formatted_content,
-            entities: Some(
-                ["Lyon", "Cafe\u{0301}", "Paris"]
-                    .map(|t| location(DECOMPOSED, t))
-                    .to_vec(),
-            ),
+            entities: ["Lyon", "Cafe\u{0301}", "Paris"]
+                .map(|t| location(DECOMPOSED, t))
+                .to_vec(),
             ..Default::default()
         };
 
@@ -58,18 +56,18 @@ fn nfc_moves_entity_spans_with_the_text_they_name() {
 fn nfc_leaves_an_entity_span_that_was_not_on_a_character_boundary_as_it_was_and_moves_the_others() {
     let mut result = ExtractedDocument {
         content: DECOMPOSED.to_string(),
-        entities: Some(vec![location(DECOMPOSED, "Lyon"), location(DECOMPOSED, "Paris")]),
+        entities: vec![location(DECOMPOSED, "Lyon"), location(DECOMPOSED, "Paris")],
         ..Default::default()
     };
     let inside_the_accent = DECOMPOSED.find('\u{0301}').unwrap() as u32 + 1;
-    let entities = result.entities.as_mut().unwrap();
+    let entities = result.entities.as_mut_slice();
     entities[0].start = inside_the_accent;
     let untouched = entities[0].clone();
 
     normalize_nfc(&mut result, &[]);
 
     assert_eq!(result.content, COMPOSED);
-    let entities = result.entities.unwrap();
+    let entities = result.entities;
     assert_eq!(entities[0], untouched);
     assert_eq!(
         COMPOSED.get(entities[1].start as usize..entities[1].end as usize),
@@ -123,7 +121,7 @@ fn nfc_grows_an_entity_span_that_splits_a_letter_from_the_mark_that_joins_it() {
             }
             let mut result = ExtractedDocument {
                 content: content.clone(),
-                entities: Some(entities.clone()),
+                entities: entities.clone(),
                 ..Default::default()
             };
 
@@ -160,10 +158,7 @@ impl crate::plugins::Plugin for ParisTagger {
 #[async_trait::async_trait]
 impl crate::plugins::PostProcessor for ParisTagger {
     async fn process(&self, result: &mut ExtractedDocument, _config: &ExtractionConfig) -> Result<()> {
-        result.entities = Some(vec![
-            location(&result.content, "Paris"),
-            location(&result.content, "Cafe"),
-        ]);
+        result.entities = vec![location(&result.content, "Paris"), location(&result.content, "Cafe")];
         Ok(())
     }
     fn processing_stage(&self) -> crate::plugins::ProcessingStage {

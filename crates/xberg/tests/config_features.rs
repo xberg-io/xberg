@@ -35,8 +35,8 @@ async fn test_chunking_enabled() {
         .await
         .expect("Should extract successfully");
 
-    assert!(result.chunks.is_some(), "Chunks should be present");
-    let chunks = result.chunks.expect("Operation failed");
+    assert!(!result.chunks.is_empty(), "Chunks should be present");
+    let chunks = result.chunks;
     assert!(chunks.len() > 1, "Should have multiple chunks");
 
     for chunk in &chunks {
@@ -69,8 +69,8 @@ async fn test_chunking_with_overlap() {
         .await
         .expect("Should extract successfully");
 
-    assert!(result.chunks.is_some(), "Chunks should be present");
-    let chunks = result.chunks.expect("Operation failed");
+    assert!(!result.chunks.is_empty(), "Chunks should be present");
+    let chunks = result.chunks;
     assert!(chunks.len() >= 2, "Should have at least 2 chunks");
 
     if chunks.len() >= 2 {
@@ -106,8 +106,8 @@ async fn test_chunking_custom_sizes() {
         .await
         .expect("Should extract successfully");
 
-    assert!(result.chunks.is_some(), "Chunks should be present");
-    let chunks = result.chunks.expect("Operation failed");
+    assert!(!result.chunks.is_empty(), "Chunks should be present");
+    let chunks = result.chunks;
     assert!(!chunks.is_empty(), "Should have at least 1 chunk");
 
     for chunk in &chunks {
@@ -134,7 +134,10 @@ async fn test_chunking_disabled() {
         .await
         .expect("Should extract successfully");
 
-    assert!(result.chunks.is_none(), "Should not have chunks when chunking disabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Should not have chunks when chunking disabled"
+    );
 
     assert!(!result.content.is_empty(), "Content should be extracted");
     assert!(result.content.contains("long text"), "Should contain original text");
@@ -160,8 +163,7 @@ async fn test_language_detection_single() {
         .await
         .expect("Should extract successfully");
 
-    assert!(result.detected_languages.is_some(), "Should detect language");
-    let languages = result.detected_languages.expect("Operation failed");
+    let languages = result.detected_languages;
     assert!(!languages.is_empty(), "Should detect at least one language");
     assert_eq!(languages[0], "eng", "Should detect English");
 }
@@ -199,8 +201,7 @@ async fn test_language_detection_multiple() {
         .await
         .expect("Should extract successfully");
 
-    assert!(result.detected_languages.is_some(), "Should detect languages");
-    let languages = result.detected_languages.expect("Operation failed");
+    let languages = result.detected_languages;
     assert!(!languages.is_empty(), "Should detect at least one language");
 }
 
@@ -224,8 +225,9 @@ async fn test_language_detection_confidence() {
         .await
         .expect("Should extract successfully");
 
-    if let Some(languages) = result.detected_languages {
-        assert!(!languages.is_empty());
+    let languages = result.detected_languages;
+    if !languages.is_empty() {
+        assert!(languages.iter().all(|language| !language.is_empty()));
     }
 }
 
@@ -250,7 +252,7 @@ async fn test_language_detection_disabled() {
         .expect("Should extract successfully");
 
     assert!(
-        result.detected_languages.is_none(),
+        result.detected_languages.is_empty(),
         "Should not detect language when disabled"
     );
 }
@@ -508,8 +510,8 @@ More detailed content here in the subsection.
         .await
         .expect("Should extract successfully");
 
-    assert!(result.chunks.is_some(), "Chunks should be present");
-    let chunks = result.chunks.expect("Should have chunks");
+    assert!(!result.chunks.is_empty(), "Chunks should be present");
+    let chunks = result.chunks;
     assert!(chunks.len() >= 2, "Should have at least 2 chunks");
 
     let has_heading = chunks.iter().any(|c| c.metadata.heading_context.is_some());
@@ -560,8 +562,8 @@ A brief summary of the document.
         .await
         .expect("Should extract successfully");
 
-    assert!(result.chunks.is_some(), "Chunks should be present");
-    let chunks = result.chunks.expect("Should have chunks");
+    assert!(!result.chunks.is_empty(), "Chunks should be present");
+    let chunks = result.chunks;
     assert!(!chunks.is_empty(), "Should have at least one chunk");
 
     for chunk in &chunks {
@@ -606,8 +608,8 @@ async fn test_chunking_with_embeddings() {
         .await
         .expect("Should extract successfully");
 
-    assert!(result.chunks.is_some(), "Chunks should be present");
-    let chunks = result.chunks.expect("Operation failed");
+    assert!(!result.chunks.is_empty(), "Chunks should be present");
+    let chunks = result.chunks;
     assert!(chunks.len() > 1, "Should have multiple chunks");
 
     if let Some(error) = result.metadata.additional.get("embedding_error") {
@@ -666,7 +668,7 @@ async fn test_chunking_with_fast_embeddings() {
         .await
         .expect("Should extract successfully");
 
-    let chunks = result.chunks.expect("Should have chunks");
+    let chunks = result.chunks;
     assert!(!chunks.is_empty(), "Should have at least one chunk");
 
     if let Some(error) = result.metadata.additional.get("embedding_error") {

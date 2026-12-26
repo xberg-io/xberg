@@ -211,6 +211,14 @@ impl InternalDocumentBuilder {
         element
     }
 
+    /// Publish the cell annotations of the table pushed last.
+    #[cfg(any(feature = "office", feature = "email"))]
+    pub(crate) fn set_last_table_cell_annotations(&mut self, cell_annotations: Vec<crate::types::TableCellAnnotation>) {
+        if let Some(table) = self.doc.tables.last_mut() {
+            table.cell_annotations = cell_annotations;
+        }
+    }
+
     /// Push a table whose cells carry resolved paragraph styles, so a heading inside a cell
     /// stays discoverable (GH#1587).
     ///

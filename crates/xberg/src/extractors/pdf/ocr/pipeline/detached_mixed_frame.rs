@@ -26,7 +26,7 @@ pub(super) fn stock_mixed_read(read: &ExtractedDocument) -> bool {
         && read.raw_ocr_source_frame.is_none()
         && read.formulas.is_empty()
         && read.form_fields.is_empty()
-        && read.annotations.as_ref().is_none_or(Vec::is_empty)
+        && read.annotations.is_empty()
         && read.images.as_ref().is_none_or(Vec::is_empty)
         && matches!(read.tables.len(), 1 | 2)
         && read.ocr_internal_document.as_ref().is_some_and(plain_text_block)

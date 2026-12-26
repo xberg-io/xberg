@@ -446,16 +446,14 @@ fn model_identity(files: &ModelFiles) -> Option<blake3::Hash> {
 }
 
 fn retained_size(document: &ExtractedDocument, limit: usize) -> Option<usize> {
-    if document.raw_ocr_source_frame.is_some() || document.llm_usage.as_ref().is_some_and(|usage| !usage.is_empty()) {
+    if document.raw_ocr_source_frame.is_some() || !document.llm_usage.is_empty() {
         return None;
     }
-    if has_nested_read(
-        document.children.as_deref(),
-        document.images.as_deref().unwrap_or_default(),
-    ) || [&document.ocr_internal_document, &document.internal_document]
-        .into_iter()
-        .flatten()
-        .any(|internal| has_nested_read(internal.children.as_deref(), &internal.images))
+    if has_nested_read(&document.children, document.images.as_deref().unwrap_or_default())
+        || [&document.ocr_internal_document, &document.internal_document]
+            .into_iter()
+            .flatten()
+            .any(|internal| has_nested_read(internal.children.as_deref().unwrap_or_default(), &internal.images))
     {
         return None;
     }
@@ -489,9 +487,9 @@ fn retained_size(document: &ExtractedDocument, limit: usize) -> Option<usize> {
     (writer.bytes <= limit).then_some(writer.bytes)
 }
 
-fn has_nested_read(children: Option<&[crate::types::ArchiveEntry]>, images: &[crate::types::ExtractedImage]) -> bool {
+fn has_nested_read(children: &[crate::types::ArchiveEntry], images: &[crate::types::ExtractedImage]) -> bool {
     // Nested documents may own data omitted from their serialized form. ~keep
-    children.is_some_and(|children| !children.is_empty()) || images.iter().any(|image| image.ocr_result.is_some())
+    !children.is_empty() || images.iter().any(|image| image.ocr_result.is_some())
 }
 
 struct HashWriter<'a>(&'a mut blake3::Hasher);

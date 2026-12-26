@@ -81,11 +81,7 @@ async fn enrich_ner_writes_detected_entities_onto_the_extracted_document() {
         .await
         .expect("enrichment succeeds");
 
-    let on_document = enriched
-        .extraction
-        .entities
-        .as_ref()
-        .expect("NER results must be written onto ExtractedDocument::entities");
+    let on_document = enriched.extraction.entities.as_slice();
 
     assert_eq!(on_document.len(), 2);
     assert_eq!(on_document[0].text, "Alice");
@@ -97,7 +93,7 @@ async fn enrich_ner_writes_detected_entities_onto_the_extracted_document() {
         on_document,
         enriched
             .entities
-            .as_ref()
+            .as_deref()
             .expect("side-channel entities stay populated"),
         "the document field and the returned field must carry the same entities"
     );
@@ -133,7 +129,7 @@ async fn enrich_without_ner_config_leaves_document_entities_unset() {
         .await
         .expect("enrichment succeeds");
 
-    assert!(enriched.extraction.entities.is_none());
+    assert!(enriched.extraction.entities.is_empty());
 }
 
 /// The captioning stage now takes the image list out of the document to record usage, so it
@@ -172,7 +168,7 @@ async fn enrich_captioning_preserves_the_documents_images() {
     assert_eq!(images.len(), 1);
     assert_eq!(images[0].caption, None, "an empty-data image costs no VLM call");
     assert!(
-        enriched.extraction.llm_usage.is_none(),
+        enriched.extraction.llm_usage.is_empty(),
         "no VLM call means no usage record"
     );
 }

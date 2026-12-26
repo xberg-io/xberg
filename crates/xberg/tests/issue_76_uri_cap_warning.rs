@@ -35,7 +35,7 @@ fn should_warn_with_found_and_kept_counts_when_uri_cap_truncates() {
     let overflow = 123;
     let result = derive_extraction_result(document_with_uris(MAX_URIS + overflow), false, OutputFormat::Plain);
 
-    let uris = result.uris.expect("collected URIs must be present");
+    let uris = result.uris;
     assert_eq!(uris.len(), MAX_URIS, "cap must still bound the collected list");
 
     assert_eq!(
@@ -56,7 +56,7 @@ fn should_warn_with_found_and_kept_counts_when_uri_cap_truncates() {
 fn should_not_warn_when_uri_count_is_below_the_cap() {
     let result = derive_extraction_result(document_with_uris(5), false, OutputFormat::Plain);
 
-    assert_eq!(result.uris.expect("collected URIs must be present").len(), 5);
+    assert_eq!(result.uris.len(), 5);
     assert!(
         result.processing_warnings.is_empty(),
         "an untruncated document must stay warning-free, got {:?}",
@@ -68,7 +68,7 @@ fn should_not_warn_when_uri_count_is_below_the_cap() {
 fn should_not_warn_when_uri_count_exactly_reaches_the_cap() {
     let result = derive_extraction_result(document_with_uris(MAX_URIS), false, OutputFormat::Plain);
 
-    assert_eq!(result.uris.expect("collected URIs must be present").len(), MAX_URIS);
+    assert_eq!(result.uris.len(), MAX_URIS);
     assert!(
         result.processing_warnings.is_empty(),
         "hitting the cap exactly drops nothing and must not warn, got {:?}",

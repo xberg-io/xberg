@@ -315,7 +315,7 @@ pub async fn classify_pages(result: &mut ExtractedDocument, config: &PageClassif
         result.page_classifications = classifications;
     }
     if !usages.is_empty() {
-        result.llm_usage.get_or_insert_with(Vec::new).extend(usages);
+        result.llm_usage.extend(usages);
     }
 
     Ok(())
@@ -785,7 +785,7 @@ mod tests {
             .await
             .expect_err("the third request fails");
 
-        let usage = result.llm_usage.expect("the two answered pages were billed");
+        let usage = result.llm_usage;
         assert_eq!(usage.len(), 2);
         assert!(usage.iter().all(|entry| entry.source == "page_classification"));
         assert!(result.page_classifications.is_empty());

@@ -640,9 +640,7 @@ impl PageOcrContext<'_> {
         #[cfg(feature = "layout-detection")]
         let _height = encoded_batch[offset].3;
 
-        if let Some(usage) = ocr_result.llm_usage.take() {
-            accumulated_llm_usage.extend(usage);
-        }
+        accumulated_llm_usage.append(&mut ocr_result.llm_usage);
 
         // ~keep Only the renderer can certify the page frame. Aspect ratio alone
         // cannot distinguish a display-oriented raster from an aligned raster.

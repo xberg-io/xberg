@@ -88,7 +88,7 @@ async fn pdf_author(author: &str, redact: bool) -> ExtractedDocument {
 }
 
 fn annotation_author(doc: &ExtractedDocument) -> &str {
-    let annotations = doc.annotations.as_ref().expect("actual extracted PDF annotation");
+    let annotations = doc.annotations.as_slice();
     assert_eq!(annotations.len(), 1);
     assert_eq!(annotations[0].content.as_deref(), Some(NOTE));
     assert_eq!(annotations[0].page_number, 1);

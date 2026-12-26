@@ -100,12 +100,7 @@ impl PostProcessor for ImageClassificationProcessor {
 
         result.images = Some(images);
 
-        if !captured_usage.is_empty() {
-            match result.llm_usage.as_mut() {
-                Some(existing) => existing.extend(captured_usage),
-                None => result.llm_usage = Some(captured_usage),
-            }
-        }
+        result.llm_usage.extend(captured_usage);
         Ok(())
     }
 

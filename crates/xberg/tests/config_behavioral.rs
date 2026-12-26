@@ -105,10 +105,7 @@ async fn test_result_format_unified_structure() {
 
     assert!(!result.content.is_empty(), "Unified format should have content");
 
-    assert!(
-        result.elements.is_none() || result.elements.as_ref().unwrap().is_empty(),
-        "Unified format should not have elements"
-    );
+    assert!(result.elements.is_empty(), "Unified format should not have elements");
 }
 
 /// Test result_format ElementBased produces element structure
@@ -125,11 +122,9 @@ async fn test_result_format_element_based_structure() {
         .await
         .expect("Should extract successfully");
 
-    if let Some(elements) = &result.elements {
-        assert!(!elements.is_empty(), "Element-based format should have elements");
-        for element in elements {
-            assert!(!element.text.is_empty(), "Elements should have non-empty text");
-        }
+    assert!(!result.elements.is_empty(), "Element-based format should have elements");
+    for element in &result.elements {
+        assert!(!element.text.is_empty(), "Elements should have non-empty text");
     }
 }
 
@@ -152,19 +147,17 @@ async fn test_chunking_max_chars_limits_chunk_size() {
         .await
         .expect("Should extract successfully");
 
-    assert!(result.chunks.is_some(), "Chunking should produce chunks");
+    assert!(!result.chunks.is_empty(), "Chunking should produce chunks");
 
-    if let Some(chunks) = result.chunks {
-        assert!(chunks.len() > 1, "Long text should produce multiple chunks");
+    assert!(result.chunks.len() > 1, "Long text should produce multiple chunks");
 
-        for (i, chunk) in chunks.iter().enumerate() {
-            assert!(
-                chunk.content.len() <= 100 + 20,
-                "Chunk {} exceeds max_chars + overlap: length = {}",
-                i,
-                chunk.content.len()
-            );
-        }
+    for (i, chunk) in result.chunks.iter().enumerate() {
+        assert!(
+            chunk.content.len() <= 100 + 20,
+            "Chunk {} exceeds max_chars + overlap: length = {}",
+            i,
+            chunk.content.len()
+        );
     }
 }
 
@@ -187,9 +180,8 @@ async fn test_chunking_overlap_creates_overlap() {
         .await
         .expect("Should extract successfully");
 
-    if let Some(chunks) = result.chunks
-        && chunks.len() >= 2
-    {
+    let chunks = result.chunks;
+    if chunks.len() >= 2 {
         let chunk1_end = &chunks[0].content[chunks[0].content.len().saturating_sub(15)..];
         let chunk2_start = &chunks[1].content[..chunks[1].content.len().min(15)];
 
@@ -216,7 +208,7 @@ async fn test_chunking_disabled_produces_no_chunks() {
         .await
         .expect("Should extract successfully");
 
-    assert!(result.chunks.is_none(), "Chunking disabled should produce no chunks");
+    assert!(result.chunks.is_empty(), "Chunking disabled should produce no chunks");
 }
 
 /// Test use_cache true allows results to be cached
@@ -318,7 +310,10 @@ async fn test_output_format_with_element_based() {
         .await
         .expect("Should extract successfully");
 
-    assert!(result.elements.is_some(), "ElementBased format should produce elements");
+    assert!(
+        !result.elements.is_empty(),
+        "ElementBased format should produce elements"
+    );
 
     assert!(
         !result.content.contains("<p>"),
@@ -345,7 +340,9 @@ async fn test_chunking_overlap_maximum() {
         .await
         .expect("Should extract successfully");
 
-    if let Some(chunks) = result.chunks {
+    {
+        let chunks = result.chunks;
+        assert!(!chunks.is_empty(), "chunks must be populated");
         for (i, chunk) in chunks.iter().enumerate() {
             assert!(
                 chunk.content.len() <= 60 + 10,
@@ -379,7 +376,7 @@ async fn test_large_document_with_combined_config() {
         .await
         .expect("Should extract successfully");
 
-    assert!(result.chunks.is_some(), "Should produce chunks for large text");
+    assert!(!result.chunks.is_empty(), "Should produce chunks for large text");
 
     #[cfg(feature = "quality")]
     {
@@ -407,5 +404,5 @@ async fn test_element_based_auto_normalizes_page_extraction() {
         .await
         .expect("Should extract successfully");
 
-    assert!(result.elements.is_some(), "Should have elements");
+    assert!(!result.elements.is_empty(), "Should have elements");
 }

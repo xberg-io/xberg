@@ -145,22 +145,20 @@ fn cut_result(result: &mut ExtractedDocument, max: usize) {
     if let Some(formatted) = result.formatted_content.as_mut() {
         cut_text(formatted, end);
     }
-    if let Some(chunks) = result.chunks.as_mut() {
-        chunks.retain(|chunk| chunk.metadata.byte_start < end);
-        let total_chunks = chunks.len();
-        for chunk in chunks {
-            chunk.metadata.total_chunks = total_chunks;
-            let overshoot = chunk.metadata.byte_end.saturating_sub(end);
-            if overshoot > 0 {
-                let kept = chunk.content.len().saturating_sub(overshoot);
-                cut_text(&mut chunk.content, kept);
-                chunk.metadata.byte_end = end;
-                // Both describe the uncut text. ~keep
-                chunk.metadata.token_count = None;
-                chunk.embedding = None;
-                chunk.sparse_embedding = None;
-                chunk.late_interaction = None;
-            }
+    result.chunks.retain(|chunk| chunk.metadata.byte_start < end);
+    let total_chunks = result.chunks.len();
+    for chunk in &mut result.chunks {
+        chunk.metadata.total_chunks = total_chunks;
+        let overshoot = chunk.metadata.byte_end.saturating_sub(end);
+        if overshoot > 0 {
+            let kept = chunk.content.len().saturating_sub(overshoot);
+            cut_text(&mut chunk.content, kept);
+            chunk.metadata.byte_end = end;
+            // Both describe the uncut text. ~keep
+            chunk.metadata.token_count = None;
+            chunk.embedding = None;
+            chunk.sparse_embedding = None;
+            chunk.late_interaction = None;
         }
     }
     let boundaries = result
@@ -177,10 +175,8 @@ fn cut_result(result: &mut ExtractedDocument, max: usize) {
     for page in result.pages.iter_mut().flatten() {
         cut_text(&mut page.content, end);
     }
-    if let Some(entities) = result.entities.as_mut() {
-        entities.retain(|entity| entity.end as usize <= end);
-    }
-    result.elements = None;
+    result.entities.retain(|entity| entity.end as usize <= end);
+    result.elements = Vec::new();
     result.document = None;
     result.internal_document = None;
 }
@@ -327,8 +323,19 @@ mod tests {
         };
         let mut result = ExtractedDocument {
             content: "Ada and Ada".to_string(),
-            entities: Some(vec![entity(0, 3), entity(8, 11)]),
-            elements: Some(Vec::new()),
+            entities: vec![entity(0, 3), entity(8, 11)],
+            elements: vec![crate::types::Element {
+                element_id: "e1".to_string(),
+                element_type: crate::types::ElementType::NarrativeText,
+                text: "Ada and Ada".to_string(),
+                metadata: crate::types::ElementMetadata {
+                    page_number: None,
+                    filename: None,
+                    coordinates: None,
+                    element_index: None,
+                    additional: Default::default(),
+                },
+            }],
             document: Some(Default::default()),
             ..Default::default()
         };
@@ -336,8 +343,8 @@ mod tests {
         cut_result(&mut result, 5);
 
         assert_eq!(result.content, "Ada a");
-        assert_eq!(result.entities, Some(vec![entity(0, 3)]));
-        assert!(result.elements.is_none());
+        assert_eq!(result.entities, vec![entity(0, 3)]);
+        assert!(result.elements.is_empty());
         assert!(result.document.is_none());
     }
 
@@ -364,7 +371,7 @@ mod tests {
 
         // One byte of input less would be read if the whole text had to fit with its escapes.
         assert_eq!(result.content.trim_end(), r"\<root\>\<a\>text");
-        let chunks = result.chunks.expect("chunking is on");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         for chunk in &chunks {
             assert!(chunk.metadata.byte_end <= result.content.len(), "{chunk:?}");
@@ -408,7 +415,7 @@ mod tests {
             .expect("plain-text recovery succeeds");
 
         assert_eq!(result.content.trim_end(), r"a\\b ".repeat(40).trim_end());
-        let chunks = result.chunks.expect("chunking is configured");
+        let chunks = result.chunks;
         assert!(!chunks.is_empty());
         for chunk in &chunks {
             assert!(chunk.metadata.byte_end <= result.content.len(), "{:?}", chunk.metadata);

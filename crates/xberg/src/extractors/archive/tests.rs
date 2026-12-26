@@ -604,9 +604,9 @@ async fn nested_archive_levels_share_one_decompression_budget() {
         .unwrap();
     let level1_doc = &unbounded.children.as_ref().expect("level1.zip extracted")[0];
     assert_eq!(level1_doc.path, "level1.zip");
-    let level2_doc = &level1_doc.result.children.as_ref().expect("level2.zip extracted")[0];
+    let level2_doc = &level1_doc.result.children[0];
     assert_eq!(level2_doc.path, "level2.zip");
-    let inner_doc = &level2_doc.result.children.as_ref().expect("inner.txt extracted")[0];
+    let inner_doc = &level2_doc.result.children[0];
     assert_eq!(inner_doc.path, "inner.txt");
 
     let limits = crate::extractors::security::SecurityLimits {

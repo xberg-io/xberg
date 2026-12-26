@@ -319,7 +319,6 @@ fn a_recovered_per_page_read_failure_keeps_the_retry_and_the_marked_page_native_
     let failures: Vec<_> = automatic
         .ocr_page_failures
         .iter()
-        .flatten()
         .filter(|failure| failure.page == 3)
         .collect();
     assert_eq!(failures.len(), 1, "{:?}", automatic.ocr_page_failures);
@@ -363,7 +362,7 @@ fn a_scan_the_whole_read_read_blank_does_not_drop_the_retry_nor_warn_of_an_unrea
         "{:?}",
         automatic.processing_warnings
     );
-    let failures: Vec<_> = automatic.ocr_page_failures.iter().flatten().collect();
+    let failures: Vec<_> = automatic.ocr_page_failures.iter().collect();
     assert_eq!(failures.len(), 1, "{:?}", automatic.ocr_page_failures);
     assert_eq!(failures[0].page, 2, "{failures:?}");
     assert!(!failures[0].recovered, "the scan has no native text: {failures:?}");
@@ -464,7 +463,6 @@ fn a_retry_read_failure_on_the_marked_page_itself_keeps_the_retry_and_the_native
     let failures: Vec<_> = automatic
         .ocr_page_failures
         .iter()
-        .flatten()
         .filter(|failure| failure.page == 1)
         .collect();
     assert_eq!(failures.len(), 1, "{:?}", automatic.ocr_page_failures);
@@ -523,7 +521,7 @@ fn a_whole_read_that_keeps_the_marked_script_arms_no_retry_and_stands_on_its_own
         automatic.processing_warnings
     );
     assert_eq!(
-        automatic.ocr_page_failures.iter().flatten().count(),
+        automatic.ocr_page_failures.iter().count(),
         0,
         "every read succeeded: {:?}",
         automatic.ocr_page_failures

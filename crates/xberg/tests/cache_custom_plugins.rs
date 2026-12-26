@@ -460,7 +460,7 @@ mod tokenizer_registered_during_extraction {
             .await
             .expect("extraction succeeds");
 
-        assert_eq!(output.results[0].chunks.as_ref().map(Vec::len), Some(1));
+        assert_eq!(output.results[0].chunks.len(), 1);
         assert_eq!(cache.counts(), (1, 0));
     }
 
@@ -491,7 +491,7 @@ mod tokenizer_registered_during_extraction {
 
         let document = extract_batch(&engine_with(&cache), input).await;
 
-        assert_eq!(document.chunks.map(|chunks| chunks.len()), Some(1));
+        assert_eq!(document.chunks.len(), 1);
         assert_eq!(cache.counts(), (1, 0));
     }
 }

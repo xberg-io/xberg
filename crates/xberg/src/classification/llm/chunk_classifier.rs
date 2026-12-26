@@ -401,23 +401,16 @@ async fn classify_texts(
 /// or `Timeout`, and `Decode` for a reply that cannot be used.
 #[cfg_attr(alef, alef(skip))]
 pub async fn classify_chunks(result: &mut ExtractedDocument, config: &ChunkClassificationConfig) -> crate::Result<()> {
-    let texts: Vec<&str> = result
-        .chunks
-        .iter()
-        .flatten()
-        .map(|chunk| chunk.content.as_str())
-        .collect();
+    let texts: Vec<&str> = result.chunks.iter().map(|chunk| chunk.content.as_str()).collect();
     let mut usages = Vec::new();
     let outcome = classify_texts(&texts, config, &mut usages, &mut result.processing_warnings).await;
 
     if !usages.is_empty() {
-        result.llm_usage.get_or_insert_with(Vec::new).extend(usages);
+        result.llm_usage.extend(usages);
     }
     let per_chunk = outcome?;
 
-    if let Some(chunks_mut) = result.chunks.as_mut() {
-        apply_batch_results(chunks_mut, per_chunk);
-    }
+    apply_batch_results(&mut result.chunks, per_chunk);
 
     Ok(())
 }
@@ -707,11 +700,11 @@ mod tests {
         let mut result = ExtractedDocument {
             content: "x".to_string(),
             mime_type: std::borrow::Cow::Borrowed("text/plain"),
-            chunks: None,
+            chunks: Vec::new(),
             ..Default::default()
         };
         classify_chunks(&mut result, &config).await.unwrap();
-        assert!(result.chunks.is_none());
+        assert!(result.chunks.is_empty());
     }
 
     #[tokio::test]
@@ -729,20 +722,20 @@ mod tests {
         let result = ExtractedDocument {
             content: "x".to_string(),
             mime_type: std::borrow::Cow::Borrowed("text/plain"),
-            chunks: None,
+            chunks: Vec::new(),
             ..Default::default()
         };
 
         let updated = classify_chunks_owned(result, &config).await.unwrap();
 
         assert_eq!(updated.content, "x");
-        assert!(updated.chunks.is_none());
+        assert!(updated.chunks.is_empty());
     }
 
     /// Two one-chunk batches, sent one at a time.
     fn two_batches(llm: crate::core::config::LlmConfig) -> (ExtractedDocument, ChunkClassificationConfig) {
         let document = ExtractedDocument {
-            chunks: Some(vec![empty_chunk(0), empty_chunk(1)]),
+            chunks: vec![empty_chunk(0), empty_chunk(1)],
             ..Default::default()
         };
         let config = ChunkClassificationConfig {
@@ -756,7 +749,7 @@ mod tests {
     }
 
     fn billed_totals(document: &ExtractedDocument) -> Vec<Option<u64>> {
-        let usage = document.llm_usage.as_ref().expect("both batches were billed");
+        let usage = document.llm_usage.as_slice();
         usage.iter().map(|entry| entry.total_tokens).collect()
     }
 

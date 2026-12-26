@@ -208,7 +208,7 @@ fn without_an_ocr_backend_the_symbol_layer_is_not_read() {
 
     assert!(document.content.contains("??? ????"), "{:?}", document.content);
     assert!(
-        document.ocr_page_failures.iter().flatten().next().is_none(),
+        document.ocr_page_failures.is_empty(),
         "a read was tried: {:?}",
         document.ocr_page_failures
     );
@@ -249,7 +249,6 @@ fn a_failing_backend_keeps_the_symbol_layer_and_reports_the_failure() {
         document
             .ocr_page_failures
             .iter()
-            .flatten()
             .map(|failure| (failure.page, failure.recovered))
             .collect::<Vec<_>>(),
         vec![(1, true)]

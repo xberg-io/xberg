@@ -216,7 +216,7 @@ fn convert_node(node: &DocumentNode) -> crate::Result<InternalElement> {
 fn validate_payload_fields(result: &ExtractedDocument) -> crate::Result<()> {
     if !result.tables.is_empty()
         || result.images.as_ref().is_some_and(|images| !images.is_empty())
-        || result.uris.as_ref().is_some_and(|uris| !uris.is_empty())
+        || !result.uris.is_empty()
     {
         return Err(invalid_document("unsupported OCR asset references"));
     }
@@ -239,26 +239,26 @@ fn validate_payload_fields(result: &ExtractedDocument) -> crate::Result<()> {
 
 fn has_document_outputs(result: &ExtractedDocument) -> bool {
     result.pages.is_some()
-        || result.chunks.is_some()
-        || result.elements.is_some()
-        || result.annotations.is_some()
-        || result.children.is_some()
-        || result.revisions.is_some()
+        || !result.chunks.is_empty()
+        || !result.elements.is_empty()
+        || !result.annotations.is_empty()
+        || !result.children.is_empty()
+        || !result.revisions.is_empty()
         || !result.form_fields.is_empty()
 }
 
 fn has_enrichment_outputs(result: &ExtractedDocument) -> bool {
     result.structured_output.is_some()
-        || result.entities.is_some()
+        || !result.entities.is_empty()
         || result.summary.is_some()
         || result.translation.is_some()
         || !result.page_classifications.is_empty()
         || result.redaction_report.is_some()
         || result.formatted_content.is_some()
-        || result.detected_languages.is_some()
+        || !result.detected_languages.is_empty()
         || !result.detected_language_confidences.is_empty()
         || result.quality_score.is_some()
-        || result.ocr_page_failures.is_some()
+        || !result.ocr_page_failures.is_empty()
 }
 
 enum MetadataNode<'a> {

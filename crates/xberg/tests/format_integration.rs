@@ -43,8 +43,8 @@ async fn test_pdf_password_protected_async() {
         Ok(res) => {
             tracing::debug!("Protected PDF extracted; some files allow fallback");
             assert_mime_type(&res, "application/pdf");
-            assert!(res.chunks.is_none(), "Chunks should be None without chunking config");
-            assert!(res.detected_languages.is_none(), "Language detection not enabled");
+            assert!(res.chunks.is_empty(), "Chunks should be None without chunking config");
+            assert!(res.detected_languages.is_empty(), "Language detection not enabled");
         }
     }
 }
@@ -77,10 +77,13 @@ async fn test_legacy_doc_extraction_async() {
         );
     }
     assert!(
-        extracted.chunks.is_none(),
+        extracted.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
-    assert!(extracted.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        extracted.detected_languages.is_empty(),
+        "Language detection not enabled"
+    );
 }
 
 #[cfg(feature = "ocr")]

@@ -3,6 +3,7 @@
 
 use crate::content::Operator;
 use crate::object::ObjectRef;
+use std::borrow::Borrow;
 
 /// What a walk does at a `Q` that no `q` of its stream matches.
 pub(crate) enum UnmatchedRestore {
@@ -12,15 +13,16 @@ pub(crate) enum UnmatchedRestore {
     Stop,
 }
 
-/// A reader of one content stream.
-pub(crate) trait ContentVisitor {
+/// A reader of one content stream. `O` is how it takes each operator: owned, or borrowed from a
+/// parsed stream that is read again later.
+pub(crate) trait ContentVisitor<O = Operator> {
     /// The part of the graphics state that `q` saves and `Q` restores.
     type State: Clone;
     const UNMATCHED_RESTORE: UnmatchedRestore;
 
     /// Reads `operator`; a `q` or `Q` has already been applied to `state`. `depth` is the number of
     /// states saved. `false` stops the walk.
-    fn operator(&mut self, state: &mut Self::State, depth: usize, operator: Operator) -> bool;
+    fn operator(&mut self, state: &mut Self::State, depth: usize, operator: O) -> bool;
 }
 
 /// The graphics state of one content stream and the states its `q` operators saved.
@@ -38,8 +40,12 @@ impl<S: Clone> ContentWalk<S> {
     }
 
     /// Applies `operator` to the state stack and passes it to `visitor`. `false` when the walk stops.
-    pub(crate) fn step<V: ContentVisitor<State = S>>(&mut self, visitor: &mut V, operator: Operator) -> bool {
-        match operator {
+    pub(crate) fn step<O, V>(&mut self, visitor: &mut V, operator: O) -> bool
+    where
+        O: Borrow<Operator>,
+        V: ContentVisitor<O, State = S>,
+    {
+        match operator.borrow() {
             Operator::SaveState => self.saved.push(self.state.clone()),
             Operator::RestoreState => match self.saved.pop() {
                 Some(saved) => self.state = saved,

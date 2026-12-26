@@ -1487,7 +1487,7 @@ pub(crate) fn initial_colour_for_space(
             // and the rasteriser will clamp downstream anyway. ~keep
             //
             // `/N` is document-declared and otherwise unbounded (`as_integer`
-            // returns an i64): `project_iccbased_to_rgb` in page_renderer.rs
+            // returns an i64): `project_iccbased_to_rgb` in function_eval.rs
             // already clamps it to `0..=255` before trusting it
             // (`n.clamp(0, 255) as u8`) rather than letting a single `/N
             // 999999999999` dictionary entry size a `Vec<f32>` allocation. ~keep

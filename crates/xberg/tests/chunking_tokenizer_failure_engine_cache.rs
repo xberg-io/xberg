@@ -100,8 +100,7 @@ fn warned(document: &ExtractedDocument) -> bool {
 fn counted(document: &ExtractedDocument) -> bool {
     document
         .chunks
-        .as_ref()
-        .unwrap()
+        .as_slice()
         .iter()
         .all(|c| c.metadata.token_count.is_some())
 }

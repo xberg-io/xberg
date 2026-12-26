@@ -431,12 +431,12 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
         }
         doc.tables = result.tables.into_iter().map(std::sync::Arc::unwrap_or_clone).collect();
         doc.images = result.images.unwrap_or_default();
-        doc.uris = result.uris.unwrap_or_default();
-        doc.children = result.children;
-        doc.annotations = result.annotations;
+        doc.uris = result.uris;
+        doc.children = Some(result.children).filter(|children| !children.is_empty());
+        doc.annotations = Some(result.annotations).filter(|annotations| !annotations.is_empty());
         doc.processing_warnings = result.processing_warnings;
-        doc.ocr_page_failures = result.ocr_page_failures.unwrap_or_default();
-        doc.llm_usage = result.llm_usage;
+        doc.ocr_page_failures = result.ocr_page_failures;
+        doc.llm_usage = Some(result.llm_usage).filter(|usage| !usage.is_empty());
         let ocr_method = matches!(extraction_method, Some(crate::types::extraction::ExtractionMethod::Ocr));
         if let Some(pages) = result.pages.as_ref() {
             doc.ocr_text_pages = pages
@@ -447,7 +447,7 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
         }
         doc.prebuilt_pages = result.pages;
         doc.prebuilt_ocr_elements = result.ocr_elements;
-        doc.revisions = result.revisions;
+        doc.revisions = Some(result.revisions).filter(|revisions| !revisions.is_empty());
         doc.form_fields = result.form_fields;
         doc.formulas = result.formulas;
         doc.code_intelligence = result.code_intelligence;

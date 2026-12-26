@@ -205,7 +205,7 @@ async fn requested_document_structure_and_semantic_elements_keep_the_whole_docum
     let bytes = stamped_table_pages();
     let forced = whole_document_control(&bytes, &automatic).await;
     assert!(!forced.document.as_ref().unwrap().nodes.is_empty());
-    assert!(!forced.elements.as_ref().unwrap().is_empty());
+    assert!(!forced.elements.as_slice().is_empty());
     let actual = read(&bytes, &automatic).await;
     assert_same_page_payload(&actual, &forced);
     assert_eq!(

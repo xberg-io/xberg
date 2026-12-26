@@ -75,8 +75,7 @@ fn config_for(output_format: OutputFormat) -> ExtractionConfig {
 fn chunk_contents(result: &ExtractedDocument) -> Vec<String> {
     result
         .chunks
-        .as_ref()
-        .expect("chunking was configured, so chunks must be populated")
+        .as_slice()
         .iter()
         .map(|chunk| chunk.content.clone())
         .collect()
@@ -145,7 +144,7 @@ async fn payload_is_not_duplicated_across_content_chunks_and_uris() {
         .sum();
     assert_eq!(occurrences_in_chunks, 1);
 
-    let uris = result.uris.as_ref().expect("a URL payload must reach the URI list");
+    let uris = result.uris.as_slice();
     assert_eq!(uris.len(), 1);
     assert_eq!(uris[0].url, PAYLOAD);
     assert_eq!(uris[0].kind, UriKind::Hyperlink);
@@ -169,7 +168,7 @@ async fn url_payload_is_deduplicated_against_already_collected_uris() {
         .await
         .expect("pipeline must succeed");
 
-    let uris = result.uris.as_ref().expect("the seeded URI must survive");
+    let uris = result.uris.as_slice();
     assert_eq!(uris.len(), 1, "QR payload must not re-add an existing URI: {uris:?}");
     assert_eq!(uris[0].label, Some("Buy tickets".to_string()));
 }
@@ -189,7 +188,7 @@ async fn non_url_payload_reaches_chunks_but_not_the_uri_list() {
         chunk_contents(&result),
         vec![format!("{PROSE}\n\n## QR Codes\n\n- {TEXT_PAYLOAD}")]
     );
-    assert_eq!(result.uris, None);
+    assert!(result.uris.is_empty());
 }
 
 /// An image that cannot be decoded at all must not fail the extraction, must
@@ -240,5 +239,5 @@ async fn non_utf8_payload_warns_and_preserves_the_partial_result() {
         chunk_contents(&result),
         vec![format!("{PROSE}\n\n## QR Codes\n\n- \u{fffd}\u{fffd}\u{fffd}")]
     );
-    assert_eq!(result.uris, None);
+    assert!(result.uris.is_empty());
 }

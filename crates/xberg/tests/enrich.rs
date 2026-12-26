@@ -241,7 +241,7 @@ async fn enrich_failure_keeps_the_document_and_the_earlier_stage_results() {
     let pages = &error.extraction.page_classifications;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].labels[0].label, "invoice");
-    assert_eq!(error.extraction.llm_usage.as_ref().map(Vec::len), Some(1));
-    assert!(error.extraction.entities.is_none());
+    assert_eq!(error.extraction.llm_usage.len(), 1);
+    assert!(error.extraction.entities.is_empty());
     assert!(matches!(XbergError::from(error), XbergError::Other(message) if message == "ner backend is down"));
 }

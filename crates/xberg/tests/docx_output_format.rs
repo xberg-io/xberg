@@ -180,7 +180,7 @@ Contact Jane Doe through [her page](https://example.com/jdoe).
         let bytes = archive.finish().unwrap().into_inner();
 
         let result = extract_one(&bytes, "application/zip", &redacting(docx(), &["Jane Doe", "UEsDB"])).await;
-        let children = result.children.as_ref().expect("the archive member is extracted");
+        let children = result.children.as_slice();
         let member = children
             .iter()
             .find(|child| child.path == "member.md")
