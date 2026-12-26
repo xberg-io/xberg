@@ -738,7 +738,23 @@ JSON, JSONL, YAML and TOML extraction no longer copies the document into `metada
 the text key for each path are gone. Read the values from `content`. `field_count`, `data_format` and the GeoJSON keys
 are unchanged.
 
-In Rust, `StructuredDataResult.text_fields` became the count `text_field_count`, and `flattened` is removed.
+```python
+# Before
+name = doc.metadata.additional["user.name"]
+
+# After: the value is in the text of the document
+text = doc.content
+```
+
+In Rust, `StructuredDataResult.text_fields` became the count `text_field_count`, and `flattened` is removed:
+
+```rust
+// Before
+let count = result.text_fields.len();
+
+// After
+let count = result.text_field_count;
+```
 
 ## PDF annotations and form fields
 
@@ -983,7 +999,53 @@ the model or endpoint, set `ExtractionConfig::cache_namespace`, because the clie
 - Aggressive token reduction and extractive summaries can differ from 1.x: sentences are no longer split inside numbers
   or URLs and keep their punctuation.
 
+```rust
+// Before: with OCR requested as "en"
+let english = doc.detected_languages.as_ref().is_some_and(|codes| codes.iter().any(|code| code == "en"));
+
+// After
+let english = doc.detected_languages.iter().any(|code| code == "eng");
+```
+
+To use language detection or token reduction from Rust, set them on the extraction config:
+
+```rust
+use xberg::{ExtractionConfig, LanguageDetectionConfig, ReductionLevel, TokenReductionOptions};
+
+let config = ExtractionConfig {
+    language_detection: Some(LanguageDetectionConfig::default()),
+    token_reduction: Some(TokenReductionOptions { mode: ReductionLevel::Light, preserve_important_words: true }),
+    ..Default::default()
+};
+```
+
 ## Models
+
+```rust
+// Before
+let engine = WhisperEngine::load(&paths)?;
+let backend = xberg::text::ner::gline::get_or_init_backend(None).await?;
+xberg::embeddings::warm_model(&config.model, config.cache_dir.clone())?;
+
+// After
+let engine = WhisperEngine::load(&paths, None)?;
+let backend = xberg::text::ner::get_or_init_backend(None, None, None).await?;
+xberg::models::warm(xberg::models::WarmTarget::Embedding(&config))?;
+```
+
+A manifest entry names the upstream repository and revision beside the path:
+
+```rust
+// Before: `relative_path` was a path in the model cache
+for entry in xberg::text::ner::manifest() {
+    println!("{}", entry.relative_path);
+}
+
+// After
+for entry in xberg::text::ner::manifest() {
+    println!("{}@{}: {}", entry.repo, entry.revision, entry.relative_path);
+}
+```
 
 - `XBERG_OFFLINE`, `HF_HUB_OFFLINE` and `HUGGINGFACE_HUB_OFFLINE` also stop Tesseract language data and formula model
   downloads. Download the files beforehand (`xberg cache warm` on a connected host).
@@ -1162,6 +1224,8 @@ A build without OCR support rejects a request that forces OCR with a validation 
 
 `--vlm-model`, or an `--ocr-backend` that a configured `ocr.pipeline` does not use exclusively, replaces the pipeline.
 
+`--layout-table-model` and `--layout-formula-model` reject an unknown value instead of ignoring it or using a default.
+
 ## Server and MCP
 
 ### Routes
@@ -1283,6 +1347,8 @@ server-forced OCR mode, and an unsupported setting is an error.
   ```
 
 - `response_format` accepts only `json` or `toon`, in lower case.
+- `extract` and `extract_batch` are no longer annotated read-only. In Rust, `ExtractParams` and `ExtractBatchParams`
+  have a new `max_output_chars` field, and `response_format` is `Option<ResponseFormat>`.
 - Over HTTP, `/mcp` has the REST limits: body size, request timeout and concurrent requests. Under load a call can get
   `server is busy; try again later` and should be retried.
 
@@ -1556,7 +1622,8 @@ The crate root exports an explicit list of types.
   `PiiCategory`, `EntityCategory`, `UriKind`, `RevisionKind`, `OutputFormat`, `TableModel`, `LayoutDetectionModel` or
   `OcrBackendType` needs a wildcard arm.
 - In `xberg-native-pdf`, an exhaustive `match` on `ArtifactType` needs `UnpaintedLayout`, and `TextSpan` literals need
-  the new fields, among them `style`.
+  the new fields `inferred_space_offsets`, `sheared` and `style`. Literals of its `Table` need `closed_box`, and
+  literals of `FontInfo` need `has_explicit_base_encoding`.
 - `SceptreWasmEngine::recognize` returns `SceptreOcrOutput`.
 
 ## Helper crates
@@ -1580,15 +1647,15 @@ These crates serve `xberg`; change code only if you depend on them directly.
   `init_models*` functions, `init_models_with_dict`, `init_models_custom`, `init_models_with_dict_custom`,
   `init_models_from_memory` and `init_models_from_memory_custom` are removed: use `init_models`,
   `init_models_with_dict_on` or the `init_models_with_optional_classifier_*` loaders. `OcrError::Ort` is
-  `OcrError::Inference`, `OcrError::Cancelled` is new, the enum is non-exhaustive and the `load-dynamic` feature is
-  removed.
+  `OcrError::Inference`, `OcrError::Cancelled` is new, the enum is non-exhaustive, `DetailedOcrResult` has a new
+  `omitted_regions` field and the `load-dynamic` feature is removed.
 - `xberg-candle-ocr`: model internals and `ModelKind` are private or removed, `CandleOcrError` is non-exhaustive,
   `TrocrEngine` and `GlmOcrEngine` are built with `load`, which takes an artifact resolver that returns
   `Result<PathBuf, xberg_candle_ocr::artifacts::ResolveError>`; convert a `String` error with `.into()`.
   `CandleOcrOutput` has a new field, `truncated`.
-- `xberg-gliner`: the ONNX `Gliner2` engine and the `cuda` and `metal` features are removed, `GlinerError::Ort` is
-  `Runtime`, and `Gliner2Candle::extract_ner`
-  returns `InputTooLong` for input over the encoder limit.
+- `xberg-gliner`: the ONNX `Gliner2` engine, its input and output name constants, the `decode` module,
+  `from_local_with_device` and the `cuda` and `metal` features are removed, `GlinerError::Ort` is `Runtime`, the error
+  enum is non-exhaustive, and `Gliner2Candle::extract_ner` returns `InputTooLong` for input over the encoder limit.
 - `xberg-libwpd`: `WpdError` is non-exhaustive.
 - `model2vec-rs`: `xberg` uses a vendored copy, `xberg-model2vec`. If you used the upstream crate directly and switch to
   the copy, import `xberg_model2vec`, pass a local directory to `StaticModel::from_pretrained` without a token, and do
@@ -1698,6 +1765,7 @@ item; the metadata moved from the third item into `data`.
 - **`tree-sitter-wasm`, `enrichment`, `bedrock` and `coreml`** are removed from the features of the `xberg` crate. Use
   `tree-sitter` for `tree-sitter-wasm`, and drop the others: Bedrock routing is part of `liter-llm` on native targets, and
   CoreML is compiled in on macOS.
+- **`xberg-cli` features:** replace `heic-dynamic` with `heic`, and `legacy-base` with `cli-base`.
 - **`paddle-ocr-types`** is removed from the features of the `xberg` crate. It did nothing since 1.x, so delete it from your
   `features` list.
 - **Rust 1.100** is the minimum supported Rust version.
