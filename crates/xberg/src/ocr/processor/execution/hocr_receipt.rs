@@ -551,6 +551,7 @@ pub(super) fn filter_elements_covered_by_tables(
     document: &mut InternalDocument,
     tables: &[OcrTable],
     ignore_marks: bool,
+    mark_words: &[HocrWord],
 ) {
     drop_document_elements_claimed_by_tables(
         document,
@@ -558,14 +559,17 @@ pub(super) fn filter_elements_covered_by_tables(
             .iter()
             .filter_map(|table| Some((ocr_table_bbox(table)?, table.cells.as_slice()))),
         ignore_marks,
+        mark_words,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn publish_hocr_table_rows(
     document: &mut InternalDocument,
     tables: &mut [OcrTable],
     hocr: Option<&str>,
     tsv: Option<&str>,
+    mark_words: &[HocrWord],
     config: &TesseractConfig,
     policy: ImageOcrPolicy,
     limits: &SecurityLimits,
@@ -582,7 +586,7 @@ pub(super) fn publish_hocr_table_rows(
         // An exact-only match cannot resolve which physical row owned the table slot.
         if let RetainedTableLeaders::Reconciled(reconciled) = leaders {
             *document = *reconciled;
-            claim_rows_left_by_proof(document, tables);
+            claim_rows_left_by_proof(document, tables, mark_words);
         }
         return;
     }
@@ -603,23 +607,23 @@ pub(super) fn publish_hocr_table_rows(
             )
         })
         .or_else(|| {
-            reconcile_grouped_hocr_table_rows(hocr, document, tables, config.page_number, allow_dot_leader)
+            reconcile_grouped_hocr_table_rows(hocr, document, tables, mark_words, config.page_number, allow_dot_leader)
                 .map(|document| (document, Vec::new()))
         })
     });
     if let Some((reconciled, bounds)) = reconciled {
         if apply_fragmented_reconciliation(document, tables, reconciled, bounds) && leader_aware {
-            claim_rows_left_by_proof(document, tables);
+            claim_rows_left_by_proof(document, tables, mark_words);
         }
     } else {
-        filter_elements_covered_by_tables(document, tables, leader_aware);
+        filter_elements_covered_by_tables(document, tables, leader_aware, mark_words);
     }
 }
 
 /// Claim the rows a leader-aware proof could not match out of the document it returned. The proof
 /// leaves those lines deliberately, so only a row match may remove one; the table's rectangle must
 /// not claim every line its centre falls in (#2503).
-fn claim_rows_left_by_proof(document: &mut InternalDocument, tables: &[OcrTable]) {
+fn claim_rows_left_by_proof(document: &mut InternalDocument, tables: &[OcrTable], mark_words: &[HocrWord]) {
     if !document.elements.iter().any(|element| !element.text.trim().is_empty()) {
         return;
     }
@@ -629,6 +633,7 @@ fn claim_rows_left_by_proof(document: &mut InternalDocument, tables: &[OcrTable]
             .iter()
             .filter_map(|table| Some((ocr_table_bbox(table)?, table.cells.as_slice()))),
         true,
+        mark_words,
     );
 }
 
@@ -646,6 +651,7 @@ fn reconcile_grouped_hocr_table_rows(
     hocr: &str,
     document: &InternalDocument,
     tables: &[OcrTable],
+    mark_words: &[HocrWord],
     page_number: u32,
     ignore_marks: bool,
 ) -> Option<InternalDocument> {
@@ -657,7 +663,7 @@ fn reconcile_grouped_hocr_table_rows(
         .elements
         .iter()
         .any(|element| element.text.trim().contains('\n') && element_center_within_table(element, &bbox));
-    if !groups_table_lines || table_retains_region_words(&document.elements, &bbox, &table.cells) {
+    if !groups_table_lines || table_retains_region_words(&document.elements, &bbox, &table.cells, mark_words) {
         return None;
     }
     Some(parse_hocr_without_claimed_table_rows(

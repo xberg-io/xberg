@@ -796,3 +796,47 @@ async fn test_rst_extraction_no_errors() {
 
     println!("✅ RST extraction no errors test passed!");
 }
+
+/// Plain and JSON output show only the text of a link, so its address has to be in `uris`.
+#[tokio::test]
+async fn should_list_the_address_of_a_link_in_a_footnote_citation_or_anonymous_reference() {
+    for (rst, url, label) in [
+        (
+            "See [1]_.\n\n.. [1] Jane Doe: `A paper <https://example.org/x.pdf>`_\n",
+            "https://example.org/x.pdf",
+            "A paper",
+        ),
+        (
+            "See [CIT]_.\n\n.. [CIT] A source, `the report <https://example.org/y.pdf>`_.\n",
+            "https://example.org/y.pdf",
+            "the report",
+        ),
+        (
+            "See `the notes <https://example.org/z.html>`__.\n",
+            "https://example.org/z.html",
+            "the notes",
+        ),
+    ] {
+        for output_format in [
+            xberg::core::config::OutputFormat::Plain,
+            xberg::core::config::OutputFormat::Json,
+        ] {
+            let config = ExtractionConfig {
+                output_format: output_format.clone(),
+                use_cache: false,
+                ..Default::default()
+            };
+            let result = extract_bytes_document(rst.as_bytes(), "text/x-rst", &config)
+                .await
+                .expect("RST should extract");
+
+            let uris: Vec<(&str, Option<&str>)> = result
+                .uris
+                .iter()
+                .flatten()
+                .map(|uri| (uri.url.as_str(), uri.label.as_deref()))
+                .collect();
+            assert_eq!(uris, [(url, Some(label))], "{output_format:?}: {rst}");
+        }
+    }
+}

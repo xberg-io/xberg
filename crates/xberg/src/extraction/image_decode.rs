@@ -23,6 +23,8 @@ pub(crate) struct ImageDecodeBudget {
 }
 
 impl ImageDecodeBudget {
+    // Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+    #[allow(dead_code)]
     pub(crate) fn from_security_limits(limits: &SecurityLimits) -> Self {
         Self {
             max_decoded_bytes: u64::try_from(limits.max_content_size).unwrap_or(u64::MAX),

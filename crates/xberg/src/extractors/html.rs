@@ -22,8 +22,10 @@ use bytes::Bytes;
 use encoding::{declared_html_encoding, xml_declared_encoding};
 use html_to_markdown_rs::InlineImageFormat;
 use std::borrow::Cow;
+use std::collections::{HashMap, VecDeque};
 #[cfg(feature = "tokio-runtime")]
 use std::path::Path;
+use std::rc::Rc;
 
 #[cfg(feature = "office")]
 mod math_markdown;
@@ -49,6 +51,92 @@ impl HtmlExtractor {
     pub(crate) fn new() -> Self {
         Self
     }
+}
+
+/// The address and title of a link.
+type LinkTarget = (String, Option<String>);
+
+/// For each picture address, the link around each `<img>` that names it, in document order.
+type PictureLinks = HashMap<String, VecDeque<Option<Rc<LinkTarget>>>>;
+
+/// The links around the pictures of `html`. html-to-markdown's structure holds a picture but not
+/// the link around it, so it is read from the source. A picture whose address the conversion
+/// rewrote (a base URL, a lazy-loading attribute) is not found and stays without its link. ~keep
+fn source_picture_links(html: &str) -> PictureLinks {
+    use html_to_markdown_rs::dom::Node;
+
+    let mut pictures = PictureLinks::new();
+    let Ok(dom) = html_to_markdown_rs::dom::parse(html, html_to_markdown_rs::dom::ParserOptions::new()) else {
+        return pictures;
+    };
+    let parser = dom.parser();
+    // The open link and the index of the first node after it.
+    let mut link: Option<(usize, Rc<LinkTarget>)> = None;
+    for (index, node) in dom.nodes().iter().enumerate() {
+        if link.as_ref().is_some_and(|(end, _)| index >= *end) {
+            link = None;
+        }
+        let Node::Tag(tag) = node else {
+            continue;
+        };
+        let attribute = |name: &'static str| {
+            let value = tag.attributes().get(name).flatten()?;
+            Some(crate::extraction::html::decode_attribute(&value.as_utf8_str()).into_owned())
+        };
+        let name = tag.name().as_utf8_str();
+        if name.eq_ignore_ascii_case("a") {
+            link = attribute("href").filter(|href| !href.is_empty()).map(|href| {
+                let end = index + 1 + tag.children().all(parser).len();
+                (end, Rc::new((href, attribute("title"))))
+            });
+        } else if name.eq_ignore_ascii_case("img")
+            && let Some(src) = attribute("src")
+        {
+            let target = link.as_ref().map(|(_, target)| Rc::clone(target));
+            pictures.entry(src).or_default().push_back(target);
+        }
+    }
+    pictures
+}
+
+/// [`source_picture_links`], read only for a structure that holds a picture with an address.
+fn picture_links_for(structure: &html_to_markdown_rs::types::DocumentStructure, html: &str) -> PictureLinks {
+    use html_to_markdown_rs::types::NodeContent;
+
+    let mut kept: HashMap<&str, usize> = HashMap::new();
+    for node in &structure.nodes {
+        if let NodeContent::Image { src: Some(src), .. } = &node.content {
+            *kept.entry(src.as_str()).or_default() += 1;
+        }
+    }
+    if kept.is_empty() {
+        return PictureLinks::new();
+    }
+    let mut pictures = source_picture_links(html);
+    // The conversion drops the pictures of a menu or a hidden block, which shifts the order. Unless
+    // every picture of the address has the same link, no link is better than a wrong one. ~keep
+    pictures.retain(|src, links| {
+        kept.get(src.as_str()) == Some(&links.len()) || links.iter().all(|link| Some(link) == links.front())
+    });
+    pictures
+}
+
+/// The address of each picture written in the cells of `grid`, with how often it stands there.
+fn cell_pictures(grid: &html_to_markdown_rs::types::TableGrid) -> HashMap<String, usize> {
+    let mut pictures = HashMap::new();
+    for cell in &grid.cells {
+        for picture in cell.content.split("![").skip(1) {
+            let Some((_, target)) = picture.split_once("](") else {
+                continue;
+            };
+            let address = match target.strip_prefix('<') {
+                Some(target) => target.split('>').next(),
+                None => target.split([')', ' ']).next(),
+            };
+            *pictures.entry(address.unwrap_or_default().to_owned()).or_default() += 1;
+        }
+    }
+    pictures
 }
 
 /// An HTML `<table>` resolved onto xberg's dense grid, with the source cell
@@ -464,13 +552,17 @@ fn first_row_labels(cells: &[Vec<String>], grid: &TableGrid) -> Option<Vec<Strin
     saw_header_cell.then(|| cells.first().cloned().unwrap_or_default())
 }
 
-/// Cursor over the source script counts, in the order tables are visited.
-struct ScriptCursor<'a> {
+/// What is read from the source beside the structure: script counts in the order tables are visited,
+/// and the links around pictures.
+struct SourceReadings<'a> {
     scripts: &'a [TableScripts],
     cursor: usize,
+    pictures: PictureLinks,
+    /// The pictures of the table just written. The structure lists them again right after it.
+    in_table: HashMap<String, usize>,
 }
 
-impl<'a> ScriptCursor<'a> {
+impl<'a> SourceReadings<'a> {
     /// The counts of the next table in document order, when the source reading
     /// reached this table at all.
     fn next(&mut self) -> Option<&'a [Option<usize>]> {
@@ -493,13 +585,16 @@ impl HtmlExtractor {
     fn map_document_structure(
         doc_structure: &html_to_markdown_rs::types::DocumentStructure,
         table_scripts: &[TableScripts],
+        pictures: PictureLinks,
         inject_placeholders: bool,
         budget: &mut SecurityBudget,
     ) -> crate::Result<InternalDocument> {
         let mut b = InternalDocumentBuilder::new("html");
-        let mut scripts = ScriptCursor {
+        let mut source = SourceReadings {
             scripts: table_scripts,
             cursor: 0,
+            pictures,
+            in_table: HashMap::new(),
         };
 
         let root_indices: Vec<usize> = doc_structure
@@ -514,7 +609,7 @@ impl HtmlExtractor {
             doc_structure,
             &root_indices,
             &mut b,
-            &mut scripts,
+            &mut source,
             inject_placeholders,
             budget,
         )?;
@@ -529,7 +624,7 @@ impl HtmlExtractor {
         doc: &html_to_markdown_rs::types::DocumentStructure,
         indices: &[usize],
         b: &mut InternalDocumentBuilder,
-        scripts: &mut ScriptCursor<'_>,
+        source: &mut SourceReadings<'_>,
         inject_placeholders: bool,
         budget: &mut SecurityBudget,
     ) -> crate::Result<()> {
@@ -541,6 +636,9 @@ impl HtmlExtractor {
             let Some(node) = doc.nodes.get(idx) else {
                 continue;
             };
+            if !matches!(node.content, HC::Image { .. }) {
+                source.in_table.clear();
+            }
 
             match &node.content {
                 HC::Heading { level, text } => {
@@ -564,7 +662,7 @@ impl HtmlExtractor {
                     budget.enter()?;
                     b.push_list(*ordered);
                     let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                    Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
+                    Self::walk_nodes(doc, &child_indices, b, source, inject_placeholders, budget)?;
                     b.end_list();
                     budget.leave();
                 }
@@ -583,17 +681,35 @@ impl HtmlExtractor {
 
                     if !node.children.is_empty() {
                         let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                        Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
+                        Self::walk_nodes(doc, &child_indices, b, source, inject_placeholders, budget)?;
                     }
                     budget.leave();
                 }
                 HC::Table { grid } => {
-                    SourceTable::from_grid(grid, scripts.next(), budget)?.push(b);
+                    SourceTable::from_grid(grid, source.next(), budget)?.push(b);
+                    source.in_table = cell_pictures(grid);
                 }
                 HC::Image { description, src, .. } => {
                     let text = plain_structure_text(description.as_deref().unwrap_or(""), &mut []);
                     let text = text.as_ref();
-                    if inject_placeholders && (!text.is_empty() || src.is_some()) {
+                    let link = src
+                        .as_ref()
+                        .and_then(|src| source.pictures.get_mut(src.as_str()))
+                        .and_then(VecDeque::pop_front)
+                        .flatten();
+                    // Each picture of a link holds its own copy of the address and title. ~keep
+                    if let Some(target) = &link {
+                        budget.account_text(target.0.len() + target.1.as_ref().map_or(0, String::len))?;
+                    }
+                    let in_table = src
+                        .as_ref()
+                        .and_then(|src| source.in_table.get_mut(src.as_str()))
+                        .is_some_and(|left| {
+                            let found = *left > 0;
+                            *left = left.saturating_sub(1);
+                            found
+                        });
+                    if inject_placeholders && !in_table && (!text.is_empty() || src.is_some()) {
                         let display = if let Some(src) = src {
                             if text.is_empty() {
                                 format!("![]({})", src)
@@ -604,10 +720,36 @@ impl HtmlExtractor {
                             text.to_string()
                         };
                         budget.account_text(display.len())?;
-                        b.push_paragraph(&display, vec![], None, None);
+                        let annotations = link
+                            .iter()
+                            .map(|target| {
+                                crate::types::builder::link(0, display.len() as u32, &target.0, target.1.as_deref())
+                            })
+                            .collect();
+                        let element = b.push_paragraph(&display, annotations, None, None);
+                        if let Some(src) = src {
+                            let picture = crate::types::internal::MarkdownInlineImage {
+                                alt: text.to_string(),
+                                url: src.to_string(),
+                                picture: None,
+                            };
+                            b.merge_attribute(
+                                element,
+                                crate::types::internal::PICTURE_PLACEHOLDER_ATTRIBUTE,
+                                serde_json::to_string(&picture).expect("a picture is always serialisable"),
+                            );
+                        }
                     }
                     if let Some(img_src) = src.as_ref().filter(|s| !s.is_empty()) {
                         b.push_uri(ExtractedUri::image(img_src.as_str(), description.clone()));
+                    }
+                    if let Some(target) = link {
+                        b.push_uri(ExtractedUri {
+                            kind: classify_uri(&target.0),
+                            url: target.0.clone(),
+                            label: (!text.is_empty()).then(|| text.to_string()),
+                            page: None,
+                        });
                     }
                 }
                 HC::Code { text, language } => {
@@ -618,14 +760,14 @@ impl HtmlExtractor {
                     budget.enter()?;
                     b.push_quote_start();
                     let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                    Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
+                    Self::walk_nodes(doc, &child_indices, b, source, inject_placeholders, budget)?;
                     b.push_quote_end();
                     budget.leave();
                 }
                 HC::DefinitionList => {
                     budget.enter()?;
                     let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                    Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
+                    Self::walk_nodes(doc, &child_indices, b, source, inject_placeholders, budget)?;
                     budget.leave();
                 }
                 HC::DefinitionItem { term, definition } => {
@@ -640,7 +782,7 @@ impl HtmlExtractor {
                     budget.enter()?;
                     b.push_group_start(label.as_deref(), None);
                     let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                    Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
+                    Self::walk_nodes(doc, &child_indices, b, source, inject_placeholders, budget)?;
                     b.push_group_end();
                     budget.leave();
                 }
@@ -782,9 +924,12 @@ fn map_annotations(annotations: &[html_to_markdown_rs::types::TextAnnotation]) -
                 AK::Subscript => crate::types::document_structure::AnnotationKind::Subscript,
                 AK::Superscript => crate::types::document_structure::AnnotationKind::Superscript,
                 AK::Highlight => crate::types::document_structure::AnnotationKind::Highlight,
+                // The structure holds both attributes as the source writes them.
                 AK::Link { url, title } => crate::types::document_structure::AnnotationKind::Link {
-                    url: url.clone(),
-                    title: title.clone(),
+                    url: crate::extraction::html::decode_attribute(url).into_owned(),
+                    title: title
+                        .as_deref()
+                        .map(|title| crate::extraction::html::decode_attribute(title).into_owned()),
                 },
                 // An inline formula's linear text stays in the node it sits in, but the document
                 // structure has no math annotation and the formula element comes from
@@ -1380,7 +1525,9 @@ impl SyncExtractor for HtmlExtractor {
 
         let mut doc = if let Some(ref structure) = doc_structure {
             let table_scripts = source_script_readings(&html, &content_text, table_count(structure));
-            let mapped = Self::map_document_structure(structure, &table_scripts, inject_placeholders, &mut budget)?;
+            let pictures = picture_links_for(structure, &html);
+            let mapped =
+                Self::map_document_structure(structure, &table_scripts, pictures, inject_placeholders, &mut budget)?;
             if mapped.elements.is_empty() && !content_text.is_empty() {
                 let mut b = InternalDocumentBuilder::new("html");
                 b.push_paragraph(&content_text, vec![], None, None);
@@ -2494,7 +2641,8 @@ mod tests {
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc_structure = doc_structure.expect("should have document structure");
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
-        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], true, &mut budget).unwrap();
+        let doc =
+            HtmlExtractor::map_document_structure(&doc_structure, &[], PictureLinks::new(), true, &mut budget).unwrap();
         assert!(!doc.elements.is_empty(), "Should have elements");
     }
 
@@ -2542,7 +2690,8 @@ mod tests {
             ds.expect("should have document structure")
         };
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
-        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], true, &mut budget).unwrap();
+        let doc =
+            HtmlExtractor::map_document_structure(&doc_structure, &[], PictureLinks::new(), true, &mut budget).unwrap();
 
         for elem in &doc.elements {
             let text = elem.text.as_str();
@@ -2571,7 +2720,8 @@ mod tests {
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc_structure = doc_structure.expect("should have document structure");
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
-        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], true, &mut budget).unwrap();
+        let doc =
+            HtmlExtractor::map_document_structure(&doc_structure, &[], PictureLinks::new(), true, &mut budget).unwrap();
         let content = doc.content();
         assert!(
             content.contains("!["),
@@ -2587,7 +2737,8 @@ mod tests {
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc_structure = doc_structure.expect("should have document structure");
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
-        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], false, &mut budget).unwrap();
+        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], PictureLinks::new(), false, &mut budget)
+            .unwrap();
         let content = doc.content();
         assert!(
             !content.contains("!["),
@@ -3444,6 +3595,160 @@ mod tests {
                 (image.image_kind, image.kind_confidence),
                 (Some(expected.0), Some(expected.1))
             );
+        }
+    }
+
+    const LINKED_PAGE: &str = concat!(
+        "<p>See <a href=\"https://example.org/q?a=1&amp;b=2\">here</a> now.</p>\n",
+        "<p><a href=\"https://example.org/page\"><img src=\"https://example.org/i.png\" alt=\"An icon\"/></a></p>\n"
+    );
+
+    #[test]
+    fn should_list_decoded_addresses_and_the_link_around_a_picture_in_uris() {
+        let doc = HtmlExtractor::new()
+            .extract_sync(LINKED_PAGE.as_bytes(), "text/html", &ExtractionConfig::default())
+            .unwrap();
+        let urls: Vec<&str> = doc.uris.iter().map(|uri| uri.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://example.org/q?a=1&b=2",
+                "https://example.org/i.png",
+                "https://example.org/page"
+            ]
+        );
+    }
+
+    #[test]
+    fn should_count_the_address_of_a_link_for_every_picture_it_holds() {
+        let page = |pictures: usize| {
+            let address = "a".repeat(1000);
+            let pictures = "<img src=\"i.png\" alt=\"i\"/>".repeat(pictures);
+            format!("<p><a href=\"https://example.org/{address}\">{pictures}</a></p>")
+        };
+        let config = ExtractionConfig {
+            security_limits: Some(crate::extractors::security::SecurityLimits {
+                max_content_size: 20_000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let extract = |pictures| HtmlExtractor::new().extract_sync(page(pictures).as_bytes(), "text/html", &config);
+        assert!(extract(3).is_ok());
+        assert!(matches!(extract(100), Err(crate::XbergError::Security { .. })));
+    }
+
+    #[test]
+    fn should_decode_a_link_address_and_title_once() {
+        use crate::types::document_structure::AnnotationKind;
+
+        let html = "<p><a href=\"https://example.org/?q=&amp;amp;&copy=2\" title=\"A &#38; B\">x</a></p>";
+        let doc = HtmlExtractor::new()
+            .extract_sync(html.as_bytes(), "text/html", &ExtractionConfig::default())
+            .unwrap();
+        let links: Vec<(&str, Option<&str>)> = doc
+            .elements
+            .iter()
+            .flat_map(|element| &element.annotations)
+            .filter_map(|annotation| match &annotation.kind {
+                AnnotationKind::Link { url, title } => Some((url.as_str(), title.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(links, [("https://example.org/?q=&amp;&copy=2", Some("A & B"))]);
+    }
+
+    fn paragraphs_and_links(html: &str) -> Vec<(String, Vec<String>)> {
+        HtmlExtractor::new()
+            .extract_sync(html.as_bytes(), "text/html", &ExtractionConfig::default())
+            .unwrap()
+            .elements
+            .into_iter()
+            .filter(|element| matches!(element.kind, crate::types::internal::ElementKind::Paragraph))
+            .map(|element| {
+                let links = element
+                    .annotations
+                    .iter()
+                    .filter_map(|annotation| match &annotation.kind {
+                        crate::types::AnnotationKind::Link { url, .. } => Some(url.clone()),
+                        _ => None,
+                    });
+                (element.text.to_string(), links.collect())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn should_not_give_a_picture_the_link_of_a_dropped_one() {
+        let dropped = [
+            r#"<nav><a href="https://example.org/a"><img src="i.png" alt="first"/></a></nav>"#,
+            r#"<div hidden><a href="https://example.org/a"><img src="i.png" alt="first"/></a></div>"#,
+        ];
+        for dropped in dropped {
+            let page = format!(r#"{dropped}<p><img src="i.png" alt="plain"/></p>"#);
+            assert_eq!(
+                paragraphs_and_links(&page),
+                [("![plain](i.png)".to_owned(), vec![])],
+                "{dropped}"
+            );
+        }
+        let page = r#"<nav><a href="https://example.org/a"><img src="i.png" alt="first"/></a></nav>
+            <p><a href="https://example.org/a"><img src="i.png" alt="second"/></a></p>"#;
+        let link = "https://example.org/a".to_owned();
+        assert_eq!(
+            paragraphs_and_links(page),
+            [("![second](i.png)".to_owned(), vec![link])]
+        );
+    }
+
+    #[test]
+    fn should_print_the_picture_of_a_table_cell_only_in_the_table() {
+        let table = r#"<table><tr><td><a href="https://example.org/a"><img src="i.png" alt="cell"/></a></td>
+            <td><a href="j.png">a plain link</a></td></tr></table>"#;
+        assert_eq!(paragraphs_and_links(table), []);
+        let page = format!(r#"{table}<p><img src="i.png" alt="below"/></p><p><img src="j.png" alt="other"/></p>"#);
+        let texts: Vec<String> = paragraphs_and_links(&page).into_iter().map(|(text, _)| text).collect();
+        assert_eq!(texts, ["![below](i.png)", "![other](j.png)"]);
+    }
+
+    #[cfg(all(feature = "email", feature = "tokio-runtime"))]
+    #[tokio::test]
+    async fn should_keep_the_addresses_of_an_attached_page_in_the_message() {
+        let message = format!(
+            "From: a@example.com\r\nTo: b@example.com\r\nSubject: page\r\n\
+             Content-Type: multipart/mixed; boundary=part\r\n\r\n\
+             --part\r\nContent-Type: text/plain\r\n\r\nBody.\r\n\
+             --part\r\nContent-Type: text/html\r\n\
+             Content-Disposition: attachment; filename=\"page.html\"\r\n\r\n\
+             {LINKED_PAGE}\r\n--part--\r\n"
+        );
+        // Markdown reads `&amp;` in a link address as `&`.
+        for (output_format, link, picture) in [
+            (
+                OutputFormat::Markdown,
+                "[here](https://example.org/q?a=1&amp;b=2)",
+                "[![An icon](https://example.org/i.png)](https://example.org/page)",
+            ),
+            (
+                OutputFormat::Djot,
+                "[here](https://example.org/q?a=1&b=2)",
+                "[![An icon](https://example.org/i.png)](https://example.org/page)",
+            ),
+        ] {
+            let config = ExtractionConfig {
+                output_format: output_format.clone(),
+                ..Default::default()
+            };
+            let result = crate::core::extractor::extract_bytes(message.as_bytes(), "message/rfc822", &config)
+                .await
+                .unwrap();
+            let lines: Vec<&str> = result
+                .content
+                .lines()
+                .filter(|line| line.contains("example.org/"))
+                .collect();
+            let expected = [format!("See {link} now."), picture.to_string()];
+            assert_eq!(lines, expected, "{output_format:?}");
         }
     }
 }

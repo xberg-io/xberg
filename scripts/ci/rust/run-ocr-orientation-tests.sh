@@ -68,6 +68,9 @@ for case_name in \
   implicit_pdf_ocr_keeps_the_270_degree_scan_whole_with_a_cached_model; do
   run_exact "$direct_features,quality" ocr_auto_rotate "$case_name"
 done
+# Only the second read of a poor scan finds the number this test expects.
+run_exact "$direct_features,quality" ocr_multitable_orientation_2497 \
+  a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_tables
 
 # The cached model is ready and the hub gets no request, and an upright page is recognized once.
 # These unit tests read the model from XBERG_ORIENTATION_TEST_MODEL.
@@ -82,5 +85,5 @@ for control in a_cached_model_is_ready_with_no_hub_request only_a_turned_page_is
   fi
   executed=$((executed + 1))
 done
-test "$executed" -eq 13
+test "$executed" -eq 14
 test "$failed" -eq 0

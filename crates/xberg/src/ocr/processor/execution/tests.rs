@@ -1031,8 +1031,9 @@ fn a_region_counts_its_words_before_its_marks_are_dropped() {
         words: at_minimum.clone(),
         read_boxes: at_minimum,
     };
-    region.drop_shading_marks(0.5);
+    let removed = region.drop_shading_marks(0.5);
 
+    assert_eq!(removed.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(), ["="]);
     assert_eq!(region.words.len(), MIN_TABLE_CANDIDATE_WORDS - 1, "the mark is dropped");
     assert_eq!(
         region.read_boxes.len(),
@@ -1706,7 +1707,7 @@ fn filter_elements_covered_by_tables_keeps_paragraph_adjacent_to_table() {
     ];
     let tables = vec![table_at_with_cells(0, 40, 100, 140, cells_of("Apple 50 10 00"))];
 
-    filter_elements_covered_by_tables(&mut document, &tables, false);
+    filter_elements_covered_by_tables(&mut document, &tables, false, &[]);
 
     assert_eq!(
         document.elements.len(),
@@ -1718,6 +1719,31 @@ fn filter_elements_covered_by_tables_keeps_paragraph_adjacent_to_table() {
         !document.ocr_text_claimed_by_tables,
         "the page keeps text outside the table"
     );
+}
+
+/// `sess` was read off a ruled line, so no cell holds it, but its line still prints it. The
+/// table holds every other word of that line and must take the line off the page.
+#[test]
+fn a_word_dropped_from_the_cells_as_a_mark_does_not_keep_its_line_beside_the_table() {
+    let line = "Military retirement 21,545 sess";
+    let tables = vec![table_at_with_cells(
+        0,
+        0,
+        600,
+        100,
+        vec![vec!["Military retirement".to_string(), "21,545".to_string()]],
+    )];
+    let mark = crate::table_core::HocrWord {
+        confidence: 20.0,
+        ..word_at(300, 60, 172, 2, "sess")
+    };
+
+    let mut document = InternalDocument::new("pdf");
+    document.elements = vec![paragraph_with_bbox(line, 10.0, 20.0, 590.0, 70.0)];
+    filter_elements_covered_by_tables(&mut document, &tables, false, std::slice::from_ref(&mark));
+
+    assert!(document.elements.is_empty(), "the row is printed twice");
+    assert!(document.ocr_text_claimed_by_tables);
 }
 
 #[test]
@@ -3379,7 +3405,7 @@ fn standalone_dot_leader_rows_keep_separate_cold_and_warm_cache_results() {
     let dir = tempdir().unwrap();
     let cache = OcrCache::new(Some(dir.path().to_path_buf())).unwrap();
     let pool = TesseractApiPool::new();
-    let image = include_bytes!("../../../../tests/fixtures/ocr_dot_leader_2503/20.png");
+    let image = include_bytes!("../../../../tests/fixtures/ocr_dot_leader_2503/14px_seed3.png");
     let config = TesseractConfig {
         psm: crate::ocr::types::PSMMode::SingleBlock as u8,
         use_cache: true,
@@ -3398,7 +3424,7 @@ fn standalone_dot_leader_rows_keep_separate_cold_and_warm_cache_results() {
     };
     let default_cold = extract(ImageOcrPolicy::Default);
     let standalone_cold = extract(ImageOcrPolicy::StandaloneDotLeaderRows);
-    let duplicate = "Signal timing .......... 64 389,542 143.92";
+    let duplicate = "Field lights ............ 54 547,599 608.29";
     let duplicate_in_document = |result: &OcrExtractionResult| {
         result
             .internal_document
@@ -3420,7 +3446,7 @@ fn standalone_dot_leader_rows_keep_separate_cold_and_warm_cache_results() {
 }
 
 #[test]
-fn a_symbol_dot_leader_row_is_claimed_only_under_the_standalone_leader_policy() {
+fn a_symbol_dot_leader_row_the_table_holds_is_printed_once() {
     let dir = tempdir().unwrap();
     let cache = OcrCache::new(Some(dir.path().to_path_buf())).unwrap();
     let pool = TesseractApiPool::new();
@@ -3441,6 +3467,10 @@ fn a_symbol_dot_leader_row_is_claimed_only_under_the_standalone_leader_policy() 
         )
         .unwrap();
         assert_eq!(result.tables.len(), 1, "the table holds the rows");
+        let markdown = &result.tables[0].markdown;
+        for word in ["Field lights", "$640", "2.7%", "-9"] {
+            assert!(markdown.contains(word), "{word} in {markdown}");
+        }
         result
             .internal_document
             .as_ref()
@@ -3450,14 +3480,9 @@ fn a_symbol_dot_leader_row_is_claimed_only_under_the_standalone_leader_policy() 
             .flat_map(|element| element.text.lines())
             .any(|line| line == "Field lights .......... $640 2.7% -9")
     };
-    assert!(
-        row_in_document(ImageOcrPolicy::Default),
-        "control: a default read leaves the symbol row beside the table"
-    );
-    assert!(
-        !row_in_document(ImageOcrPolicy::StandaloneDotLeaderRows),
-        "a standalone leader scan claims the symbol row for the table"
-    );
+    for policy in [ImageOcrPolicy::Default, ImageOcrPolicy::StandaloneDotLeaderRows] {
+        assert!(!row_in_document(policy), "the table holds the symbol row");
+    }
 }
 
 #[test]

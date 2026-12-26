@@ -28,7 +28,7 @@ use super::constants::{
     FULL_LINE_FRACTION, MAX_HEADING_WORD_COUNT, MIN_BLOCKS_FOR_FONT_HEADING, MIN_HEADING_FONT_GAP,
     MIN_HEADING_FONT_RATIO,
 };
-use super::lines::{crosses_visual_line_break, is_cjk_char, segments_need_space};
+use super::lines::{crosses_visual_line_break, is_cjk_char, is_kerned_pair, segments_need_space};
 use super::paragraphs::{
     accent_letter_over_formula_start, merge_continuation_paragraphs, merge_continuation_paragraphs_keeping_apart,
     source_bullet_glyphs, split_embedded_list_items_with_sources,
@@ -8648,6 +8648,69 @@ pub(crate) fn should_preserve_lexical_hyphen(
     matches_static_compound || hyphen_witnesses.contains(&(left.to_ascii_lowercase(), right.to_ascii_lowercase()))
 }
 
+/// Widest space, in ems, between two runs of one column. Two columns that share a line stand
+/// farther apart.
+const MAX_RUN_GAP_IN_COLUMN_EM: f32 = 0.75;
+
+/// Whether the word that ends `previous` cannot go on at the start of `next`, because the two stand in
+/// different columns.
+///
+/// `next` can lie wholly beside `previous`. It then holds the rest of the word only at the head of the
+/// column to the right, above `previous`. Or both are rows of two columns, `left | right`, and the word
+/// goes on in the right column of `next`. Both rows must show the gutter, so a short last line of a
+/// paragraph is no such row. ~keep
+pub(super) fn line_end_is_in_another_column(previous: &PdfLine, next: &PdfLine) -> bool {
+    fn runs(line: &PdfLine) -> Vec<(f32, f32, f32)> {
+        line.segments
+            .iter()
+            .filter(|segment| !segment.text.trim().is_empty() && segment.is_unrotated() && segment.width > 0.0)
+            .map(|segment| {
+                (
+                    segment.x,
+                    segment.x + segment.width,
+                    MAX_RUN_GAP_IN_COLUMN_EM * segment.font_size,
+                )
+            })
+            .collect()
+    }
+    let extent = |runs: &[(f32, f32, f32)]| {
+        runs.iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), run| {
+                (left.min(run.0), right.max(run.1))
+            })
+    };
+    let baseline = |line: &PdfLine| line.segments.iter().map(SegmentData::upright_baseline).next();
+    let line_height = previous
+        .segments
+        .iter()
+        .map(|segment| segment.font_size)
+        .fold(0.0, f32::max);
+    let next_is_above =
+        matches!((baseline(previous), baseline(next)), (Some(previous), Some(next)) if next - previous > line_height);
+    let (previous, next) = (runs(previous), runs(next));
+    if previous.is_empty() || next.is_empty() {
+        return false;
+    }
+    let (previous_extent, next_extent) = (extent(&previous), extent(&next));
+    if next_extent.0 - previous_extent.1 > next[0].2 {
+        return !next_is_above;
+    }
+    if next_extent.1 <= previous_extent.0 {
+        return true;
+    }
+    let Some(right_column) = previous
+        .windows(2)
+        .rev()
+        .find(|pair| pair[1].0 - pair[0].1 > pair[1].2)
+        .map(|pair| pair[1].0)
+    else {
+        return false;
+    };
+    next.windows(2)
+        .find(|pair| pair[1].0 - pair[0].1 > pair[1].2)
+        .is_some_and(|pair| pair[0].1 < right_column && pair[1].1 > right_column)
+}
+
 /// Rejoin words that a hyphen split across a visual line boundary inside a paragraph.
 ///
 /// `full_line_threshold` is the positional gate of the heuristic path: a line whose
@@ -8666,6 +8729,7 @@ fn dehyphenate_line_breaks(
         };
         if full_line_threshold.is_some_and(|threshold| trailing.x + trailing.width < threshold)
             || !crosses_visual_line_break(trailing, leading)
+            || line_end_is_in_another_column(&para.lines[i], &para.lines[i + 1])
         {
             continue;
         }

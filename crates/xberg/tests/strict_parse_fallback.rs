@@ -149,7 +149,7 @@ mod xml {
     async fn should_keep_rendered_fallback_content_within_max_content_size() {
         for (output_format, expected, truncated) in [
             (OutputFormat::Plain, "<root><a>text</root", false),
-            (OutputFormat::Markdown, r"\<root\>\<a\>text\<", true),
+            (OutputFormat::Markdown, "\\<root\\>\\<a\\>text\n", true),
         ] {
             let config = ExtractionConfig {
                 security_limits: Some(SecurityLimits {

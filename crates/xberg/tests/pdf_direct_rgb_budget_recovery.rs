@@ -5,6 +5,7 @@
     not(target_arch = "wasm32")
 ))]
 
+#[cfg(feature = "layout-types")]
 use std::sync::Mutex;
 
 use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, extract};
@@ -31,9 +32,11 @@ fn config() -> ExtractionConfig {
     .expect("automatic direct Tesseract with default recognition thresholds")
 }
 
+#[cfg(feature = "layout-types")]
 static LAYOUT_RUNS: Mutex<()> = Mutex::new(());
 
 fn run(bytes: &[u8], config: &ExtractionConfig) -> xberg::Result<ExtractedDocument> {
+    #[cfg(feature = "layout-types")]
     let _serial = config
         .layout
         .is_some()

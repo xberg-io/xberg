@@ -20,7 +20,8 @@ use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotat
 use crate::types::internal::{
     ADMONITION_BLOCKS_ATTRIBUTE, ADMONITION_BODY_ATTRIBUTE, ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, INLINE_IMAGE_MARK,
     InternalDocument, InternalElement, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, MARKDOWN_INLINE_IMAGES_ATTRIBUTE,
-    MARKDOWN_LINE_BREAKS_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, VERBATIM_HTML_ATTRIBUTE,
+    MARKDOWN_LINE_BREAKS_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, PICTURE_PLACEHOLDER_ATTRIBUTE,
+    VERBATIM_HTML_ATTRIBUTE,
     is_record_group, list_item_source_label_from_attributes,
 };
 
@@ -985,6 +986,39 @@ fn inline_images(attributes: Option<&AHashMap<String, String>>) -> Option<Markdo
     serde_json::from_str(attributes?.get(MARKDOWN_INLINE_IMAGES_ATTRIBUTE)?).ok()
 }
 
+/// The picture that a paragraph's whole text stands for.
+fn placeholder_picture(attributes: Option<&AHashMap<String, String>>) -> Option<MarkdownInlineImage> {
+    serde_json::from_str(attributes?.get(PICTURE_PLACEHOLDER_ATTRIBUTE)?).ok()
+}
+
+/// Write the picture of a placeholder paragraph into `parent`, inside its link when it has one.
+/// Returns `false` when the picture's address is refused, so that the text is written instead.
+fn append_placeholder_picture<'a>(
+    arena: &'a comrak::Arena<'a>,
+    parent: &'a AstNode<'a>,
+    picture: &MarkdownInlineImage,
+    annotations: &[TextAnnotation],
+) -> bool {
+    let Some(address) = safe_image_url(&picture.url) else {
+        return false;
+    };
+    let link = annotations.iter().find_map(|annotation| match &annotation.kind {
+        AnnotationKind::Link { url, title } => safe_link_url(url).map(|url| (url, title.as_deref().unwrap_or(""))),
+        _ => None,
+    });
+    let holder = link.map_or(parent, |(url, title)| {
+        let link = mk(arena, NodeValue::Link(Box::new(NodeLink::new(url.to_owned(), title))));
+        parent.append(link);
+        link
+    });
+    let image = mk(arena, NodeValue::Image(Box::new(NodeLink::new(address.to_owned(), ""))));
+    if !picture.alt.is_empty() {
+        image.append(mk_text(arena, &picture.alt));
+    }
+    holder.append(image);
+    true
+}
+
 /// Move `annotations`, which index `text`, onto `marked`: the same text with a mark for each
 /// image and possibly blanks at its ends. A mark at either end of an annotation stays outside it.
 fn annotations_around_marks(marked: &str, text: &str, annotations: &[TextAnnotation]) -> Vec<TextAnnotation> {
@@ -1074,6 +1108,7 @@ fn consolidate_paragraphs(elements: &[InternalElement]) -> Vec<ConsolidatedEleme
             && !has_hard_line_breaks(elem.attributes.as_ref())
             && elem.admonition_depth() == 0
             && inline_images(elem.attributes.as_ref()).is_none()
+            && placeholder_picture(elem.attributes.as_ref()).is_none()
             && let Some(kind) = uniform_annotation_kind(elem)
         {
             let mut merged_text = elem.text.clone();
@@ -1089,6 +1124,7 @@ fn consolidate_paragraphs(elements: &[InternalElement]) -> Vec<ConsolidatedEleme
                     || has_hard_line_breaks(next.attributes.as_ref())
                     || next.admonition_depth() != 0
                     || inline_images(next.attributes.as_ref()).is_some()
+                    || placeholder_picture(next.attributes.as_ref()).is_some()
                 {
                     break;
                 }
@@ -2317,6 +2353,12 @@ fn build_comrak_ast_with_table_mode<'a>(
                     continue;
                 }
                 let para = mk(arena, NodeValue::Paragraph);
+                if let Some(picture) = placeholder_picture(elem_attributes)
+                    && append_placeholder_picture(arena, para, &picture, elem_annotations)
+                {
+                    parent.append(para);
+                    continue;
+                }
                 if has_hard_line_breaks(elem_attributes) {
                     build_inlines_with_breaks(arena, para, elem_text, elem_annotations, || NodeValue::LineBreak);
                 } else {

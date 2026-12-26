@@ -47,7 +47,9 @@ pub(crate) fn shading_mark_keep_mask(words: &[HocrWord], row_threshold_ratio: f6
         .iter()
         .zip(rows)
         .map(|(word, row)| {
-            !row.is_some_and(|row| is_shading_mark(word, row_medians[row])) && !is_ruled_line(word, region_median)
+            !row.is_some_and(|row| {
+                is_shading_mark(word, row_medians[row]) || is_ruled_line(word, row_medians[row], region_median)
+            })
         })
         .collect()
 }
@@ -61,12 +63,15 @@ fn is_shading_mark(word: &HocrWord, row_median_height: u32) -> bool {
 }
 
 /// Whether letters were read off a ruled line: the word holds a letter and no digit, was read at a
-/// low confidence, and its box is thin and far too flat for that many characters. The height is judged
-/// against the whole region, because a line under a row is detected as a row of its own. ~keep
-fn is_ruled_line(word: &HocrWord, region_median_height: u32) -> bool {
+/// low confidence, and its box is thin and far too flat for that many characters. The heights are judged
+/// against the whole region, because a line under a row is detected as a row of its own. That row must
+/// be thin too: letters read off a dot leader stand in a row of text and stay. ~keep
+fn is_ruled_line(word: &HocrWord, row_median_height: u32, region_median_height: u32) -> bool {
     let chars = word.text.chars().count() as u64;
+    let thin = |height: u32| f64::from(height) < THIN_MARK_HEIGHT_RATIO * f64::from(region_median_height);
     word.confidence < MARK_MAX_CONFIDENCE
-        && f64::from(word.height) < THIN_MARK_HEIGHT_RATIO * f64::from(region_median_height)
+        && thin(word.height)
+        && thin(row_median_height)
         && u64::from(word.width) > RULED_LINE_CHAR_ASPECT * chars * u64::from(word.height)
         && word.text.chars().any(char::is_alphabetic)
         && !word.text.chars().any(char::is_numeric)
@@ -145,6 +150,17 @@ mod tests {
         assert_eq!(kept(line("bate", 172, 2, 90.0)), 4);
         assert_eq!(kept(line("bate", 172, 6, 20.9)), 4);
         assert_eq!(kept(line("22,636", 172, 2, 20.9)), 4);
+    }
+
+    /// The leader of a row in the list of tables of FIPS 197, read as `ee`.
+    #[test]
+    fn keeps_letters_read_off_a_dot_leader_in_a_row_of_text() {
+        let leader = HocrWord {
+            width: 80,
+            ..word("ee", 165, 214, 3, 20.0)
+        };
+        let kept = drop_shading_marks(row_with(leader), ROW_THRESHOLD_RATIO);
+        assert_eq!(texts(&kept), ["7,812", "ee", "7,968", "8,127"]);
     }
 
     /// The highest confidence measured on a shaded table mark.

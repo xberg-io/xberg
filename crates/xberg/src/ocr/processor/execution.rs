@@ -108,7 +108,6 @@ use crate::types::formats::RetainedHocrRead;
 use crate::types::internal::ElementKind;
 use crate::types::internal::InternalDocument;
 use crate::types::{OcrExtractionResult, OcrTable, OcrTableBoundingBox};
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::env;
 use std::sync::Arc;
@@ -328,14 +327,23 @@ impl TableRegion {
         self.words.push(word);
     }
 
-    /// Drop the shading marks Tesseract read as words, from `words` and `read_boxes` together.
+    /// Drop the shading marks Tesseract read as words, from `words` and `read_boxes` together,
+    /// and return the dropped read boxes: the page text still prints those words, so the step that
+    /// drops the text a table holds must pass over them.
     ///
     /// The decision reads `read_boxes`, not `words`: `words` may already have been moved onto its
     /// row's line band, which pulls a mark's height towards the row median and hides it from the
     /// filter. Filtering both vectors with one mask keeps the same-index invariant `bounding_box`
     /// relies on. ~keep
-    fn drop_shading_marks(&mut self, row_threshold_ratio: f64) {
+    fn drop_shading_marks(&mut self, row_threshold_ratio: f64) -> Vec<HocrWord> {
         let keep = shading_mark_keep_mask(&self.read_boxes, row_threshold_ratio);
+        let removed = self
+            .read_boxes
+            .iter()
+            .zip(&keep)
+            .filter(|(_, keep)| !**keep)
+            .map(|(word, _)| word.clone())
+            .collect();
         debug_assert_eq!(
             self.words.len(),
             self.read_boxes.len(),
@@ -353,6 +361,7 @@ impl TableRegion {
             .filter(|(_, keep)| **keep)
             .map(|(word, _)| word)
             .collect();
+        removed
     }
 
     /// Remove the frame strokes produced by normalized shaded bands when Tesseract reads them as
@@ -717,19 +726,38 @@ fn reconstruct_cleaned_table(words: &[HocrWord], config: &TesseractConfig) -> (V
     // read keeps its rows as text for the same reason. ~keep
     let keeps_boxes_as_read =
         config.psm == TessPageSegMode::PSM_SPARSE_TEXT as u8 || config.psm == TessPageSegMode::PSM_SINGLE_BLOCK as u8;
-    let words_for_grid = if keeps_boxes_as_read {
-        Cow::Borrowed(words)
-    } else {
-        Cow::Owned(phrase_gaps::close_phrase_gaps(words))
+    let grid = |boxes: &[HocrWord]| {
+        let (mut table, mut column_positions) =
+            reconstruct_table_with_columns(boxes, config.table_column_threshold, config.table_row_threshold_ratio);
+        drop_leading_caption_row(&mut table);
+        merge_disjoint_numeric_columns(&mut table, &mut column_positions, median_word_height(words));
+        (table, column_positions)
     };
-    let (mut table, mut column_positions) = reconstruct_table_with_columns(
-        &words_for_grid,
-        config.table_column_threshold,
-        config.table_row_threshold_ratio,
-    );
-    drop_leading_caption_row(&mut table);
-    merge_disjoint_numeric_columns(&mut table, &mut column_positions, median_word_height(words));
-    (table, column_positions)
+    let as_read = grid(words);
+    if keeps_boxes_as_read {
+        return as_read;
+    }
+    let widened = grid(&phrase_gaps::close_phrase_gaps(words));
+    // Widening can turn two columns of prose into a grid that passes as a table. It may only tidy a
+    // table the boxes as read already prove, or join the split labels of a grid whose other columns
+    // all hold values: split labels alone make such a table read as running text. ~keep
+    if phrase_gaps::labels_value_columns(&widened.0) || (proves_a_table(&as_read.0) && proves_a_table(&widened.0)) {
+        widened
+    } else {
+        as_read
+    }
+}
+
+/// Whether table detection accepts `grid`, before any proof that reads the page again.
+fn proves_a_table(grid: &[Vec<String>]) -> bool {
+    #[cfg(feature = "pdf")]
+    {
+        post_process_table(grid.to_vec(), false, false).is_some_and(|table| has_table_grid(&table))
+    }
+    #[cfg(not(feature = "pdf"))]
+    {
+        has_table_grid(grid)
+    }
 }
 
 #[cfg(test)]
@@ -1224,7 +1252,13 @@ pub(super) fn perform_ocr_source(
     #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
     let rebuilt_merge = !detected.fully_claimed
         && merge_inputs.as_ref().is_some_and(|inputs| {
-            rebuild_merged_page(&mut page, inputs, &dictionary_filter, &detected.rejected_regions)
+            rebuild_merged_page(
+                &mut page,
+                inputs,
+                &dictionary_filter,
+                &detected.rejected_regions,
+                &detected.mark_words,
+            )
         });
     #[cfg(not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))))]
     let rebuilt_merge = false;
@@ -1235,6 +1269,7 @@ pub(super) fn perform_ocr_source(
             detected.fully_claimed,
             dictionary_filtered_line_count,
             tsv_data_for_tables,
+            &detected.mark_words,
         );
     }
     request.adopt_inline_tables(&mut page, tsv_data_for_tables);
@@ -1817,6 +1852,7 @@ impl OcrRequest<'_> {
             if let Some(read_boxes) = outcome.rejected_boxes {
                 detected.rejected_regions.push(read_boxes);
             }
+            detected.mark_words.extend(outcome.mark_words);
             detected.tables.extend(outcome.table);
         }
         if skipped_for_stop {
@@ -1866,9 +1902,9 @@ impl OcrRequest<'_> {
         #[cfg(not(feature = "pdf"))]
         let _ = single_region;
         let mut outcome = RegionOutcome::default();
-        if !self.keep_region_candidate(region_index, &mut region) {
+        let Some(mark_words) = self.keep_region_candidate(region_index, &mut region) else {
             return outcome;
-        }
+        };
         let Some(table) = self.reconstruct_region_table(region_index, &mut region, detection) else {
             return outcome;
         };
@@ -1905,6 +1941,7 @@ impl OcrRequest<'_> {
 
         let markdown_table = table_to_markdown(&cleaned);
         outcome.claims_page = claims_page;
+        outcome.mark_words = mark_words;
         outcome.table = Some(OcrTable {
             cells: cleaned,
             markdown: markdown_table,
@@ -1962,8 +1999,9 @@ impl OcrRequest<'_> {
         (!table.is_empty() && !table[0].is_empty()).then_some(table)
     }
 
-    /// Apply the region's size and semantic gates, keeping only regions worth reconstructing.
-    fn keep_region_candidate(&self, region_index: usize, region: &mut TableRegion) -> bool {
+    /// Apply the region's size and semantic gates, keeping only regions worth reconstructing. A
+    /// kept region returns the words dropped from it as marks.
+    fn keep_region_candidate(&self, region_index: usize, region: &mut TableRegion) -> Option<Vec<HocrWord>> {
         let config = self.config;
         if region.words.len() < MIN_TABLE_CANDIDATE_WORDS {
             tracing::debug!(
@@ -1973,12 +2011,12 @@ impl OcrRequest<'_> {
                 min_required = MIN_TABLE_CANDIDATE_WORDS,
                 "OCR table region skipped: below MIN_TABLE_CANDIDATE_WORDS"
             );
-            return false;
+            return None;
         }
         // The minimum above counts every word Tesseract read, before shading marks are
         // dropped, so a dropped mark changes a table's cells but never whether a table is
         // attempted at all (GH#1858). ~keep
-        region.drop_shading_marks(config.table_row_threshold_ratio);
+        let mark_words = region.drop_shading_marks(config.table_row_threshold_ratio);
         if config
             .preprocessing
             .as_ref()
@@ -1993,9 +2031,9 @@ impl OcrRequest<'_> {
                 word_count = region.words.len(),
                 "OCR table region skipped: insufficient semantic content"
             );
-            return false;
+            return None;
         }
-        true
+        Some(mark_words)
     }
 
     /// Recover a blank quantity cell the first read dropped, from the engine or the source raster.
@@ -2198,6 +2236,7 @@ impl OcrRequest<'_> {
         fully_claimed: bool,
         dictionary_filtered_line_count: usize,
         tsv_data_for_tables: Option<&str>,
+        mark_words: &[HocrWord],
     ) {
         if let Some(document) = page.hocr_document.as_mut().filter(|_| fully_claimed) {
             document.elements.clear();
@@ -2209,6 +2248,7 @@ impl OcrRequest<'_> {
                 &mut page.tables,
                 hocr_for_tables.filter(|_| dictionary_filtered_line_count == 0),
                 tsv_data_for_tables,
+                mark_words,
                 self.config,
                 self.policy,
                 &self.security_limits,
@@ -2341,6 +2381,7 @@ fn rebuild_merged_page(
     inputs: &segmentation_retry::MergeInputs,
     dictionary_filter: &DictionaryLineFilter<'_>,
     rejected_regions: &[Vec<HocrWord>],
+    mark_words: &[HocrWord],
 ) -> bool {
     let table = match page.tables.as_slice() {
         [table] => ocr_table_bbox(table).map(|bbox| (bbox, &table.cells)),
@@ -2353,7 +2394,7 @@ fn rebuild_merged_page(
     let Some((text, mut document)) = segmentation_retry::rebuild_with_table(
         inputs,
         dictionary_filter,
-        table.as_ref().map(|(bbox, cells)| (bbox, cells.as_slice())),
+        table.as_ref().map(|(bbox, cells)| (bbox, cells.as_slice(), mark_words)),
         (!protected.is_empty()).then_some(&protected),
     ) else {
         return false;
@@ -2362,7 +2403,7 @@ fn rebuild_merged_page(
     // the lines that no cell holds. ~keep
     if table.is_none() {
         page.content = strip_control_characters(&text).into_owned();
-        filter_elements_covered_by_tables(&mut document, &page.tables, false);
+        filter_elements_covered_by_tables(&mut document, &page.tables, false, mark_words);
     }
     page.hocr_document = Some(document);
     true
@@ -2457,6 +2498,8 @@ struct DetectedTables {
     tables: Vec<OcrTable>,
     rejected_regions: Vec<Vec<HocrWord>>,
     fully_claimed: bool,
+    /// The words the mark filter dropped from the cells of `tables`. ~keep
+    mark_words: Vec<HocrWord>,
 }
 
 impl DetectedTables {
@@ -2465,6 +2508,7 @@ impl DetectedTables {
             tables: Vec::new(),
             rejected_regions: Vec::new(),
             fully_claimed: false,
+            mark_words: Vec::new(),
         }
     }
 }
@@ -2480,6 +2524,7 @@ struct RegionGrid {
 #[derive(Default)]
 struct RegionOutcome {
     table: Option<OcrTable>,
+    mark_words: Vec<HocrWord>,
     rejected_boxes: Option<Vec<HocrWord>>,
     claims_page: bool,
 }

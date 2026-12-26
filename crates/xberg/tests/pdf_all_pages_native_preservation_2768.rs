@@ -171,9 +171,8 @@ fn pinned_config(tessdata: &std::path::Path) -> ExtractionConfig {
     }
 }
 
-/// The route that keeps native pages beside an all-pages fallback exists for Plain output only: see
-/// `automatic_page_acceptance_supported` and `non_plain_formats_keep_the_whole_document_ocr_route`.
-/// Markdown has been the default format since ce2d287a80, so these contracts ask for Plain. ~keep
+/// The route that keeps native pages beside an all-pages fallback runs for every output format (see
+/// `automatic_page_acceptance_supported`). These contracts compare page text, so they pin Plain. ~keep
 fn plain_config(tessdata: &std::path::Path) -> ExtractionConfig {
     ExtractionConfig {
         output_format: xberg::OutputFormat::Plain,

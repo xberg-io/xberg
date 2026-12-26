@@ -1217,3 +1217,31 @@ fn annotations_stay_on_their_words_when_whitespace_is_normalised() {
         .collect();
     assert_eq!(marked, ["this", "that"]);
 }
+
+#[test]
+fn should_place_annotations_on_the_collapsed_text_of_paragraphs_and_list_items() {
+    let doc = build_document_structure(
+        "<div>\n    Caf\u{e9}   noir, <em>\n  tr\u{e8}s   fort </em>.\n</div>\
+         <ul><li>\n    Th\u{e9}  <b>vert</b></li></ul>",
+    );
+    let spans: Vec<(&str, &str)> = doc
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.content {
+            NodeContent::Paragraph { text } | NodeContent::ListItem { text } => Some((text, &node.annotations)),
+            _ => None,
+        })
+        .flat_map(|(text, annotations)| {
+            annotations
+                .iter()
+                .map(move |a| (text.as_str(), &text[a.start as usize..a.end as usize]))
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            ("Caf\u{e9} noir, tr\u{e8}s fort .", "tr\u{e8}s fort"),
+            ("Th\u{e9} vert", "vert"),
+        ]
+    );
+}

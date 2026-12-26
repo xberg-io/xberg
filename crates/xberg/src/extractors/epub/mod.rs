@@ -674,9 +674,6 @@ fn join_fragments_trimming_line_ends(fragments: Vec<String>) -> String {
 const EPUB_WARNING_SOURCE: &str = "epub";
 
 /// Extract URIs from document structure annotations (link annotations).
-///
-/// `ann.start`/`ann.end` are byte offsets into `text`. The guards below keep an offset that is
-/// wrong anyway from panicking: the link then loses its label but not its URI.
 #[cfg(feature = "office")]
 fn collect_annotation_uris(
     annotations: &[crate::types::document_structure::TextAnnotation],
@@ -689,30 +686,10 @@ fn collect_annotation_uris(
         if let AnnotationKind::Link { url, .. } = &ann.kind
             && !url.is_empty()
         {
-            let start = ann.start as usize;
-            let end = ann.end as usize;
-            let label = if ann.start < ann.end && end <= text.len() {
-                if text.is_char_boundary(start) && text.is_char_boundary(end) {
-                    let slice = &text[start..end];
-                    if slice.is_empty() {
-                        None
-                    } else {
-                        Some(slice.to_string())
-                    }
-                } else {
-                    builder.add_warning(crate::core::diagnostics::warning(
-                        EPUB_WARNING_SOURCE,
-                        format!(
-                            "A link annotation ({start}..{end}) did not align with a character \
-                             boundary in the source text; its label text was dropped, though the \
-                             link URL was preserved"
-                        ),
-                    ));
-                    None
-                }
-            } else {
-                None
-            };
+            let label = text
+                .get(ann.start as usize..ann.end as usize)
+                .filter(|label| !label.is_empty())
+                .map(str::to_string);
             builder.push_uri(ExtractedUri {
                 url: url.clone(),
                 label,
