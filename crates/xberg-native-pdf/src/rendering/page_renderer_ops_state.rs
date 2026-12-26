@@ -2,6 +2,7 @@
 //! [`PageRenderer::execute_operators_with_backdrop`] and the per-operator helpers.
 
 use super::*;
+use crate::content::walk::WalkState;
 
 /// Loop-invariant inputs every operator helper needs.
 #[derive(Clone, Copy)]
@@ -18,9 +19,10 @@ pub(super) struct OpLoopState<'a> {
     pub(super) in_text_object: bool,
     pub(super) current_path: PathBuilder,
     pub(super) pending_clip: Option<(tiny_skia::Path, tiny_skia::FillRule)>,
-    /// One clip per `q` level. Levels share a page-sized mask until one of them narrows it, which
-    /// copies it first (`Arc::make_mut` in `apply_pending_clip`), so `q` copies no pixels.
-    pub(super) clip_stack: Vec<Option<std::sync::Arc<tiny_skia::Mask>>>,
+    /// The clip of the current `q` level, saved at every level. Levels share a page-sized mask
+    /// until one of them narrows it, which copies it first (`Arc::make_mut` in
+    /// `apply_pending_clip`), so `q` copies no pixels.
+    pub(super) clip: Option<std::sync::Arc<tiny_skia::Mask>>,
     /// Text-clip accumulator (ISO 32000-1 §9.3.6 / Table 106, `Tr` modes 4–7).
     /// Text render modes ≥4 add the union of their glyph outlines to a "text
     /// clip path" that is intersected into the current clip at `ET`. We
@@ -58,7 +60,7 @@ impl<'a> OpLoopState<'a> {
             in_text_object: false,
             current_path: PathBuilder::new(),
             pending_clip: None,
-            clip_stack: vec![None],
+            clip: None,
             text_clip_accum: None,
             excluded_layers,
             excluded_layer_depth: 0,
@@ -66,6 +68,22 @@ impl<'a> OpLoopState<'a> {
             ext_g_states,
             ext_g_state_cache: HashMap::new(),
         }
+    }
+}
+
+impl WalkState for OpLoopState<'_> {
+    type Saved = Option<std::sync::Arc<tiny_skia::Mask>>;
+
+    fn save(&mut self) -> Self::Saved {
+        self.gs_stack.save();
+        tracing::trace!("q (SaveState), depth={}", self.gs_stack.depth());
+        self.clip.clone()
+    }
+
+    fn restore(&mut self, clip: Self::Saved) {
+        self.gs_stack.restore();
+        self.clip = clip;
+        tracing::trace!("Q (RestoreState), depth={}", self.gs_stack.depth());
     }
 }
 

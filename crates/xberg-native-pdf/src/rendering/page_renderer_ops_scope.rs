@@ -1,4 +1,4 @@
-//! Graphics-state and marked-content operator arms (`q`, `Q`, `gs`, `BDC`, `EMC`) of the operator loop.
+//! Graphics-state and marked-content operator arms (`gs`, `BDC`, `EMC`) of the operator loop.
 
 use super::*;
 
@@ -74,31 +74,6 @@ impl PageRenderer {
             st.excluded_layer_depth += 1;
         }
         st.marked_content_is_excluded.push(is_excluded);
-    }
-
-    pub(super) fn op_save_state(&mut self, st: &mut OpLoopState<'_>) {
-        st.gs_stack.save();
-        // The new level shares the current clip; narrowing it there copies it first, so the
-        // parent's clip is unaffected. ~keep
-        let current_clip = st.clip_stack.last().cloned().flatten();
-        st.clip_stack.push(current_clip);
-        tracing::trace!(
-            "q (SaveState), depth={}, clip_stack depth={}",
-            st.gs_stack.depth(),
-            st.clip_stack.len()
-        );
-    }
-
-    pub(super) fn op_restore_state(&mut self, st: &mut OpLoopState<'_>) {
-        st.gs_stack.restore();
-        if st.clip_stack.len() > 1 {
-            st.clip_stack.pop();
-        }
-        tracing::trace!(
-            "Q (RestoreState), depth={}, clip_stack depth={}",
-            st.gs_stack.depth(),
-            st.clip_stack.len()
-        );
     }
 
     pub(super) fn op_end_marked_content(&mut self, st: &mut OpLoopState<'_>) {

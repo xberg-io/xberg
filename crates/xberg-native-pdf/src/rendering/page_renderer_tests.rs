@@ -882,10 +882,10 @@ fn apply_pending_clip_materializes_only_per_clip_state_change() {
     // with no pending clip. Only the first call should materialize. ~keep
     const K: usize = 100;
     reset_apc_materialized();
-    let mut clip_stack: Vec<Option<Arc<tiny_skia::Mask>>> = vec![None];
+    let mut clip: Option<Arc<tiny_skia::Mask>> = None;
     let mut pending: Option<(tiny_skia::Path, FillRule)> = Some((make_clip_path(), FillRule::Winding));
     for _ in 0..K {
-        apply_pending_clip(&mut pending, &mut clip_stack, &pixmap, base_transform, &gs_stack);
+        apply_pending_clip(&mut pending, &mut clip, &pixmap, base_transform, &gs_stack);
     }
     let after_one_clip = apc_materialized();
     assert_eq!(
@@ -898,11 +898,11 @@ fn apply_pending_clip_materializes_only_per_clip_state_change() {
     // Materialization count must equal N, not K*N. ~keep
     const N: usize = 5;
     reset_apc_materialized();
-    let mut clip_stack: Vec<Option<Arc<tiny_skia::Mask>>> = vec![None];
+    let mut clip: Option<Arc<tiny_skia::Mask>> = None;
     for _ in 0..N {
         let mut pending: Option<(tiny_skia::Path, FillRule)> = Some((make_clip_path(), FillRule::Winding));
         for _ in 0..K {
-            apply_pending_clip(&mut pending, &mut clip_stack, &pixmap, base_transform, &gs_stack);
+            apply_pending_clip(&mut pending, &mut clip, &pixmap, base_transform, &gs_stack);
         }
     }
     let after_n_clips = apc_materialized();
@@ -916,9 +916,9 @@ fn apply_pending_clip_materializes_only_per_clip_state_change() {
 #[test]
 fn save_state_shares_the_clip_until_the_new_level_narrows_it() {
     use crate::content::GraphicsStateStack;
+    use crate::content::walk::WalkState;
     use tiny_skia::{FillRule, PathBuilder, Pixmap, Rect, Transform};
 
-    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
     let excluded = crate::optional_content::ExcludedLayers::new();
     let mut st = OpLoopState::new(GraphicsStateStack::new(), &excluded, None);
     let pixmap = Pixmap::new(64, 64).expect("pixmap");
@@ -927,23 +927,22 @@ fn save_state_shares_the_clip_until_the_new_level_narrows_it() {
         pb.push_rect(Rect::from_xywh(left, 0.0, 32.0, 32.0).unwrap());
         Some((pb.finish().unwrap(), FillRule::Winding))
     };
-    let coverage = |st: &OpLoopState<'_>, level: usize, x: usize| {
-        st.clip_stack[level].as_deref().expect("clip mask").data()[10 * 64 + x]
-    };
+    let coverage =
+        |clip: &Option<Arc<tiny_skia::Mask>>, x: usize| clip.as_deref().expect("clip mask").data()[10 * 64 + x];
 
     st.pending_clip = rect_clip(0.0);
     apply_pending_clip(
         &mut st.pending_clip,
-        &mut st.clip_stack,
+        &mut st.clip,
         &pixmap,
         Transform::identity(),
         &st.gs_stack,
     );
-    renderer.op_save_state(&mut st);
+    let outer = st.save();
     assert!(
         Arc::ptr_eq(
-            st.clip_stack[0].as_ref().expect("outer clip"),
-            st.clip_stack[1].as_ref().expect("inner clip"),
+            outer.as_ref().expect("outer clip"),
+            st.clip.as_ref().expect("inner clip"),
         ),
         "q must share the page-sized clip mask, not copy it"
     );
@@ -951,22 +950,22 @@ fn save_state_shares_the_clip_until_the_new_level_narrows_it() {
     st.pending_clip = rect_clip(16.0);
     apply_pending_clip(
         &mut st.pending_clip,
-        &mut st.clip_stack,
+        &mut st.clip,
         &pixmap,
         Transform::identity(),
         &st.gs_stack,
     );
-    assert_eq!(coverage(&st, 1, 5), 0, "the inner level is narrowed to x >= 16");
-    assert_eq!(coverage(&st, 1, 20), 255);
+    assert_eq!(coverage(&st.clip, 5), 0, "the inner level is narrowed to x >= 16");
+    assert_eq!(coverage(&st.clip, 20), 255);
     assert_eq!(
-        coverage(&st, 0, 5),
+        coverage(&outer, 5),
         255,
         "narrowing the inner level must not touch the outer clip"
     );
 
-    renderer.op_restore_state(&mut st);
-    assert_eq!(st.clip_stack.len(), 1);
-    assert_eq!(coverage(&st, 0, 5), 255);
+    st.restore(outer);
+    assert_eq!(st.gs_stack.depth(), 1);
+    assert_eq!(coverage(&st.clip, 5), 255);
 }
 
 /// `type3_font_matrix` returns the explicit `/FontMatrix` when well-formed,
