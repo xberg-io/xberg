@@ -978,6 +978,176 @@ fn a_page_with_a_ccitt_picture_that_is_not_in_the_list_is_not_measured() {
     assert_eq!(measured(ccitt, "ff001001>"), Vec::<&str>::new());
 }
 
+/// A page that draws `forms` equal forms, and lists the first one under `more` other names. With such names, a
+/// form has no resources of its own, so each form looks through those of the page.
+fn page_of_forms(forms: usize, form: &str, more: usize) -> PdfDocument {
+    let stream = |dictionary: &str, content: &str| {
+        format!(
+            "<< {dictionary} /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+    };
+    let content: String = (0..forms).map(|at| format!("/F{at} Do\n")).collect();
+    let drawn: String = (0..forms).map(|at| format!("/F{at} {} 0 R ", at + 6)).collect();
+    let others: String = (0..more).map(|at| format!("/G{at} 6 0 R ")).collect();
+    let own = if more == 0 { "/Resources << >>" } else { "" };
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources 5 0 R >>".to_string(),
+        stream("", &content),
+        format!("<< /XObject << {drawn} {others} >> >>"),
+    ];
+    let form = stream(&format!("/Type /XObject /Subtype /Form /BBox [0 0 9 9] {own}"), form);
+    objects.extend(std::iter::repeat_n(form, forms));
+    pdf_of_objects(&objects)
+}
+
+fn admits(doc: &PdfDocument) -> bool {
+    super::super::ocr::PageAdmission::new(&ocr_config()).admits(doc, 0)
+}
+
+#[test]
+fn the_search_for_unlisted_pictures_has_a_work_limit() {
+    // One form costs 16 KiB, 13 objects of 64, and one for each byte: the first case is the limit itself. ~keep
+    let long = " ".repeat((64 << 20) - (16 << 10) - 13 * 64 + 1);
+    let named: String = (0..50_000).map(|at| format!("/N{at} ")).collect();
+    for (forms, form, more, admitted) in [
+        (1, &long[1..], 0, true),
+        (1, long.as_str(), 0, false),
+        (10, named.as_str(), 0, true),
+        (40, named.as_str(), 0, false),
+        (1, "", 40_000, true),
+        (200, "", 40_000, false),
+        (1_000, "", 0, true),
+        (5_000, "", 0, false),
+    ] {
+        assert_eq!(
+            admits(&page_of_forms(forms, form, more)),
+            admitted,
+            "{forms} forms of {} bytes, {more} more names",
+            form.len()
+        );
+    }
+}
+
+/// The last page draws an empty form. The pages before it draw one form that is a little too long for the search.
+#[test]
+fn the_pages_that_the_search_refuses_share_a_work_limit() {
+    let long = " ".repeat(64 << 20);
+    let doc_of = |costly: usize| {
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            String::new(),
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length {} >>\nstream\n{long}\nendstream",
+                long.len()
+            ),
+            "<< /Length 5 >>\nstream\n/F Do\nendstream".to_string(),
+        ];
+        let kids: String = (0..=costly).map(|at| format!("{} 0 R ", at + 5)).collect();
+        objects[1] = format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", costly + 1);
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]";
+        let drawing = |form: usize| format!("{page} /Contents 4 0 R /Resources << /XObject << /F {form} 0 R >> >> >>");
+        objects.extend(std::iter::repeat_n(drawing(3), costly));
+        objects.push(drawing(costly + 6));
+        objects.push("<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 0 >>\nstream\n\nendstream".to_string());
+        pdf_of_objects(&objects)
+    };
+    for (costly, last_admitted) in [(5, true), (6, false)] {
+        let doc = doc_of(costly);
+        let mut admission = super::super::ocr::PageAdmission::new(&ocr_config());
+        let admitted: Vec<bool> = (0..=costly).map(|page| admission.admits(&doc, page)).collect();
+        let mut expected = vec![false; costly];
+        expected.push(last_admitted);
+        assert_eq!(admitted, expected);
+    }
+}
+
+/// Each form finds the first form in the list of the page.
+#[test]
+fn the_search_for_unlisted_pictures_opens_a_form_once() {
+    let all: String = (0..5_000).map(|at| format!("/G{at} Do ")).collect();
+    // The data of the inline picture looks like a name with an escape, so the form may use each name. ~keep
+    let inline = "BI /W 16 /H 1 /BPC 1 /CS /G ID /# EI";
+    for (forms, form, more) in [
+        (1, "/F0 Do", 1),
+        (2, "/F0 Do /F1 Do", 1),
+        (1, inline, 1),
+        (1, all.as_str(), 5_000),
+    ] {
+        assert!(
+            admits(&page_of_forms(forms, form, more)),
+            "{forms} forms, {more} more names"
+        );
+    }
+}
+
+/// Two forms draw one form that inherits its resources, and only those of the second hold a CCITT picture.
+#[test]
+fn the_search_for_unlisted_pictures_opens_a_form_again_with_other_resources() {
+    let stream = |dictionary: &str, content: &str| {
+        format!(
+            "<< {dictionary} /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+    };
+    let form = |resources: &str, content: &str| {
+        let resources = match resources {
+            "" => String::new(),
+            entries => format!("/Resources << /XObject << {entries} >> >>"),
+        };
+        stream(
+            &format!("/Type /XObject /Subtype /Form /BBox [0 0 9 9] {resources}"),
+            content,
+        )
+    };
+    let picture = |filter: &str| {
+        let entries = "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 1 /ColorSpace /DeviceGray";
+        stream(&format!("{entries} /Filter {filter}"), "ff001001>")
+    };
+    let doc_of = |first: &str, second: &str| {
+        pdf_of_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Annots [\
+             << /Type /Annot /Subtype /Stamp /Rect [0 0 9 9] /AP << /N 5 0 R >> >> \
+             << /Type /Annot /Subtype /Stamp /Rect [0 0 9 9] /AP << /N 6 0 R >> >>] >>"
+                .to_string(),
+            stream("", ""),
+            form("/S 7 0 R /P 8 0 R", "/S Do"),
+            form("/S 7 0 R /P 9 0 R", "/S Do"),
+            form("", "/P Do"),
+            picture(first),
+            picture(second),
+        ])
+    };
+    let (plain, ccitt) = ("/ASCIIHexDecode", "[/ASCIIHexDecode /CCITTFaxDecode]");
+    for (first, second, admitted) in [(plain, plain, true), (plain, ccitt, false), (ccitt, plain, false)] {
+        assert_eq!(admits(&doc_of(first, second)), admitted, "{first} {second}");
+    }
+}
+
+#[test]
+fn a_page_whose_listed_pictures_cost_too_much_to_count_is_not_measured() {
+    let doc_of = |side: u32| {
+        pdf_of_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources << /XObject << /P 5 0 R >> >> >>"
+                .to_string(),
+            "<< /Length 5 >>\nstream\n/P Do\nendstream".to_string(),
+            format!(
+                "<< /Type /XObject /Subtype /Image /Width {side} /Height {side} /BitsPerComponent 1 \
+                 /ColorSpace /DeviceGray /Filter /CCITTFaxDecode /Length 3 >>\nstream\n\0\x10\x01\nendstream"
+            ),
+        ])
+    };
+    assert!(admits(&doc_of(8)));
+    assert!(!admits(&doc_of(u32::MAX)));
+}
+
 /// A letter page at 100 dpi takes 3.7 MB of pixels.
 #[test]
 fn a_page_that_renders_past_the_byte_limit_is_not_measured() {
@@ -992,6 +1162,33 @@ fn a_page_that_renders_past_the_byte_limit_is_not_measured() {
     };
     assert_eq!(added(1_000_000), Vec::<u32>::new());
     assert_eq!(added(100_000_000), vec![1]);
+}
+
+/// A letter page with a press profile and overprint, painted in `paints` paths: the boxes of
+/// [`short_rows`], then small squares in a corner.
+fn press_page(paints: usize) -> PdfDocument {
+    let rows = short_rows();
+    let content = rows.clone() + &"0 0 1 1 re f\n".repeat(paints - rows.matches(" re S").count());
+    // The header alone names a CMYK profile. ~keep
+    let zeros = |count| "\0".repeat(count);
+    let profile = zeros(8) + "\x02\x40\0\0prtrCMYKLab " + &zeros(12) + "acsp" + &zeros(88);
+    pdf_of_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /S /GTS_PDFX /DestOutputProfile 5 0 R >>] >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /ExtGState << /G << /OP true /op true >> >> >> >>"
+            .to_string(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        format!("<< /N 4 /Length {} >>\nstream\n{profile}\nendstream", profile.len()),
+    ])
+}
+
+/// The colour plane counts for each path paint, and the limit is 574 paints of a letter page.
+#[test]
+fn a_page_of_spot_colour_that_needs_too_much_work_is_not_measured() {
+    let measured = |paints| added_page(&press_page(paints), 0, usize::MAX, 0, false);
+    assert!(measured(500));
+    assert!(!measured(650));
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

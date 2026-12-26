@@ -164,6 +164,8 @@ impl PreviewWorkBudget {
 pub(in crate::extractors::pdf) struct PageAdmission {
     work: PreviewWorkBudget,
     pages_left: usize,
+    /// The work left for the search on pages that it refuses. ~keep
+    refused_left: usize,
     next: usize,
 }
 
@@ -172,6 +174,7 @@ impl PageAdmission {
         Self {
             work: PreviewWorkBudget::new(config),
             pages_left: preview_page_limit(config),
+            refused_left: unlisted_ccitt::MAX_WORK * PREVIEW_FULL_BUDGET_PAGES,
             next: 0,
         }
     }
@@ -187,7 +190,7 @@ impl PageAdmission {
             return false;
         };
         // The cost of a picture that is not in the list is not known. ~keep
-        if unlisted_ccitt::may_draw_unlisted_ccitt(doc, page) {
+        if unlisted_ccitt::may_draw_unlisted_ccitt(doc, page, &mut self.refused_left) {
             return false;
         }
         if work > 0 {
