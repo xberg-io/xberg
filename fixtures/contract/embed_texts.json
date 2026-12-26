@@ -36,6 +36,7 @@
 		{
 			"type": "count_equals",
 			"field": "[0]",
+			"skip": { "kind": "not_representable", "reason": "alef cannot name an element of a list result (xberg-io/alef#1256)" },
 			"value": 384
 		}
 	]

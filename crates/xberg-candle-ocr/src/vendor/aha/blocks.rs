@@ -10,8 +10,8 @@ use candle_core::Tensor;
 #[cfg(feature = "deepseek-ocr")]
 use candle_nn::ops::sigmoid;
 use candle_nn::{
-    Activation, Conv2d, Conv2dConfig, LayerNorm, LayerNormConfig, Linear, Module, VarBuilder, conv2d,
-    conv2d_no_bias, layer_norm, linear_b,
+    Activation, Conv2d, Conv2dConfig, LayerNorm, LayerNormConfig, Linear, Module, VarBuilder, conv2d, conv2d_no_bias,
+    layer_norm, linear_b,
 };
 #[cfg(feature = "paddleocr-vl")]
 use candle_nn::{RmsNorm, rms_norm};
@@ -63,11 +63,9 @@ impl GateUpDownMLP {
         let gate_pp = gate_pp_name.unwrap_or("gate_proj");
         let up_pp = up_pp_name.unwrap_or("up_proj");
         let down_pp = down_pp_name.unwrap_or("down_proj");
-        let gate_proj =
-            linear_b(hidden_size, intermediate_size, bias, vb.pp(gate_pp)).map_err(CandleOcrError::from)?;
+        let gate_proj = linear_b(hidden_size, intermediate_size, bias, vb.pp(gate_pp)).map_err(CandleOcrError::from)?;
         let up_proj = linear_b(hidden_size, intermediate_size, bias, vb.pp(up_pp)).map_err(CandleOcrError::from)?;
-        let down_proj =
-            linear_b(intermediate_size, hidden_size, bias, vb.pp(down_pp)).map_err(CandleOcrError::from)?;
+        let down_proj = linear_b(intermediate_size, hidden_size, bias, vb.pp(down_pp)).map_err(CandleOcrError::from)?;
         Ok(Self {
             gate_proj,
             up_proj,
@@ -184,14 +182,14 @@ impl NaiveAttention {
         let k_name = k_proj_pp_name.unwrap_or("k_proj");
         let v_name = v_proj_pp_name.unwrap_or("v_proj");
         let o_name = o_proj_pp_name.unwrap_or("o_proj");
-        let q_proj = linear_b(hidden_size, num_attention_heads * head_dim, bias, vb.pp(q_name))
-            .map_err(CandleOcrError::from)?;
-        let k_proj = linear_b(hidden_size, num_key_value_heads * head_dim, bias, vb.pp(k_name))
-            .map_err(CandleOcrError::from)?;
-        let v_proj = linear_b(hidden_size, num_key_value_heads * head_dim, bias, vb.pp(v_name))
-            .map_err(CandleOcrError::from)?;
-        let o_proj = linear_b(num_attention_heads * head_dim, hidden_size, bias, vb.pp(o_name))
-            .map_err(CandleOcrError::from)?;
+        let q_proj =
+            linear_b(hidden_size, num_attention_heads * head_dim, bias, vb.pp(q_name)).map_err(CandleOcrError::from)?;
+        let k_proj =
+            linear_b(hidden_size, num_key_value_heads * head_dim, bias, vb.pp(k_name)).map_err(CandleOcrError::from)?;
+        let v_proj =
+            linear_b(hidden_size, num_key_value_heads * head_dim, bias, vb.pp(v_name)).map_err(CandleOcrError::from)?;
+        let o_proj =
+            linear_b(num_attention_heads * head_dim, hidden_size, bias, vb.pp(o_name)).map_err(CandleOcrError::from)?;
         Ok(Self {
             q_proj,
             k_proj,
@@ -358,8 +356,8 @@ impl QKVCatAttention {
         let o_name = o_proj_pp_name.unwrap_or("out_proj");
         let qkv_proj = linear_b(hidden_size, 3 * num_attention_heads * head_dim, bias, vb.pp(qkv_name))
             .map_err(CandleOcrError::from)?;
-        let o_proj = linear_b(num_attention_heads * head_dim, hidden_size, bias, vb.pp(o_name))
-            .map_err(CandleOcrError::from)?;
+        let o_proj =
+            linear_b(num_attention_heads * head_dim, hidden_size, bias, vb.pp(o_name)).map_err(CandleOcrError::from)?;
         let scaling = 1f64 / f64::sqrt(head_dim as f64);
         Ok(Self {
             qkv_proj,

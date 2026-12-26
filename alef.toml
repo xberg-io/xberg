@@ -3474,6 +3474,7 @@ options_type = "ExtractionConfig"
 unnamed_arg_indices = [0, 1, 2, 3, 4]
 
 [crates.e2e.calls.embed_texts]
+options_type = "EmbeddingConfig"
 function = "embed_texts"
 module = "xberg"
 async = false
@@ -3486,12 +3487,16 @@ args = [
   { name = "role", field = "input.role", type = "json_object", element_type = "EmbedRole", owned = true },
 ]
 
+[crates.e2e.calls.embed_texts.overrides.node]
+options_type = "EmbeddingConfig"
+
 [crates.e2e.calls.embed_texts.overrides.python]
 options_type = "EmbeddingConfig"
 options_via = "from_json"
 from_json_module = "xberg._xberg"
 
 [crates.e2e.calls.embed_multi_vector]
+options_type = "LateInteractionConfig"
 function = "embed_multi_vector"
 module = "xberg"
 async = false
@@ -3503,12 +3508,16 @@ args = [
   { name = "role", field = "input.role", type = "json_object", element_type = "EmbedRole", owned = true },
 ]
 
+[crates.e2e.calls.embed_multi_vector.overrides.node]
+options_type = "LateInteractionConfig"
+
 [crates.e2e.calls.embed_multi_vector.overrides.python]
 options_type = "LateInteractionConfig"
 options_via = "from_json"
 from_json_module = "xberg._xberg"
 
 [crates.e2e.calls.rerank]
+options_type = "RerankerConfig"
 function = "rerank"
 module = "xberg"
 async = false
@@ -3519,6 +3528,9 @@ args = [
   { name = "documents", field = "input.documents", type = "json_object", element_type = "String" },
   { name = "config", field = "input.config", type = "json_object" },
 ]
+
+[crates.e2e.calls.rerank.overrides.node]
+options_type = "RerankerConfig"
 
 [crates.e2e.calls.rerank.overrides.python]
 options_type = "RerankerConfig"
@@ -3954,6 +3966,10 @@ async = false
 returns_result = false
 returns_void = false
 args = []
+
+[crates.e2e.calls.clear_engine_caches.overrides.c]
+# ~keep The C export returns the number of dropped engines as uintptr_t (usize).
+raw_c_result_type = "uintptr_t"
 
 [crates.e2e.calls.clear_engine_caches.overrides.python]
 function = "clear_engine_caches"

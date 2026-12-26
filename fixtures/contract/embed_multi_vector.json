@@ -5,13 +5,23 @@
 		"topic": "contract",
 		"title": "Embed two texts as multi-vectors with the colbert preset",
 		"description": "Embed two texts as multi-vectors with the colbert preset",
-		"side_effects": "safe"
+		"side_effects": "safe",
+		"coverage_exceptions": {
+			"wasm": {
+				"reason": "The WASM binding leaves out this function: its target is built without the feature",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			}
+		}
 	},
 	"tags": [
 		"contract",
 		"embeddings",
 		"late-interaction"
 	],
+	"skip": {
+		"languages": ["wasm", "swift"],
+		"reason": "The WASM and Swift bindings leave out this function: their targets are built without the feature"
+	},
 	"call": "embed_multi_vector",
 	"input": {
 		"texts": [
@@ -37,6 +47,7 @@
 		{
 			"type": "equals",
 			"field": "[0].dim",
+			"skip": { "kind": "not_representable", "reason": "alef cannot name an element of a list result (xberg-io/alef#1256)" },
 			"value": 96
 		}
 	]

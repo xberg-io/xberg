@@ -44,6 +44,15 @@ fn assert_valid(out: &[Vec<f32>], dims: usize, name: &str) {
 }
 
 #[test]
+fn fast_preset_embeds_384_dim() {
+    if should_skip() {
+        eprintln!("XBERG_SKIP_LIVE_HF=1, skipping");
+        return;
+    }
+    assert_valid(&embed_preset("fast"), 384, "fast");
+}
+
+#[test]
 fn gte_modernbert_base_preset_embeds_768_dim() {
     if should_skip() {
         eprintln!("XBERG_SKIP_LIVE_HF=1, skipping");
